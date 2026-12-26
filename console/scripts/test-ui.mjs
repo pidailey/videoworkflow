@@ -225,17 +225,22 @@ let lateMonitor;statsContext.window.studioFetch=()=>new Promise(r=>lateMonitor=r
 statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.data={role:'full',access:'owner'};console.log('PASS: Full all source controls; Read-only saved GET only; None/paused and late denied results clear telemetry.');
 
 {
- let visible=true,calls=[],paint='',allow=true,lateResolve;
+ let visible=true,calls=[],paint='',allow=true,lateResolve,paints=0;const saveButton={disabled:true},queryCalls=[];
  const options=[{provider:'nvidia_nim',label:'NVIDIA NIM (benchmark only)',models:[]},{provider:'openrouter_free',label:'OpenRouter free',models:[]}],usage={calls:null,inputTokens:null,outputTokens:null,costUsdMicros:null,period:null};
  const status=(provider=null,revision=0)=>({engine:'fcc',capability:'text_assistance',executionReady:false,config:{schema:1,enabled:false,provider,model:null,revision},availability:provider===null?'not_configured':'unverified',observedAt:null,usage,options});
  const c=vm.createContext({accessMode:'owner',data:{access:'owner',role:'full'},appOpen:true,tab:'api',canPoll:()=>visible,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},confirm:()=>allow,window:{studioFetch:async(url,opts)=>{calls.push({url,method:opts.method||'GET'});return {ok:true,json:async()=>status()}}}});
  Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);
- c.render=()=>{paint=vm.runInContext('apiMonitor()',c);vm.runInContext('ensureGatewayStatus()',c)};
+ c.document={querySelector:selector=>{queryCalls.push(selector);assert.equal(selector,'#body [data-gateway-action="apply"]');return saveButton}};
+ c.render=()=>{paints++;paint=vm.runInContext('apiMonitor()',c);vm.runInContext('ensureGatewayStatus()',c)};
  const load=()=>vm.runInContext('ensureGatewayStatus()',c),act=a=>vm.runInContext('gatewayAction('+JSON.stringify(a)+')',c),choose=v=>vm.runInContext('setGatewayPreference('+JSON.stringify(v)+')',c),clear=()=>vm.runInContext('clearApiEphemeral()',c);
  paint=vm.runInContext('apiMonitor()',c);assert(paint.includes('<h2>AI Gateway</h2>'));assert(paint.includes('Execution disabled'));assert(paint.includes('Not connected'));assert(paint.includes('Unavailable Calls'));assert(paint.includes('Save gateway preference'));assert.match(paint,/data-gateway-action="apply" disabled/);assert(!paint.includes('Check saved AI Gateway'));assert.equal(calls.length,0);
  await load();assert.deepEqual(calls,[{url:'/api/ai-gateway',method:'GET'}]);assert(paint.includes('NVIDIA NIM (benchmark only)'));assert(paint.includes('OpenRouter free'));assert(paint.includes('No verified runner or model'));assert(paint.includes('<label for="gatewayProvider">Provider</label>'));assert(paint.indexOf('Save gateway preference')<paint.indexOf('Unavailable Calls'));assert(!paint.includes('Preferred provider'));assert(!paint.includes('https://localhost'));
  for(let i=0;i<4;i++){c.render();await load();await act('check')}assert.equal(calls.length,1); // no repeated reads in the same visible role epoch
- choose('https://malicious.example');await act('apply');assert.equal(calls.length,1);choose('nvidia_nim');allow=false;await act('apply');assert.equal(calls.length,1);
+ const beforePicker=paints;
+ choose('https://malicious.example');assert.equal(queryCalls.length,0);assert.equal(saveButton.disabled,true);await act('apply');assert.equal(calls.length,1);
+ choose('nvidia_nim');assert.equal(saveButton.disabled,false);choose('none');assert.equal(saveButton.disabled,true);choose('openrouter_free');assert.equal(saveButton.disabled,false);choose('nvidia_nim');assert.equal(saveButton.disabled,false);
+ assert.equal(paints,beforePicker,'native picker is not recreated by a selection change');assert.equal(queryCalls.length,4);assert.equal(calls.length,1);
+ allow=false;await act('apply');assert.equal(calls.length,1);
  allow=true;c.applyFixture=async(path,body)=>{calls.push({path,body:JSON.parse(JSON.stringify(body))});return {ok:true,json:async()=>status('nvidia_nim',1)}};vm.runInContext('securityPost=applyFixture',c);await act('apply');assert.deepEqual(calls.at(-1),{path:'/api/ai-gateway',body:{confirmed:true,expectedRevision:0,enabled:false,provider:'nvidia_nim',model:null}});assert(paint.includes('Preference saved. Execution remains disabled.'));assert(paint.includes('Not connected'));await act('apply');assert.equal(calls.length,2);
  for(const role of ['read_only','none']){
   clear();c.accessMode='drive';c.data={access:'drive',role,actorProfile:'synthetic'};const before=calls.length;await load();paint=vm.runInContext('apiMonitor()',c);choose('openrouter_free');await act('apply');assert.equal(calls.length,before+(role==='read_only'?1:0));assert.equal(paint.includes('<h2>AI Gateway</h2>'),role==='read_only');assert(!paint.includes('Save gateway preference'));assert(!paint.includes('id="gatewayProvider"'))

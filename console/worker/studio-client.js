@@ -314,7 +314,11 @@ function ensureGatewayStatus(){
 function setGatewayPreference(value){
  if(!technicalWrite()||tab!=='api'||!canPoll()||gatewayBusy||!gatewayStatus)return;
  if(value!=='none'&&!Object.hasOwn(gatewayProviders,value))return;
- gatewayDraftProvider=value==='none'?null:value;render()
+ gatewayDraftProvider=value==='none'?null:value;
+ // A native picker must keep its DOM and keyboard focus while the draft changes.
+ // Only the Save control depends on this local selection; no render or request.
+ const save=document.querySelector('#body [data-gateway-action="apply"]');
+ if(save)save.disabled=gatewayDraftProvider===gatewayStatus.provider
 }
 async function gatewayAction(action){
  if(!technicalRead()||tab!=='api'||!canPoll()||gatewayBusy||!['check','apply'].includes(action)||action==='check'&&gatewayAttempted)return;
