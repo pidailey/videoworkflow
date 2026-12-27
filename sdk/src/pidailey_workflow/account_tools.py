@@ -1,0 +1,131 @@
+"""Bounded portal planner/account-admin response projections (no private signer data)."""
+
+import re
+from .errors import ProtocolError
+
+ID = re.compile(r"[A-Za-z0-9_-]{22}")
+RUN = re.compile(r"[A-Za-z0-9_-]{1,100}")
+STEP = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}")
+EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+ROLES = ("full", "read_only", "none")
+FORMATS = ("short", "video", "clip")
+DRAFTS = tuple("draft-" + fmt for fmt in FORMATS)
+_STATES = ("pending", "claimed", "done", "skipped", "blocked", "failed", "cancelled")
+_SHADOW = ("queued", "leased", "retry_wait", "shadow_done", "dead", "superseded")
+_SELECTION_STATES = ("unassigned", "planned", "authorized", "needs_review")
+_AVAILABILITY = ("verified", "unknown", "unavailable")
+_CAPABILITY = ("verified", "unknown", "incompatible")
+_MAX_SAFE_INTEGER = (1 << 53) - 1
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
+def integer(value, minimum=0):
+    return type(value) is int and minimum <= value <= _MAX_SAFE_INTEGER
+
+
+def _check(ok):
+    if not ok:
+        raise ProtocolError("Invalid account or assignment-plan response.")
+
+
+def _agent(value):
+    _check(value is None or matches(AGENT, value))
+    return value
+
+
+def plan_projection(payload, run, *, full):
+    """Project only the documented account-scoped shadow planner fields."""
+    _check(isinstance(payload, dict) and payload.get("ok") is True and
+           payload.get("mode") == "shadow" and payload.get("run_id") == run and
+           integer(payload.get("plan_revision")) and integer(payload.get("source_revision")) and
+           type(payload.get("fresh")) is bool and
+           (matches(re.compile(r"[a-f0-9]{40}"), payload.get("source_head")) or
+            (not payload["fresh"] and payload.get("source_head") is None)))
+    layers = payload.get("layers")
+    _check(isinstance(layers, list) and len(layers) <= 64)
+    seen_layers, seen_steps, projected = set(), set(), []
+    for layer in layers:
+        _check(isinstance(layer, dict))
+        lid, rows = layer.get("layer_id"), layer.get("assignments")
+        _check(matches(RUN, lid) and lid not in seen_layers and
+               isinstance(rows, list) and len(rows) <= 64 and len(seen_steps) + len(rows) <= 128)
+        seen_layers.add(lid)
+        assignments = []
+        for row in rows:
+            _check(isinstance(row, dict))
+            aid, step = row.get("assignment_id"), row.get("step_id")
+            deps, agents = row.get("deps"), row.get("eligible_agents")
+            rev, shadow, state = row.get("selection_revision"), row.get("shadow_state"), row.get("state")
+            selection = row.get("selection_state")
+            _check(matches(STEP, aid) and matches(STEP, step) and aid not in seen_steps and
+                   state in _STATES and (shadow is None or shadow in _SHADOW) and
+                   (rev is None or integer(rev)) and selection in _SELECTION_STATES and
+                   type(row.get("requires_canonical_review")) is bool and
+                   isinstance(deps, list) and len(deps) <= 64 and all(matches(STEP, d) and d != step for d in deps) and
+                   len(set(deps)) == len(deps) and isinstance(agents, list) and len(agents) <= 32)
+            seen_steps.add(aid)
+            eligible, seen_agents = [], set()
+            for candidate in agents:
+                _check(isinstance(candidate, dict))
+                name = candidate.get("agent_id")
+                available, capable, selectable = (candidate.get("availability"),
+                                                    candidate.get("capability_status"),
+                                                    candidate.get("selectable"))
+                _check(matches(AGENT, name) and name not in seen_agents and
+                       available in _AVAILABILITY and capable in _CAPABILITY and type(selectable) is bool and
+                       (not selectable or (full and payload["fresh"] and state == "pending" and
+                                           shadow not in ("leased", "shadow_done") and capable != "incompatible")))
+                seen_agents.add(name)
+                eligible.append({"agent_id": name, "availability": available,
+                                 "capability_status": capable, "selectable": selectable})
+            assignments.append({
+                "assignment_id": aid, "step_id": step, "effective_agent": _agent(row.get("effective_agent")),
+                "canonical_agent": _agent(row.get("canonical_agent")), "planned_agent": _agent(row.get("planned_agent")),
+                "state": state, "shadow_state": shadow, "deps": list(deps), "selection_revision": rev,
+                "selection_state": selection, "requires_canonical_review": row["requires_canonical_review"],
+                "eligible_agents": eligible,
+            })
+        projected.append({"layer_id": lid, "assignments": assignments})
+    return {"ok": True, "mode": "shadow", "run_id": run, "plan_revision": payload["plan_revision"],
+            "source_revision": payload["source_revision"], "source_head": payload.get("source_head"),
+            "fresh": payload["fresh"], "layers": projected}
+
+
+def _account_state(status, access):
+    _check(status in ("pending", "approved", "revoked") and access in ROLES and
+           (status == "approved" or access == "none"))
+
+
+def users_projection(payload, status, after):
+    _check(isinstance(payload, dict))
+    rows, cursor, pending = payload.get("accounts"), payload.get("next"), payload.get("pendingCount")
+    _check(isinstance(rows, list) and len(rows) <= 50 and integer(pending) and
+           (cursor is None or (matches(ID, cursor) and cursor != after)))
+    projected, seen = [], set()
+    for row in rows:
+        _check(isinstance(row, dict))
+        account, email, state, access, rev = (row.get("id"), row.get("email"), row.get("status"),
+                                              row.get("access"), row.get("revision"))
+        _account_state(state, access)
+        _check(matches(ID, account) and account not in seen and matches(EMAIL, email) and len(email) <= 254 and
+               ".." not in email and not email.startswith(".") and not email.split("@")[0].endswith(".") and
+               integer(rev, 1) and integer(row.get("created")) and integer(row.get("updated")) and
+               (status != "pending" or state == "pending"))
+        seen.add(account)
+        projected.append({"id": account, "email": email, "status": state, "access": access, "revision": rev,
+                          "created": row["created"], "updated": row["updated"]})
+    return {"accounts": projected, "next": cursor, "pendingCount": pending}
+
+
+def user_mutation_projection(payload, action, access, revision):
+    _check(isinstance(payload, dict) and payload.get("ok") is True and integer(payload.get("revision"), 1) and
+           payload["revision"] == revision + 1)
+    state, role = payload.get("status"), payload.get("access")
+    _account_state(state, role)
+    _check((action == "revoke" and state == "revoked" and role == "none") or
+           (action in ("approve", "access") and state == "approved" and role == access))
+    return {"ok": True, "status": state, "access": role, "revision": payload["revision"]}

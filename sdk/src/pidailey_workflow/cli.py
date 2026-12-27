@@ -4,6 +4,8 @@ import argparse
 import json
 import shlex
 import sys
+import threading
+from itertools import cycle
 
 from .client import WorkflowClient
 from .errors import (
@@ -12,7 +14,14 @@ from .errors import (
 )
 
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
-_COMMANDS = "Commands: workspace | list-runs | status RUN (run RUN) | assignments [RUN] | resources (Full only) | logout | help"
+_COMMANDS = ("Commands: workspace | list-runs | status RUN | assignments [RUN] | plan RUN | "
+             "resources | draft FORMAT | assign RUN STEP AGENT PLAN_REV SOURCE_REV | "
+             "users [pending|all] [CURSOR] | approve-user ID REV ROLE | set-user-access ID REV ROLE | "
+             "revoke-user ID REV | logout | help")
+_OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
+                         "plan", "draft", "assign", "users", "approve-user", "set-user-access", "revoke-user"))
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "users", "approve-user", "set-user-access", "revoke-user"))
+_END_SESSION = 2
 _EXAMPLES = """Examples:
   pidailey-workflow help
   pidailey-workflow readiness
@@ -24,12 +33,22 @@ _EXAMPLES = """Examples:
   pidailey-workflow assignments
   pidailey-workflow assignments example-run
   pidailey-workflow resources
+  pidailey-workflow plan draft-short
+  pidailey-workflow draft short
+  pidailey-workflow assign draft-short 01-research Gemini 0 0
+  pidailey-workflow users pending
+  pidailey-workflow approve-user ACCOUNT_ID REVISION read_only
+  pidailey-workflow set-user-access ACCOUNT_ID REVISION full
+  pidailey-workflow revoke-user ACCOUNT_ID REVISION
   pidailey-workflow logout
 
-Operational commands require email/password, emailed code and owner approval.
+Operational commands require email/password, emailed code and account approval
+(owner approval or approval by a Full administrator).
 Password and code input are visible. Use a private terminal; do not share your screen.
-Read only and Full access can view runs and recorded assignments.
-Only Full access can view the safe resource summary. None and pending are locked.
+Read only and Full can view runs, recorded assignments and their own shadow plans.
+Full can view resources, create account-only drafts, save plan choices and manage
+portal accounts. Every mutation requires explicit CONFIRM and fresh revisions where
+applicable. None and pending are locked. Plans do not launch agents or canonical runs.
 No credentials or sessions are saved; logout within login ends that session.
 The public readiness command reports service health only.
 Use python -m pidailey_workflow in place of pidailey-workflow if preferred.
@@ -52,23 +71,90 @@ def _parser():
     assignments = sub.add_parser("assignments", help="Show recorded AI assignments (Read only or Full).")
     assignments.add_argument("run", metavar="RUN", nargs="?")
     sub.add_parser("resources", help="Show safe resource usage summary (Full access only).")
+    plan = sub.add_parser("plan", help="Read your account-only shadow plan (Read only or Full).")
+    plan.add_argument("run", metavar="RUN")
+    draft = sub.add_parser("draft", help="Create or refresh an unassigned account draft (Full; confirm).")
+    draft.add_argument("format", choices=("short", "video", "clip"))
+    assign = sub.add_parser("assign", help="Save a reviewed shadow plan choice (Full; confirm, no dispatch).")
+    assign.add_argument("run", metavar="RUN")
+    assign.add_argument("step", metavar="STEP")
+    assign.add_argument("agent", metavar="AGENT")
+    assign.add_argument("plan_revision", type=int, metavar="PLAN_REV")
+    assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
+    users = sub.add_parser("users", help="List one page of portal accounts (Full only).")
+    users.add_argument("status", nargs="?", choices=("pending", "all"), default="pending")
+    users.add_argument("after", nargs="?", metavar="CURSOR")
+    for name, desc in (
+        ("approve-user", "Approve a pending or revoked portal account with an explicit role"),
+        ("set-user-access", "Change an approved portal account's access"),
+        ("revoke-user", "Revoke a portal account and its sessions"),
+    ):
+        action = sub.add_parser(name, help=desc + " (Full; confirm).")
+        action.add_argument("account", metavar="ACCOUNT_ID")
+        action.add_argument("revision", type=int, metavar="REVISION")
+        if name != "revoke-user":
+            action.add_argument("access", choices=("full", "read_only", "none"))
     sub.add_parser("logout", help="Explain how to end an interactive session.")
     return parser
 
 
+def _spinner(call, *args):
+    """Animate only an actual TTY with portable ASCII; leave pipes unchanged."""
+    out = sys.stdout
+    try:
+        tty = out.isatty()
+    except (AttributeError, OSError, ValueError):
+        tty = False
+    if not tty:
+        return call(*args)
+    try:
+        out.write("\r|")
+        out.flush()
+    except (OSError, ValueError):
+        return call(*args)
+
+    stopped = threading.Event()
+
+    def rotate():
+        try:
+            for frame in cycle(("/", "-", "\\", "|")):
+                if stopped.wait(0.12):
+                    return
+                out.write("\r" + frame)
+                out.flush()
+        except (OSError, ValueError):
+            return
+
+    worker = threading.Thread(target=rotate, daemon=True)
+    try:
+        try:
+            worker.start()
+        except RuntimeError:
+            # Terminals/interpreters without threads still submit exactly once.
+            stopped.set()
+        return call(*args)
+    finally:
+        stopped.set()
+        if worker.ident is not None:
+            worker.join(timeout=0.5)
+        if not worker.is_alive():
+            try:
+                out.write("\r \r")
+                out.flush()
+            except (OSError, ValueError):
+                pass
+
+
 def _authenticate(client):
     email = input("Email: ").strip()
-    password = input("Password (visible): ")
+    password = input("Password: ")
     try:
-        print("Password entered. Requesting email verification code...", flush=True)
-        challenge = client.begin_login(email, password)
+        challenge = _spinner(client.begin_login, email, password)
     finally:
         del password
-    print("Check your mail inbox for a six digit code.", flush=True)
-    code = input("Verification code: ").strip()
+    code = input("CODE: ").strip()
     try:
-        print("Code entered. Verifying your account and owner access...", flush=True)
-        client.verify(challenge, code)
+        _spinner(client.verify, challenge, code)
     finally:
         del code, challenge
 
@@ -84,9 +170,9 @@ def _report_error(exc):
         message = "The verification code is invalid or expired. Request a new code."
     elif isinstance(exc, AccessDeniedError):
         if exc.status == "pending":
-            message = "Owner approval is pending. Operational commands are unavailable."
+            message = "Account approval is pending. Operational commands are unavailable."
         elif exc.access == "none":
-            message = "The owner has not granted operational access."
+            message = "Your account has not been granted operational access."
         else:
             message = "Full access is required for this operation."
     elif isinstance(exc, AuthenticationError):
@@ -96,7 +182,10 @@ def _report_error(exc):
         if exc.retry_after is not None:
             message += f" Retry after {exc.retry_after} seconds."
     elif isinstance(exc, HTTPStatusError):
-        message = f"Workflow request failed (HTTP {exc.status})."
+        if exc.status == 409:
+            message = "Plan or account changed. Reload and review before confirming again."
+        else:
+            message = f"Workflow request failed (HTTP {exc.status})."
     elif isinstance(exc, ProtocolError):
         message = "The Workflow portal returned an unexpected response."
     elif isinstance(exc, RequestTimeoutError):
@@ -120,9 +209,35 @@ def _approved_workspace(client):
     return workspace
 
 
-def _action(client, command, run=None, *, workspace=None):
+def _confirm(message):
+    print(message, flush=True)
+    if input("Type CONFIRM to continue: ") != "CONFIRM":
+        print("Cancelled without changes.")
+        return False
+    return True
+
+
+def _after_user_change(client):
+    # A Full user may revoke/demote their own account. Show the confirmed
+    # mutation first, then refresh actor access before any further command.
+    try:
+        state = client.workspace()
+    except (WorkflowError, ValueError):
+        print("Account change saved. Session ended; sign in again to check access.")
+        return _END_SESSION
+    if state["status"] != "approved" or state["access"] not in ("full", "read_only"):
+        print("Account change saved. Operational access ended.")
+        return _END_SESSION
+    if state["access"] != "full":
+        print("Account change saved. Your access is now Read only.")
+    return 0
+
+
+def _action(client, command, run=None, *, workspace=None, options=None):
     if workspace is None:
         workspace = _approved_workspace(client)
+    if command in _FULL_COMMANDS and workspace["access"] != "full":
+        raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
     if command == "workspace":
@@ -142,15 +257,37 @@ def _action(client, command, run=None, *, workspace=None):
             for step in row["steps"] if "agent" in step
         ])
     elif command == "resources":
-        if workspace["access"] != "full":
-            raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
         _json(client.resources())
+    elif command == "plan":
+        _json(client.assignment_plan(run))
+    elif command == "draft":
+        if not _confirm(f"Create or refresh your {options.format} shadow draft? No canonical run is created."):
+            return 1
+        _json(client.create_assignment_draft(options.format, confirmed=True))
+    elif command == "assign":
+        if not _confirm(f"Save {options.agent} for {options.run}/{options.step} "
+                        f"(plan {options.plan_revision}, source {options.source_revision})? No agent is dispatched."):
+            return 1
+        _json(client.assign_agent(options.run, options.step, options.agent,
+                                 expected_plan_revision=options.plan_revision,
+                                 expected_source_revision=options.source_revision, confirmed=True))
+    elif command == "users":
+        _json(client.list_users(options.status, after=options.after))
+    elif command in ("approve-user", "set-user-access", "revoke-user"):
+        action = {"approve-user": "approve", "set-user-access": "access", "revoke-user": "revoke"}[command]
+        access = getattr(options, "access", None)
+        description = (f"{action} portal account {options.account}, revision {options.revision}"
+                       + (f", role {access}" if access is not None else ", revoke active sessions"))
+        if not _confirm(description + "?"):
+            return 1
+        _json(client.update_user(options.account, revision=options.revision, action=action,
+                                 access=access, confirmed=True))
+        return _after_user_change(client)
     return 0
 
 
 def _interactive(client, workspace):
-    print("Signed in. Owner approval confirmed. Access: " + workspace["access"] + ". " + _COMMANDS)
-    _action(client, "workspace", workspace=workspace)
+    print("AUTHORIZED\nTo get started, use command: pidailey help", flush=True)
     while True:
         try:
             command_line = input("pidailey-workflow> ")
@@ -161,6 +298,8 @@ def _interactive(client, workspace):
         except ValueError:
             print(_COMMANDS)
             continue
+        if parts and parts[0] in ("pidailey", "/pidailey", "pidailey-workflow", "/pidailey-workflow"):
+            parts = parts[1:]
         if not parts:
             continue
         command = parts[0]
@@ -169,13 +308,17 @@ def _interactive(client, workspace):
         if command == "help" and len(parts) == 1:
             _parser().print_help()
             continue
-        if not ((command in ("workspace", "list-runs", "resources") and len(parts) == 1)
-                or (command in ("status", "run") and len(parts) == 2)
-                or (command == "assignments" and len(parts) in (1, 2))):
+        if command not in _OPERATIONS:
             print(_COMMANDS)
             continue
         try:
-            _action(client, command, parts[1] if len(parts) == 2 else None)
+            options = _parser().parse_args(parts)
+        except SystemExit:
+            continue
+        try:
+            result = _action(client, command, getattr(options, "run", None), options=options)
+            if result == _END_SESSION:
+                return 0
         except AuthenticationError:
             raise
         except AccessDeniedError as exc:
@@ -192,11 +335,13 @@ def _authenticated_command(client, args):
     try:
         _authenticate(client)
         authenticated = True
-        workspace = _approved_workspace(client)
+        workspace = _spinner(_approved_workspace, client)
         if args.command == "login":
             result = _interactive(client, workspace)
         else:
-            result = _action(client, args.command, getattr(args, "run", None), workspace=workspace)
+            result = _action(client, args.command, getattr(args, "run", None), workspace=workspace, options=args)
+            if result == _END_SESSION:
+                result = 0
     except (WorkflowError, ValueError) as exc:
         _report_error(exc)
         result = 1

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.0.2'
+    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.1.0'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,9 +30,9 @@ jobs:
           import os, pathlib, tomllib
           installer = tomllib.loads(pathlib.Path("sdk/pidailey-install/pyproject.toml").read_text())["project"]
           implementation = tomllib.loads(pathlib.Path("sdk/pyproject.toml").read_text())["project"]
-          assert os.environ["RELEASE_VERSION"] == installer["version"] == implementation["version"] == "1.0.2"
+          assert os.environ["RELEASE_VERSION"] == installer["version"] == implementation["version"] == "1.1.0"
           assert installer["name"] == "pidailey" and implementation["name"] == "pidailey-workflow"
-          assert installer["dependencies"] == ["pidailey-workflow==1.0.2"]
+          assert installer["dependencies"] == ["pidailey-workflow==1.1.0"]
           assert installer["scripts"] == {"pidailey": "pidailey_workflow.cli:main"}
           PY
       - name: Build and validate installer
@@ -40,16 +40,16 @@ jobs:
           python -m pip --isolated install --index-url https://pypi.org/simple build twine
           python -m build --outdir dist sdk/pidailey-install
           python -m twine check --strict dist/*
-          python sdk/pidailey-install/tests/verify_wheel.py dist/pidailey-1.0.2-py3-none-any.whl
+          python sdk/pidailey-install/tests/verify_wheel.py dist/pidailey-1.1.0-py3-none-any.whl
       - name: Test local installer with published implementation
         run: |
           python -m venv .release-venv
-          .release-venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple dist/pidailey-1.0.2-py3-none-any.whl
+          .release-venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple dist/pidailey-1.1.0-py3-none-any.whl
           .release-venv/bin/python -m pip check
           .release-venv/bin/python - <<'PY'
           import importlib.metadata as m, subprocess
           expected = "Installation complete.\nPython package created by Subhajit Maji.\n"
-          assert m.version("pidailey") == m.version("pidailey-workflow") == "1.0.2"
+          assert m.version("pidailey") == m.version("pidailey-workflow") == "1.1.0"
           assert m.packages_distributions()["pidailey_workflow"] == ["pidailey-workflow"]
           for cmd in ([".release-venv/bin/pidailey"], [".release-venv/bin/pidailey-workflow"], [".release-venv/bin/python", "-m", "pidailey_workflow"]):
               assert subprocess.check_output(cmd, text=True, timeout=20) == expected
@@ -66,7 +66,7 @@ jobs:
           retention-days: 1
   publish:
     needs: build
-    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.0.2'
+    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.1.0'
     runs-on: ubuntu-latest
     environment:
       name: pidailey-pypi
@@ -81,7 +81,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
   verify:
     needs: publish
-    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.0.2'
+    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.1.0'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-python@v5
@@ -91,7 +91,7 @@ jobs:
         run: |
           python -m venv .public-venv
           for attempt in 1 2 3; do
-            if .public-venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple pidailey==1.0.2; then
+            if .public-venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple pidailey==1.1.0; then
               break
             fi
             test "$attempt" -lt 3 || exit 1
@@ -101,7 +101,7 @@ jobs:
           .public-venv/bin/python - <<'PY'
           import importlib.metadata as m, json, subprocess
           expected = "Installation complete.\nPython package created by Subhajit Maji.\n"
-          assert m.version("pidailey") == m.version("pidailey-workflow") == "1.0.2"
+          assert m.version("pidailey") == m.version("pidailey-workflow") == "1.1.0"
           assert m.packages_distributions()["pidailey_workflow"] == ["pidailey-workflow"]
           for cmd in ([".public-venv/bin/pidailey"], [".public-venv/bin/pidailey-workflow"], [".public-venv/bin/python", "-m", "pidailey_workflow"]):
               assert subprocess.check_output(cmd, text=True, timeout=20) == expected

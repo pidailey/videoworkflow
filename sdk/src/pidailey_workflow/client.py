@@ -1,7 +1,7 @@
 """Standard-library HTTPS client for the existing Workflow account portal.
 
 Only owner-approved, role-scoped projections are available. This client
-does not start production runs, provide owner permissions, or expose artifacts.
+does not start production runs, grant itself permissions, or expose artifacts.
 """
 
 import json
@@ -13,6 +13,11 @@ from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
+from .account_tools import (
+    ID as ACCOUNT_ID, RUN as PLAN_RUN, STEP as PLAN_STEP, AGENT as PLAN_AGENT,
+    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, matches, integer, plan_projection,
+    users_projection, user_mutation_projection,
+)
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError,
@@ -393,6 +398,71 @@ class WorkflowClient:
         self._approved_workspace(full=True)
         payload, _ = self._request("GET", "/api/resources", 200, authenticated=True)
         return _resource_summary(payload)
+
+    def _plan_workspace(self, run, *, full=False):
+        if not matches(PLAN_RUN, run):
+            raise ValueError("Invalid plan run name")
+        workspace = self._approved_workspace(full=full)
+        if run not in DRAFTS and not any(r["name"] == run for r in workspace["runs"]):
+            raise ValueError("Run is not in the approved shared-run projection")
+        return workspace
+
+    def assignment_plan(self, run):
+        """Read the current account's own shadow plan (Read only or Full)."""
+        workspace = self._plan_workspace(run)
+        data, _ = self._request("GET", "/api/assignment-plan?run=" + run, 200, authenticated=True)
+        return plan_projection(data, run, full=workspace["access"] == "full")
+
+    def create_assignment_draft(self, format, *, confirmed=False):
+        """Create or refresh an account-only draft, never a canonical run."""
+        if format not in DRAFT_FORMATS or confirmed is not True:
+            raise ValueError("Draft format and explicit confirmation required")
+        self._approved_workspace(full=True)
+        data, _ = self._request("POST", "/api/assignment-blueprint?format=" + format, 200,
+                                body={"confirmed": True}, authenticated=True)
+        return plan_projection(data, "draft-" + format, full=True)
+
+    def assign_agent(self, run, assignment_id, agent_id, *, expected_plan_revision,
+                     expected_source_revision, confirmed=False):
+        """Save an explicitly confirmed shadow choice using reviewed revisions."""
+        if (confirmed is not True or not matches(PLAN_STEP, assignment_id) or
+                not matches(PLAN_AGENT, agent_id) or not integer(expected_plan_revision) or
+                not integer(expected_source_revision)):
+            raise ValueError("Invalid assignment or missing confirmation/revisions")
+        self._plan_workspace(run, full=True)
+        body = {"assignment_id": assignment_id, "agent_id": agent_id,
+                "expected_plan_revision": expected_plan_revision,
+                "expected_source_revision": expected_source_revision, "confirmed": True}
+        data, _ = self._request("POST", "/api/assignment-plan?run=" + run, 200,
+                                body=body, authenticated=True)
+        return plan_projection(data, run, full=True)
+
+    def list_users(self, status="pending", *, after=None):
+        """List one bounded page of portal accounts (Full access only)."""
+        if status not in ("pending", "all") or (after is not None and not matches(ACCOUNT_ID, after)):
+            raise ValueError("Invalid user status or pagination cursor")
+        self._approved_workspace(full=True)
+        path = "/api/users?status=" + status + ("&after=" + after if after is not None else "")
+        data, _ = self._request("GET", path, 200, authenticated=True)
+        return users_projection(data, status, after)
+
+    def update_user(self, account_id, *, revision, action, access=None, confirmed=False):
+        """Perform a single explicitly confirmed, revision-bound Full admin action.
+
+        The server verifies active Full access atomically. This does not modify
+        Console credentials, canonical production approvals, or other grants.
+        """
+        if (confirmed is not True or not matches(ACCOUNT_ID, account_id) or not integer(revision, 1) or
+                action not in ("approve", "access", "revoke") or
+                (action in ("approve", "access") and access not in ROLES) or
+                (action == "revoke" and access is not None)):
+            raise ValueError("Invalid user action, role or revision; explicit confirmation required")
+        self._approved_workspace(full=True)
+        body = {"id": account_id, "revision": revision, "action": action, "confirmed": True}
+        if action != "revoke":
+            body["access"] = access
+        data, _ = self._request("POST", "/api/users", 200, body=body, authenticated=True)
+        return user_mutation_projection(data, action, access, revision)
 
     def logout(self):
         """End the server session; clear local session even if the request fails."""

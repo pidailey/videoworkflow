@@ -57,8 +57,8 @@ class CLITests(unittest.TestCase):
                 client.workspace.return_value = PENDING
                 rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
                 self.assertEqual(rc, 1)
-                self.assertIn("Owner approval is pending", err)
-                self.assertNotIn("Signed in.", out)
+                self.assertIn("Account approval is pending", err)
+                self.assertNotIn("AUTHORIZED", out)
                 self.assertNotIn('"runs"', out)
                 self.assertEqual(prompt.call_count, 3)
                 client.workspace.assert_called_once_with()
@@ -72,7 +72,7 @@ class CLITests(unittest.TestCase):
             ["login"], client, [EMAIL, "list-runs"], [PASSWORD, OTP]
         )
         self.assertEqual(rc, 1)
-        self.assertIn("Owner approval is pending", err)
+        self.assertIn("Account approval is pending", err)
         self.assertEqual(prompt.call_count, 4)
         self.assertEqual(client.workspace.call_count, 2)
         client.logout.assert_called_once_with()
@@ -85,8 +85,8 @@ class CLITests(unittest.TestCase):
                 client.workspace.return_value = NONE
                 rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
                 self.assertEqual(rc, 1)
-                self.assertIn("not granted operational access", err)
-                self.assertNotIn("Signed in.", out)
+                self.assertIn("not been granted operational access", err)
+                self.assertNotIn("AUTHORIZED", out)
                 self.assertNotIn('"runs"', out)
                 self.assertEqual(prompt.call_count, 3)
                 client.resources.assert_not_called()
@@ -186,12 +186,14 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
         rc, out, err, *_ = self.invoke(
-            ["login"], client, [EMAIL, "help", "bogus", "workspace", "list-runs", "status demo", "logout"],
+            ["login"], client, [EMAIL, "pidailey help", "/pidailey help", "help", "bogus", "workspace", "list-runs", "status demo", "logout"],
             [PASSWORD, OTP],
         )
         self.assertEqual(rc, 0)
-        self.assertIn("Signed in.", out)
+        self.assertIn("AUTHORIZED\nTo get started, use command: pidailey help", out)
         self.assertIn("Signed out.", out)
+        self.assertEqual(out.count("Examples:"), 3)
+        self.assertEqual(out.count("AUTHORIZED"), 1)
         self.assertEqual(client.workspace.call_count, 4)
         client.list_runs.assert_not_called()
         client.run_status.assert_not_called()
@@ -228,8 +230,8 @@ class CLITests(unittest.TestCase):
                 patch.object(sys, "stdin", inp), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["workspace"])
         self.assertEqual(rc, 0)
-        self.assertIn("Password (visible): ", out.getvalue())
-        self.assertIn("Verification code: ", out.getvalue())
+        self.assertIn("Password: ", out.getvalue())
+        self.assertIn("CODE: ", out.getvalue())
         self.assertNotIn(PASSWORD, out.getvalue() + err.getvalue())
         self.assertNotIn(OTP, out.getvalue() + err.getvalue())
         client.begin_login.assert_called_once_with(EMAIL, PASSWORD)
@@ -251,7 +253,7 @@ class CLITests(unittest.TestCase):
                 rc, out, err, _, prompt = self.invoke(["login"], client, [EMAIL], [PASSWORD])
                 self.assertEqual(rc, 1)
                 self.assertEqual(err.strip(), code)
-                self.assertNotIn("Check your mail inbox", out)
+                self.assertNotIn("CODE:", out)
                 self.assertEqual(prompt.call_count, 2)
                 client.verify.assert_not_called()
                 client.workspace.assert_not_called()
@@ -267,30 +269,59 @@ class CLITests(unittest.TestCase):
         client.workspace.assert_not_called()
         self.assertNotIn(OTP, out + err)
 
-    def test_progress_before_network_and_otp_no_secret_leak(self):
+    def test_minimal_auth_prompts_and_no_secret_leak(self):
         client = Mock()
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
-        seen = []
-        def begin(email, password):
-            seen.append("Password entered. Requesting email verification code..." in __import__("sys").stdout.getvalue())
-            return CHALLENGE
-        def verify(challenge, code):
-            seen.append("Code entered. Verifying your account and owner access..." in __import__("sys").stdout.getvalue())
-        client.begin_login.side_effect = begin
-        client.verify.side_effect = verify
         rc, out, err, _, prompt = self.invoke(["workspace"], client, [EMAIL], [PASSWORD, OTP])
-        self.assertEqual((rc, seen), (0, [True, True]))
-        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Email: ", "Password (visible): ", "Verification code: "])
+        self.assertEqual(rc, 0)
+        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Email: ", "Password: ", "CODE: "])
+        for removed in ("Password entered", "Requesting email", "Check your mail inbox", "Code entered"):
+            self.assertNotIn(removed, out)
         self.assertNotIn(PASSWORD, out + err)
         self.assertNotIn(OTP, out + err)
+
+    def test_tty_spinner_rotates_and_clears_on_success_and_error(self):
+        import time
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        for raises in (False, True):
+            out = Terminal()
+            calls = []
+            def request():
+                calls.append(True)
+                time.sleep(0.15)
+                if raises:
+                    raise RequestTimeoutError("synthetic")
+                return "ok"
+            with contextlib.redirect_stdout(out):
+                if raises:
+                    with self.assertRaises(RequestTimeoutError):
+                        cli._spinner(request)
+                else:
+                    self.assertEqual(cli._spinner(request), "ok")
+            self.assertEqual(calls, [True])
+            self.assertTrue(out.getvalue().startswith("\r|"))
+            self.assertIn("\r/", out.getvalue())
+            self.assertTrue(out.getvalue().endswith("\r \r"))
+
+    def test_non_tty_spinner_never_retries_and_never_animates(self):
+        out = io.StringIO()
+        mock = Mock(side_effect=ValueError("synthetic"))
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(ValueError):
+                cli._spinner(mock)
+        mock.assert_called_once_with()
+        self.assertEqual(out.getvalue(), "")
 
     def test_network_timeout_has_clear_message_and_no_retry(self):
         client = Mock()
         client.begin_login.side_effect = RequestTimeoutError("private details")
         rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [PASSWORD])
         self.assertEqual(rc, 1)
-        self.assertIn("Password entered.", out)
+        self.assertNotIn("CODE:", out)
+        self.assertNotIn("AUTHORIZED", out)
         self.assertIn("request timed out", err)
         self.assertIn("pidailey readiness", err)
         self.assertNotIn("private details", err)
@@ -306,6 +337,80 @@ class CLITests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("server logout could not be confirmed", err)
         self.assertNotIn("private error", err)
+
+    def test_plan_read_only_without_confirmation(self):
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.return_value = APPROVED
+        client.assignment_plan.return_value = {"mode": "shadow"}
+        rc, out, err, _, prompt = self.invoke(["plan", "draft-short"], client, [EMAIL], [PASSWORD, OTP])
+        self.assertEqual(rc, 0)
+        self.assertEqual(prompt.call_count, 3)
+        client.assignment_plan.assert_called_once_with("draft-short")
+        self.assertIn('"mode": "shadow"', out)
+
+    def test_full_admin_and_planner_require_explicit_confirmation(self):
+        account = "A" * 22
+        for args, method in (
+            (["draft", "short"], "create_assignment_draft"),
+            (["assign", "draft-short", "01-research", "Gemini", "0", "0"], "assign_agent"),
+            (["approve-user", account, "2", "full"], "update_user"),
+            (["set-user-access", account, "2", "read_only"], "update_user"),
+            (["revoke-user", account, "2"], "update_user"),
+        ):
+            with self.subTest(args=args):
+                client = Mock()
+                client.begin_login.return_value = CHALLENGE
+                client.workspace.return_value = FULL
+                getattr(client, method).return_value = {"ok": True}
+                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [PASSWORD, OTP])
+                self.assertEqual(rc, 1)
+                self.assertIn("Cancelled without changes.", out)
+                getattr(client, method).assert_not_called()
+                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
+                self.assertEqual(rc, 0)
+                self.assertTrue(getattr(client, method).call_args.kwargs["confirmed"])
+                getattr(client, method).assert_called_once()
+                client.logout.assert_called()
+
+    def test_read_only_cannot_see_users_or_confirm_mutations(self):
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.return_value = APPROVED
+        for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"]):
+            rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [PASSWORD, OTP])
+            self.assertEqual(rc, 1)
+            self.assertEqual(prompt.call_count, 3)
+            self.assertIn("Full access is required", err)
+        client.list_users.assert_not_called()
+        client.create_assignment_draft.assert_not_called()
+        client.update_user.assert_not_called()
+
+    def test_user_self_revocation_ends_session_after_saved_confirmation(self):
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.side_effect = [FULL, FULL, AuthenticationError(401)]
+        client.update_user.return_value = {"ok": True, "status": "revoked", "revision": 3, "access": "none"}
+        rc, out, err, _, prompt = self.invoke(
+            ["login"], client, [EMAIL, "revoke-user " + "A" * 22 + " 2", "CONFIRM", "users"],
+            [PASSWORD, OTP])
+        self.assertEqual(rc, 0)
+        self.assertIn("Account change saved. Session ended", out)
+        client.update_user.assert_called_once_with("A" * 22, revision=2, action="revoke", access=None, confirmed=True)
+        client.list_users.assert_not_called()
+        client.logout.assert_called_once()
+
+    def test_stale_mutation_requires_review_and_is_not_retried(self):
+        from pidailey_workflow.errors import HTTPStatusError
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.return_value = FULL
+        client.update_user.side_effect = HTTPStatusError(409)
+        rc, _, err, *_ = self.invoke(["approve-user", "A" * 22, "2", "full"], client,
+                                     [EMAIL, "CONFIRM"], [PASSWORD, OTP])
+        self.assertEqual(rc, 1)
+        self.assertIn("Reload and review", err)
+        client.update_user.assert_called_once()
 
     def test_standalone_logout_has_no_network(self):
         rc, out, err, factory, *_ = self.invoke(["logout"])
