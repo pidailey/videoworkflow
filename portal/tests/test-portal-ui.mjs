@@ -144,7 +144,7 @@ function makeHarness(html,path,ready){
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
  const updatePath=(p)=>currentPath=new URL(p,currentPath);
  const document={
-  body,documentElement:new Element('html'), title:'', createElementNS:(_,tag)=>new Element(tag),
+  body,documentElement:new Element('html'), title:'', visibilityState:'visible', createElementNS:(_,tag)=>new Element(tag),
   getElementById:id=>nodes[id]??null,createElement:tag=>new Element(tag),
   querySelectorAll:s=>{
    if(s==='#auth button,#auth input')return ['password','email','password-toggle','submit','code'].map(id=>nodes[id]);
@@ -158,7 +158,7 @@ function makeHarness(html,path,ready){
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
-  if(path==='/api/workspace')r=result;
+  if(path==='/api/workspace')r=await result;
   else if(path==='/api/resources')r=await resourceResult;
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
   else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
@@ -175,7 +175,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -444,3 +444,30 @@ assert.deepEqual(JSON.parse(fullUsers.requests.filter(([p])=>p==='/api/users').a
 for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
 fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
 console.log('PASS: Full-only Users visibility, pending count, explicit grants and revoke, CAS conflict, downgrade and late logout response privacy');
+
+
+// Workflow-only polling uses the saved restricted workspace, not profile/resources,
+// stops on hidden/other views, and does not turn unverified empty data into zero.
+{
+ const poll=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:[]});await flush();
+ const base={status:'approved',email:'fixture@example.test',access:'full',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
+ poll.setWorkspace({status:200,json:base});await poll.open('refresh');await flush();
+ let area=poll.nodes['workspace-content'];assert(area.textContent.includes('Current shared run status is not verified'));assert(!area.textContent.includes('No shared runs are currently available.'));assert(area.textContent.includes('—'));
+ let n=poll.requests.length;await poll.workflowPoll();assert.equal(poll.requests.length,n);assert(poll.workflowDue()>0&&poll.workflowDue()<=15000);
+ const run={name:'pending-manual-run',format:'short',steps:Array.from({length:12},(_,i)=>({id:String(i+1).padStart(2,'0')+'-step',state:i===4?'skipped':'pending',agent:'Unassigned'}))};
+ const stamp=new Date().toISOString(),fresh={...base,runs:[run],runFreshness:{observedAt:stamp,source:'action',pending:false,cooldownUntil:null,stale:false}};
+ poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);
+ assert.deepEqual(poll.requests.slice(n).map(x=>x[0]),['/api/workspace']);assert(area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('Workflow snapshot verified'));assert(!area.textContent.includes('Gemini'));assert(area.textContent.includes('1 of 12 steps resolved'));
+ const held={...fresh,runFreshness:{...fresh.runFreshness,stale:true,cooldownUntil:new Date(Date.now()+60000).toISOString()}};
+ poll.setWorkspace({status:200,json:held});await poll.workflowPoll(true);assert(area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('GitHub sync held until'));
+ await poll.open('nav-runs');assert(area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('Unassigned'));n=poll.requests.length;
+ poll.visibility('hidden');await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
+ poll.visibility('visible');await flush();
+ await poll.open('nav-account');n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
+ await poll.open('nav-overview');poll.setWorkspace({status:503,json:{error:'unavailable'}});await poll.workflowPoll(true);assert(area.textContent.includes('Workflow refresh unavailable'));assert(!area.textContent.includes('pending-manual-run'));assert(poll.workflowDue()>15000);
+ poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);assert(area.textContent.includes('pending-manual-run'));
+ poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});await poll.workflowPoll(true);assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
+ poll.setWorkspace({status:200,json:fresh});await poll.open('refresh');await flush();assert(area.textContent.includes('pending-manual-run'));
+ let resolve;poll.setWorkspace(new Promise(r=>resolve=r));const pending=poll.workflowPoll(true);await flush();await poll.open('logout');resolve({status:200,json:fresh});await pending;assert(!area.textContent.includes('pending-manual-run'));assert(!poll.nodes.auth.hidden);
+}
+console.log('PASS: visible Workflow-only saved polling, 15s cadence, stale/held and unknown nonzero semantics, role/visibility and late logout guards; no extra resource/profile/provider requests');

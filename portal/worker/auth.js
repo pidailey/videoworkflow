@@ -97,8 +97,11 @@ export async function workspace(req,env){
  if(!runs||!Array.isArray(runs.runs)||runs.runs.length>100)return json({error:'Shared workflow data is temporarily unavailable'},503);
  // A second projection on portal output ensures no raw Console record escapes.
  const states=new Set(['pending','ready','claimed','done','completed','skipped','blocked','approved','cancelled','failed']);
- const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(['Gemini','ChatGPT','Muse','Claude','Unassigned'].includes(s.agent)?{agent:s.agent}:{})}))})}
- return json({status:'approved',email:a.email,access,runs:safe});
+ const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude','Unassigned'].includes(s.agent)?{agent:s.agent}:{})}))})}
+ // Only public freshness scalars, never provider or GitHub identity data.
+ const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
+ const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
+ return json({status:'approved',email:a.email,access,runs:safe,runFreshness});
 }
 // Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);

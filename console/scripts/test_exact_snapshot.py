@@ -170,5 +170,32 @@ class ExactSnapshotTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
 
 
+    def test_v5_snapshot_redacts_and_preserves_explicit_manual_proof(self):
+        import hashlib
+        from exact_snapshot import project_creative_run
+        d=self.run_dir()
+        stamp="2026-01-01T00:00:00+00:00"
+        quote="PRIVATE synthetic owner quote"
+        rec={"agent":"Muse/Subhajit","source_head":"a"*40,"source_revision":1,"selection_revision":1,
+             "input_digest":"c"*64,"capability_digest":"d"*64,"receipt_sha256":"e"*64,
+             "owner_quote_sha256":hashlib.sha256(quote.encode()).hexdigest(),"iat":1,"exp":300,"at":stamp}
+        state={"run":"example","topic":"","format":"short","version":5,"revision":2,
+               "steps":{"05-reference":{"state":"pending","note":"PRIVATE note"},"01-research":{"state":"pending"}},
+               "approvals":{"topic":"pending"},"manual_assignments":{"05-reference":rec,"01-research":None},
+               "assignment_log":[{"step":"05-reference","policy":"manual-v5","to":rec["agent"],"source_revision":1,
+                                  "receipt_sha256":rec["receipt_sha256"],"at":stamp,"quote":quote}],
+               "intake":{"version":1,"topic_confirmed":False,"direction_authorized":quote},
+               "reference":"https://example.test/private-reference","creative":{"mode":"reference"}}
+        (d/"state.json").write_text(json.dumps(state))
+        out,encoded=build(self.root,self.commit());p=out["snapshot"]["runs"][0]
+        self.assertEqual(p["manual_assignments"]["01-research"],None)
+        self.assertEqual(p["manual_assignments"]["05-reference"]["agent"],"Muse/Subhajit")
+        self.assertEqual(p["intake"],{"version":1,"topic_confirmed":False,"direction_authorized":True})
+        self.assertNotIn(b"PRIVATE",encoded);self.assertNotIn(b"example.test",encoded)
+        self.assertEqual(project_creative_run(p),p)
+        state["assignment_log"][0]["quote"]="mismatch"
+        (d/"state.json").write_text(json.dumps(state))
+        with self.assertRaises(SnapshotError): build(self.root,self.commit())
+
 if __name__ == "__main__":
     unittest.main()

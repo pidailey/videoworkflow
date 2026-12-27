@@ -148,9 +148,10 @@ await vm.runInContext('refreshInfra(false)',statsContext);assert.equal(apiFetche
 const timingCode=app.slice(app.indexOf('const POLL_MS='),app.indexOf('let data=null'));
 const timing=vm.createContext({navigator:{onLine:true},document:{visibilityState:'visible'},tab:'dashboard',data:{requests:[]},pollError:false});
 vm.runInContext(timingCode,timing);
-assert.equal(vm.runInContext('pollDelay()',timing),60000);
-timing.tab='live';assert.equal(vm.runInContext('pollDelay()',timing),30000);
-timing.tab='dashboard';timing.data={requests:[{status:'pending'}]};assert.equal(vm.runInContext('pollDelay()',timing),30000);
+assert.equal(vm.runInContext('pollDelay()',timing),15000);
+timing.tab='live';assert.equal(vm.runInContext('pollDelay()',timing),15000);
+timing.tab='dashboard';timing.data={requests:[{status:'pending'}]};assert.equal(vm.runInContext('pollDelay()',timing),15000);
+timing.tab='cloudflare';assert.equal(vm.runInContext('pollDelay()',timing),30000);timing.data={requests:[]};for(const view of ['cloudflare','api','analytics','users']){timing.tab=view;assert.equal(vm.runInContext('pollDelay()',timing),60000)}
 timing.pollError=true;assert.equal(vm.runInContext('pollDelay()',timing),120000);
 timing.document.visibilityState='hidden';assert.equal(vm.runInContext('canPoll()',timing),false);
 timing.document.visibilityState='visible';timing.navigator.onLine=false;assert.equal(vm.runInContext('canPoll()',timing),false);
@@ -170,7 +171,17 @@ pulse.document.visibilityState='visible';pulse.lastPoll=Date.now()-121000;pulseS
 pulse.lastPoll=Date.now();pulse.data.workspace.syncedAt=new Date(Date.now()-36*60000).toISOString();pulseState('Source stale','warm');
 pulse.data.workspace.syncedAt=null;pulseState('Awaiting sync','warm');
 pulse.data.workspace.syncedAt=new Date().toISOString();pulseState('Live','good');
+const freshnessCode=app.slice(app.indexOf('function workflowSource('),app.indexOf('function updatePulse(){'));
+const modeCode=app.slice(app.indexOf('function isWorkflowView('),app.indexOf('function pollDelay()'));
+vm.runInContext(freshnessCode+modeCode,pulse);pulse.tab='dashboard';pulse.data.runFreshness={observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false};pulseState('Verified snapshot','good');
+pulse.data.runFreshness.pending=true;pulseState('Sync queued','warm');pulse.data.runFreshness.cooldownUntil=new Date(Date.now()+60000).toISOString();pulseState('Sync held','warm');pulse.data.runFreshness.cooldownUntil=null;pulse.data.runFreshness.pending=false;pulse.data.runFreshness.stale=true;pulseState('Source stale','warm');pulse.data.runFreshness.observedAt=null;pulseState('Awaiting sync','warm');
+pulse.tab='cloudflare';pulseState('Live','good');
 console.log('PASS: status dot distinguishes healthy live, offline/paused/loading/stale/unsynced, actual refresh error, and recovered live.');
+{
+ const calls=[],notices=[];let refreshed=0;const c=vm.createContext({accessMode:'owner',data:{role:'full',access:'owner'},tab:'dashboard',canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast:x=>notices.push(x),refresh:async()=>refreshed++,AbortController,setTimeout,clearTimeout,window:{studioFetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({jobs:[{source:'github',status:'deferred_backoff',nextAttempt:'2026-12-28T00:00:00Z'}]})}}}});
+ vm.runInContext(statsCode,c);await vm.runInContext('sourceSync("github")',c);assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/native-sync');assert.equal(calls[0][1].source,'github');assert(notices.some(x=>x.includes('held by GitHub')));assert.equal(refreshed,1);
+}
+
 let reads=0;statsContext.canPoll=()=>false;statsContext.window.studioFetch=async()=>{reads++;return {ok:true,json:async()=>fixture}};
 await vm.runInContext('readNative(true)',statsContext);await vm.runInContext('refreshInfra(true,true)',statsContext);assert.equal(reads,0);
 statsContext.canPoll=()=>true;await vm.runInContext('readNative(true)',statsContext);assert.equal(reads,1);
@@ -418,6 +429,21 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
  const confirms=[],writes=[];const context=vm.createContext({activeRun:()=>({run:'example',revision:21}),technicalWrite:()=>true,confirm:message=>{confirms.push(message);return false},toast(){},fetch(){writes.push(1)}});
  vm.runInContext(renderBackendCode+source,context);await vm.runInContext('request("render_backend","better_colab_mcp")',context);await vm.runInContext('request("render_backend","internal")',context);
  assert.deepEqual(confirms.map(x=>x.replace('Better Colab MCP','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
+}
+{
+ const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
+ const c=vm.createContext({data:{workspace:{runs:[]},runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}},activeRun:()=>null,esc:String,card:(t,b)=>t+b});
+ vm.runInContext(freshnessCode+source,c);assert(vm.runInContext('current()',c).includes('not yet verified'));assert(!vm.runInContext('current()',c).includes('No active runs'));
+ c.data.runFreshness={observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false};assert(vm.runInContext('current()',c).includes('No active runs'));
+ c.data.runFreshness.pending=true;assert(vm.runInContext('current()',c).includes('not yet verified'));
+}
+{
+ const stage=app.slice(app.indexOf('function ongoingRuns(){'),app.indexOf('const COVER='));
+ const liveCode=app.slice(app.indexOf('function live(){'),app.indexOf('function qa(){'));
+ const pending={run:'pending-manual-run',topic:'Pending manual run',view:{done:1,total:12,percent:8,next:{label:'Reference',agent:'Unassigned',state:'pending'},steps:Array.from({length:12},(_,i)=>({id:'step-'+i,state:i===4?'skipped':'pending',agent:'Unassigned'}))}};
+ const c=vm.createContext({data:{workspace:{runs:[]},runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true},requests:[]},esc:String,stat:(v,t)=>String(v)+' '+t,card:(t,b)=>t+b,pill:(x,t)=>t,fmt:String});
+ vm.runInContext(freshnessCode+stage+liveCode,c);let out=vm.runInContext('live()',c);assert(out.includes('— Ongoing runs'));assert(!out.includes('No ongoing runs.'));
+ c.data.workspace.runs=[pending];out=vm.runInContext('live()',c);assert(out.includes('1 Ongoing runs'));assert(out.includes('0 In progress'));assert(out.includes('Pending manual run'));assert(!out.includes('Gemini'));
 }
 assert(!app.includes('betterColabPolicy'));assert(!app.includes('Runtime not verified'));assert(!app.includes('Choice approved · execution unverified'));
 console.log('PASS: normal equivalent backend choice/approval flow, truthful pending and recorded failures, legacy label readable, retired choice unavailable.');
@@ -996,7 +1022,7 @@ const menuHarness=(width)=>{
  const doc={activeElement:null,querySelectorAll(sel){if(sel==='.nav-group')return groups;if(sel==='[data-tab]')return buttons;return []},addEventListener(n,fn){listeners[n]=fn}};
  const stub=()=>'',ctx=vm.createContext({window:{matchMedia:q=>({matches:width<=760}),innerWidth:width},document:doc,$:element,appOpen:true,studioLocked:false,tab:'api',accessMode:'owner',data:{workspace:{runs:[]},profiles:[],access:'owner',role:'full'},profile:'fixture',STUDIO_NAMES:{agents:'Agent control center',review:'Video review'},esc:String,fmt:String,monitorNativeAccess(){return ctx.data?.role!=='none'},current:stub,live:stub,handoffs:stub,assignments:stub,recovery:stub,qa:stub,analytics:stub,cloudflare:stub,apiMonitor:stub,users:stub,agents:stub,review:stub,securityControls:()=>'<p>owner-security-fixture</p>',checkpointControls:()=>'<p>owner-checkpoint-fixture</p>',nativeStatusCard:stub,clearDiscordIdentity(){},clearApiEphemeral(){},ensureGatewayStatus(){},refreshInfra(){},refreshMonitorPermissions(){},relevantOwnerMaintenance(){},refreshAssignmentPlan(){},clearAssignmentPlan(){},planKey:'',requestAnimationFrame(){},drawGraph(){}});
  // No review video exists in this fixture.
- ctx.$=k=>k==='#reviewPlayer'?null:element(k);vm.runInContext(techCode+navRoleCode,ctx);vm.runInContext(menuListenerCode,ctx);
+ ctx.$=k=>k==='#reviewPlayer'?null:element(k);vm.runInContext(modeCode+freshnessCode+techCode+navRoleCode,ctx);vm.runInContext(menuListenerCode,ctx);
  return {ctx,buttons,groups,els,element,actions,listeners,focus:()=>focused}
 };
 for(const width of [320,375,390,1440]){

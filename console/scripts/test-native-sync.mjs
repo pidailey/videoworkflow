@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{processInbox,githubSnapshot} from '../worker/index.js';
-import {githubReconcile,driveReconcile,cloudflareReconcile,queueNative,nativeStatus} from '../worker/native-sync.js';
+import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus} from '../worker/native-sync.js';
 import {ingest} from '../worker/studio.js';
 import {projectRunCreative} from '../worker/creative-projection.js';
 import {projectCloudflare} from '../worker/monitor.js';
@@ -30,7 +30,7 @@ const gh=async url=>{
 };
 const snap=await githubReconcile(DB,githubSnapshot,gh);assert.equal(snap.runs[0].revision,2);assert.equal(snap.runs[0].minutes,8);assert.equal(githubCalls,6);
 assert.equal(snap.nativeEvidence.schema,1);assert.equal(snap.nativeEvidence.runsTree,runsTree);assert.match(snap.nativeEvidence.projectionSha256,/^[a-f0-9]{64}$/);
-assert.equal(snap.nativeEvidence.creativeProjection,1);
+assert.equal(snap.nativeEvidence.creativeProjection,2);
 assert(!Object.hasOwn(snap.runs[0],'creative'));
 const creative={mode:'saved',presets:{motion:'motion-0708975ed38fb9b0',style:'style-8eac53b09642abad'},captionPreset:'brand',palette:['#101010','#F0F0F0'],caption:null,beatSeconds:1.967,zoom:.0655,pan:[-.0361,-.0297],transitions:{jump:4,cut:20},composition:{edgeY:.5,edgeX:.4,edgeDensity:.03,saturation:.2,contrast:.4,luma:.5}};
 const creativeState={...data,version:4,revision:2,creative,steps:{'05-reference':{state:'skipped'},'01-research':{state:'done',creative:{Gap:'Synthetic gap',Audience:'Synthetic audience'}}}};
@@ -166,11 +166,29 @@ const obs=()=>JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='gi
 assert.deepEqual(obs().nativeEvidence,snap.nativeEvidence);
 let calls=githubCalls;const cached=await githubReconcile(DB,githubSnapshot,gh);
 assert.equal(githubCalls-calls,1);assert.equal(cached.runs[0].minutes,8);assert.deepEqual(cached.nativeEvidence,snap.nativeEvidence);
+// Immutable run tree on unrelated commit: metadata-only refresh, no raw reads.
+const nextHead='8'.repeat(40);let sameTreeReads=0;
+const sameTree=async(url,opts)=>{sameTreeReads++;if(url.endsWith('/git/ref/heads/main'))return fake({ref:'refs/heads/main',object:{sha:nextHead,type:'commit'}});if(url.endsWith('/git/commits/'+nextHead))return fake({sha:nextHead,tree:{sha:rootTree}});assert(!url.includes('raw.githubusercontent.com'));return gh(url,opts)};
+const unchanged=await githubReconcile(DB,githubSnapshot,sameTree);
+assert.equal(sameTreeReads,3);assert.equal(unchanged.githubHead,nextHead);assert.equal(unchanged.runs[0].revision,2);
+// A configured scope-only token is never attached to arbitrary hosts, nor
+// retried anonymously after a denied read. Immutable file content uses the
+// same authenticated API transport and exact ref; no raw-host token.
+const fixtureToken='github_pat_'+'x'.repeat(40);let tokenReads=0;
+const scoped=githubTransport({GITHUB_READ_TOKEN:fixtureToken},async(url,opts)=>{
+ tokenReads++;const u=new URL(url);assert.equal(u.origin,'https://api.github.com');assert.equal(opts.headers.Authorization,'Bearer '+fixtureToken);assert.equal(opts.redirect,'error');
+ if(u.pathname.includes('/contents/')){assert.equal(u.searchParams.get('ref'),sha);assert.equal(opts.headers.Accept,'application/vnd.github.raw+json')}
+ return fake({},403);
+});
+assert.throws(()=>githubTransport({GITHUB_READ_TOKEN:'arbitrary-token'},gh),/credentials/);
+assert.throws(()=>scoped('https://example.test/x'),/Unexpected/);
+assert.equal((await scoped('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/state.json')).status,403);assert.equal(tokenReads,1);
+await assert.rejects(githubReconcile(DB,githubSnapshot,scoped),/HTTP 403/);assert.equal(tokenReads,2);
 // A mismatched saved run revision cannot reuse the proof.
 const oldObservation=obs(),oldMarker={...oldObservation,nativeEvidence:{...oldObservation.nativeEvidence}};
 delete oldMarker.nativeEvidence.creativeProjection;
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(oldMarker));
-calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,1);
+calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,2);
 const mismatch={...oldObservation,runs:[{run:'example',revision:1}]};
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(mismatch));
 calls=githubCalls;await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);
@@ -198,7 +216,7 @@ const ingestCreative=async(id,runs)=>{
 assert.equal(await ingestCreative('coord-creative-upgrade',[authoritative.runs[0]]),'done');
 const upgrade=JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload);
 assert.deepEqual(upgrade.runs[0].creative,projected.creative);
-assert.equal(obs().creativeProjection,1);assert(!obs().nativeEvidence);
+assert.equal(obs().creativeProjection,2);assert(!obs().nativeEvidence);
 assert.equal(await ingestCreative('coord-creative-change',[{...authoritative.runs[0],creative:{...projected.creative,palette:['#111111','#EEEEEE']}}]),'done');
 assert.deepEqual(JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload).runs[0].creative,projected.creative);
 assert.equal(await ingestCreative('coord-creative-private',[{...authoritative.runs[0],creative:{...projected.creative,privateReference:'synthetic'}}]),'failed');

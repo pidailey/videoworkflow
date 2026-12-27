@@ -2,6 +2,7 @@ import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
 import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
+import {runFreshness} from './native-sync.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 const agents=new Set(['Gemini','ChatGPT','Muse','Claude','Unassigned']);
@@ -37,7 +38,7 @@ export function projectSharedResources(row){
  return out;
 }
 export class WorkflowSharedRuns extends WorkerEntrypoint {
- async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();return projectSharedRuns(row?.payload)}catch{return null}}
+ async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const safe=projectSharedRuns(row?.payload);if(!safe)return null;return {...safe,runFreshness:await runFreshness(this.env.DB,JSON.parse(row.payload).runs)}}catch{return null}}
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
 }
 // Both master-key and verified Drive Full sessions map to the same logical Full role.

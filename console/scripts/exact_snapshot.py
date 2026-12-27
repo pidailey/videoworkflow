@@ -174,7 +174,133 @@ def project_creative(value):
             "composition": {k: composition[k] for k in CREATIVE_COMPOSITION if k in composition}}
 
 
+
+V5_AGENTS = {"Gemini", "ChatGPT", "Claude", "Muse/Subhajit"}
+V5_RECORD = ("agent","source_head","source_revision","selection_revision","input_digest","capability_digest","receipt_sha256","owner_quote_sha256","iat","exp","at")
+V5_LOG = ("step","policy","to","source_revision","receipt_sha256","at")
+
+def v5_hex(v, n, nonzero=False):
+    return matching(v, rf"[a-f0-9]{{{n}}}") and (not nonzero or v != "0"*n)
+
+def v5_int(v, minimum=0):
+    return type(v) is int and minimum <= v <= 2**53-1
+
+def v5_stamp(v):
+    if not isinstance(v, str) or len(v)>40 or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", v):
+        return False
+    try:
+        from datetime import datetime
+        datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+def v5_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False).encode("utf-8")).hexdigest()
+
+def project_style_manifest(value, presets, step):
+    if (not exact_keys(value, ("version","revision","catalog_sha256","records","reference_report_sha256","digest"))
+        or type(value["version"]) is not int or value["version"] != 1 or not v5_hex(value["revision"],40,True)
+        or not all(v5_hex(value[k],64,True) for k in ("catalog_sha256","reference_report_sha256","digest"))
+        or step.get("state")!="done" or step.get("report_sha256")!=value["reference_report_sha256"]
+        or not exact_keys(value["records"],("style","motion"))):
+        creative_error()
+    records={}
+    for kind in ("style","motion"):
+        r=value["records"][kind]; sid=presets[kind]; path="codevideo/"+("styles" if kind=="style" else "motion")+"/learned/"+sid+".json"
+        if (not exact_keys(r,("id","path","sha256")) or r["id"]!=sid or r["path"]!=path
+            or not v5_hex(r["sha256"],64,True) or sid!=kind+"-"+r["sha256"][:16]):
+            creative_error()
+        records[kind]={"id":sid,"path":path,"sha256":r["sha256"]}
+    core={"version":1,"revision":value["revision"],"catalog_sha256":value["catalog_sha256"],"records":records,"reference_report_sha256":value["reference_report_sha256"]}
+    if v5_digest(core)!=value["digest"]:
+        creative_error()
+    return {**core,"digest":value["digest"]}
+
+def project_v5(run):
+    steps=run.get("steps"); assignments=run.get("manual_assignments"); logs=run.get("assignment_log",[])
+    if (not isinstance(steps,dict) or not 1<=len(steps)<=12 or not exact_keys(assignments,steps)
+        or not v5_int(run.get("revision"),1) or run.get("format") not in ("short","video","clip")
+        or not matching(run.get("run"),r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
+        or not isinstance(run.get("topic"),str) or len(run["topic"])>10000
+        or not isinstance(run.get("approvals"),dict) or not isinstance(run.get("artifacts"),list) or len(run["artifacts"])>250
+        or not isinstance(logs,list) or len(logs)>1000 or not all(isinstance(x,dict) for x in logs)):
+        creative_error()
+    out={k:run[k] for k in ("run","topic","format","version")}
+    if "minutes" in run:
+        if run["minutes"] is not None and not bounded(run["minutes"],0,20): creative_error()
+        out["minutes"]=run["minutes"]
+    out.update(revision=run["revision"],steps={},approvals={},manual_assignments={},assignment_log=[])
+    for k,v in run["approvals"].items():
+        if k not in ("topic","storyline","render","final") or v not in ("pending","approved"): creative_error()
+        out["approvals"][k]=v
+    if "render_backend" in run:
+        if run["render_backend"] not in ("internal","colab","better_colab_mcp"): creative_error()
+        out["render_backend"]=run["render_backend"]
+    for sid,s in steps.items():
+        if not STEP.fullmatch(sid) or not isinstance(s,dict) or not isinstance(s.get("state"),str) or s["state"] not in STATES: creative_error()
+        a=assignments[sid]; step={"state":s["state"]}
+        if a is not None:
+            if (not exact_keys(a,V5_RECORD) or not isinstance(a["agent"],str) or a["agent"] not in V5_AGENTS or not v5_hex(a["source_head"],40)
+                or not all(v5_hex(a[k],64) for k in ("input_digest","capability_digest","receipt_sha256","owner_quote_sha256"))
+                or not v5_int(a["source_revision"],1) or a["source_revision"]>run["revision"] or not v5_int(a["selection_revision"],1)
+                or not v5_int(a["iat"]) or not v5_int(a["exp"]) or not 0<a["exp"]-a["iat"]<=300 or not v5_stamp(a["at"])):
+                creative_error()
+            log=next((x for x in reversed(logs) if x.get("step")==sid),None)
+            if (not log or log.get("policy")!="manual-v5" or log.get("to")!=a["agent"] or log.get("source_revision")!=a["source_revision"]
+                or log.get("receipt_sha256")!=a["receipt_sha256"] or log.get("at")!=a["at"]):
+                creative_error()
+            if "quote" in log:
+                if not isinstance(log["quote"],str) or not log["quote"].strip() or hashlib.sha256(log["quote"].encode("utf-8")).hexdigest()!=a["owner_quote_sha256"]: creative_error()
+            elif not exact_keys(log,V5_LOG): creative_error()
+            out["manual_assignments"][sid]={k:a[k] for k in V5_RECORD}
+            out["assignment_log"].append({k:log[k] for k in V5_LOG})
+        else: out["manual_assignments"][sid]=None
+        if s["state"] in ("claimed","done","blocked") and a is None: creative_error()
+        if s["state"] in ("claimed","done") and (not isinstance(s.get("agent"),str) or s["agent"].strip().lower() not in [x.lower() for x in [a["agent"],*a["agent"].split("/")]]): creative_error()
+        if a is not None: step["agent"]=a["agent"]
+        for key in ("claimed_at","updated"):
+            if key in s:
+                if not v5_stamp(s[key]): creative_error()
+                step[key]=s[key]
+        if "report_sha256" in s:
+            if not v5_hex(s["report_sha256"],64): creative_error()
+            step["report_sha256"]=s["report_sha256"]
+        out["steps"][sid]=step
+    if "intake" in run:
+        i=run["intake"]
+        if (not isinstance(i,dict) or type(i.get("version")) is not int or i["version"]!=1 or type(i.get("topic_confirmed")) is not bool
+            or i["topic_confirmed"]!=bool(run["topic"].strip()) or not (i.get("direction_authorized") is True or isinstance(i.get("direction_authorized"),str) and i["direction_authorized"].strip())
+            or ("topic_quote" in i and (not isinstance(i["topic_quote"],str) or not i["topic_quote"].strip()))):
+            creative_error()
+        out["intake"]={"version":1,"topic_confirmed":i["topic_confirmed"],"direction_authorized":True}
+    if "creative" in run:
+        if run["format"] not in ("short","video") or not isinstance(run["creative"],dict): creative_error()
+        c=project_creative({k:v for k,v in run["creative"].items() if k!="style_manifest"}); ref=out["steps"].get("05-reference",{})
+        if len(c)==1 and ref.get("state") in ("done","skipped"): creative_error()
+        if "style_manifest" in run["creative"]:
+            if c["mode"]!="reference" or "presets" not in c or "intake" not in out: creative_error()
+            c["style_manifest"]=project_style_manifest(run["creative"]["style_manifest"],c["presets"],ref)
+        elif "intake" in out and c["mode"]=="reference" and ref.get("state")=="done": creative_error()
+        out["creative"]=c
+    out["artifacts"]=[]
+    for a in run["artifacts"]:
+        if not isinstance(a,dict) or not matching(a.get("type"),r"[a-z][a-z0-9_]{0,63}"): creative_error()
+        item={"type":a["type"]}
+        if "verified" in a:
+            if type(a["verified"]) is not bool: creative_error()
+            item["verified"]=a["verified"]
+        if "duration" in a:
+            if a["duration"] is not None and not bounded(a["duration"],0,2**53-1): creative_error()
+            item["duration"]=a["duration"]
+        out["artifacts"].append(item)
+    return out
+
+
+
 def project_creative_run(run):
+    if run.get("version")==5:
+        return project_v5(run)
     has = "creative" in run
     out = dict(run)
     if has:
@@ -212,7 +338,7 @@ def project_run(run, state, registry):
         raise SnapshotError("Run format is invalid")
     if not isinstance(state.get("topic"), str) or len(state["topic"]) > 10000:
         raise SnapshotError("Run topic is missing or invalid")
-    if "version" in state and (type(state["version"]) is not int or state["version"] not in {2, 3, 4}):
+    if "version" in state and (type(state["version"]) is not int or state["version"] not in {2, 3, 4, 5}):
         raise SnapshotError("Run schema version is unsupported")
     for key in ("approvals", "agent_overrides"):
         if key in state and not isinstance(state[key], dict):
@@ -233,6 +359,8 @@ def project_run(run, state, registry):
     # Same projection consumed by the console, but this object is explicitly a
     # candidate, not a live coordinator observation. No approval inference.
     out = {k: state[k] for k in STATE_FIELDS if k in state}
+    if state.get("version")==5:
+        out.update({k:state[k] for k in ("manual_assignments","assignment_log","intake") if k in state})
     out["artifacts"] = [{k: a[k] for k in ARTIFACT_FIELDS if k in a} for a in artifacts]
     return project_creative_run(out)
 

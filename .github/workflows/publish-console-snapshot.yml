@@ -1,0 +1,27 @@
+name: Publish Console snapshot
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pidailey-main-console-snapshot
+  cancel-in-progress: true
+jobs:
+  snapshot:
+    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Test publication boundaries without credentials
+        run: python3 console/scripts/test_publish_snapshot.py
+      - name: Verify and publish current-main snapshot
+        env:
+          PIDAILEY_SNAPSHOT_SIGNING_KEY: ${{ secrets.PIDAILEY_SNAPSHOT_SIGNING_KEY }}
+        run: python3 console/scripts/publish_snapshot.py

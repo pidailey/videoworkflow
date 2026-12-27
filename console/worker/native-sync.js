@@ -51,10 +51,26 @@ function checkedTree(value,sha){
  return value.tree;
 }
 async function matchesNativeEvidence(source,old,sha){
- if(source?.sha!==sha||source.nativeEvidence?.schema!==1||source.nativeEvidence.creativeProjection!==1||!gitSHA(source.nativeEvidence.runsTree)||typeof source.nativeEvidence.projectionSha256!=='string'||!/^[a-f0-9]{64}$/.test(source.nativeEvidence.projectionSha256)||!Array.isArray(source.runs)||!Array.isArray(old?.runs)||old.runs.length!==source.runs.length||source.runs.length>15)return false;
+ if(!source||!gitSHA(sha)||source.sha!==sha||source.nativeEvidence?.schema!==1||source.nativeEvidence.creativeProjection!==2||!gitSHA(source.nativeEvidence.runsTree)||typeof source.nativeEvidence.projectionSha256!=='string'||!/^[a-f0-9]{64}$/.test(source.nativeEvidence.projectionSha256)||!Array.isArray(source.runs)||!Array.isArray(old?.runs)||old.runs.length!==source.runs.length||source.runs.length>15)return false;
+ if(source.nativeEvidence.runTrees!==undefined&&(!Array.isArray(source.nativeEvidence.runTrees)||source.nativeEvidence.runTrees.length!==source.runs.length||new Set(source.nativeEvidence.runTrees.map(x=>x?.run)).size!==source.runs.length||source.nativeEvidence.runTrees.some(x=>!x||!gitSHA(x.sha)||!source.runs.some(r=>r.run===x.run))))return false;
  if(new Set(source.runs.map(x=>x?.run)).size!==source.runs.length||new Set(old.runs.map(x=>x?.run)).size!==old.runs.length)return false;
  try{if(JSON.stringify(old.runs.map(projectRunCreative))!==JSON.stringify(old.runs))return false}catch{return false}
  return old.runs.every(r=>r&&validRunID(r.run)&&Number.isSafeInteger(r.revision)&&r.revision>0&&source.runs.some(x=>x?.run===r.run&&x.revision===r.revision))&&await projectionDigest(old.runs)===source.nativeEvidence.projectionSha256;
+}
+// Choose the configured transport exactly once per reconciliation. Never
+// alternate credentials/endpoints on a provider denial or cooldown.
+export function githubTransport(env,fetcher=fetch){
+ const secret=env?.GITHUB_READ_TOKEN;
+ if(secret===undefined||secret==='')return fetcher;
+ if(typeof secret!=='string'||!/^github_pat_[A-Za-z0-9_]{30,250}$/.test(secret))throw Error('Provider credentials not configured');
+ return (url,options={})=>{
+  const u=new URL(url),headers={...options.headers,Authorization:'Bearer '+secret,'X-GitHub-Api-Version':'2022-11-28'};
+  if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)throw Error('Unexpected GitHub source');
+  if(u.origin==='https://api.github.com'&&u.pathname.startsWith('/repos/pidailey/videoworkflow/git/'))return fetcher(url,{...options,headers,redirect:'error'});
+  const m=/^\/pidailey\/videoworkflow\/([a-f0-9]{40})\/runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(state|artifacts)\.json$/.exec(u.pathname);
+  if(u.origin!=='https://raw.githubusercontent.com'||!m)throw Error('Unexpected GitHub source');
+  return fetcher(GH+'/contents/runs/'+m[2]+'/'+m[3]+'.json?ref='+m[1],{...options,headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'});
+ };
 }
 export async function githubReconcile(db,snapshot,fetcher=fetch){
  const observedAt=date(),headers={'User-Agent':'Pidailey-Studio/1.0','Accept':'application/vnd.github+json'};
@@ -63,12 +79,12 @@ export async function githubReconcile(db,snapshot,fetcher=fetch){
  const source=await db.prepare("SELECT payload FROM workspace WHERE id='github_observation'").first();
  const current=await db.prepare("SELECT payload FROM workspace WHERE id='workflow'").first();
  let oldSource,old;try{oldSource=JSON.parse(source?.payload||'{}');old=JSON.parse(current?.payload||'{}')}catch{}
- let data,runsTree;const cached=await matchesNativeEvidence(oldSource,old,sha);
+ let data,runsTree,runTrees;const priorProof=await matchesNativeEvidence(oldSource,old,oldSource?.sha);const cached=priorProof&&oldSource.sha===sha;
  // A fresh branch check plus a previously validated exact immutable tree is
  // sufficient on unchanged HEAD. Require the same complete run/revision set.
  // Legacy, partial and mismatched observations never take this fast path.
  if(cached){
-  runsTree=oldSource.nativeEvidence.runsTree;
+  runsTree=oldSource.nativeEvidence.runsTree;runTrees=oldSource.nativeEvidence.runTrees;
   data={runs:old.runs,qa:old.qa||{}};
  }else{
   const commit=await readJson(GH+'/git/commits/'+sha,{headers},fetcher);
@@ -77,26 +93,34 @@ export async function githubReconcile(db,snapshot,fetcher=fetch){
   const entry=root.find(e=>e.path==='runs');
   if(!entry||!gitTree(entry))throw Error('Committed runs directory missing or not a tree');
   runsTree=entry.sha;
+  // A different source commit may contain unrelated changes. An identical
+  // runs tree is immutable; no duplicate raw state requests are necessary.
+  if(priorProof&&runsTree===oldSource.nativeEvidence.runsTree){
+   runTrees=oldSource.nativeEvidence.runTrees;data={runs:old.runs,qa:old.qa||{}};
+  }else{
   const entries=checkedTree(await readJson(GH+'/git/trees/'+runsTree,{headers},fetcher),runsTree);
-  const runs=[];
+  const runs=[];runTrees=[];
   for(const e of entries){
-   if(gitTree(e))runs.push(e.path);
+   if(gitTree(e)){runs.push(e.path);runTrees.push({run:e.path,sha:e.sha})}
    else if(!regularBlob(e))throw Error('Unexpected nonregular entry in runs tree');
   }
   // Bound native subrequests (4 metadata + 2 per run <= 34). A trusted
   // coordinator can still submit a larger complete authoritative snapshot.
   if(runs.length>15||!runs.every(validRunID))throw Error('Unexpected or too large GitHub run listing');
+  const priorTrees=priorProof&&Array.isArray(oldSource.nativeEvidence.runTrees)?oldSource.nativeEvidence.runTrees:[];
+  const changed=runs.filter(run=>!priorTrees.some(t=>t.run===run&&t.sha===runTrees.find(x=>x.run===run)?.sha));
   if(!runs.length)data={runs:[],qa:{}};
   else{
-   data=await snapshot(db,{sha,runs},fetcher);
+   data=changed.length?await snapshot(db,{sha,runs:changed},fetcher):{runs:old.runs,qa:old.qa||{}};
    data.runs=data.runs.filter(x=>runs.includes(x.run));
    data.qa=Object.fromEntries(Object.entries(data.qa||{}).filter(([key])=>runs.includes(key)));
    if(data.runs.length!==runs.length||new Set(data.runs.map(x=>x.run)).size!==runs.length)throw Error('Incomplete immutable GitHub state');
   }
+  }
  }
  data.runs=data.runs.map(projectRunCreative);
  data.githubHead=sha;data.observedAt=observedAt;
- data.nativeEvidence={schema:1,creativeProjection:1,runsTree,projectionSha256:cached?oldSource.nativeEvidence.projectionSha256:await projectionDigest(data.runs)};
+ data.nativeEvidence={schema:1,creativeProjection:2,runsTree,projectionSha256:cached?oldSource.nativeEvidence.projectionSha256:await projectionDigest(data.runs),...(runTrees?{runTrees}:{})};
  data.syncNote='Cloudflare native GitHub reconciliation · '+sha.slice(0,8)+(data.runs.length?'':' · no active runs')+(cached?' · immutable cache reused':'');
  return data;
 }
@@ -275,4 +299,15 @@ export async function nativeStatus(env,requested=sources){
   const lastSuccessAt=last?.updated||null;
   status.push({source,configured:configured(env,source),status:!configured(env,source)?'needs_setup':j?.status||'not_yet_synced',updated:j?.updated||null,message:STR(r.message||r.error,220),lastSuccessAt,stale:!lastSuccessAt||Date.now()-Date.parse(lastSuccessAt)>70*60000,nextAttempt:j?.next_attempt||null,cooldownUntil:await providerCooldown(env.DB,source),failureKind:j?.failure_kind||null,attempts:j?.attempts||0,partial:!!r.partial});
  }return {sources:status,intervalMinutes:30};
+}
+
+// A saved workspace timestamp can be refreshed by a coordinator enrichment
+// without a new GitHub read. Match the exact observed run/revision set.
+export async function runFreshness(db,runs){
+ const row=await db.prepare("SELECT payload FROM workspace WHERE id='github_observation'").first();
+ let o;try{o=JSON.parse(row?.payload||'null')}catch{}
+ const when=Date.parse(o?.observedAt||''),source=['native','webhook','coordinator','action'].includes(o?.source)?o.source:null;
+ const valid=source&&gitSHA(o?.sha)&&Number.isFinite(when)&&when<=Date.now()+5000&&Array.isArray(runs)&&Array.isArray(o?.runs)&&o.runs.length===runs.length&&new Set(o.runs.map(r=>r?.run)).size===runs.length&&runs.every(r=>o.runs.some(x=>x?.run===r?.run&&x.revision===r.revision));
+ const pending=!!(await db.prepare("SELECT 1 FROM sync_inbox WHERE status IN ('pending','processing') AND (id LIKE 'snapshot:%' OR id LIKE 'github:%' OR id LIKE 'native:github:%') LIMIT 1").first());
+ return {observedAt:valid?new Date(when).toISOString():null,source:valid?source:null,pending,cooldownUntil:await providerCooldown(db,'github'),stale:!valid||Date.now()-when>70*60000};
 }

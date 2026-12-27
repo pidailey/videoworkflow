@@ -20,7 +20,7 @@ const status=id=>raw.prepare('SELECT status,attempts,next_attempt,payload,failur
 const workflow=()=>JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload);
 const actualFetch=globalThis.fetch;
 let branch=shaA,listing=['example'],readCount=0,providerCalls=0,httpError=0,retryHeader='300',immutableState={...run},badRunsTree=null;
-const rootTree='e'.repeat(40),runsTree='f'.repeat(40);
+let rootTree='e'.repeat(40),runsTree='f'.repeat(40);
 const githubFetch=async url=>{
  const u=new URL(url);providerCalls++;
  if(httpError)return Response.json({error:'unavailable'},{status:httpError,headers:httpError===429?{'Retry-After':retryHeader}:{}});
@@ -178,7 +178,7 @@ try{
  httpError=0;await processInbox(env);assert.equal(workflow().runs.length,0);
  // Canonical run with same ID may be independently recreated. Its new
  // generation has its own active handoffs, old generation remains historical.
- branch=shaC;listing=['example'];immutableState={...run,topic:'New generation'};
+ branch=shaC;rootTree='2'.repeat(40);runsTree='3'.repeat(40);listing=['example'];immutableState={...run,topic:'New generation'};
  const recreateID='12345678-0000-0000-0000-000000000002';
  assert.equal((await signedHook({...hookEvent,commits:[{added:['runs/example/state.json']}]},recreateID)).status,202);await processInbox(env);
  assert.equal(workflow().runs[0].topic,'New generation');assert.equal(workflow().eventEpochs.example,2);
@@ -190,8 +190,11 @@ try{
  // native is denied; an inconsistent same-HEAD payload is rejected.
  const badAt=new Date().toISOString();queue('coord-inconsistent',{runs:[],githubHead:shaC,observedAt:badAt},badAt);await processInbox(env);
  assert.equal(status('coord-inconsistent').status,'failed');assert.equal(workflow().runs.length,1);
- const validAt=new Date().toISOString();queue('coord-delete',{runs:[],githubHead:'d'.repeat(40),observedAt:validAt},validAt);await processInbox(env);
- assert.equal(status('coord-delete').status,'done');assert.equal(workflow().runs.length,0);assert(!('nativeEvidence' in observation()));
+ await new Promise(r=>setTimeout(r,2));const validAt=new Date().toISOString();queue('coord-delete',{runs:[],githubHead:'d'.repeat(40),observedAt:validAt},validAt);await processInbox(env);
+ assert.equal(status('coord-delete').status,'failed');assert.equal(workflow().runs.length,1);
+ branch='d'.repeat(40);rootTree='4'.repeat(40);runsTree='5'.repeat(40);listing=[];
+ queue('native:github:verified-removal',{native:'github'});await processInbox(env);
+ assert.equal(status('native:github:verified-removal').status,'done');assert.equal(workflow().runs.length,0);
  // Drive key actions remain owner-only, and only explicit owner confirmation
  // creates a simulated rotation request. No real external operation occurs.
  raw.prepare('INSERT INTO drive_access_keys(profile,email,verifier,folder_id,key_file_id,created) VALUES(?,?,?,?,?,?)').run(profile.id,profile.email,await hash(newProof),'fixture-root','fixture-key',date);
@@ -214,6 +217,59 @@ try{
  assert.equal(raw.prepare('SELECT COUNT(*) n FROM drive_key_rotations').get().n,1);
  assert.equal((await req('/api/security/revoke','POST',{scope:'drive',profile:profile.id,confirmed:true},ownerHeaders())).status,200);
  assert.equal((await req('/api/dashboard','GET',null,driveHeaders)).status,401);
+ // Signed exact-current-main source push remains independent from API rate
+ // limits. It cannot inject provider state or use browser auth, and an older
+ // signed or coordinator observation cannot overwrite a verified newer run.
+ env.GITHUB_SNAPSHOT_SECRET='fictitious-separate-snapshot-secret-for-ci';
+ const snapshotKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.GITHUB_SNAPSHOT_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ async function signedSnapshot(value,bad=false){const body=JSON.stringify(value),signature=bad?'0'.repeat(64):Buffer.from(await crypto.subtle.sign('HMAC',snapshotKey,new TextEncoder().encode(body))).toString('hex');return worker.fetch(new Request(base+'/hooks/snapshot',{method:'POST',headers:{'content-type':'application/json','X-Pidailey-Snapshot-Signature':'sha256='+signature},body}),env)}
+ const latestRun={...run,revision:2};
+ const pushedAt=new Date(Date.now()+1).toISOString();await new Promise(r=>setTimeout(r,3));
+ const snap={schema:1,repository_id:1510420184,owner_id:316597086,ref:'refs/heads/main',head:'9'.repeat(40),observedAt:pushedAt,delivery:'ci-1',sequence:2,runs:[latestRun]};
+ const apicool=new Date(Date.now()+3600000).toISOString();
+ raw.prepare("INSERT INTO sync_inbox(id,payload,status,created,updated,next_attempt,failure_kind) VALUES('native:github:api-cooldown','{}','failed',?,?,?,'transient')").run(pushedAt,pushedAt,apicool);
+ assert.equal((await signedSnapshot(snap,true)).status,403);
+ assert.equal((await signedSnapshot({...snap,repository_id:1})).status,403);
+ assert.equal((await signedSnapshot({...snap,ref:'refs/heads/dev'})).status,403);
+ assert.equal((await signedSnapshot({...snap,observedAt:new Date(Date.now()-301000).toISOString()})).status,400);
+ assert.equal((await signedSnapshot({...snap,roster:[]})).status,400);assert.equal((await signedSnapshot({...snap,sequence:0})).status,400);
+ assert.equal((await signedSnapshot({...snap,runs:[{...latestRun,secret:'private'}]})).status,400);
+ const beforePush=providerCalls;httpError=429;
+ assert.equal((await signedSnapshot(snap)).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-1').status,'done');assert.equal(providerCalls,beforePush);
+ assert.equal(workflow().runs[0].revision,2);assert.equal(observation().source,'action');assert.deepEqual(workflow().qa,{});
+ // Add previously verified QA to this exact run, then retain only unchanged
+ // same-revision data on a later source push. Revision advancement clears it.
+ const saved=workflow();saved.qa={example:{verdict:'pass'},deleted:{verdict:'pass'}};raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(saved));
+ await new Promise(r=>setTimeout(r,2));const noChange={...snap,sequence:3,head:'8'.repeat(40),observedAt:new Date().toISOString(),delivery:'ci-same-revision'};
+ assert.equal((await signedSnapshot(noChange)).status,202);await processInbox(env);assert.deepEqual(workflow().qa,{example:{verdict:'pass'}});
+ await new Promise(r=>setTimeout(r,2));const newer={...snap,sequence:4,head:'7'.repeat(40),observedAt:new Date().toISOString(),delivery:'ci-revision-3',runs:[{...latestRun,revision:3}]};
+ assert.equal((await signedSnapshot(newer)).status,202);await processInbox(env);assert.deepEqual(workflow().qa,{});assert.equal(workflow().runs[0].revision,3);
+
+ const pushDash=await(await req('/api/dashboard','GET',null,ownerHeaders())).json();
+ assert.equal(pushDash.runFreshness.observedAt,newer.observedAt);assert.equal(pushDash.runFreshness.source,'action');assert.equal(pushDash.runFreshness.stale,false);assert.equal(pushDash.runFreshness.cooldownUntil,apicool);
+ assert.equal((await signedSnapshot(newer)).status,202);await processInbox(env);assert.equal(status('snapshot:ci-revision-3').attempts,1);
+ const staleAt=new Date(Date.parse(pushedAt)-100).toISOString();
+ assert.equal((await signedSnapshot({...snap,sequence:1,head:shaA,observedAt:new Date().toISOString(),delivery:'ci-old',runs:[]})).status,409);assert.equal(workflow().runs.length,1);
+ assert.equal((await signedSnapshot({...snap,sequence:4,head:shaA,observedAt:new Date().toISOString(),delivery:'ci-conflict',runs:[]})).status,409);
+ // Higher sequence yet older observation still invalid; and even a fresh
+ // higher-sequence action cannot erase a verified run without native proof.
+ assert.equal((await signedSnapshot({...snap,sequence:5,head:shaA,observedAt:staleAt,delivery:'ci-stale-time',runs:[]})).status,202);await processInbox(env);assert.equal(status('snapshot:ci-stale-time').status,'failed');
+ assert.equal((await signedSnapshot({...snap,sequence:6,head:shaC,observedAt:new Date().toISOString(),delivery:'ci-unverified-removal',runs:[]})).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-unverified-removal').status,'failed');assert.equal(workflow().runs.length,1);
+ const actionMarker=JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='github_action_observation'").get().payload);assert.equal(actionMarker.sequence,4);assert.equal(actionMarker.head,newer.head);
+ queue('coord-old-after-push',{runs:[],githubHead:shaB,observedAt:staleAt});await processInbox(env);
+ assert.equal(status('coord-old-after-push').status,'failed');assert.equal(workflow().runs.length,1);
+ assert.equal(providerCalls,beforePush);httpError=0;
+ // Independent dashboard read guard: an old v5 cache must never expose
+ // raw quotes, intake extras, notes or invalid assignment information.
+ const oldCache=raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload;
+ const badCache=JSON.parse(oldCache);
+ badCache.runs=[{...latestRun,version:5,intake:{version:1,topic_confirmed:true,direction_authorized:'INTERNAL_INTAKE_QUOTE',private:'INTERNAL_PRIVATE'},assignment_log:[{quote:'INTERNAL_ASSIGNMENT_QUOTE'}],steps:{'01-research':{state:'pending',note:'INTERNAL_STEP_NOTE',agent:'UnknownPrivateAgent'}},manual_assignments:{'01-research':null}}];
+ raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(badCache));
+ const guardDash=await(await req('/api/dashboard','GET',null,ownerHeaders())).json();
+ assert(!JSON.stringify(guardDash).includes('INTERNAL_'));assert(!JSON.stringify(guardDash).includes('UnknownPrivateAgent'));assert.equal(guardDash.workspace.runs[0].view.steps[0].ready,false);
+ raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(oldCache);
  // Owner rotation needs current proof plus explicit confirmation. No
  // presented proof or owner verifier is returned by owner status API.
  const newSalt='9'.repeat(64);

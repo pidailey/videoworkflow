@@ -18,7 +18,7 @@ import {readDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
 import {aiGatewayApi} from './ai-gateway.js';
-import {githubReconcile,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
+import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
 const encoder=new TextEncoder();
 const now=()=>Math.floor(Date.now()/1000);
 const iso=()=>new Date().toISOString();
@@ -255,7 +255,34 @@ async function receiveGithub(req,env,ctx){
  if(req.headers.get('X-GitHub-Event')!=='push'||event.ref!=='refs/heads/main'||!/^([a-f0-9]{40})$/.test(event.after)||!(/^[a-f0-9-]{36}$/i.test(delivery)))return json({ok:true,ignored:true});
  const runs=githubRuns(event);if(!runs.length&&!event.forced&&!(Number.isInteger(event.size)&&event.size>event.commits?.length))return json({ok:true,ignored:true});
  const t=iso(),until=await providerCooldown(env.DB,'github');await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,next_attempt) VALUES(?,?,'pending',?,?,?)").bind('github:'+delivery,JSON.stringify({github:{sha:event.after,runs}}),t,t,until).run();
- if(ctx?.waitUntil)ctx.waitUntil(processInbox(env));
+ if(ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
+ return json({ok:true,queued:true},202);
+}
+// Dedicated repo CI snapshot ingress. It cannot ingest roster, credentials,
+// analytics, or private provider payloads; the trusted publisher attests only
+// current canonical main as observed from its exact checkout.
+async function receiveGithubSnapshot(req,env,ctx){
+ if(req.method!=='POST'||typeof env.GITHUB_SNAPSHOT_SECRET!=='string'||env.GITHUB_SNAPSHOT_SECRET.length<32||env.GITHUB_SNAPSHOT_SECRET===env.GITHUB_WEBHOOK_SECRET)return denied(403);
+ if(!req.headers.get('content-type')?.startsWith('application/json'))return denied(400);
+ if(Number(req.headers.get('content-length')||0)>500000)return denied(413);
+ const raw=await boundedText(req,500000);if(raw===null||encoder.encode(raw).length>500000)return denied(413);
+ const sig=req.headers.get('X-Pidailey-Snapshot-Signature')||'';
+ if(!/^sha256=[0-9a-f]{64}$/.test(sig))return denied(403);
+ const key=await crypto.subtle.importKey('raw',encoder.encode(env.GITHUB_SNAPSHOT_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const expected=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(raw))),b=>b.toString(16).padStart(2,'0')).join('');
+ if(!compare(sig,'sha256='+expected))return denied(403);
+ let d;try{d=JSON.parse(raw)}catch{return denied(400)}
+ if(!d||d.repository_id!==1510420184||d.owner_id!==316597086||d.ref!=='refs/heads/main')return denied(403);
+ if(Object.keys(d).sort().join(',')!=='delivery,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence'||d.schema!==1||!Number.isSafeInteger(d.sequence)||d.sequence<1||!(/^[a-f0-9]{40}$/.test(d.head||''))||!(/^[A-Za-z0-9_-]{1,80}$/.test(d.delivery||''))||!isTime(d.observedAt)||new Date(d.observedAt).toISOString()!==d.observedAt||Date.parse(d.observedAt)>Date.now()+5000||Date.now()-Date.parse(d.observedAt)>300000)return denied(400);
+ let runs;try{validateSnapshot({runs:d.runs});
+  const fields=new Set(['run','topic','format','version','minutes','revision','steps','approvals','render_backend','agent_overrides','reference','reference_url','creative','artifacts','manual_assignments','assignment_log','intake']);
+  if(d.runs.some(r=>Object.keys(r).some(k=>!fields.has(k))))throw Error('Unexpected snapshot field');
+  runs=d.runs.map(projectRunCreative);if(new Set(runs.map(r=>r.run)).size!==runs.length)throw Error('Duplicate runs')}catch{return denied(400)}
+ const prior=await githubActionObservation(env.DB);
+ if(prior&&(d.sequence<prior.sequence||d.sequence===prior.sequence&&d.head!==prior.head))return json({error:'Stale GitHub action sequence'},409);
+ const t=iso();
+ await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated) VALUES(?,?,'pending',?,?)").bind('snapshot:'+d.delivery,JSON.stringify({githubPush:true,sequence:d.sequence,runs,githubHead:d.head,observedAt:d.observedAt,syncNote:'GitHub Actions exact current-main snapshot verified by signed publisher.'}),t,t).run();
+ if(ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,queued:true},202);
 }
 async function githubSnapshot(db,event,fetcher=fetch){
@@ -280,10 +307,10 @@ async function githubSnapshot(db,event,fetcher=fetch){
   const [state,art]=pair.map(x=>x.value);
   if(state.run!==run||!Number.isSafeInteger(state.revision)||state.revision<1||!state.steps||typeof state.steps!=='object'||Array.isArray(state.steps)||Object.keys(state.steps).length>12||!Array.isArray(art.artifacts)||art.artifacts.length>250)throw Error('Invalid GitHub run state');
   const previous=map.get(run);if(previous&&state.revision<previous.revision)throw Error('GitHub revision regressed');
-  const {topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration})=>({type,file,location,verified,duration}));
-  const next=projectRunCreative({run,topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,artifacts});
+  const {topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration})=>({type,file,location,verified,duration}));
+  const next=projectRunCreative({run,topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),creative,artifacts});
   if(previous&&JSON.stringify(previous)===JSON.stringify(next))continue;
-  if(steps['09-render-qa']?.state!=='done'||previous?.steps?.['09-render-qa']?.state!=='done'||JSON.stringify(previous?.artifacts?.filter(a=>a.type==='final_video'))!==JSON.stringify(artifacts.filter(a=>a.type==='final_video')))delete qa[run];
+  if(steps['09-render-qa']?.state!=='done'||previous?.steps?.['09-render-qa']?.state!=='done'||JSON.stringify(previous?.artifacts?.filter(a=>a.type==='final_video'))!==JSON.stringify(next.artifacts?.filter(a=>a.type==='final_video')))delete qa[run];
   map.set(run,next);changed=true;
  }
  return {runs:[...map.values()],qa,syncNote:changed?'GitHub push verified; Drive and analytics are reconciled on scheduled sync.':'GitHub push verified; revision unchanged'};
@@ -304,17 +331,26 @@ function failure(error){
 }
 async function currentWorkflow(db){const r=await db.prepare("SELECT payload,updated FROM workspace WHERE id='workflow'").first();return r?{...parse(r.payload,{}),updated:r.updated}:null}
 async function githubObservation(db){const r=await db.prepare("SELECT payload FROM workspace WHERE id='github_observation'").first();return parse(r?.payload)}
+async function githubActionObservation(db){const r=await db.prepare("SELECT payload FROM workspace WHERE id='github_action_observation'").first();const d=parse(r?.payload);if(!d)return null;if(!Number.isSafeInteger(d.sequence)||d.sequence<1||!(/^[a-f0-9]{40}$/.test(d.head||'')))throw Error('Invalid signed GitHub sequence marker');return d}
 function sameIDs(a,b){return a.length===b.length&&new Set(a.map(x=>x.run)).size===a.length&&new Set(b.map(x=>x.run)).size===b.length&&a.every(r=>b.some(x=>x.run===r.run))}
 function observation(data,job){
  if(!/^[a-f0-9]{40}$/.test(data.githubHead||'')||!isTime(data.observedAt)||!isTime(job.created)||Date.parse(data.observedAt)>Math.min(Date.now()+5000,Date.parse(job.created)+5000))return null;
  return {sha:data.githubHead,observedAt:data.observedAt};
+}
+function verifiedRetainedQa(old,verified,canonical){
+ if(!old||!verified||verified.creativeProjection!==2||!Array.isArray(verified.runs))return {};
+ return Object.fromEntries(Object.entries(old.qa||{}).filter(([run])=>{
+  const prior=old.runs.find(x=>x.run===run),next=canonical.find(x=>x.run===run);
+  const record=verified.runs.find(x=>x.run===run);
+  return prior&&next&&record&&prior.revision===next.revision&&record.revision===prior.revision&&JSON.stringify(projectRunCreative(prior))===JSON.stringify(projectRunCreative(next));
+ }));
 }
 function qaFor(data,canonical){
  return Object.fromEntries(Object.entries(data.qa||{}).filter(([id])=>canonical.some(r=>r.run===id&&data.runs.some(s=>s.run===id&&s.revision===r.revision))));
 }
 async function saveObservation(db,data,source){
  if(!data.githubHead||!isTime(data.observedAt))return;
- const t=iso(),payload={sha:data.githubHead,observedAt:data.observedAt,source,creativeProjection:1,runs:data.runs.map(r=>({run:r.run,revision:r.revision}))};
+ const t=iso(),payload={sha:data.githubHead,observedAt:data.observedAt,source,creativeProjection:2,runs:data.runs.map(r=>({run:r.run,revision:r.revision}))};
  const prev=await githubObservation(db);
  if(prev&&Date.parse(prev.observedAt)>Date.parse(payload.observedAt))return;
  // Only the trusted native/webhook tree reader can create this marker.
@@ -322,7 +358,7 @@ async function saveObservation(db,data,source){
  // but cannot inject a new marker or carry it across a changed run/revision.
  const evidence=(source==='native'||source==='webhook')?data.nativeEvidence:
   prev?.sha===payload.sha&&Array.isArray(prev.runs)&&sameIDs(prev.runs,payload.runs)&&payload.runs.every(r=>prev.runs.some(p=>p.run===r.run&&p.revision===r.revision))?prev.nativeEvidence:null;
- if(evidence?.schema===1&&evidence.creativeProjection===1&&typeof evidence.runsTree==='string'&&evidence.runsTree.length===40&&/^[a-f0-9]{40}$/.test(evidence.runsTree)&&typeof evidence.projectionSha256==='string'&&evidence.projectionSha256.length===64&&/^[a-f0-9]{64}$/.test(evidence.projectionSha256))payload.nativeEvidence={schema:1,creativeProjection:1,runsTree:evidence.runsTree,projectionSha256:evidence.projectionSha256};
+ if(evidence?.schema===1&&evidence.creativeProjection===2&&typeof evidence.runsTree==='string'&&evidence.runsTree.length===40&&/^[a-f0-9]{40}$/.test(evidence.runsTree)&&typeof evidence.projectionSha256==='string'&&evidence.projectionSha256.length===64&&/^[a-f0-9]{64}$/.test(evidence.projectionSha256))payload.nativeEvidence={schema:1,creativeProjection:2,runsTree:evidence.runsTree,projectionSha256:evidence.projectionSha256,...(Array.isArray(evidence.runTrees)?{runTrees:evidence.runTrees}: {})};
  await db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(payload),t).run();
 }
 async function saveCheckpoint(db){
@@ -366,7 +402,7 @@ async function persistGenerations(db,changes){
  const t=iso();
  await db.batch(changes.map(x=>db.prepare('INSERT INTO run_lifecycle(run,generation,active,updated) VALUES(?,?,?,?) ON CONFLICT(run) DO UPDATE SET generation=excluded.generation,active=excluded.active,updated=excluded.updated').bind(x.run,x.generation,x.active,t)));
 }
-async function workflowIngest(db,data,env,source){
+async function workflowIngest(db,data,env,source,actionMarker=null){
  validateSnapshot(data);data={...data,runs:data.runs.map(projectRunCreative)};
  if(new Set(data.runs.map(r=>r.run)).size!==data.runs.length)throw Error('Duplicate runs');
  const old=await currentWorkflow(db);
@@ -375,7 +411,7 @@ async function workflowIngest(db,data,env,source){
  await saveCheckpoint(db); // keep last verified state if a replacement is interrupted
  // Ingest atomically commits the new workflow and handoffs. Defer push
  // deliveries until obsolete pending deliveries have been cancelled.
- const result=await ingest(db,{...data,eventEpochs:generations.epochs},{...env,VAPID_PRIVATE_JWK:undefined});
+ const result=await ingest(db,{...data,eventEpochs:generations.epochs},{...env,VAPID_PRIVATE_JWK:undefined},actionMarker);
  await persistGenerations(db,generations.changes);
  await discardObsoleteWork(db,data.runs);
  await saveObservation(db,data,source);
@@ -383,21 +419,34 @@ async function workflowIngest(db,data,env,source){
  result.push=await deliverPush(db,env);
  return result;
 }
-async function mergeCoordinator(env,queued,job,fetcher){
+async function mergeCoordinator(env,queued,job,fetcher,pushed=false){
  const db=env.DB;
  validateSnapshot(queued);queued={...queued,runs:queued.runs.map(projectRunCreative)};
  if(new Set(queued.runs.map(r=>r.run)).size!==queued.runs.length)throw Error('Duplicate runs');
  const old=await currentWorkflow(db),verified=await githubObservation(db),stamp=observation(queued,job);
  if((queued.githubHead!==undefined||queued.observedAt!==undefined)&&!stamp)throw Error('Invalid coordinator GitHub observation');
+ if(pushed){
+  const prior=await githubActionObservation(db);
+  if(!stamp||!Number.isSafeInteger(queued.sequence)||queued.sequence<1||prior&&(queued.sequence<prior.sequence||queued.sequence===prior.sequence&&stamp.sha!==prior.head))throw Error('Stale GitHub action sequence');
+ }
  // Drop delayed snapshots rather than permitting stale roster revocations,
  // stale QA, or historical runs to replace a newer verified state.
- if(old&&isTime(job.created)&&Date.parse(job.created)<Date.parse(old.updated))throw Error('Stale queued snapshot');
- if(verified&&stamp&&Date.parse(stamp.observedAt)<Date.parse(verified.observedAt))throw Error('Stale GitHub observation');
+ if(!pushed&&old&&isTime(job.created)&&Date.parse(job.created)<Date.parse(old.updated))throw Error('Stale queued snapshot');
+ if(verified&&stamp&&(Date.parse(stamp.observedAt)<Date.parse(verified.observedAt)||stamp.observedAt===verified.observedAt&&stamp.sha!==verified.sha))throw Error('Stale GitHub observation');
  if(verified&&stamp&&stamp.sha===verified.sha&&(!sameIDs(queued.runs,verified.runs||[])||queued.runs.some(r=>r.revision!==(verified.runs||[]).find(x=>x.run===r.run)?.revision)))throw Error('Stale or inconsistent immutable observation');
  if(stamp){
+  // A timestamp and a source-push sequence are not Git ancestry proof.
+  // Never remove a verified existing run solely from a changed-head signed
+  // publisher or coordinator assertion; exact native current-main tree
+  // reconciliation is the authoritative deletion path.
+  if(verified&&stamp.sha!==verified.sha&&Array.isArray(verified.runs)&&verified.runs.some(r=>!queued.runs.some(n=>n.run===r.run)))throw Error('Stale or unverified run removal; native current-main reconciliation required');
+  if(pushed){
+   const canonical=verified?.sha===stamp.sha&&old&&verified.creativeProjection===2?old.runs.map(projectRunCreative):queued.runs;
+   return {...queued,runs:canonical,qa:verifiedRetainedQa(old,verified,canonical),githubHead:stamp.sha,observedAt:stamp.observedAt};
+  }
   // Same immutable HEAD/revision cannot describe different workflow data.
   // Coordinator may supply independently verified QA, roster and analytics.
-  if(verified?.sha===stamp.sha&&old&&verified.creativeProjection===1)return {...queued,runs:old.runs.map(projectRunCreative),qa:{...(old.qa||{}),...qaFor(queued,old.runs)},githubHead:stamp.sha,observedAt:stamp.observedAt};
+  if(verified?.sha===stamp.sha&&old&&verified.creativeProjection===2)return {...queued,runs:old.runs.map(projectRunCreative),qa:{...(old.qa||{}),...qaFor(queued,old.runs)},githubHead:stamp.sha,observedAt:stamp.observedAt};
   return {...queued,githubHead:stamp.sha,observedAt:stamp.observedAt};
  }
  // Migration compatibility: a first coordinator snapshot is permitted.
@@ -407,7 +456,7 @@ async function mergeCoordinator(env,queued,job,fetcher){
  if(!sameIDs(old.runs||[],queued.runs)||queued.runs.some(s=>(old.runs||[]).find(r=>r.run===s.run)?.revision!==s.revision)){
   try{
    if(await providerCooldown(db,'github'))throw Error('Provider retry deferred');
-   const current=await githubReconcile(db,githubSnapshot,fetcher);
+   const current=await githubReconcile(db,githubSnapshot,githubTransport(env,fetcher));
    const merged={...queued,...current,qa:{...current.qa,...qaFor(queued,current.runs)}};
    return merged;
   }catch{
@@ -422,12 +471,12 @@ async function mergeCoordinator(env,queued,job,fetcher){
  const kept={...queued,runs:old.runs,qa:{...(old.qa||{}),...qaFor(queued,old.runs)}};
  delete kept.githubHead;delete kept.observedAt;return kept;
 }
-async function processInbox(env){
+async function processInbox(env,drain=false){
  const db=env.DB,holder=token(),exp=now()+120,started=Date.now();
  await db.prepare("INSERT OR IGNORE INTO sync_lock(id,holder,expires) VALUES(1,'',0)").run();
  const lock=await db.prepare('UPDATE sync_lock SET holder=?,expires=? WHERE id=1 AND expires<=?').bind(holder,exp,now()).run();
  if(!lock.meta?.changes)return;
- try{await processOne(env);if(discordNotificationsReady(env)&&Date.now()-started<105000&&(await registrationView(env)).ready){try{await drainNotice(db,env.DISCORD_IDENTITY,true,Date.now(),Date.now,async()=>Date.now()-started<105000&&!['near_limit','exhausted'].includes((await quotaStatus(db)).status))}catch{}}}finally{await db.prepare('UPDATE sync_lock SET holder=?,expires=0 WHERE id=1 AND holder=?').bind('',holder).run()}
+ try{await processOne(env);if(drain){for(let i=0;i<2&&Date.now()-started<15000;i++){const next=await db.prepare("SELECT id FROM sync_inbox WHERE status='pending' AND (next_attempt IS NULL OR next_attempt<=?) AND (id LIKE 'snapshot:%' OR id LIKE 'github:%' OR id LIKE 'native:github:%') LIMIT 1").bind(iso()).first();if(!next)break;await processOne(env)}}if(discordNotificationsReady(env)&&Date.now()-started<105000&&(await registrationView(env)).ready){try{await drainNotice(db,env.DISCORD_IDENTITY,true,Date.now(),Date.now,async()=>Date.now()-started<105000&&!['near_limit','exhausted'].includes((await quotaStatus(db)).status))}catch{}}}finally{await db.prepare('UPDATE sync_lock SET holder=?,expires=0 WHERE id=1 AND holder=?').bind('',holder).run()}
 }
 async function processOne(env){
  const db=env.DB,t=iso(),stale=new Date(Date.now()-10*60000).toISOString();
@@ -436,7 +485,7 @@ async function processOne(env){
  // eligible jobs behind the same horizon without consuming attempts or
  // blocking an unrelated source or an authoritative coordinator snapshot.
  for(let i=0;i<4;i++){
-  job=await db.prepare("SELECT id,payload,created,attempts FROM sync_inbox WHERE (status='pending' AND (next_attempt IS NULL OR next_attempt<=?)) OR (status='processing' AND updated<?) ORDER BY created,id LIMIT 1").bind(t,stale).first();
+  job=await db.prepare("SELECT id,payload,created,attempts FROM sync_inbox WHERE (status='pending' AND (next_attempt IS NULL OR next_attempt<=?)) OR (status='processing' AND updated<?) ORDER BY CASE WHEN id LIKE 'snapshot:%' THEN 0 WHEN id LIKE 'github:%' THEN 1 ELSE 2 END,created,id LIMIT 1").bind(t,stale).first();
   if(!job)break;
   const source=cleanSource(job.id),until=PROVIDER_SOURCES.includes(source)?await providerCooldown(db,source):null;
   if(!until)break;
@@ -463,8 +512,11 @@ async function processOne(env){
    // delayed historical after-SHA. The exact current immutable commit is read.
    if(queued.native==='github'||queued.github){
     source='github';retryable=true;
-    const data=await githubReconcile(db,githubSnapshot,fetcher);
+    const data=await githubReconcile(db,githubSnapshot,githubTransport(env,fetcher));
     const result=await workflowIngest(db,data,env,queued.github?'webhook':'native');
+    // An already-queued current-head reconciliation has been satisfied by
+    // this successful read; never consume a delivery arriving after observation.
+    await db.prepare("UPDATE sync_inbox SET status='done',payload='{}',result=?,updated=?,next_attempt=NULL,failure_kind=NULL WHERE status='pending' AND created<=? AND (id LIKE 'github:%' OR id LIKE 'native:github:%') AND (next_attempt IS NULL OR next_attempt<=?)").bind(JSON.stringify({ok:true,source:'github',message:'GitHub main reconciled by concurrent queued delivery.'}),iso(),data.observedAt,data.observedAt).run();
     record={ok:true,source,revision:result.revision,updated:result.updated,push:result.push,message:'GitHub main reconciled.'};
    }else if(queued.native==='drive'){
     source='drive';retryable=true;
@@ -480,8 +532,10 @@ async function processOne(env){
     record={ok:true,source,message:'Cloudflare provider metrics refreshed.'};
    }else throw Error('Invalid native sync source');
   }else{
-   const data=await mergeCoordinator(env,queued,job,fetcher);
-   const result=await workflowIngest(db,data,env,'coordinator');
+   const pushed=job.id.startsWith('snapshot:')&&queued.githubPush===true;
+   const data=await mergeCoordinator(env,queued,job,fetcher,pushed);
+   if(pushed&&!observation(queued,job))throw Error('Invalid signed GitHub observation');
+   const result=await workflowIngest(db,data,env,pushed?'action':'coordinator',pushed?{sequence:queued.sequence,head:data.githubHead,observedAt:data.observedAt}:null);
    record={ok:true,source:'coordinator',revision:result.revision,updated:result.updated,push:result.push,message:data.syncNote};
   }
   await db.prepare("UPDATE sync_inbox SET status='done',payload='{}',result=?,updated=?,next_attempt=NULL,failure_kind=NULL WHERE id=? AND status='processing'").bind(JSON.stringify(record),iso(),job.id).run();
@@ -732,7 +786,7 @@ async function reliabilityApi(req,env,path,ctx,actor){
   const jobs=await queueNative(env,[d.source],'retry-'+(await hash(last.id)).slice(0,16),delegated?{id:actor.id,bounds:driveRosterBounds,actor}:null);
   if(delegated&&!await technicalAllowed(db,actor,driveRosterBounds(),true))return denied(403);
   if(jobs.some(x=>x.status==='deferred_backoff'))return json({error:'Provider cooldown is active; last verified data retained',nextAttempt:jobs[0].nextAttempt},429);
-  if(jobs.some(x=>x.status==='queued')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env));
+  if(jobs.some(x=>x.status==='queued')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
   return json({ok:true,jobs},202);
  }
  if(path==='/api/security/revoke'){
@@ -888,7 +942,7 @@ async function nativeApi(req,env,ctx,monitorSessionId=null){
  const jobs=await queueNative(env,allowed,undefined,isMonitor?{id:monitorSessionId,bounds:driveRosterBounds,actor:await resolveConsoleActor(env.DB,'drive',monitorSessionId)}:null);
  if(isMonitor){const grant=await monitorSession(env.DB,monitorSessionId,driveRosterBounds());if(!grant)return driveMonitorDenied(env.DB);if(grant.mode!=='full')return json({error:'Full monitor access required'},403)}
  if(guarded)for(const source of requested)if(source!=='github')jobs.push({source,status:'deferred_quota'});
- if(jobs.some(x=>x.status==='queued'||x.status==='pending')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env));
+ if(jobs.some(x=>x.status==='queued'||x.status==='pending')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,jobs,intervalMinutes:30},202);
 }
 export default {
@@ -897,6 +951,7 @@ export default {
    const url=new URL(req.url),path=url.pathname;
    if(path==='/discord-privacy.html')return discordPrivacy(req);
    if(path==='/hooks/github')return await receiveGithub(req,env,ctx);
+   if(path==='/hooks/snapshot')return await receiveGithubSnapshot(req,env,ctx);
    const origin=req.headers.get('origin'),pages=origin===PAGE_ORIGIN;
    if(pages){
     // The canonical Console is cookie-authenticated, not a cross-origin
@@ -1006,6 +1061,6 @@ export default {
    const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();return json({...view,role:'full',monitorAccess:'full',actorProfile:null})}return response;
   }catch{return json({error:'Studio temporarily unavailable'},503)}
  },
- async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}await processInbox(env)})())}
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};
