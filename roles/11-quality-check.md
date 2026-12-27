@@ -1,5 +1,7 @@
 # 11-quality-check Quality Check (assigned agent)
 
+**New intake recommendation:** Claude may be selected for optional QA only with genuine audiovisual review capability; never infer a model can watch/listen. Confirm the current reference style manifest digest and actual artifact provenance, evaluate measured style and actual output, and report genuine gaps.
+
 Watch the whole final video with sound, from the link in the render report. Mark anything you could not see or hear NOT CHECKED. Check:
 - hook in the first 1-3 s; no dead or frozen stretches
 - captions match the speech and are readable; nothing covered or cut off

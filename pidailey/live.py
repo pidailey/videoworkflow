@@ -286,6 +286,10 @@ class Session:
                 assignment = "scripts/assignment_policy.py"
                 if assignment not in tree or wf.git_blob(Path(wf.manual_policy.__file__)) != tree[assignment]:
                     raise ValueError("local manual assignment policy differs from main")
+            if run.intake():
+                manifest_helper="scripts/style_manifest.py"
+                if manifest_helper not in tree or wf.git_blob(Path(wf.style_manifest.__file__)) != tree[manifest_helper]:
+                    raise ValueError("local style manifest policy differs from main")
             if self.source.current() != head:
                 raise ValueError("snapshot expired")
             run.head = head
@@ -337,6 +341,27 @@ class Session:
                 raise ValueError("artifacts require completion")
             changed = [run.dir / "state.json"]
 
+            def verify_reference(revision,paths):
+                if self.source.current()!=run.head:
+                    raise ValueError("main changed during reference publication verification")
+                if self.source.git("rev-parse","--verify",revision+"^{commit}").decode().strip()!=revision:
+                    raise ValueError("reference publication commit differs")
+                self.source.git("merge-base","--is-ancestor",revision,run.head)
+                verified={}
+                for path in paths:
+                    records=self.source.git("ls-tree","-z",revision,"--",path).split(b"\0")
+                    if len(records)!=2 or records[-1]: raise ValueError("reference tree entry missing")
+                    meta,name=records[0].split(b"\t",1)
+                    mode,kind,oid=meta.split()
+                    if mode!=b"100644" or kind!=b"blob" or name.decode()!=path:
+                        raise ValueError("reference publication must contain a regular file")
+                    raw=self.source.git("show",revision+":"+path)
+                    if git_blob(raw)!=oid.decode(): raise ValueError("reference blob mismatch")
+                    verified[path]=raw
+                if self.source.current()!=run.head:
+                    raise ValueError("main changed during reference publication verification")
+                return verified
+
             def apply(action, *args):
                 latest = wf.jload(run.dir / "state.json")["revision"]
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -352,7 +377,7 @@ class Session:
                             "--expect-revision",
                             str(latest),
                             *args,
-                        ]
+                        ], reference_verifier=verify_reference
                     )
                 if rc:
                     raise ValueError("controller rejected " + action)

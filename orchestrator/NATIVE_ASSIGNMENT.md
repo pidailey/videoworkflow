@@ -97,3 +97,5 @@ HMAC fixtures. They check no default agent or provider dispatch, owner
 authorization and capability/receipt integrity, stale input or revision
 rejection, explicit non-default assignment, unchanged legacy behavior, and
 no production writes or external provider calls.
+
+For new animation intake, see [Muse-first intake](INTAKE.md): recommended host/agent choices do not assign any step. Reference → verified style publication → explicit topic confirmation → assigned research, preserving all existing gates and legacy runs.

@@ -265,6 +265,7 @@ def _policy(run, spec):
     paths = {"AGENTS.md", "scripts/workflow.py", spec.get("role_file")}
     if getattr(run,"manual",lambda:False)():
         paths.add("scripts/assignment_policy.py")
+    if getattr(run,"intake",lambda:False)(): paths.add("scripts/style_manifest.py")
     agent_card = {"Muse/Subhajit":"muse", "ChatGPT":"chatgpt", "Claude":"claude", "Gemini":"gemini"}.get(spec["agent"])
     if agent_card:
         paths.add(f"agents/{agent_card}.md")
@@ -361,6 +362,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
                 "reports": reports, "artifacts": artifacts, "gate": gate_digest,
                 "policy": _policy(run, spec), "assignment_policy": run.wf.get("manual_assignment_policy") if getattr(run,"manual",lambda:False)() else None, "gate_policy": run.wf.get("gates", {}).get(spec.get("gate")), "creative": run.state.get("creative"),
                 "context": {k: run.state.get(k) for k in ("format","topic","brief","minutes")},
+                **({"intake":run.state.get("intake")} if getattr(run,"intake",lambda:False)() else {}),
                 "reference": run.state.get("reference") if sid == "05-reference" else None,
                 "controller_blocked": bool(other_blockers)})
             controller_ready[sid] = bool(state == "pending" and evidence_ok and gate_state in {"not_required","approved"} and not controller_blockers)

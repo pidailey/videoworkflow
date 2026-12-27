@@ -75,6 +75,8 @@ Owner Console Video review or private desk Styles: preview/mix/export. [Library 
 
 ## Owner use
 
+New Shorts/Videos: [Muse-first intake and reference-style pin](orchestrator/INTAKE.md). Ask original/manual or reference first; reference analysis and verified publication must precede topic confirmation, then recommend Gemini research. Recommendations never assign, claim, probe or dispatch. Claude is suggested only for 04 critic and optional 11 QA.
+
 - Initialize: `python3 scripts/workflow.py init --run R --format short|video|clip --brief "..." --owner-authorized --quote "<exact owner words>"`. For short/video use `--reference URL`, `--direction saved --selection FILE`, `--direction original` or explicit `--direction default`; video can set `--minutes N`. No `--agent` on v5 init.
 - Prepare reviewed intent (read-only): `python3 scripts/workflow.py assignment-intent --run R --step STEP --agent AGENT --owner-authorized --quote "<exact owner words>" --expect-head SHA --expect-revision N`. `assign` requires the same inputs plus a genuine private `--receipt-file`. Live issuer is not configured: no fabricated receipts, no automatic fallback. See [native assignment](orchestrator/NATIVE_ASSIGNMENT.md).
 - `python3 scripts/workflow.py next --run R` reports current readiness; unassigned means owner selection required.
@@ -86,7 +88,7 @@ Owner Console Video review or private desk Styles: preview/mix/export. [Library 
 
 | Area | Direct links |
 |---|---|
-| Workflow | [Agent policy](AGENTS.md) · [Step definitions](workflow.json) · [Run files](runs/README.md) · [Scripts](scripts/README.md) · [Controller](scripts/workflow.py) · [Manual assignment policy](scripts/assignment_policy.py) · [Card generator](scripts/cards.py) · [Tests](tests/) · [CI](.github/workflows/ci.yml) · [Review template](.github/pull_request_template.md) |
+| Workflow | [Agent policy](AGENTS.md) · [Step definitions](workflow.json) · [Run files](runs/README.md) · [Scripts](scripts/README.md) · [Controller](scripts/workflow.py) · [Manual assignment policy](scripts/assignment_policy.py) · [Style manifest verifier](scripts/style_manifest.py) · [Card generator](scripts/cards.py) · [Tests](tests/) · [CI](.github/workflows/ci.yml) · [Review template](.github/pull_request_template.md) |
 | Assets and research | [Assets](assets/README.md) · [References](references/README.md) · [Benchmarks](references/benchmarks.md) · [Benchmark data](memory/benchmarks.json) · [Retention lessons](memory/retention-lessons.md) · [Memory tool](scripts/memory.py) |
 | Rendering | [Colab guide](docs/colab.md) · [Notebook](notebooks/colab_render.ipynb) · [Launcher](scripts/colab.sh) · [Clip setup](skills/clip/scripts/run.sh) · [Clip editor](skills/clip/scripts/clip.py) |
 | Animation tools | [Node dependencies](skills/short/package.json) · [Lockfile](skills/short/package-lock.json) · [Alignment](skills/short/scripts/align_words.py) · [Cues](skills/short/scripts/b-word-cues.mjs) · [Motion kit](skills/short/scripts/b-code-motion-kit.mjs) · [Mixer](skills/short/scripts/b-audio-mixer.mjs) |

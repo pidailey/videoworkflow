@@ -29,3 +29,5 @@ Resolve connected account's private `subhajit-workflow/<run-id>/` by IDs; no loo
 ## Codevideo reference learning
 
 Any agent handles standalone authorized studies, no production claim. Follow [connector study procedure](../codevideo/presets/README.md#github-through-composio), pin codevideo/skills/assets to main SHA, verify presets/catalog on main, commit study updates separately. No raw private footage or unsupported evidence.
+
+New intake-pinned Shorts/Videos use [Muse-first intake](../orchestrator/INTAKE.md). Verify the actual Codevideo publication commit and current selected record bytes, not just a receipt string. After 05 completes, set the exact topic via revision-checked select-topic; research cannot begin until this and manual assignment are confirmed. Use the exact current manifest in all downstream packets, plans, gates and artifacts.

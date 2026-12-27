@@ -3,7 +3,12 @@
  "manual_assignment_policy": {
   "version": 1,
   "require_signed_capability": true,
-  "agents": ["Gemini", "ChatGPT", "Claude", "Muse/Subhajit"]
+  "agents": [
+   "Gemini",
+   "ChatGPT",
+   "Claude",
+   "Muse/Subhajit"
+  ]
  },
  "gates": {
   "topic": "Owner picks the topic",
@@ -366,5 +371,48 @@
    "inputs": [],
    "gate": null
   }
+ },
+ "intake_policy": {
+  "version": 1,
+  "host": "Muse/Subhajit",
+  "recommended_agents": {
+   "short": {
+    "01-research": "Gemini",
+    "02-hooks": "ChatGPT",
+    "03-script": "ChatGPT",
+    "04-critic": "Claude",
+    "05-reference": "Muse/Subhajit",
+    "06-art": "Muse/Subhajit",
+    "07-voice": "Gemini",
+    "08-motion": "Muse/Subhajit",
+    "09-render-qa": "Muse/Subhajit",
+    "10-package": "ChatGPT",
+    "11-quality-check": "Claude",
+    "12-upload": "Muse/Subhajit"
+   },
+   "video": {
+    "01-research": "Gemini",
+    "02-hooks": "ChatGPT",
+    "03-script": "ChatGPT",
+    "04-critic": "Claude",
+    "05-reference": "Muse/Subhajit",
+    "06-art": "Muse/Subhajit",
+    "07-voice": "Gemini",
+    "08-motion": "Muse/Subhajit",
+    "09-render-qa": "Muse/Subhajit",
+    "10-package": "ChatGPT",
+    "11-quality-check": "Claude",
+    "12-upload": "Muse/Subhajit"
+   },
+   "clip": {
+    "01-research": "Muse/Subhajit",
+    "03-script": "Muse/Subhajit",
+    "09-render-qa": "Muse/Subhajit",
+    "10-package": "ChatGPT",
+    "11-quality-check": "Muse/Subhajit",
+    "12-upload": "Muse/Subhajit"
+   }
+  },
+  "recommendation_only": true
  }
 }

@@ -1,5 +1,7 @@
 # 09-render-qa Render / QA (assigned agent)
 
+**New reference-derived intake:** retain the exact verified style manifest across the art plan, motion, chosen render backend, export and artifact provenance. The controller checks the manifest before rendering and records its digest on registered/verified artifacts. Missing or changed controls are blockers, not fallback. Verify the real output; synthetic tests do not establish an actual render.
+
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
 Template: use `templates/<run's format>/` if it holds code (clip included). After the owner approves the final render, and before the run is finished, save the reusable code there.

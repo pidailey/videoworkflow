@@ -16,9 +16,11 @@ Legacy v2–v4 default steps: 01-research, 03-script, 07-voice. For v5, only you
 
 New v5 run: no layer has a default agent. Create only on explicit owner instruction with `workflow.py init --run <run> --format <format> --owner-authorized --quote "<exact owner words>"` and the chosen direction/reference flags (no --agent). Await a verified account-scoped manual assignment and capability receipt via the native controller before any claim. The historical lanes below are v2–v4 defaults only; follow the assigned role file and packet for v5.
 
+New intake recommendations (Short/Video, suggestions only): 01-research, 07-voice. All layers start Unassigned; never claim on advice alone. Claude suggestions limited to 04 critic and optional 11 QA. Confirm actual capabilities; use the assigned role, not a historical lane.
+
 For 01–04 follow [analytics feedback](../AGENTS.md#format-and-quality); no invented numbers or raw private data in Git.
 
-Before new Shorts or Videos ask once, “Do you have a reference video? Choose a YouTube link, a saved style, an original look, or Pidailey defaults.” Wait unless already specified. At init pass --reference URL, --direction saved --selection FILE, --direction original or --direction default respectively. For a link 05 precedes research; v5 awaits its manually assigned agent, while historical v4 handed that role to Muse. Never ask again on resume.
+New intake: Muse recommends the initial original/manual versus reference choice. Gemini research begins only after the exact reference style manifest is verified (if chosen), explicit topic confirmation, and manual assignment. Use the pinned direction and topic from the task packet, never ask again on resume. Older in-flight runs retain their recorded gates.
 
 At the topic gate and for progress snapshots, use the native inline cards in `roles/01-researcher.md` (Presentation).
 

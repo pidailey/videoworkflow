@@ -5,9 +5,10 @@ from urllib.parse import urlparse,parse_qs
 from pathlib import Path
 from xml.etree import ElementTree as ET
 try:
-    from . import assignment_policy as manual_policy
+    from . import assignment_policy as manual_policy, style_manifest
 except ImportError:
     import assignment_policy as manual_policy
+    import style_manifest
 
 class Err(Exception): pass
 
@@ -132,6 +133,22 @@ class Run:
         if unknown: raise Err(f"unknown cover step: {', '.join(sorted(unknown))}")
         if manual and set(self.state["manual_assignments"]) != set(self.steps): raise Err("manual assignment map differs from workflow graph")
     def manual(self): return getattr(self, "state", {}).get("version", 0) >= manual_policy.VERSION
+    def intake(self): return self.state.get("intake", {}).get("version") == 1
+    def reference_intake(self): return self.intake() and self.state.get("creative", {}).get("mode") == "reference"
+    def pinned_style(self):
+        if not self.reference_intake(): return None
+        c=self.state["creative"]
+        report=self.dir / self.step("05")["report"]
+        if self.st("05-reference")["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st("05-reference").get("report_sha256"):
+            raise Err("Verify the current reference style before research or production")
+        try:
+            proof=style_manifest.verify(self.root,c.get("style_manifest"),c.get("presets"),file_sha256(report))
+            selected=direction(self.root,"reference",learned=c["presets"],pinned=True)
+            if {k:v for k,v in c.items() if k!="style_manifest"} != selected: raise ValueError("reference controls drifted")
+            return proof
+        except (ValueError,TypeError,KeyError,OSError) as exc: raise Err("Pinned reference style missing or changed; recover the reference stage") from exc
+    def style_digest(self):
+        return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
         self.use(self.state.get("format", "short"))
@@ -154,7 +171,7 @@ class Run:
     def st(self, sid): return self.state["steps"][sid]
     def ready(self, kind):
         if self.manual() and not any(s.get("agent") and kind in s.get("produces", []) for s in self.steps.values()): return False
-        return any(a["type"] == kind and a.get("verified") and (
+        return any(a["type"] == kind and a.get("verified") and (not self.reference_intake() or (self.style_digest() and a.get("style_manifest_sha256")==self.style_digest())) and (
             not self.modern() or (a.get("accessible") and isinstance(a.get("size"),int) and a["size"]>0
             and re.fullmatch(r"[0-9a-f]{64}",str(a.get("sha256","")))
             and (kind!="final_video" or bool(a.get("qa"))))) for a in self.arts["artifacts"])
@@ -188,7 +205,8 @@ class Run:
                         files.append((str(p.relative_to(self.dir)), file_sha256(p)))
         kinds = {"topic": set(), "storyline": set(), "render": {"thumbnail", "narration"},
                  "final": {"thumbnail", "narration", "timestamps", "final_video"}}[gate]
-        artifacts = [{k:a.get(k) for k in ("id","type","file","location","sha256","size","duration","verified")}
+        artifact_keys=("id","type","file","location","sha256","size","duration","verified") + (("style_manifest_sha256",) if self.reference_intake() else ())
+        artifacts = [{k:a.get(k) for k in artifact_keys}
                      for a in self.arts["artifacts"] if a["type"] in kinds]
         return digest({**({"creative":self.state["creative"]} if self.state.get("creative") else {}), "gate":gate,"run":self.name,"format":self.state.get("format"),
                        "topic":self.state.get("topic"),"brief":self.state.get("brief"),
@@ -243,6 +261,12 @@ class Run:
                 out.insert(0,"manual agent assignment required")
             elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.capability_current(record):
                 out.insert(0,"fresh verified agent capability required")
+        if self.intake() and s["id"] != "05-reference":
+            if not self.state["intake"].get("topic_confirmed") or not self.state.get("topic"):
+                out.append("explicit topic confirmation required after direction/reference review")
+            if self.reference_intake() and self.st("05-reference")["state"]=="done":
+                try: self.pinned_style()
+                except Err as exc: out.append(str(exc))
         if self.modern():
             for dep in s["deps"]:
                 expected = self.st(dep).get("report_sha256")
@@ -269,8 +293,8 @@ class Run:
                 except (KeyError,ValueError,TypeError): pass
             rows.append({"step":sid,"agent":s["agent"],"state":st["state"],"dependencies":s["deps"],
                          "gate":s["gate"],"blockers":self.blockers(s) if st["state"] in ("pending","blocked") else [],
-                         "claim_age_hours":age,"stale":stale,"note":st.get("note","")})
-        return {"run":self.name,"revision":self.state["revision"],"steps":rows,
+                         "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({"recommended_agent":self.wf.get("intake_policy",{}).get("recommended_agents",{}).get(self.state["format"],{}).get(sid)} if self.manual() else {})})
+        return {"run":self.name,"revision":self.state["revision"],"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
                 "revision_log":self.state.get("revision_log",[]),"needs_recovery_review":any(s["stale"] or s["state"]=="blocked" for s in rows)}
     def restore_checkpoint(self, old, old_arts, stamp, quote, reason):
         """Restore a verified earlier checkpoint of this existing run only.
@@ -302,7 +326,7 @@ class Run:
             actual=current.get(historic.get("id"))
             if actual==historic and historic.get("verified") and historic.get("sha256"): preserved.append(actual)
         self.arts["artifacts"]=preserved
-        for k in ("topic","brief","minutes","reference","creative"):
+        for k in ("topic","brief","minutes","reference","creative","intake"):
             if k in old: self.state[k]=old[k]
             else: self.state.pop(k,None)
         self.state["steps"]={}
@@ -342,6 +366,8 @@ class Run:
             if not changed: break
         if self.state.get("creative") and not self.satisfied("05-reference"):
             self.state["creative"] = {"mode": "reference"}
+            if self.intake():
+                self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
         self.state.setdefault("recovery_log",[]).append({"action":"restore","checkpoint_revision":older,
              "from_revision":self.state["revision"],"quote":quote,"reason":reason,"at":stamp})
         jdump(self.dir/"artifacts.json",self.arts);self.save()
@@ -362,6 +388,8 @@ class Run:
             self.state["steps"][i]={"state":"pending","updated":stamp}
         if "05-reference" in affected and self.state.get("creative"):
             self.state["creative"] = {"mode": "reference"}
+            if self.intake():
+                self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
         self.state["steps"][sid]["note"]="Owner recovery: "+reason
         sources={"topic":{"01-research"},"storyline":{"03-script","04-critic"},
                  "render":{"06-art","07-voice","08-motion"},"final":{"09-render-qa","10-package","11-quality-check"}}
@@ -544,7 +572,9 @@ def direction(root, mode, selection=None, learned=None, pinned=False):
 
 
 def plan_controls(creative):
-    return {k: creative[k] for k in ("presets", "captionPreset", "palette")}
+    out={k:creative[k] for k in ("presets","captionPreset","palette")}
+    if creative.get("style_manifest"): out["styleManifestSha256"]=creative["style_manifest"]["digest"]
+    return out
 
 
 def decisions(sid, report):
@@ -576,6 +606,8 @@ def creative_brief(r):
                      f"Open Sans ExtraBold · caption geometry {c['caption'] or 'brand'}",
                      f"Beat {c['beatSeconds']}s · zoom {c['zoom']} · pan {c['pan']} · transitions {c['transitions']}",
                      f"Composition estimates: {c['composition'] or 'art director to specify'}"])
+    if c.get("style_manifest"):
+        rows.append("Pinned current reference style manifest (use these exact records only): "+json.dumps(c["style_manifest"],sort_keys=True))
     fields, recent, issues, done = {}, [], [], []
     for sid, step in r.state["steps"].items():
         if step["state"] == "blocked":
@@ -672,6 +704,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         else:
             for kind, key in ids.items():
                 preset(r.root, catalog, kind, key)
+        if r.reference_intake() and r.st("05-reference")["state"] == "done": r.pinned_style()
         if check_plan:
             plan = jload(r.dir / "art/plan.json")
             if c and (any(plan.get(k) != v for k, v in plan_controls(c).items()) or
@@ -711,6 +744,9 @@ def context_files(r, sid):
     if r.modern():
         deps = set(s["deps"])
         if s["id"] == "05-reference": files["presets"] = "codevideo/presets/index.json"
+        if r.reference_intake() and s["id"] != "05-reference":
+            deps.add("05-reference")
+            files["presets"]="codevideo/presets/index.json"
         if s["gate"]:
             deps.update(r.approval_reports(s["gate"]))
         if s["gate"] in ("render", "final"):
@@ -746,6 +782,11 @@ def context(r, sid, known_policy=None):
             and r.satisfied("05-reference")):
         try: out.append("## Required Codevideo presets for art/plan.json\n" + json.dumps(plan_controls(r.state["creative"]) if r.state.get("creative", {}).get("presets") else {"presets": codevideo_pair(r)}))
         except Err as exc: out.append(f"Codevideo blocked. {exc}")
+    if r.reference_intake() and s["id"]=="01-research" and r.satisfied("05-reference"):
+        try:
+            r.pinned_style()
+            out.append("## Verified Muse reference handoff\n"+(section((r.dir/r.step("05")["report"]).read_text(encoding="utf-8")) or ""))
+        except Err as exc: out.append("Reference handoff blocked: "+str(exc))
     out.append((R / s["role_file"]).read_text(encoding="utf-8").strip())
     if r.st(s["id"]).get("note"): out.append("## Note\n" + r.st(s["id"])["note"])
     for spec in s["inputs"]:
@@ -768,6 +809,11 @@ def context(r, sid, known_policy=None):
     return "\n\n".join(out) + "\n"
 
 def handoff(r):
+    if r.intake() and r.satisfied("05-reference") and not r.state["intake"].get("topic_confirmed"):
+        if r.reference_intake():
+            try: r.pinned_style()
+            except Err as exc: return "Blocked: "+str(exc)
+        return "Muse intake: ask for the explicit topic; confirm it before Gemini research (manual assignment still required)."
     lines = [f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}).' for s in r.available()]
     if lines: return "\n".join(lines)
     for s in r.steps.values():
@@ -839,24 +885,28 @@ def validate(root):
                 if not owner[sid] or a not in [n.lower() for n in [owner[sid], *owner[sid].split("/")]] and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
     return errors, warns
 
-def main(argv=None):
+def main(argv=None, *, reference_verifier=None):
     p = argparse.ArgumentParser(prog="workflow.py", description=__doc__)
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     sub = p.add_subparsers(dest="cmd", required=True)
     cmds = {}
-    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign assign assignment-intent inspect recover skip-reference restore-checkpoint".split():
+    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign assign assignment-intent inspect recover skip-reference restore-checkpoint select-topic".split():
         c = cmds[n] = sub.add_parser(n)
         if n != "validate": c.add_argument("--run", required=True)
         if n in ("claim", "complete", "block", "context", "release", "reassign", "assign", "assignment-intent", "recover"): c.add_argument("--step", required=True)
         if n in ("claim", "complete", "block", "reassign", "assign", "assignment-intent"): c.add_argument("--agent", required=True)
-        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish"): c.add_argument("--expect-revision", type=int)
-        if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint"): c.add_argument("--owner-authorized", action="store_true")
+        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish", "select-topic"): c.add_argument("--expect-revision", type=int)
+        if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint", "select-topic"): c.add_argument("--owner-authorized", action="store_true")
     cmds["init"].add_argument("--format", default="short", choices=["short", "clip", "video"]); cmds["init"].add_argument("--minutes", type=float); cmds["init"].add_argument("--topic", default=""); cmds["init"].add_argument("--brief", default=""); cmds["init"].add_argument("--agent", default="")
     packet = cmds["context"].add_mutually_exclusive_group()
     packet.add_argument("--files-only", action="store_true", help="list packet paths as JSON before fetching inputs, without checking readiness")
     packet.add_argument("--known-policy", metavar="BLOB_SHA", help="omit AGENTS.md only if its full Git blob SHA matches the policy already in context")
     cmds["init"].add_argument("--direction", choices=["saved", "reference", "original", "default"])
     cmds["init"].add_argument("--selection", type=Path)
+    cmds["select-topic"].add_argument("--topic",required=True)
+    cmds["select-topic"].add_argument("--quote",required=True)
+    cmds["skip-reference"].add_argument("--direction",choices=["original","saved","default"])
+    cmds["skip-reference"].add_argument("--selection",type=Path)
     cmds["init"].add_argument("--reference", help="optional public YouTube visual reference")
     cmds["approve"].add_argument("--reference", help="optional public YouTube visual reference at topic selection")
     cmds["restore-checkpoint"].add_argument("--state",required=True,help="historical state.json from this run")
@@ -922,6 +972,11 @@ def main(argv=None):
                 if bool(ref) != (mode == "reference") or (ref and x.selection):
                     raise Err("Supply --reference URL for reference mode only, without --selection")
                 r.state["creative"] = direction(r.root, mode, jload(x.selection) if x.selection else None)
+                if manual_init and r.wf.get("intake_policy",{}).get("version")==1:
+                    if mode=="reference" and x.topic.strip(): raise Err("Ask for the topic after verified reference style publication")
+                    r.state["topic"]=x.topic.strip()
+                    r.state["intake"]={"version":1,"topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
+                    if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
                 r.use(x.format)
             elif manual_init: r.use(x.format)
             if ref: r.state["reference"] = ref
@@ -946,7 +1001,7 @@ def main(argv=None):
         r.load()
         rev = getattr(x, "expect_revision", None)
         lock = r.dir / ".lock"
-        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "assign", "recover", "skip-reference", "restore-checkpoint")
+        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "assign", "recover", "skip-reference", "restore-checkpoint", "select-topic")
         r.action = x.cmd
         if mutating:
             try: os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
@@ -962,6 +1017,14 @@ def main(argv=None):
                 print(r.status())
             elif x.cmd in ("next", "handoff"): print(handoff(r))
             elif x.cmd == "inspect": print(json.dumps(r.inspect(),indent=1,ensure_ascii=False))
+            elif x.cmd=="select-topic":
+                if not r.intake() or not x.owner_authorized or rev is None or not x.quote.strip() or not x.topic.strip():
+                    raise Err("new intake topic requires exact owner authorization, topic and current revision")
+                if r.state["intake"].get("topic_confirmed") or r.st("01-research")["state"]!="pending" or not r.satisfied("05-reference"):
+                    raise Err("Confirm topic once, only after direction/reference review and before research")
+                if r.reference_intake(): r.pinned_style()
+                r.state["topic"]=x.topic.strip(); r.state["intake"].update(topic_confirmed=True,topic_quote=x.quote.strip())
+                r.save(); print(handoff(r))
             elif x.cmd in ("recover","skip-reference","restore-checkpoint"):
                 if not x.owner_authorized or not x.quote.strip() or not x.reason.strip() or rev is None:
                     raise Err("owner authorization, exact quote, reason and --expect-revision required")
@@ -977,7 +1040,12 @@ def main(argv=None):
                     if r.st("06-art")["state"] != "pending" or r.st("05-reference")["state"] not in ("pending","claimed","blocked"):
                         raise Err("cannot waive reference after art starts or reference finished")
                     if r.state.get("creative"):
-                        r.state["creative"] = direction(r.root, "default")
+                        if r.intake():
+                            if not x.direction: raise Err("Choose an explicit non-reference direction; no fallback on reference failure")
+                            r.state["creative"]=direction(r.root,x.direction,jload(x.selection) if x.selection else None)
+                            r.state["intake"]["direction_authorized"]=x.quote.strip()
+                            r.state["intake"]["topic_confirmed"]=False; r.state["topic"]=""
+                        else: r.state["creative"] = direction(r.root, "default")
                         r.state.pop("reference", None)
                     r.state["steps"]["05-reference"]={"state":"skipped","updated":stamp,"note":"Owner waived reference: "+x.reason.strip()}
                     r.state.setdefault("reference_log",[]).append({"action":"skip","quote":x.quote.strip(),"revision":r.state["revision"],"at":stamp})
@@ -1019,7 +1087,14 @@ def main(argv=None):
                             raise Err("Final video requires measured style evidence")
                 if r.modern() and s["id"] == "05-reference":
                     pair = codevideo_pair(r, src)
-                    if creative: r.state["creative"] = direction(r.root, "reference", learned=pair)
+                    if creative:
+                        selected=direction(r.root, "reference", learned=pair)
+                        if r.reference_intake():
+                            receipt=re.search(r"(?m)^- Codevideo ([0-9a-f]{40}) ",section(src.read_text(encoding="utf-8")) or "")
+                            if not receipt: raise Err("Verified current Codevideo publication receipt required")
+                            try: selected["style_manifest"]=style_manifest.build(r.root,pair,receipt[1],file_sha256(src),verifier=reference_verifier)
+                            except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError) as exc: raise Err("Cannot verify current reference publication and exact style records") from exc
+                        r.state["creative"]=selected
                 if r.modern() and s["id"] == "06-art": codevideo_pair(r, check_plan=True)
                 if x.report: write(r.dir / s["report"], src.read_text(encoding="utf-8"))
                 v.update(state="done", updated=stamp, note=x.note)
@@ -1052,6 +1127,7 @@ def main(argv=None):
             elif x.cmd == "approve":
                 if not x.owner_authorized: raise Err("approval needs --owner-authorized (only on the owner's instruction)")
                 if x.gate not in r.wf["gates"]: raise Err("unknown gate")
+                if r.reference_intake(): r.pinned_style()
                 if x.delegated_full and x.gate != "render": raise Err("delegated Full Access approval is limited to the render backend")
                 if not x.quote.strip(): raise Err("approval needs --quote with the owner's exact words")
                 if r.modern() and rev is None: raise Err("v4 approval requires --expect-revision from the owner's reviewed state")
@@ -1152,6 +1228,9 @@ def main(argv=None):
                     if not r.gate_approved(render) and not r.legacy_render(render):
                         raise Err("owner must choose render backend before registering render outputs")
                 if x.action == "add" and makers and all(r.st(s["id"])["state"] == "done" for s in makers): raise Err(f"{makers[0]['id']} already done")
+                style_digest=r.pinned_style() if r.reference_intake() else None
+                if style_digest and x.action=="verify" and hit and hit.get("style_manifest_sha256")!=style_digest:
+                    raise Err("Artifact does not belong to the current pinned reference style")
                 if x.action == "add":
                     if hit: raise Err("artifact id exists")
                     if not (x.type and x.file and x.location): raise Err("--type --file --location required")
@@ -1171,7 +1250,7 @@ def main(argv=None):
                                 raise Err("artifact location must be a run-local repository path or authorized HTTPS link")
                         if x.type in ("narration","timestamps","final_video") and any(a["type"]==x.type for a in r.arts["artifacts"]): raise Err("gating artifact already registered; use owner recovery before replacing")
                     r.arts["artifacts"].append(dict(id=x.id, type=x.type, file=x.file, location=x.location, size=None, sha256=None, duration=x.duration,
-                        source=x.source, license=x.license, generated=True, stored=True, accessible=False, verified=False))
+                        source=x.source, license=x.license, generated=True, stored=True, accessible=False, verified=False,**({"style_manifest_sha256":style_digest} if style_digest else {})))
                 else:
                     if not hit: raise Err("unknown artifact")
                     f = Path(x.path or "")
@@ -1214,7 +1293,9 @@ def main(argv=None):
                         end = float(words[-1]["end"])
                         if not 0 <= nar["duration"] - end <= 3: raise Err(f"timestamps end {end}s, narration {nar['duration']}s")
                     hit.update(size=f.stat().st_size, sha256=digest, duration=dur or hit.get("duration"), accessible=True, verified=True, verified_by=x.by or x.agent, verified_at=stamp)
-                    if quality: hit["qa"] = quality
+                    if quality:
+                        if style_digest: quality["style_manifest_sha256"]=style_digest
+                        hit["qa"] = quality
                 jdump(r.dir / "artifacts.json", r.arts); r.save(); print("ok", x.id)
         finally:
             if mutating: lock.unlink(missing_ok=True)

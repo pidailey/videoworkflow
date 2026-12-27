@@ -94,13 +94,16 @@ def checkout_head(root, expected_head, run_name):
     if Path(git("rev-parse","--show-toplevel").decode().strip()).resolve()!=root or git("rev-parse","HEAD").decode().strip()!=expected_head:
         raise ValueError("source head changed; review current commit again")
     tracked=["AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",f"runs/{run_name}/state.json",f"runs/{run_name}/artifacts.json"]
+    state=json.loads((root/"runs"/run_name/"state.json").read_text())
+    intake=state.get("intake",{}).get("version")==1
+    if intake: tracked.append("scripts/style_manifest.py")
     git("ls-files","--error-unmatch","--",*tracked)
-    for name in ("workflow.py","assignment_policy.py"):
+    for name in ("workflow.py","assignment_policy.py") + (("style_manifest.py",) if intake else ()):
         if (root/"scripts"/name).read_bytes()!=Path(__file__).with_name(name).read_bytes():
             raise ValueError("local controller code differs from reviewed source")
     dirty=git("status","--porcelain=v1","-z","--untracked-files=all","--",
               "AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",
-              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name)
+              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,*(["scripts/style_manifest.py"] if intake else []))
     lock=("?? runs/"+run_name+"/.lock").encode()
     if any(item and item!=lock for item in dirty.split(b"\0")):
         raise ValueError("source inputs changed; commit/review before assignment")

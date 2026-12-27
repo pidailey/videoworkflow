@@ -1,5 +1,7 @@
 # 01-research Researcher (assigned agent)
 
+**New intake workflow:** accept only the explicitly confirmed topic after Muse intake and, for a reference, the exact currently published style/motion manifest. Gemini is recommended, never assigned by default. Read the verified 05 Handoff and style manifest from your packet; do not reselect or substitute styles. The existing topic approval after research remains independent.
+
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
 Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).

@@ -44,7 +44,7 @@ Under the final `## Handoff` section of the 05 report include the exact `handoff
 - Codevideo <commit> <motion-id> <style-id>
 ```
 
-The publishing agent verifies the remote. The offline controller checks receipt format, the fetched catalog and the record hashes. It rejects incomplete handoffs. Document observed principles, uncertainties and original assets separately. A waiver before research falls back to pinned defaults. Record the reason and exact owner words.
+The publishing agent verifies the remote. The offline controller checks receipt format, the fetched catalog and the record hashes. It rejects incomplete handoffs. Document observed principles, uncertainties and original assets separately. Legacy waiver before research uses its recorded fallback. New intake never substitutes old controls: waiver requires explicit separately owner-selected non-reference direction. Record reason and exact authorization.
 
 ## What is learned
 
@@ -84,3 +84,5 @@ Ask once at intake; the explicitly assigned 05 agent handles the reference. For 
 - **Measure** with `python3 -m pidailey record --kind publication --run RUN --input FILE` after an actual upload. Supply the private video identifier in `video` and timezone-aware `published`. Match them to the uploaded video. The runner reads the completed run’s controls. Use `learn` with authorized analytics and `report` for distinct upload counts and measured percentages per combination, metric and window. Small samples are descriptive. A result never changes defaults automatically.
 
 Keep `- Decision: choice | Reason: rationale` and `- Gap: unresolved issue` inside Handoff. State carries bounded summaries from completed steps. New packets use the current revision, latest decisions and outstanding gaps alongside the required source inputs. The plan pins independent controls. Review measures up to 96 downscaled frames across the export for palette distance, brightness, contrast and changes. Large-change spacing is a rough diagnostic only when sampling is dense enough. Step 11 still requires watching and listening.
+
+**New intake-pinned reference:** the native controller checks the actual historical publication commit (canonical main ancestry), verifies its catalog and both selected record bytes, and stores a single creative.style_manifest with full hashes, report SHA, revision and digest. Unrelated catalog append-only changes are allowed; selected-record drift or missing source proof blocks. Research, Art Director/Art, Motion and Rendering receive the same pin. Art/plan.json includes styleManifestSha256; approval scopes and artifact provenance bind it. The default pair is not a reference fallback. Explicit separately confirmed original directions may select their own controls. See [intake workflow](../../orchestrator/INTAKE.md).
