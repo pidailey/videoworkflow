@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import {Script,createContext} from 'node:vm';
+import portal from '../worker/index.js';
+import {logoPng} from '../../console/worker/studio-assets.js';
+
+// No external provider calls, mail, account records or browser dependencies.
+// These tests use the Worker entrypoint and execute actual served JavaScript
+// with synthetic responses; they do not approximate browser layout/paint.
+const origin='https://workflow.example.test';
+const env={WORKFLOW_ORIGIN:origin};
+const worker=(path,options)=>portal.fetch(new Request(origin+path,options),env);
+const text=async(path,type)=>{
+ const r=await worker(path);assert.equal(r.status,200,path);
+ assert.match(r.headers.get('content-type'),type,path);return [r,await r.text()];
+};
+const [lr,login]=await text('/login',/text\/html/);
+const [,signup]=await text('/signup',/text\/html/);
+assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Pidailey Workflow<\/h1>/);
+assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey account<\/h1>/);
+assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
+assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
+assert.match(login,/<a id="header-switch"[^>]*href="\/signup"/);
+assert.match(signup,/<a id="header-switch"[^>]*href="\/login"/);
+assert.notEqual(login,signup);
+assert.equal((await worker('/')).status,200);
+assert.equal((await worker('/login?oauth=failed')).status,200);
+assert.equal((await worker('/signup?unexpected=1')).status,404);
+assert.equal((await worker('/api/readiness?unexpected=1')).status,404);
+assert.match(lr.headers.get('content-security-policy'),/script-src 'self';/);
+assert.match(lr.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+assert.equal(lr.headers.get('cache-control'),'no-store');
+assert.match(login,/<img[^>]*class="intro-p"[^>]*src="\/brand\.png"/);
+assert.match(login,/<a class="brand"[^>]*>\s*<img[^>]*src="\/brand\.png"/);
+assert.match(login,/<meta name="viewport"[^>]*width=device-width/);
+for(const html of [login,signup]){
+ const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);
+ assert.equal(ids.length,new Set(ids).size,'unique DOM IDs');
+ assert.match(html,/<section id="oauth-methods"[^>]*\bhidden\b/);
+ for(const id of ['google','apple','github']){
+  const method=html.match(new RegExp('<a[^>]*data-provider="'+id+'"[^>]*>'));
+  assert(method&&/\bhidden\b/.test(method[0])&&!/\bhref=/.test(method[0]),'provider is not active before readiness');
+ }
+ assert(!/<(?:script|iframe)[^>]*src="https?:/i.test(html),'no third-party scripts or frames');
+}
+const logo=await worker('/brand.png');
+assert.equal(logo.status,200);
+assert.equal(logo.headers.get('content-type'),'image/png');
+const logoBytes=Buffer.from(await logo.arrayBuffer());
+assert.equal(logoBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+assert.deepEqual(logoBytes,Buffer.from(logoPng,'base64url'),'actual existing Console logo');
+const [,css]=await text('/style.css',/text\/css/);
+assert.match(css,/\.intro\{[^}]*place-items:center[^}]*pointer-events:none[^}]*animation:/);
+assert.match(css,/@keyframes dot-bounce/);
+assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.intro\s*\{\s*display:none/);
+assert.match(css,/@media\s*\(max-width:\s*760px\)/);
+assert.match(css,/\.sidebar\.open\{[^}]*transform:translateX\(0\)/);
+const readiness=await worker('/api/readiness');
+assert.equal(readiness.status,200);
+const payload=await readiness.json();
+assert.equal(payload.emailVerification,false);
+assert.deepEqual(payload.oauthProviders,[]);
+for(const provider of ['google','apple','github','unknown']){
+ assert.equal((await worker('/api/auth/oauth/'+provider+'/start?mode=signup')).status,404);
+ assert.equal((await worker('/api/auth/oauth/'+provider+'/callback?code=fixture&state=fixture')).status,404);
+}
+assert.equal((await worker('/api/workspace')).status,401);
+const [,client]=await text('/app.js',/javascript/);
+
+// A deliberately small DOM surface implementing only APIs the client currently
+// uses. It fails on unsupported selectors or requests rather than masking them.
+class Element {
+ constructor(tag,attrs={}){
+  this.tagName=tag;this.attrs={...attrs};this.children=[];this.dataset={};
+  this.style={};this.hidden='hidden' in attrs;this.disabled='disabled' in attrs;
+  this.type=attrs.type||'';this.value='';this.autocomplete=attrs.autocomplete||'';
+  this.className=attrs.class||'';this.href=attrs.href||'';this._text='';
+  this.listeners={};
+  for(const [k,v] of Object.entries(attrs))if(k.startsWith('data-'))this.dataset[k.slice(5)]=v;
+  this.classList={
+   add:(c)=>this.className=[...new Set([...this.className.split(/\s+/),c])].join(' ').trim(),
+   remove:(c)=>this.className=this.className.split(/\s+/).filter(x=>x!==c).join(' '),
+   contains:(c)=>this.className.split(/\s+/).includes(c),
+   toggle:(c,on)=>{if(on===undefined)on=!this.classList.contains(c);on?this.classList.add(c):this.classList.remove(c);return on}
+  };
+ }
+ append(...xs){this.children.push(...xs)}
+ replaceChildren(...xs){this._text='';this.children=xs}
+ set textContent(v){this._text=String(v);this.children=[]}
+ get textContent(){return this._text+this.children.map(x=>typeof x==='string'?x:x.textContent).join('')}
+ setAttribute(k,v){this.attrs[k]=String(v);if(k==='href')this.href=String(v)}
+ getAttribute(k){return this.attrs[k]??null}
+ removeAttribute(k){delete this.attrs[k];if(k==='href')this.href=''}
+ addEventListener(name,fn){(this.listeners[name]??=[]).push(fn)}
+ focus(){this.focused=true}
+}
+function makeHarness(html,path,ready){
+ const nodes=Object.create(null),buttons=[];
+ for(const [,tag,raw] of html.matchAll(/<([a-z][\w-]*)\b([^<>]*)>/gi)){
+  const attrs={};
+  for(const m of raw.matchAll(/([\w-]+)(?:="([^"]*)")?/g))attrs[m[1]]=m[2]??'';
+  const el=new Element(tag,attrs);
+  if(attrs.id)nodes[attrs.id]=el;
+  if(attrs['data-provider'])buttons.push(el);
+ }
+ const nav=['nav-overview','nav-runs','nav-account'].map(id=>nodes[id]);
+ const ls={},events={},requests=[],body=new Element('body');
+ let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
+ const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
+ const updatePath=(p)=>currentPath=new URL(p,currentPath);
+ const document={
+  body,documentElement:new Element('html'), title:'', createElementNS:(_,tag)=>new Element(tag),
+  getElementById:id=>nodes[id]??null,createElement:tag=>new Element(tag),
+  querySelectorAll:s=>{
+   if(s==='#auth button,#auth input')return ['password','email','password-toggle','submit','code','back'].map(id=>nodes[id]);
+   if(s==='.oauth[data-provider]')return buttons;
+   if(s==='.nav-item[data-view]')return nav;
+   throw Error('Unexpected selector: '+s);
+  },
+  addEventListener:(n,fn)=>events[n]=fn
+ };
+ let readyData=ready;
+ async function fetch(path,opts){
+  requests.push([path,opts]);
+  let r;
+  if(path==='/api/workspace')r=result;
+  else if(path==='/api/readiness')r={status:200,json:readyData};
+  else if(path==='/api/auth/signup'||path==='/api/auth/login')r={status:202,json:{challenge:'synthetic-fixture'}};
+  else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
+  else if(path==='/api/auth/logout'){result={status:401,json:{error:'Sign in required'}};r={status:200,json:{ok:true}}}
+  else throw Error('Unexpected request '+path);
+  return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>r.json};
+ }
+ let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:()=>({matches:true,addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ new Script(client,{filename:'served-app.js'}).runInContext(context);
+ return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,
+  open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
+  submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
+}
+const flush=()=>new Promise(r=>setImmediate(r));
+const h=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:['google','github','not-valid']});
+await flush();
+const n=h.nodes;
+assert.equal(n['form-title'].textContent,'Create your Pidailey account');
+assert.equal(n.password.autocomplete,'new-password');
+assert.equal(n['submit'].disabled,false);
+assert.equal(n['oauth-methods'].hidden,false);
+assert.deepEqual(h.buttons.filter(x=>!x.hidden).map(x=>x.dataset.provider),['google','github']);
+assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=signup');
+await h.open('header-switch');
+assert.equal(h.loc.pathname,'/login');
+assert.equal(n.password.autocomplete,'current-password');
+assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=login');
+n.password.value='synthetic cleared value';
+await h.open('password-toggle');
+assert.equal(n.password.type,'text');
+h.back('/signup');
+assert.equal(n.password.value,'');
+assert.equal(n.password.type,'password');
+n.email.value='fixture@example.test';
+n.password.value='fixture-password-long';
+await h.submit('credentials');
+const req=h.requests.find(([p])=>p==='/api/auth/signup');
+assert(req,'signup route stays distinct');
+assert.deepEqual(JSON.parse(req[1].body),{email:'fixture@example.test',password:'fixture-password-long'});
+assert.equal(n.password.value,'');
+assert.equal(n.credentials.hidden,true);
+assert.equal(n.verification.hidden,false);
+assert.equal(n['oauth-methods'].hidden,true);
+n.code.value='123456';
+await h.submit('verification');
+assert.equal(n.workspace.hidden,false);
+assert.equal(n.auth.hidden,true);
+assert.match(n['workspace-content'].textContent,/owner must approve/i);
+assert(!n['workspace-content'].textContent.includes('Shared runs'));
+await h.open('menu');
+assert.equal(n.menu.getAttribute('aria-expanded'),'true');
+assert.equal(n['drawer-backdrop'].hidden,false);
+assert(n['nav-drawer'].classList.contains('open'));
+h.events.keydown({key:'Escape'});
+assert.equal(n.menu.getAttribute('aria-expanded'),'false');
+assert.equal(n['drawer-backdrop'].hidden,true);
+assert.equal(n.menu.focused,true);
+// Defend rendering boundary even if an inconsistent pending fixture includes runs.
+h.setWorkspace({status:200,json:{status:'pending',email:'fixture@example.test',runs:[{name:'DO_NOT_SHOW',steps:[]}]}});
+await h.open('refresh');
+await h.open('nav-runs');
+assert(!n['workspace-content'].textContent.includes('DO_NOT_SHOW'));
+h.setWorkspace({status:200,json:{status:'approved',email:'fixture@example.test',runs:[{name:'sample-run',format:'short',steps:[{id:'stage-one',state:'done'}]}]}});
+await h.open('refresh');
+assert.match(n['workspace-content'].textContent,/sample-run/);
+function find(el,predicate){if(predicate(el))return el;for(const child of el.children??[]){if(typeof child==='object'){const node=find(child,predicate);if(node)return node}}}
+const search=find(n['workspace-content'],el=>el.type==='search');
+assert(search,'approved view has real run filter');
+search.value='no-matching-value';search.oninput();assert.match(n['workspace-content'].textContent,/No matching runs/);assert(!n['workspace-content'].textContent.includes('sample-run'));
+search.value='sample';search.oninput();assert.match(n['workspace-content'].textContent,/sample-run/);
+await h.open('logout');
+assert.equal(n.auth.hidden,false);
+assert.equal(n.workspace.hidden,true);
+assert.equal(n['workspace-content'].textContent,'');
+const unconfigured=makeHarness(login,'/login',{emailVerification:false,oauthProviders:[]});
+await flush();
+assert.equal(unconfigured.nodes.submit.disabled,true);
+assert.equal(unconfigured.nodes['oauth-methods'].hidden,true);
+assert(unconfigured.buttons.every(x=>x.hidden&&!x.href));
+const failed=makeHarness(login,'/login?oauth=failed',{emailVerification:true,oauthProviders:[]});
+await flush();
+assert.match(failed.nodes.status.textContent,/not completed/i);
+assert.equal(failed.loc.search,'');
+console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, fail-closed unconfigured OAuth, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');

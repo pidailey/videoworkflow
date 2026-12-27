@@ -1,13 +1,14 @@
 import {randomToken,randomSalt,sixDigitCode,validToken,validId,safeEqual,secretReady,mac,hashPassword,normalizeEmail,validPassword} from './crypto.js';
 import {mailReady,sendCode} from './mail.js';
 const COOKIE='__Host-pidailey_workflow';
-const TTL=7*86400, CODE_TTL=600, MAX_ATTEMPTS=5;
+export const TTL=7*86400;
+const CODE_TTL=600, MAX_ATTEMPTS=5;
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 export const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,...extra}});
 const invalid=()=>json({error:'The code is invalid or expired. Start again if necessary.'},400);
 const unavailable=()=>json({error:'Workflow authentication is temporarily unavailable.'},503);
 const now=()=>Math.floor(Date.now()/1000);
-const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
+export const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
 function readCookie(req){let list=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+'='));if(list.length!==1)return null;const t=list[0].slice(COOKIE.length+1);return validToken(t)?t:null}
 function validOrigin(req,env){return new URL(req.url).origin===env.WORKFLOW_ORIGIN&&req.headers.get('origin')===env.WORKFLOW_ORIGIN}
 async function body(req,keys){
@@ -16,14 +17,14 @@ async function body(req,keys){
  while(true){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>4096){await stream.cancel();return null}parts.push(value)}
  try{const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.byteLength}const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));return data&&typeof data==='object'&&!Array.isArray(data)&&Object.keys(data).sort().join(',')===keys?data:null}catch{return null}
 }
-async function limit(db,bucket,seconds,max,t){
+export async function limit(db,bucket,seconds,max,t){
  const window=Math.floor(t/seconds)*seconds;
  const r=await db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,window,max).run();return r.meta?.changes===1;
 }
-function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown').slice(0,80)}
+export function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown').slice(0,80)}
 const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'challenge',id);
 const otpHash=(env,id,purpose,code)=>mac(env.WORKFLOW_AUTH_SECRET,'otp',id+':'+purpose+':'+code);
-const sessionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'session',id);
+export const sessionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'session',id);
 const generic=challenge=>json({ok:true,challenge,message:'If the details are valid and email delivery is available, check your inbox for a six-digit code.'},202);
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
 export async function currentAccount(req,env){

@@ -26,3 +26,11 @@ node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-porta
 ```
 
 Tests use two independent SQLite databases, synthetic credentials and a fake Gmail response, exact Console request origin and master gate, no external emails or live account writes.
+
+### Optional social sign-in
+
+The portal provides separate `/login` and `/signup` views. Email/password authentication retains its existing OTP flow. Verified Google, GitHub or Apple identities can register a new pending account without email OTP; the owner must still approve access. Existing email accounts are never automatically linked.
+
+Apply `0002_oauth.sql` to the Workflow portal D1 only. Set the dedicated Worker environment flag `WORKFLOW_OAUTH_ENABLED=true` only after migration and provider configuration. For each provider create a dedicated identity-only OAuth client; store `WORKFLOW_GOOGLE_CLIENT_ID`, `WORKFLOW_GOOGLE_CLIENT_SECRET` (or corresponding `GITHUB` and `APPLE` names) in Cloudflare private bindings. Exact callback: `https://workflow.pidailey.workers.dev/api/auth/oauth/{provider}/callback`. Google uses `openid email`, GitHub uses verified primary email, Apple uses `email` and form_post; Apple client secret must be a valid rotating signed JWT. Incomplete configurations remain disabled and hidden. Never put provider secrets in this repository. Test real sign-in before enabling production access.
+
+Regression tests: `node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-oauth.mjs` and `node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs`.
