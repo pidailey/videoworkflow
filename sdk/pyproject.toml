@@ -3,13 +3,16 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pidailey-workflow"
-version = "0.1.1"
-description = "Python client for the Pidailey Workflow account portal"
+name = "subhajit-workflow"
+version = "1.0.0"
+description = "Python client for the Subhajit Workflow account portal"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
-authors = [{name = "Pidailey"}]
+authors = [{name = "Subhajit Maji"}]
+
+[project.scripts]
+subhajit-workflow = "subhajit_workflow.cli:main"
 
 [project.urls]
 Repository = "https://github.com/pidailey/videoworkflow"

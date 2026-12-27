@@ -30,3 +30,19 @@ class RateLimitError(HTTPStatusError):
     def __init__(self, status, retry_after=None):
         self.retry_after = retry_after
         super().__init__(status)
+
+
+class AccessDeniedError(WorkflowError):
+    """The current owner-assigned access does not permit the requested operation."""
+
+    def __init__(self, status, access, *, full=False):
+        self.status = status
+        self.access = access
+        self.full_required = full
+        if status == "pending":
+            message = "Owner approval is pending."
+        elif access == "none":
+            message = "The owner has not granted operational access."
+        else:
+            message = "Full access is required."
+        super().__init__(message)

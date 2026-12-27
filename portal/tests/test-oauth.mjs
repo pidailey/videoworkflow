@@ -19,6 +19,7 @@ let ip=1;
 const call=(path,opts={})=>portal.fetch(new Request(origin+path,{...opts,headers:{'CF-Connecting-IP':'192.0.2.'+(ip++%250+1),...(opts.headers||{})}}),env);
 assert.deepEqual((await (await call('/api/readiness')).json()).oauthProviders,[],'migration required');
 migrate('0002_oauth.sql');
+migrate('0003_portal_access.sql');
 assert.deepEqual(new Set((await (await call('/api/readiness')).json()).oauthProviders),new Set(['google','apple','github']));
 env.WORKFLOW_OAUTH_ENABLED='false';assert.equal((await call('/api/auth/oauth/google/start?mode=signup')).status,404);assert.deepEqual((await (await call('/api/readiness')).json()).oauthProviders,[]);env.WORKFLOW_OAUTH_ENABLED='true';
 assert.equal((await call('/api/auth/oauth/twitter/start?mode=signup')).status,404);
@@ -80,7 +81,7 @@ try{
  assert.equal((await workspace(gSession)).status,401);
  await start('google','login');r=await finish();assert(!session(r));
  // An unlinked verified account cannot hijack an existing email.
- raw.prepare("INSERT INTO portal_accounts VALUES(?,?,?,?,?,1,?,?)").run('fixture-existing','password@example.test','0'.repeat(32),'fixture-password-hash','approved',now(),now());
+ raw.prepare("INSERT INTO portal_accounts(id,email,salt,password_hash,status,revision,created,updated) VALUES(?,?,?,?,?,1,?,?)").run('fixture-existing','password@example.test','0'.repeat(32),'fixture-password-hash','approved',now(),now());
  person={sub:'google-two',email:'password@example.test'};await start();r=await finish();assert(!session(r));assert.equal(raw.prepare('SELECT count(*) n FROM portal_oauth_identities').get().n,1);
  // Unknown login subject never creates account.
  person={sub:'google-three',email:'new@example.test'};await start('google','login');r=await finish();assert(!session(r));assert.equal(raw.prepare('SELECT count(*) n FROM portal_accounts WHERE email=?').get(person.email).n,0);

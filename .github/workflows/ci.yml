@@ -36,6 +36,9 @@ jobs:
       - run: npm test
         working-directory: console
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
+      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-oauth.mjs
+      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
+      - run: node console/scripts/test-portal-access-ui.mjs
       - run: python scripts/test_drive_onboarding.py
         working-directory: console
       - run: python scripts/test_drive_rotation.py

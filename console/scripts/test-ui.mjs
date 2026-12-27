@@ -903,7 +903,7 @@ for(const markup of [staticModuleTemplate,hostedModules]){
  const launcher=markup.match(/<section id="console-home"[\s\S]*?<\/section>/)?.[0];assert(launcher);
  assert.equal([...launcher.matchAll(/data-module="([^"]+)"/g)].map(x=>x[1]).join(','),'pidailey,gng-house');
  assert(launcher.includes('<h1>Modules</h1>'));assert(launcher.includes('2 modules'));assert(!launcher.includes('Your apps'));assert(!launcher.includes('Applications'));
- assert(launcher.includes('<strong>Pidailey Workflow</strong>'));assert(launcher.includes('<strong>the gng house</strong>'));
+ assert(launcher.includes('<strong>Subhajit Workflow</strong>'));assert(launcher.includes('<strong>the gng house</strong>'));
  assert(launcher.includes('<button type="button" class="console-module-card" id="open-pidailey"'));
  const publicTag=launcher.match(/<(?:a|button)\b[^>]*\bid="open-gng-house"[^>]*>/)?.[0];assert(publicTag);
  assert(publicTag.startsWith('<a '));assert(publicTag.includes('href="https://pidailey.github.io/birthday/"'));assert(publicTag.includes('target="_blank"'));assert(publicTag.includes('rel="noopener noreferrer"'));assert(publicTag.includes('referrerpolicy="no-referrer"'));
@@ -933,7 +933,7 @@ const relativeLuminance=hex=>{const v=parseInt(hex,16)/255;return v<=.04045?v/12
 const contrast=(a,b)=>(relativeLuminance(a)+.05)/(relativeLuminance(b)+.05);
 assert(contrast('ff','10')>=4.5);assert(contrast('b8','18')>=4.5);assert(contrast('f0','08')>=4.5);
 console.log('PASS: OLED workspace, yellow actions and curated semantic data accents, pattern-distinct status/series, responsive drawer and footer removed.');
-assert(html.includes('Pidailey Workflow'));assert(!html.includes('id="lock-console"'));assert(html.includes('id="lock-mobile"'));assert(html.includes('id="lock-studio"'));assert(html.includes('id="back-console"'));
+assert(html.includes('Subhajit Workflow'));assert(!html.includes('id="lock-console"'));assert(html.includes('id="lock-mobile"'));assert(html.includes('id="lock-studio"'));assert(html.includes('id="back-console"'));
 const manifest54=JSON.parse(readFileSync(new URL('../pages/manifest.webmanifest',import.meta.url),'utf8'));
 assert.equal(manifest54.name,'Subhajit’s Console');assert.equal(manifest54.start_url,'/');
 const routeCode=app.slice(app.indexOf('function consoleWantsApp(){'),app.indexOf("$('#open-pidailey')?.addEventListener"));

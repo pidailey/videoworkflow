@@ -1,29 +1,30 @@
 """Standard-library HTTPS client for the existing Workflow account portal.
 
-Only the explicitly approved shared-run projection is available. This client
+Only owner-approved, role-scoped projections are available. This client
 does not start production runs, provide owner permissions, or expose artifacts.
 """
 
 import json
 import math
 import re
+from datetime import datetime
 from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
 from .errors import (
-    AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
     TransportError,
 )
 
 DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
 try:
-    _VERSION = version("pidailey-workflow")
+    _VERSION = version("subhajit-workflow")
 except PackageNotFoundError:
     _VERSION = "dev"
 # Cloudflare's workers.dev API supports a descriptive, non-browser User-Agent.
-USER_AGENT = f"pidailey-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
+USER_AGENT = f"subhajit-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
@@ -32,6 +33,10 @@ _STATES = frozenset(("pending", "ready", "claimed", "done", "completed",
                      "skipped", "blocked", "approved", "cancelled", "failed"))
 _FORMATS = frozenset(("short", "video", "clip", "workflow"))
 _PROVIDERS = frozenset(("google", "github", "apple"))
+_ACCESS = frozenset(("none", "read_only", "full"))
+_AGENTS = frozenset(("ChatGPT", "Gemini", "Claude", "Muse", "Unassigned"))
+_RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
+_DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
 _MAX_RESPONSE = 512 * 1024
 
 
@@ -64,11 +69,106 @@ def _session_cookie(headers):
     return c.value
 
 
+
+def _number(value):
+    if value is None:
+        return None
+    if type(value) not in (int, float) or value < 0:
+        raise ProtocolError("Invalid resource metric.")
+    try:
+        if not math.isfinite(value):
+            raise ProtocolError("Invalid resource metric.")
+    except OverflowError:
+        raise ProtocolError("Invalid resource metric.") from None
+    return value
+
+
+def _timestamp(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]{1,3})?)?Z)?", value
+    ):
+        raise ProtocolError("Invalid resource timestamp.")
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ProtocolError("Invalid resource timestamp.") from None
+    return value
+
+
+def _boolean(value):
+    if value is not None and type(value) is not bool:
+        raise ProtocolError("Invalid resource flag.")
+    return value
+
+
+def _project(value, fields):
+    if not isinstance(value, dict):
+        raise ProtocolError("Invalid aggregate resource summary.")
+    return {key: parse(value[key]) for key, parse in fields.items() if key in value}
+
+
+def _numeric_fields(*names):
+    return {name: _number for name in names}
+
+
+def _metrics(value):
+    return _project(value, _numeric_fields("requests", "errors", "subrequests", "cpuP50Ms", "cpuP99Ms"))
+
+
+def _deployments(value):
+    if not isinstance(value, list) or len(value) > 100:
+        raise ProtocolError("Invalid deployment summary.")
+    projected = []
+    for row in value:
+        item = _project(row, {"at": _timestamp})
+        source = row.get("source")
+        if not isinstance(source, str) or source not in _DEPLOYMENT_SOURCES:
+            raise ProtocolError("Invalid deployment source.")
+        item["source"] = source
+        projected.append(item)
+    return projected
+
+
+def _limits(value):
+    limits = _project(value, _numeric_fields(
+        "requestsDaily", "workers", "d1ReadsDaily", "d1WritesDaily", "d1StorageBytes",
+        "d1Databases", "d1SingleBytes", "cronTriggers", "cpuMs"
+    ))
+    if value.get("basis") != _RESOURCE_BASIS:
+        raise ProtocolError("Unknown resource limit basis.")
+    limits["basis"] = _RESOURCE_BASIS
+    return limits
+
+
+def _resource_summary(payload):
+    status = payload.get("status")
+    if status == "pending":
+        # No verified recorded observations are available; never invent metrics.
+        return {"status": "pending"}
+    if status != "ok" or "checkedAt" not in payload or "syncedAt" not in payload:
+        raise ProtocolError("Invalid resource summary status or timestamps.")
+    result = _project(payload, {
+        "checkedAt": _timestamp,
+        "syncedAt": _timestamp,
+        "window": lambda v: _project(v, {"start": _timestamp, "end": _timestamp, "todayUTC": _timestamp}),
+        "workers": lambda v: _project(v, {"count": _number, "today": _metrics, "last24h": _metrics}),
+        "d1": lambda v: _project(v, _numeric_fields("count", "storageBytes")),
+        "deployments": _deployments,
+        "cron": lambda v: _project(v, {"count": _number}),
+        "build": lambda v: _project(v, {"has_reached_build_minutes_limit": _boolean, "build_minutes_refresh_on": _timestamp}),
+        "limits": _limits,
+    })
+    result["status"] = "ok"
+    return result
+
+
 class WorkflowClient:
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
-    The default targets the Pidailey Workflow portal, never the owner Console.
+    The default targets the existing Workflow portal, never the owner Console.
     """
 
     def __init__(self, *, origin=DEFAULT_ORIGIN, timeout=30.0, _opener=None):
@@ -193,14 +293,17 @@ class WorkflowClient:
         """Return account status, email, and the sanitized shared run summaries."""
         payload, _ = self._request("GET", "/api/workspace", 200, authenticated=True)
         status, email, rows = payload.get("status"), payload.get("email"), payload.get("runs")
-        if status not in ("pending", "approved") or not isinstance(email, str) or not isinstance(rows, list):
-            raise ProtocolError("Invalid workspace response.")
+        access = payload.get("access")
+        if (status not in ("pending", "approved") or not isinstance(email, str)
+                or not isinstance(rows, list) or not isinstance(access, str)
+                or access not in _ACCESS):
+            raise ProtocolError("Invalid workspace response or unsupported access contract.")
         if len(rows) > 100:
             raise ProtocolError("Workspace exceeds the portal run limit.")
-        if status == "pending":
-            if rows:
-                raise ProtocolError("Pending account returned unexpected run data.")
-            return {"status": status, "email": email, "runs": []}
+        if status == "pending" or access == "none":
+            if rows or (status == "pending" and access != "none"):
+                raise ProtocolError("Restricted account returned unexpected run data or access.")
+            return {"status": status, "access": access, "email": email, "runs": []}
         safe = []
         for row in rows:
             if not isinstance(row, dict):
@@ -218,19 +321,51 @@ class WorkflowClient:
                 if (not isinstance(sid, str) or not _STEP.fullmatch(sid)
                         or not isinstance(state, str) or state not in _STATES):
                     raise ProtocolError("Invalid step summary.")
-                projected.append({"id": sid, "state": state})
+                item = {"id": sid, "state": state}
+                agent = step.get("agent")
+                if isinstance(agent, str) and agent in _AGENTS:
+                    item["agent"] = agent
+                projected.append(item)
             safe.append({"name": name, "format": fmt, "steps": projected})
-        return {"status": status, "email": email, "runs": safe}
+        return {"status": status, "access": access, "email": email, "runs": safe}
+
+    def _approved_workspace(self, *, full=False):
+        workspace = self.workspace()
+        if workspace["status"] != "approved" or workspace["access"] == "none":
+            raise AccessDeniedError(workspace["status"], workspace["access"])
+        if full and workspace["access"] != "full":
+            raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
+        return workspace
 
     def list_runs(self):
-        """Return the currently available shared run summaries."""
-        return self.workspace()["runs"]
+        """Return current shared run summaries (Read only or Full access)."""
+        return self._approved_workspace()["runs"]
+
+    def assignments(self, name=None):
+        """Return recorded AI assignments in the current approved run projection."""
+        if name is not None and (not isinstance(name, str) or not _RUN.fullmatch(name)):
+            raise ValueError("Invalid run name")
+        return [
+            {"run": row["name"], "step": step["id"], "state": step["state"], "agent": step["agent"]}
+            for row in self.list_runs() if name is None or row["name"] == name
+            for step in row["steps"] if "agent" in step
+        ]
 
     def run_status(self, name):
         """Return a shared run summary, or None if not in the approved projection."""
         if not isinstance(name, str) or not _RUN.fullmatch(name):
             raise ValueError("Invalid run name")
         return next((r for r in self.list_runs() if r["name"] == name), None)
+
+    def resources(self):
+        """Return the current safe recorded aggregate resource summary (Full only).
+
+        The role is checked fresh before this request and the server rechecks it
+        independently. A pending resource snapshot is not a usage estimate.
+        """
+        self._approved_workspace(full=True)
+        payload, _ = self._request("GET", "/api/resources", 200, authenticated=True)
+        return _resource_summary(payload)
 
     def logout(self):
         """End the server session; clear local session even if the request fails."""

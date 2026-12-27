@@ -29,7 +29,7 @@ const generic=challenge=>json({ok:true,challenge,message:'Check your mail inbox 
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
 export async function currentAccount(req,env){
  if(!portalReady(env))return null;const t=readCookie(req);if(!t)return null;
- return env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.status,a.revision FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sessionHash(env,t),now()).first();
+ return env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.status,a.access,a.revision FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sessionHash(env,t),now()).first();
 }
 export async function begin(req,env,purpose,ctx,send=sendCode){
  if(!portalReady(env)||!mailReady(env)||env.WORKFLOW_EMAIL_AUTH_ENABLED!=='true')return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
@@ -78,16 +78,45 @@ export async function verify(req,env){
  return json({ok:true},200,{'set-cookie':cookie(session)});
 }
 export async function logout(req,env){if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);const token=readCookie(req);if(token)await env.WORKFLOW_DB.prepare('DELETE FROM portal_sessions WHERE id=?').bind(sessionHash(env,token)).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
+const effectiveAccess=a=>a?.status==='approved'&&['read_only','full'].includes(a.access)?a.access:'none';
+const currentGrant=(a,b)=>!!b&&b.id===a.id&&b.status==='approved'&&b.revision===a.revision&&effectiveAccess(b)===effectiveAccess(a);
 export async function workspace(req,env){
  const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- if(a.status!=='approved')return json({status:'pending',email:a.email,runs:[]});
+ const access=effectiveAccess(a);if(access==='none')return json({status:a.status,email:a.email,access,runs:[]});
  if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.listSharedRuns!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
  const runs=await env.CONSOLE_SHARED.listSharedRuns();
- const latest=await currentAccount(req,env);if(!latest||latest.id!==a.id||latest.status!=='approved'||latest.revision!==a.revision)return json({error:'Account access changed'},403);
+ const latest=await currentAccount(req,env);if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  if(!runs||!Array.isArray(runs.runs)||runs.runs.length>100)return json({error:'Shared workflow data is temporarily unavailable'},503);
  // A second projection on portal output ensures no raw Console record escapes.
  const states=new Set(['pending','ready','claimed','done','completed','skipped','blocked','approved','cancelled','failed']);
- const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state}))})}
- return json({status:'approved',email:a.email,runs:safe});
+ const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(['Gemini','ChatGPT','Muse','Claude','Unassigned'].includes(s.agent)?{agent:s.agent}:{})}))})}
+ return json({status:'approved',email:a.email,access,runs:safe});
+}
+// Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const numeric=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1e15?x:null;
+const timestamp=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z)?$/.test(x)&&Number.isFinite(Date.parse(x))?x:null;
+const fields=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x,k)).map(k=>[k,numeric(x[k])]));
+const workerFields=['requests','errors','subrequests','cpuP50Ms','cpuP99Ms'];
+export function safeResources(m){
+ if(!record(m)||!['pending','ok'].includes(m.status))return null;
+ if(m.status==='pending')return {status:'pending'};
+ const out={status:'ok',checkedAt:timestamp(m.checkedAt),syncedAt:timestamp(m.syncedAt)};
+ if(record(m.window))out.window={start:timestamp(m.window.start),end:timestamp(m.window.end),todayUTC:timestamp(m.window.todayUTC)};
+ if(record(m.workers)){out.workers=fields(m.workers,['count']);for(const key of ['today','last24h'])if(record(m.workers[key]))out.workers[key]=fields(m.workers[key],workerFields)}
+ if(record(m.d1))out.d1=fields(m.d1,['count','storageBytes']);
+ if(Array.isArray(m.deployments)&&m.deployments.length<=10)out.deployments=m.deployments.filter(record).map(x=>({at:timestamp(x.at),source:['api','dashboard','wrangler','upload','rollback','deploy','version'].includes(x.source)?x.source:'Deployment'}));
+ if(record(m.cron)&&Number.isInteger(m.cron.count)&&m.cron.count>=0&&m.cron.count<=20)out.cron={count:m.cron.count};
+ if(record(m.build))out.build={has_reached_build_minutes_limit:typeof m.build.has_reached_build_minutes_limit==='boolean'?m.build.has_reached_build_minutes_limit:null,build_minutes_refresh_on:timestamp(m.build.build_minutes_refresh_on)};
+ if(record(m.limits))out.limits={basis:'Published Workers Free tier reference; billing plan not independently verified.',...fields(m.limits,['requestsDaily','workers','d1ReadsDaily','d1WritesDaily','d1StorageBytes','d1Databases','d1SingleBytes','cronTriggers','cpuMs'])};
+ return out;
+}
+export async function resources(req,env){
+ const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
+ if(effectiveAccess(a)!=='full')return json({error:'Full access required'},403);
+ if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.sharedResources!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
+ const snapshot=await env.CONSOLE_SHARED.sharedResources(),latest=await currentAccount(req,env);
+ if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
+ const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
 export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_challenges WHERE id IN (SELECT id FROM portal_challenges WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_sessions WHERE id IN (SELECT id FROM portal_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_limits WHERE rowid IN (SELECT rowid FROM portal_limits WHERE window<? LIMIT 500)').bind(t-172800)])}

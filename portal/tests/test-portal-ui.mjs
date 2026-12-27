@@ -15,11 +15,14 @@ const text=async(path,type)=>{
 };
 const [lr,login]=await text('/login',/text\/html/);
 const [,signup]=await text('/signup',/text\/html/);
-assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Pidailey Workflow<\/h1>/);
-assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey account<\/h1>/);
+assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Subhajit Workflow<\/h1>/);
+assert.match(login,/<title>Sign in · Subhajit Workflow<\/title>/);
+assert.match(signup,/<title>Sign up · Subhajit Workflow<\/title>/);
+for(const html of [login,signup])assert.doesNotMatch(html,/Pidailey Workflow/);
+assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Subhajit Workflow account<\/h1>/);
 assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
 assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
+for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>Subhajit Workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
 assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
@@ -136,11 +139,12 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready;
+ let readyData=ready,resourceResult={status:200,json:{status:'pending'}};
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
   if(path==='/api/workspace')r=result;
+  else if(path==='/api/resources')r=await resourceResult;
   else if(path==='/api/readiness')r={status:200,json:readyData};
   else if(path==='/api/auth/signup'||path==='/api/auth/login')r={status:202,json:{challenge:'synthetic-fixture'}};
   else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
@@ -150,7 +154,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:()=>({matches:true,addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,
+ return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -158,7 +162,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
 const h=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:['google','github','not-valid']});
 await flush();
 const n=h.nodes;
-assert.equal(n['form-title'].textContent,'Create your Pidailey account');
+assert.equal(n['form-title'].textContent,'Create your Subhajit Workflow account');
 assert.equal(n.password.autocomplete,'new-password');
 assert.equal(n['submit'].disabled,false);
 assert.equal(n['oauth-methods'].hidden,false);
@@ -204,7 +208,7 @@ h.setWorkspace({status:200,json:{status:'pending',email:'fixture@example.test',r
 await h.open('refresh');
 await h.open('nav-runs');
 assert(!n['workspace-content'].textContent.includes('DO_NOT_SHOW'));
-h.setWorkspace({status:200,json:{status:'approved',email:'fixture@example.test',runs:[{name:'sample-run',format:'short',steps:[{id:'stage-one',state:'done'}]}]}});
+h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[{name:'sample-run',format:'short',steps:[{id:'stage-one',state:'done',agent:'Gemini'}]}]}});
 await h.open('refresh');
 assert.match(n['workspace-content'].textContent,/sample-run/);
 function find(el,predicate){if(predicate(el))return el;for(const child of el.children??[]){if(typeof child==='object'){const node=find(child,predicate);if(node)return node}}}
@@ -212,7 +216,28 @@ const search=find(n['workspace-content'],el=>el.type==='search');
 assert(search,'approved view has real run filter');
 search.value='no-matching-value';search.oninput();assert.match(n['workspace-content'].textContent,/No matching runs/);assert(!n['workspace-content'].textContent.includes('sample-run'));
 search.value='sample';search.oninput();assert.match(n['workspace-content'].textContent,/sample-run/);
-await h.open('logout');
+assert.match(n['workspace-content'].textContent,/Gemini/);
+assert.match(n['workspace-content'].textContent,/Read-only/);
+assert(!h.requests.some(([p])=>p==='/api/resources'),'read-only never fetches resource data');
+const run={name:'role-test',steps:[{id:'assignment-1',state:'claimed',agent:'Claude'},{id:'assignment-2',state:'ready',agent:'PRIVATE_AGENT'}]};
+h.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test',runs:[run]}});
+await h.open('refresh');assert.match(n['workspace-content'].textContent,/No Workflow access/);assert(!n['workspace-content'].textContent.includes('role-test'));
+await h.open('nav-account');assert.match(n['workspace-content'].textContent,/None/);
+h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
+h.setResources({status:200,json:{status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:6,today:{requests:812,errors:null}},d1:{count:2,storageBytes:0},secret:'PRIVATE_RESOURCE'}});
+await h.open('nav-overview');await h.open('refresh');
+let roleText=n['workspace-content'].textContent;
+for(const s of ['Full access','Cloudflare resource usage','812','Unavailable','0 bytes','Claude'])assert(roleText.includes(s),s);
+for(const s of ['PRIVATE_RESOURCE','PRIVATE_AGENT'])assert(!roleText.includes(s),s);
+assert(h.requests.some(([p])=>p==='/api/resources'));
+h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[run]}});
+await h.open('refresh');assert(!n['workspace-content'].textContent.includes('812'));assert(!n['workspace-content'].textContent.includes('Cloudflare resource usage'));
+h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
+h.setResources({status:403,json:{error:'denied'}});await h.open('refresh');
+assert.match(n['workspace-content'].textContent,/Access changed/);assert(!n['workspace-content'].textContent.includes('role-test'));
+h.setResources({status:200,json:{status:'pending'}});await h.open('refresh');assert.match(n['workspace-content'].textContent,/Waiting for a verified resource report/);
+let resolveResource;h.setResources(new Promise(r=>resolveResource=r));const slow=h.open('refresh');await flush();await h.open('logout');resolveResource({status:200,json:{status:'ok',workers:{count:999}}});await slow;assert(!n['workspace-content'].textContent.includes('999'));
+
 assert.equal(n.auth.hidden,false);
 assert.equal(n.workspace.hidden,true);
 assert.equal(n['workspace-content'].textContent,'');

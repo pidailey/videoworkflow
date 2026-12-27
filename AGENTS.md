@@ -65,7 +65,7 @@ After successful installation only, with no run, step or standalone study reques
 
 ```
 Installation complete.
-Pidailey Workflow, created by Subhajit Maji.
+Subhajit Workflow, created by Subhajit Maji.
 ```
 
 Otherwise do the requested work or report setup failure.

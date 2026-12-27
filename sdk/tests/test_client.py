@@ -6,11 +6,11 @@ import unittest
 from email.message import Message
 from urllib.error import HTTPError, URLError
 
-from pidailey_workflow import (
-    AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+from subhajit_workflow import (
+    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
     TransportError, WorkflowClient,
 )
-from pidailey_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE
+from subhajit_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
 
 CHALLENGE = "A" * 43
 SESSION = "S" * 43
@@ -66,7 +66,7 @@ class ClientTests(unittest.TestCase):
         return WorkflowClient(_opener=opener, timeout=10), opener
 
     def test_login_verify_workspace_logout(self):
-        pending = {"status": "pending", "email": "person@example.invalid", "runs": []}
+        pending = {"status": "pending", "access": "none", "email": "person@example.invalid", "runs": []}
         client, opener = self.client(
             Response({"ok": True, "challenge": CHALLENGE}, 202),
             Response({"ok": True}, cookie=SET_COOKIE),
@@ -101,8 +101,8 @@ class ClientTests(unittest.TestCase):
         client.begin_login("person@example.invalid", "synthetic password")
         client.verify(CHALLENGE, "012345")
         client.logout()
-        from importlib.metadata import version
-        expected = f"pidailey-workflow/{version('pidailey-workflow')} (+https://github.com/pidailey/videoworkflow)"
+        expected = USER_AGENT
+        self.assertTrue(expected.startswith("subhajit-workflow/"))
         self.assertTrue(all(req.get_header("User-agent") == expected for req, _ in opener.calls))
 
     def test_signup_and_readiness(self):
@@ -118,7 +118,7 @@ class ClientTests(unittest.TestCase):
     def test_filter_run_projection(self):
         shared = {"name": "abc", "format": "short", "steps": [{"id": "01-research", "state": "done", "private": "x"}],
                   "artifact_url": "hidden"}
-        r = {"status": "approved", "email": "person@example.invalid", "runs": [shared], "secret": "x"}
+        r = {"status": "approved", "access": "read_only", "email": "person@example.invalid", "runs": [shared], "secret": "x"}
         client, _ = self.client(Response(r), Response(r), Response(r))
         expected = {"name": "abc", "format": "short", "steps": [{"id": "01-research", "state": "done"}]}
         self.assertEqual(client.list_runs(), [expected])
@@ -126,9 +126,116 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(client.run_status("missing"))
 
     def test_pending_rejects_run_leak(self):
-        client, _ = self.client(Response({"status": "pending", "email": "x", "runs": [{}]}))
+        client, _ = self.client(Response({"status": "pending", "access": "none", "email": "x", "runs": [{}]}))
         with self.assertRaises(ProtocolError):
             client.workspace()
+
+    def test_workspace_old_backend_missing_explicit_role_fails_closed(self):
+        client, _ = self.client(Response({"status": "approved", "email": "x", "runs": []}))
+        with self.assertRaises(ProtocolError):
+            client.workspace()
+
+    def test_none_and_pending_deny_operational_calls(self):
+        for status in ("approved", "pending"):
+            for method in ("list_runs", "run_status", "assignments"):
+                with self.subTest(status=status, method=method):
+                    client, _ = self.client(Response({"status": status, "access": "none", "email": "x", "runs": []}))
+                    with self.assertRaises(AccessDeniedError):
+                        getattr(client, method)(*(["abc"] if method == "run_status" else []))
+
+    def test_none_rejects_run_leak_and_pending_role_mismatch(self):
+        for payload in (
+            {"status": "approved", "access": "none", "email": "x", "runs": [{}]},
+            {"status": "pending", "access": "full", "email": "x", "runs": []},
+            {"status": "approved", "access": "owner", "email": "x", "runs": []},
+        ):
+            client, _ = self.client(Response(payload))
+            with self.assertRaises(ProtocolError):
+                client.workspace()
+
+    def test_recorded_assignments_only_and_role_recheck(self):
+        steps = [
+            {"id": "01-research", "state": "done", "agent": "Gemini", "secret": "hidden"},
+            {"id": "02-hooks", "state": "pending"},
+            {"id": "03-script", "state": "pending", "agent": "unknown"},
+        ]
+        shared = {"status": "approved", "access": "full", "email": "x",
+                  "runs": [{"name": "abc", "format": "short", "steps": steps}]}
+        denied = {"status": "approved", "access": "none", "email": "x", "runs": []}
+        client, _ = self.client(Response(shared), Response(shared), Response(denied))
+        self.assertEqual(client.assignments(), [
+            {"run": "abc", "step": "01-research", "state": "done", "agent": "Gemini"}
+        ])
+        self.assertEqual(client.assignments("missing"), [])
+        with self.assertRaises(AccessDeniedError):
+            client.assignments()
+
+    def test_resources_denied_before_endpoint_for_nonfull_role(self):
+        for status, access in (("pending", "none"), ("approved", "none"), ("approved", "read_only")):
+            client, opener = self.client(Response({"status": status, "access": access, "email": "x", "runs": []}))
+            with self.assertRaises(AccessDeniedError):
+                client.resources()
+            self.assertEqual(len(opener.calls), 1)
+            self.assertTrue(opener.calls[0][0].full_url.endswith("/api/workspace"))
+
+    def test_resources_pending_and_aggregate_projection(self):
+        full = {"status": "approved", "access": "full", "email": "x", "runs": []}
+        basis = "Published Workers Free tier reference; billing plan not independently verified."
+        stamp = "2026-12-27T01:00:00.000Z"
+        safe = {"status": "ok", "checkedAt": stamp, "syncedAt": None,
+                "window": {"start": stamp, "end": stamp, "todayUTC": "2026-12-27"},
+                "workers": {"count": 2, "today": {"requests": 1, "errors": 0, "cpuP50Ms": .5},
+                            "last24h": {"subrequests": None}},
+                "d1": {"count": 1, "storageBytes": 1048576},
+                "deployments": [{"at": stamp, "source": "api"}],
+                "cron": {"count": 1},
+                "build": {"has_reached_build_minutes_limit": False, "build_minutes_refresh_on": None},
+                "limits": {"basis": basis, "requestsDaily": 100000}}
+        unsafe = json.loads(json.dumps(safe))
+        unsafe["privateURL"] = "hidden"
+        unsafe["workers"]["account"] = "hidden"
+        unsafe["workers"]["today"]["secret"] = "hidden"
+        unsafe["deployments"][0]["scriptName"] = "hidden"
+        unsafe["limits"]["cost"] = "hidden"
+        client, opener = self.client(Response(full), Response({"status": "pending", "private": "hidden"}),
+                                     Response(full), Response(unsafe))
+        client._session = SESSION
+        self.assertEqual(client.resources(), {"status": "pending"})
+        self.assertEqual(client.resources(), safe)
+        self.assertEqual([req.full_url for req, _ in opener.calls], [DEFAULT_ORIGIN + p for p in (
+            "/api/workspace", "/api/resources", "/api/workspace", "/api/resources")])
+        self.assertTrue(all(req.get_header("Cookie") == f"{COOKIE}={SESSION}" for req, _ in opener.calls))
+
+    def test_timestamp_variants_and_no_date_fabrication(self):
+        full = {"status": "approved", "access": "full", "email": "x", "runs": []}
+        safe = {"status": "ok", "checkedAt": "2026-12-27T01:20Z", "syncedAt": None,
+                "window": {"todayUTC": "2026-12-27", "start": "2026-12-27T00:00:00Z", "end": None}}
+        client, _ = self.client(Response(full), Response(safe))
+        self.assertEqual(client.resources(), safe)
+        for payload in (
+            {"status": "ok", "checkedAt": "2026-13-01", "syncedAt": None},
+            {"status": "ok", "checkedAt": None},
+        ):
+            client, _ = self.client(Response(full), Response(payload))
+            with self.assertRaises(ProtocolError):
+                client.resources()
+
+    def test_resource_role_change_and_invalid_summary_fail_closed(self):
+        full = {"status": "approved", "access": "full", "email": "x", "runs": []}
+        client, _ = self.client(Response(full), failure(403))
+        client._session = SESSION
+        with self.assertRaises(AuthenticationError):
+            client.resources()
+        self.assertIsNone(client._session)
+        for payload in ({"status": "unknown"}, {"status": "ok", "workers": {"count": -1}},
+                        {"status": "ok", "checkedAt": "private"},
+                        {"status": "ok", "limits": {"basis": "private"}},
+                        {"status": "ok", "deployments": [{"source": "private"}]}):
+            payload.setdefault("checkedAt", None)
+            payload.setdefault("syncedAt", None)
+            client, _ = self.client(Response(full), Response(payload))
+            with self.assertRaises(ProtocolError):
+                client.resources()
 
     def test_auth_error_clears_cookie_and_no_body(self):
         client, _ = self.client(failure(403))
