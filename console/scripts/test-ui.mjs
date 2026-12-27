@@ -370,7 +370,7 @@ assert.deepEqual(statusFor(legacy).steps.find(s=>s.id==='05-reference').deps,['0
 assert.equal(statusFor(legacy).steps.find(s=>s.id==='05-reference').gate,'storyline');
 console.log('PASS: v4 optional parallel branch, real dependency readiness, skipped terminal states and legacy v3 gate discipline.');
 
-const renderBackendCode=app.slice(app.indexOf('const betterColabPolicy='),app.indexOf('async function request(kind'));
+const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
 const toolsCode=renderBackendCode+app.slice(app.indexOf('const WORKFLOW_VIEW_TABS='),app.indexOf('function render(){'));
 const techCode=app.slice(app.indexOf('function monitorRole()'),app.indexOf('function monitorNativeAccess()'));
 const techFixture="let monitorPermissions=null;"+techCode;
@@ -401,11 +401,26 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
  assert.match(out,/data-kind="render_backend" data-value="internal">Internal Hardware/);
  assert.match(out,/data-kind="render_backend" data-value="better_colab_mcp">Better Colab MCP/);
  assert(!out.includes('data-value="colab"'));assert(out.includes('Google Colab (legacy, retired)'));
- for(const statement of ['execution is unavailable until a permitted runtime is connected and verified','Free T4 is not guaranteed','Free T4 only; no paid compute or unpermitted remote automation'])assert(out.includes(statement),statement);
+ for(const statement of ['execution is unavailable until a permitted runtime is connected and verified','Free T4 is not guaranteed','Free T4 only; no paid compute or unpermitted remote automation','Runtime not verified','execution unverified'])assert(!out.includes(statement),statement);
  sample.render_backend='better_colab_mcp';assert(!vm.runInContext('current()',renderCtx).includes('Google Colab (legacy, retired)'));
- sample.view.waiting=null;sample.view.next={id:'09-render-qa',state:'pending',ready:true,label:'Render QA',agent:'Muse'};const chosen=vm.runInContext('current()',renderCtx);assert(!chosen.includes('data-kind="render_backend"'));assert(chosen.includes('Free T4 is not guaranteed'));assert(chosen.includes('execution is unavailable'));assert(chosen.includes('Runtime not verified'));sample.view.steps[0].state='done';assert(!vm.runInContext('current()',renderCtx).includes('Free T4 is not guaranteed'));
+ sample.view.waiting=null;sample.view.next={id:'09-render-qa',state:'pending',ready:true,label:'Render QA',agent:'Muse'};const chosen=vm.runInContext('current()',renderCtx);assert(!chosen.includes('data-kind="render_backend"'));assert(chosen.includes('Pending'));assert(!chosen.includes('Ready'));assert(!chosen.includes('In progress'));assert(!chosen.includes('Runtime not verified'));assert(!chosen.includes('Free T4 is not guaranteed'));
+ sample.render_backend='internal';const internal=vm.runInContext('current()',renderCtx);assert(internal.includes('Pending'));assert(!internal.includes('Ready'));assert.equal(chosen.replace('Better Colab MCP','Internal Hardware'),internal);
+ sample.render_backend='better_colab_mcp';sample.view.next={...sample.view.next,state:'blocked',ready:false,note:'Actual runtime error: job returned 503'};const failure=vm.runInContext('current()',renderCtx);assert(failure.includes('Actual runtime error: job returned 503'));assert(failure.includes('Blocked'));
+ sample.view.next={...sample.view.next,state:'failed'};assert(vm.runInContext('current()',renderCtx).includes('Failed'));
+ sample.view.next={...sample.view.next,state:'claimed',note:''};assert(vm.runInContext('current()',renderCtx).includes('In progress'));
+ sample.view.next=null;sample.view.steps[0].state='done';assert(vm.runInContext('current()',renderCtx).includes('Complete'));
+ const nodeSource=app.slice(app.indexOf('function nodeClass('),app.indexOf('function pipeline('));
+ assert.equal(vm.runInContext(nodeSource+";nodeClass({id:'09-render-qa',state:'pending',ready:true},null)",renderCtx),'pending');
+ assert.equal(vm.runInContext("nodeClass({id:'05-reference',state:'pending',ready:true},null)",renderCtx),'ready');
 }
-console.log('PASS: Better Colab MCP choice and provider proposal, Internal Hardware preserved, historical legacy label readable, retired choice unavailable.');
+{
+ const source=app.slice(app.indexOf('async function request(kind'),app.indexOf('function requests(){'));
+ const confirms=[],writes=[];const context=vm.createContext({activeRun:()=>({run:'example',revision:21}),technicalWrite:()=>true,confirm:message=>{confirms.push(message);return false},toast(){},fetch(){writes.push(1)}});
+ vm.runInContext(renderBackendCode+source,context);await vm.runInContext('request("render_backend","better_colab_mcp")',context);await vm.runInContext('request("render_backend","internal")',context);
+ assert.deepEqual(confirms.map(x=>x.replace('Better Colab MCP','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
+}
+assert(!app.includes('betterColabPolicy'));assert(!app.includes('Runtime not verified'));assert(!app.includes('Choice approved · execution unverified'));
+console.log('PASS: normal equivalent backend choice/approval flow, truthful pending and recorded failures, legacy label readable, retired choice unavailable.');
 
 vm.runInContext('desk().ideas.push({title:"<script>private</script>",why:"original",hook:4,fit:3,confidence:2,score:9})',dctx);
 assert(vm.runInContext('persistedDesk(desk()).ideas.length',dctx)===1);
