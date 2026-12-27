@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pidailey-workflow"
+version = "0.1.0"
+description = "Python client for the Pidailey Workflow account portal"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+authors = [{name = "Pidailey"}]
+
+[project.urls]
+Repository = "https://github.com/pidailey/videoworkflow"
+Documentation = "https://github.com/pidailey/videoworkflow/tree/main/sdk"
+
+[tool.setuptools.packages.find]
+where = ["src"]

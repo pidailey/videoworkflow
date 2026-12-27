@@ -1,0 +1,32 @@
+"""Exceptions that never contain response bodies, credentials or tokens."""
+
+class WorkflowError(Exception):
+    """Base class for SDK request errors."""
+
+
+class TransportError(WorkflowError):
+    """A connection, timeout or response read failed."""
+
+
+class ProtocolError(WorkflowError):
+    """The server returned an unexpected response."""
+
+
+class HTTPStatusError(WorkflowError):
+    """The server rejected the request."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"Workflow request failed (HTTP {status}).")
+
+
+class AuthenticationError(HTTPStatusError):
+    """The session is absent, expired or no longer authorized."""
+
+
+class RateLimitError(HTTPStatusError):
+    """The server limited requests; do not retry automatically."""
+
+    def __init__(self, status, retry_after=None):
+        self.retry_after = retry_after
+        super().__init__(status)
