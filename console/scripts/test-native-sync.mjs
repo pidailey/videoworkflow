@@ -136,6 +136,31 @@ let legacyCooldown=(await queueNative(env,['github'],124))[0];
 assert.equal(legacyCooldown.status,'deferred_backoff');assert.equal(Date.parse(legacyCooldown.nextAttempt),Date.parse(legacyAt)+30*60000);
 raw.prepare("DELETE FROM sync_inbox WHERE id='native:github:legacy-terminal'").run();
 
+// A long older provider horizon must survive more than forty newer expired
+// native/webhook failures, and protect previously queued signed webhook work.
+const windowNow=Date.now(),atWindow=ms=>new Date(windowNow+ms).toISOString();
+const futureWindow=atWindow(3*60*60000),expiredWindow=atWindow(-60*60000),oldWindow=atWindow(-5*60*60000);
+const insertWindow=raw.prepare("INSERT INTO sync_inbox(id,payload,status,created,updated,next_attempt,attempts,failure_kind) VALUES(?,?,?,?,?,?,?,?)");
+insertWindow.run('native:github:window-old','{}','failed',oldWindow,oldWindow,futureWindow,3,'transient');
+for(let i=0;i<42;i++){const recent=atWindow(-2*60*60000+i*1000);insertWindow.run((i%2?'github:':'native:github:')+'window-'+i,'{}','failed',recent,recent,expiredWindow,3,'transient')}
+insertWindow.run('github:window-ready',JSON.stringify({github:{sha,runs:['example']}}),'pending',oldWindow,oldWindow,null,0,null);
+const latestWindow=(await nativeStatus(env,['github'])).sources[0];
+assert.equal(latestWindow.status,'done');assert.equal(latestWindow.cooldownUntil,futureWindow);
+assert.equal((await queueNative(env,['github'],'window-guard'))[0].nextAttempt,futureWindow);
+let forbiddenReads=0;globalThis.fetch=async()=>{forbiddenReads++;throw Error('Cooldown must prevent provider fetch')};
+try{await processInbox(env)}finally{globalThis.fetch=saved}
+assert.equal(forbiddenReads,0);
+assert.deepEqual({...raw.prepare("SELECT status,next_attempt,attempts FROM sync_inbox WHERE id='github:window-ready'").get()},{status:'pending',next_attempt:futureWindow,attempts:0});
+raw.prepare("DELETE FROM sync_inbox WHERE id LIKE 'native:github:window-%' OR id LIKE 'github:window-%'").run();
+assert.equal((await nativeStatus(env,['github'])).sources[0].cooldownUntil,null);
+// Invalid explicit timestamp must not erase a valid legacy failed cooldown;
+// pending malformed timestamps have no invented retry horizon.
+insertWindow.run('github:window-invalid-failed','{}','failed',legacyAt,legacyAt,'not-a-date',3,'transient');
+insertWindow.run('github:window-invalid-pending','{}','pending',legacyAt,legacyAt,'not-a-date',0,'transient');
+assert.equal(Date.parse((await nativeStatus(env,['github'])).sources[0].cooldownUntil),Date.parse(legacyAt)+30*60000);
+raw.prepare("DELETE FROM sync_inbox WHERE id LIKE 'github:window-%'").run();
+
+
 assert.equal(JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload).runs[0].revision,2);
 const obs=()=>JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='github_observation'").get().payload);
 assert.deepEqual(obs().nativeEvidence,snap.nativeEvidence);

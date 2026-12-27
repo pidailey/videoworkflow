@@ -236,14 +236,11 @@ export async function cloudflareReconcile(env,fetcher=fetch){
 // half-hour cooldown, without pretending to know the provider's reset time.
 export async function providerCooldown(db,source){
  if(!sources.includes(source))return null;
- const rows=(await db.prepare("SELECT status,updated,next_attempt FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND failure_kind='transient' AND status IN ('pending','failed') ORDER BY updated DESC LIMIT 40").bind('native:'+source+':%',source==='github'?'github:%':'').all()).results;
- const now=Date.now(),end=Math.max(now,...rows.map(r=>{
-  const next=Date.parse(r.next_attempt||'');
-  if(Number.isFinite(next))return next;
-  const changed=Date.parse(r.updated||'');
-  return r.status==='failed'&&Number.isFinite(changed)?changed+30*60000:now;
- }));
- return end>now?new Date(end).toISOString():null;
+ // The longest valid horizon may belong to an older transient record.
+ // Aggregate in D1, not a recent-row window; match the atomic queue guard.
+ const row=await db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',MAX(COALESCE(julianday(next_attempt),CASE WHEN status='failed' THEN julianday(updated,'+30 minutes') END))) AS until FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND failure_kind='transient' AND status IN ('pending','failed')").bind('native:'+source+':%',source==='github'?'github:%':'').first();
+ const end=Date.parse(row?.until||'');
+ return Number.isFinite(end)&&end>Date.now()?new Date(end).toISOString():null;
 }
 // The preflight lookups are advisory only: another cron/manual request may
 // enqueue or defer the source between SELECT and INSERT. Keep the authoritative

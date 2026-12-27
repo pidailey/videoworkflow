@@ -204,6 +204,14 @@ const driveManagedFixture={sources:[{source:'github',status:'done',configured:tr
 statsContext.driveManagedFixture=driveManagedFixture;vm.runInContext('nativeSources=driveManagedFixture',statsContext);
 let managed=vm.runInContext('nativeStatusCard()',statsContext);
 assert(managed.includes('Google Drive</strong><span data-tone="pending">Composio only</span>'));assert(managed.includes('Roster verified at last check'));assert(managed.includes('Managed through Composio'));assert(!managed.includes('Provider credential setup required'));assert(!managed.includes('needs setup'));assert(managed.includes('GitHub reconciled'));assert(managed.includes('Cloudflare checked'));
+// A webhook may cool down after the latest native job completed successfully.
+driveManagedFixture.sources[0]={...driveManagedFixture.sources[0],lastSuccessAt:new Date().toISOString(),cooldownUntil:new Date(Date.now()+60000).toISOString()};
+managed=vm.runInContext('nativeStatusCard()',statsContext);
+assert(managed.includes('GitHub</strong><span data-tone="warning">Cooling down</span>'));assert(!managed.includes('data-tone="ok">Cooling down'));assert(managed.includes('Provider cooldown active; last verified data retained.'));assert(!managed.includes('GitHub reconciled'));assert(managed.includes('Last native success'));
+driveManagedFixture.sources[0].lastSuccessAt=null;
+managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Cooling down</span>'));assert(managed.includes('Provider cooldown active; no successful native read yet.'));assert(!managed.includes('last verified data retained'));
+delete driveManagedFixture.sources[0].cooldownUntil;
+managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="ok">done</span>'));assert(managed.includes('GitHub reconciled'));
 statsContext.data.roster.accessState='paused';managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Roster stale or access paused'));assert(!managed.includes('Roster verified at last check'));
 statsContext.data.roster={accessState:'fresh',syncedAt:new Date(Date.now()-71*60000).toISOString()};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster stale or access paused'));
 statsContext.data.roster={accessState:'unknown'};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster not yet verified'));
