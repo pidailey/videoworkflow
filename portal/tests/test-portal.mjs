@@ -59,9 +59,28 @@ try{
 
  // Signup never resets an existing password; wrong login never sends a code.
  praw.prepare('DELETE FROM portal_limits').run();let duplicate=await call('/api/auth/signup','POST',{email,password:'different secure password'});assert.equal(duplicate.status,202);assert.equal(sends.length,1);assert.equal((await call('/api/auth/login','POST',{email,password:'incorrect secure password'})).status,202);assert.equal(sends.length,1);
- r=await call('/api/auth/login','POST',{email,password:pass});assert.equal(r.status,202);j=await r.json();assert.equal(sends.length,2);assert.match(sends[1].text,/sign-in/);assert.equal((await call('/api/auth/verify','POST',{challenge:j.challenge,code:sends[1].code})).status,200);
+ // Strict CLI login is opt-in with fixed codes, no private account fields,
+ // and keeps browser/signup behavior, CSRF, OTP and owner checks unchanged.
+ const strict={'x-pidailey-login-mode':'strict'};
+ const invalidPair={error:'INVALID_CREDENTIALS'};
+ praw.prepare('DELETE FROM portal_limits').run();
+ const beforeInvalid=praw.prepare('SELECT COUNT(*) n FROM portal_challenges').get().n;
+ for(const [payload,error] of [[{email,password:'incorrect secure password'},'INCORRECT_PASSWORD'],[{email:'missing@example.test',password:pass},'EMAIL_NOT_REGISTERED']]){
+  const failure=await call('/api/auth/login','POST',payload,undefined,strict);
+  assert.equal(failure.status,401);assert.deepEqual(await failure.json(),{error});
+  assert.equal(failure.headers.get('cache-control'),'no-store');assert.equal(failure.headers.get('set-cookie'),null);
+ }
+ assert.equal(sends.length,1);assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_challenges').get().n,beforeInvalid);
+ assert.equal((await call('/api/auth/login','POST',{email,password:pass},undefined,{...strict,origin:'https://evil.test'})).status,403);
+ assert.equal((await call('/api/auth/signup','POST',{email,password:pass},undefined,strict)).status,202);
+ praw.prepare('DELETE FROM portal_limits').run();
+ r=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(r.status,202);j=await r.json();assert.equal(sends.length,2);assert.match(sends[1].text,/sign-in/);assert.equal((await call('/api/auth/verify','POST',{challenge:j.challenge,code:sends[1].code})).status,200);
  let replay=await call('/api/auth/verify','POST',{challenge:j.challenge,code:sends[1].code});assert.equal(replay.status,400);
  r=await admin(undefined,'POST',{id:a.id,action:'revoke',revision:7,confirmed:true});assert.equal(r.status,200);assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_sessions').get().n,0);
+ praw.prepare('DELETE FROM portal_limits').run();
+ let revoked=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(revoked.status,401);assert.deepEqual(await revoked.json(),invalidPair);assert.equal(sends.length,2);
+ for(let i=0;i<2;i++){let rejected=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(rejected.status,401);assert.deepEqual(await rejected.json(),invalidPair)}
+ assert.equal((await call('/api/auth/login','POST',{email,password:pass},undefined,strict)).status,429);assert.equal(sends.length,2);
  praw.prepare('DELETE FROM portal_limits').run();r=await call('/api/auth/signup','POST',{email:'other@example.test',password:pass});let other=await r.json();let wrong=sends.at(-1).code==='111111'?'222222':'111111';for(let i=0;i<5;i++)assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:wrong})).status,400);assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:sends.at(-1).code})).status,400);
  sender='wrong@example.test';await assert.rejects(sendCode(env,'target@example.test','123456','signup'),/Sender identity/);sender='youtube.pidailey@gmail.com';
  console.log('PASS: isolated portal signup + login OTP, fail closed when unconfigured, verified sender, password hash, no pre-approval runs, master-only approval, redaction, bounded attempts, replay/race, revocation and scope isolation.');

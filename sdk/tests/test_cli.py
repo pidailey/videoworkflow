@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from pidailey_workflow import cli
 from pidailey_workflow.errors import (
-    AuthenticationError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
+    AuthenticationError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
 )
 
 EMAIL = "person@example.invalid"
@@ -23,36 +23,31 @@ PENDING = {"status": "pending", "access": "none", "email": EMAIL, "runs": []}
 
 
 class CLITests(unittest.TestCase):
-    def invoke(self, args, client=None, inputs=(), secrets=(), hidden_failure=False):
+    def invoke(self, args, client=None, inputs=(), secrets=()):
         out, err = io.StringIO(), io.StringIO()
         client = client or Mock()
-        secret_mock = Mock(side_effect=list(secrets))
-        if hidden_failure:
-            secret_mock.side_effect = cli.SecureInputUnavailable
+        prompt_values = list(inputs[:1]) + list(secrets) + list(inputs[1:])
         with patch.object(cli, "WorkflowClient", return_value=client) as factory, \
-                patch("builtins.input", side_effect=list(inputs)) as prompt, \
-                patch.object(cli, "masked_input", side_effect=secret_mock), \
+                patch("builtins.input", side_effect=prompt_values + [EOFError]) as prompt, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(args)
-        return rc, out.getvalue(), err.getvalue(), factory, prompt, secret_mock
+        return rc, out.getvalue(), err.getvalue(), factory, prompt
 
     def test_banner_no_network(self):
-        rc, out, err, factory, prompt, secret = self.invoke([])
+        rc, out, err, factory, prompt = self.invoke([])
         self.assertEqual((rc, out, err), (0,
             "Installation complete.\nPython package created by Subhajit Maji.\n", ""))
         factory.assert_not_called()
         prompt.assert_not_called()
-        secret.assert_not_called()
 
     def test_help_lists_commands_and_examples_without_network(self):
-        rc, out, err, factory, prompt, secret = self.invoke(["help"])
+        rc, out, err, factory, prompt = self.invoke(["help"])
         self.assertEqual(rc, 0)
         for command in ("login", "readiness", "workspace", "list-runs", "status example-run", "run example-run", "assignments", "resources", "logout"):
             self.assertIn("pidailey-workflow " + command, out)
         self.assertIn("owner approval", out)
         factory.assert_not_called()
         prompt.assert_not_called()
-        secret.assert_not_called()
 
     def test_pending_owner_approval_denies_every_operational_command(self):
         for command in (["login"], ["workspace"], ["list-runs"], ["status", "demo"], ["assignments"], ["resources"]):
@@ -60,12 +55,12 @@ class CLITests(unittest.TestCase):
                 client = Mock()
                 client.begin_login.return_value = CHALLENGE
                 client.workspace.return_value = PENDING
-                rc, out, err, _, prompt, _ = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
+                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
                 self.assertEqual(rc, 1)
                 self.assertIn("Owner approval is pending", err)
                 self.assertNotIn("Signed in.", out)
                 self.assertNotIn('"runs"', out)
-                self.assertEqual(prompt.call_count, 1)
+                self.assertEqual(prompt.call_count, 3)
                 client.workspace.assert_called_once_with()
                 client.logout.assert_called_once_with()
 
@@ -73,12 +68,12 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = CHALLENGE
         client.workspace.side_effect = [APPROVED, PENDING]
-        rc, out, err, _, prompt, _ = self.invoke(
+        rc, out, err, _, prompt = self.invoke(
             ["login"], client, [EMAIL, "list-runs"], [PASSWORD, OTP]
         )
         self.assertEqual(rc, 1)
         self.assertIn("Owner approval is pending", err)
-        self.assertEqual(prompt.call_count, 2)
+        self.assertEqual(prompt.call_count, 4)
         self.assertEqual(client.workspace.call_count, 2)
         client.logout.assert_called_once_with()
 
@@ -88,12 +83,12 @@ class CLITests(unittest.TestCase):
                 client = Mock()
                 client.begin_login.return_value = CHALLENGE
                 client.workspace.return_value = NONE
-                rc, out, err, _, prompt, _ = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
+                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [PASSWORD, OTP])
                 self.assertEqual(rc, 1)
                 self.assertIn("not granted operational access", err)
                 self.assertNotIn("Signed in.", out)
                 self.assertNotIn('"runs"', out)
-                self.assertEqual(prompt.call_count, 1)
+                self.assertEqual(prompt.call_count, 3)
                 client.resources.assert_not_called()
                 client.logout.assert_called_once_with()
 
@@ -145,12 +140,11 @@ class CLITests(unittest.TestCase):
     def test_readiness_without_credentials(self):
         client = Mock()
         client.readiness.return_value = {"emailVerification": True, "oauthProviders": []}
-        rc, out, err, factory, prompt, secret = self.invoke(["readiness"], client)
+        rc, out, err, factory, prompt = self.invoke(["readiness"], client)
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(out)["emailVerification"])
         client.readiness.assert_called_once_with()
         prompt.assert_not_called()
-        secret.assert_not_called()
         client.begin_login.assert_not_called()
 
     def test_one_shot_workspace_auth_and_logout(self):
@@ -222,13 +216,56 @@ class CLITests(unittest.TestCase):
         self.assertNotIn("sensitive response", err)
         client.logout.assert_called_once_with()
 
-    def test_hidden_prompt_not_supported_fails_closed(self):
+    def test_non_tty_input_works_without_masking(self):
+        import sys
         client = Mock()
-        rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], hidden_failure=True)
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.return_value = APPROVED
+        out, err = io.StringIO(), io.StringIO()
+        # Exercise actual builtins.input over non-TTY stdin. No OTP or network.
+        inp = io.StringIO(f"{EMAIL}\n{PASSWORD}\n{OTP}\n")
+        with patch.object(cli, "WorkflowClient", return_value=client), \
+                patch.object(sys, "stdin", inp), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["workspace"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Password (visible): ", out.getvalue())
+        self.assertIn("Verification code: ", out.getvalue())
+        self.assertNotIn(PASSWORD, out.getvalue() + err.getvalue())
+        self.assertNotIn(OTP, out.getvalue() + err.getvalue())
+        client.begin_login.assert_called_once_with(EMAIL, PASSWORD)
+        client.verify.assert_called_once_with(CHALLENGE, OTP)
+
+    def test_eof_before_password_never_sends_request(self):
+        client = Mock()
+        rc, _, err, *_ = self.invoke(["workspace"], client, [EMAIL])
         self.assertEqual(rc, 1)
-        self.assertIn("secure masked input", err)
-        self.assertIn("https://workflow.pidailey.workers.dev/login", err)
+        self.assertIn("Input ended.", err)
         client.begin_login.assert_not_called()
+
+    def test_invalid_credentials_do_not_prompt_for_code(self):
+        client = Mock()
+        for code in ("EMAIL_NOT_REGISTERED", "INCORRECT_PASSWORD", "INVALID_CREDENTIALS"):
+            with self.subTest(code=code):
+                client = Mock()
+                client.begin_login.side_effect = InvalidCredentialsError(401, code)
+                rc, out, err, _, prompt = self.invoke(["login"], client, [EMAIL], [PASSWORD])
+                self.assertEqual(rc, 1)
+                self.assertEqual(err.strip(), code)
+                self.assertNotIn("Check your mail inbox", out)
+                self.assertEqual(prompt.call_count, 2)
+                client.verify.assert_not_called()
+                client.workspace.assert_not_called()
+                self.assertNotIn(PASSWORD, out + err)
+
+    def test_invalid_code_reports_clear_error(self):
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.verify.side_effect = InvalidVerificationCodeError(400)
+        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [PASSWORD, OTP])
+        self.assertEqual(rc, 1)
+        self.assertIn("verification code is invalid or expired", err)
+        client.workspace.assert_not_called()
+        self.assertNotIn(OTP, out + err)
 
     def test_progress_before_network_and_otp_no_secret_leak(self):
         client = Mock()
@@ -242,9 +279,9 @@ class CLITests(unittest.TestCase):
             seen.append("Code entered. Verifying your account and owner access..." in __import__("sys").stdout.getvalue())
         client.begin_login.side_effect = begin
         client.verify.side_effect = verify
-        rc, out, err, _, _, secret = self.invoke(["workspace"], client, [EMAIL], [PASSWORD, OTP])
+        rc, out, err, _, prompt = self.invoke(["workspace"], client, [EMAIL], [PASSWORD, OTP])
         self.assertEqual((rc, seen), (0, [True, True]))
-        self.assertTrue(all("hidden as ●" in call.args[0] for call in secret.call_args_list))
+        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Email: ", "Password (visible): ", "Verification code: "])
         self.assertNotIn(PASSWORD, out + err)
         self.assertNotIn(OTP, out + err)
 

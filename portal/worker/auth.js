@@ -37,16 +37,24 @@ export async function begin(req,env,purpose,ctx,send=sendCode){
  if(!email||!validPassword(password))return json({error:'Enter a valid email and a password of at least 12 characters.'},400);
  const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),mail=mac(env.WORKFLOW_AUTH_SECRET,'email',email);
  if(!await limit(db,'start-ip:'+ip,600,8,t)||!await limit(db,'start-email:'+mail,900,3,t))return json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'});
+ const strictLogin=purpose==='login'&&req.headers.get('x-pidailey-login-mode')==='strict';
  const challenge=randomToken(),id=challengeHash(env,challenge);
  const account=await db.prepare('SELECT id,salt,password_hash,status FROM portal_accounts WHERE email=?').bind(email).first();
  // The same expensive password operation occurs for invalid login and duplicate
- // signup; there is no account-existence signal in the response.
+ // signup. Legacy browser requests receive indistinguishable challenges. The
+ // strict CLI response uses fixed credential error codes only after hashing.
  const salt=purpose==='login'?(account?.salt||'00000000000000000000000000000000'):randomSalt();
  const hashed=await hashPassword(password,salt,env.WORKFLOW_AUTH_SECRET);
- if(purpose==='login'&&(!account||account.status==='revoked'||!safeEqual(hashed,account.password_hash))||purpose==='signup'&&account)return generic(challenge);
+ const matches=safeEqual(hashed,account?.password_hash||'0'.repeat(hashed.length));
+ if(purpose==='login'&&(!account||!['pending','approved'].includes(account.status)||!matches)){
+  if(!strictLogin)return generic(challenge);
+  const error=!account?'EMAIL_NOT_REGISTERED':!['pending','approved'].includes(account.status)?'INVALID_CREDENTIALS':'INCORRECT_PASSWORD';
+  return json({error},401);
+ }
+ if(purpose==='signup'&&account)return generic(challenge);
  // Limit public email volume regardless of account/IP rotation: 30/day UTC.
  // This is a hard cap, not a target or a billing guarantee.
- if(!await limit(db,'global-mail',86400,30,t))return generic(challenge);
+ if(!await limit(db,'global-mail',86400,30,t))return strictLogin?json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'}):generic(challenge);
  const accountId=purpose==='signup'?randomToken(16):account.id,code=sixDigitCode();
  await db.prepare("INSERT INTO portal_challenges(id,account_id,email,purpose,salt,password_hash,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sending',?,?)").bind(id,accountId,email,purpose,purpose==='signup'?salt:null,purpose==='signup'?hashed:null,otpHash(env,id,purpose,code),t+CODE_TTL,t).run();
  const deliver=async()=>{try{await send(env,email,code,purpose);await db.prepare("UPDATE portal_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(id,now()).run()}

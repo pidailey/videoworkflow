@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.0.1`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.0.2`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -38,12 +38,15 @@ python -m pidailey_workflow login
 
 Login prompts for email, password and an emailed six-digit code. The owner
 must approve the account and set its access level before operational commands
-become available. Passwords and codes are masked as circular dots (●) in secure interactive
-terminals. Press Return to submit; a progress message appears before each
-network request. If the terminal cannot disable input echo, the CLI refuses to
-read the secret instead of falling back to visible input. Use a compatible
-terminal or sign in on the Workflow website. Credentials and session tokens
-are not stored on disk.
+become available. Password and code input are visible, including on iPhone
+terminals; use a private terminal and avoid sharing the screen. Press Return
+to submit; a progress message appears before each network request. Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
+`INCORRECT_PASSWORD` for an incorrect password on an active account. Other
+rejections remain `INVALID_CREDENTIALS`. Requests are rate-limited; browser
+login retains its generic challenge behavior. A verification challenge does
+not guarantee mail delivery. The package
+does not print, save, or accept credentials as command-line arguments; sessions
+remain in memory.
 
 If submission stalls, `pidailey readiness` checks public service connectivity
 without sending a verification email. A timed-out verification request may
@@ -62,18 +65,18 @@ Read-only accounts can inspect the shared runs and recorded assignments.
 Full access adds the server-authorized aggregate resource monitor. None,
 pending and revoked accounts cannot access operational data. No role grants
 production mutations, private Console credentials, private provider identities
-or approval capabilities through the package. The separate private Console
+or approval capabilities through the package. The separate shadow planner is
+not a published SDK command and does not assign canonical steps. The separate private Console
 retains its existing master/Drive authentication.
 
 ## Python API
 
 ```python
-from getpass import getpass
 from pidailey_workflow import WorkflowClient
 
 client = WorkflowClient()
-challenge = client.begin_login(input("Email: "), getpass("Password: "))
-client.verify(challenge, getpass("Six-digit email code: "))
+challenge = client.begin_login(input("Email: "), input("Password (visible): "))
+client.verify(challenge, input("Six-digit email code: ").strip())
 try:
     workspace = client.workspace()
     if workspace["status"] == "approved" and workspace["access"] != "none":

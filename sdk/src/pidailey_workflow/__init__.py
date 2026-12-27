@@ -2,11 +2,12 @@
 
 from .client import WorkflowClient
 from .errors import (
-    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+    AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
 )
 
 __all__ = [
     "WorkflowClient", "WorkflowError", "AccessDeniedError", "AuthenticationError",
-    "HTTPStatusError", "ProtocolError", "RateLimitError", "RequestTimeoutError", "TransportError",
+    "HTTPStatusError", "InvalidCredentialsError", "InvalidVerificationCodeError",
+    "ProtocolError", "RateLimitError", "RequestTimeoutError", "TransportError",
 ]

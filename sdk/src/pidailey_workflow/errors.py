@@ -28,6 +28,18 @@ class AuthenticationError(HTTPStatusError):
     """The session is absent, expired or no longer authorized."""
 
 
+class InvalidCredentialsError(HTTPStatusError):
+    """The server rejected a strict login with a bounded, allowlisted code."""
+
+    def __init__(self, status, code=None):
+        self.code = code if code in ("EMAIL_NOT_REGISTERED", "INCORRECT_PASSWORD") else "INVALID_CREDENTIALS"
+        super().__init__(status)
+
+
+class InvalidVerificationCodeError(HTTPStatusError):
+    """The server rejected an invalid or expired verification code."""
+
+
 class RateLimitError(HTTPStatusError):
     """The server limited requests; do not retry automatically."""
 

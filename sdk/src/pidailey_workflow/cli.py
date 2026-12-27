@@ -6,9 +6,8 @@ import shlex
 import sys
 
 from .client import WorkflowClient
-from .terminal import SecureInputUnavailable, masked_input
 from .errors import (
-    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+    AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
 )
 
@@ -28,7 +27,7 @@ _EXAMPLES = """Examples:
   pidailey-workflow logout
 
 Operational commands require email/password, emailed code and owner approval.
-Passwords and codes are masked with ● in supported secure terminals.
+Password and code input are visible. Use a private terminal; do not share your screen.
 Read only and Full access can view runs and recorded assignments.
 Only Full access can view the safe resource summary. None and pending are locked.
 No credentials or sessions are saved; logout within login ends that session.
@@ -59,14 +58,14 @@ def _parser():
 
 def _authenticate(client):
     email = input("Email: ").strip()
-    password = masked_input("Password (hidden as ●, press Return): ")
+    password = input("Password (visible): ")
     try:
         print("Password entered. Requesting email verification code...", flush=True)
         challenge = client.begin_login(email, password)
     finally:
         del password
     print("Check your mail inbox for a six digit code.", flush=True)
-    code = masked_input("Verification code (hidden as ●, press Return): ")
+    code = input("Verification code: ").strip()
     try:
         print("Code entered. Verifying your account and owner access...", flush=True)
         client.verify(challenge, code)
@@ -79,10 +78,10 @@ def _json(value):
 
 
 def _report_error(exc):
-    if isinstance(exc, SecureInputUnavailable):
-        message = ("This terminal cannot provide secure masked input. No visible-input fallback is used. "
-                   "Use a terminal with secure TTY input, or open https://workflow.pidailey.workers.dev/login in your browser. "
-                   "If terminal input remains affected, restart the terminal.")
+    if isinstance(exc, InvalidCredentialsError):
+        message = exc.code
+    elif isinstance(exc, InvalidVerificationCodeError):
+        message = "The verification code is invalid or expired. Request a new code."
     elif isinstance(exc, AccessDeniedError):
         if exc.status == "pending":
             message = "Owner approval is pending. Operational commands are unavailable."
@@ -198,7 +197,7 @@ def _authenticated_command(client, args):
             result = _interactive(client, workspace)
         else:
             result = _action(client, args.command, getattr(args, "run", None), workspace=workspace)
-    except (WorkflowError, ValueError, SecureInputUnavailable) as exc:
+    except (WorkflowError, ValueError) as exc:
         _report_error(exc)
         result = 1
     except EOFError:

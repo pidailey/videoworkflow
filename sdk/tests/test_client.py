@@ -7,7 +7,7 @@ from email.message import Message
 from urllib.error import HTTPError, URLError
 
 from pidailey_workflow import (
-    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+    AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowClient,
 )
 from pidailey_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
@@ -86,6 +86,8 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
             self.assertEqual(req.get_method(), "POST")
         self.assertEqual(workspace.get_header("Cookie"), f"{COOKIE}={SESSION}")
+        self.assertEqual(login.get_header("X-pidailey-login-mode"), "strict")
+        self.assertIsNone(verify.get_header("X-pidailey-login-mode"))
         self.assertIsNone(login.get_header("Cookie"))
         self.assertIsNone(verify.get_header("Cookie"))
         self.assertTrue(all(t == 10 for r, t in opener.calls))
@@ -113,7 +115,38 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(client.readiness(), {"emailVerification": True, "oauthProviders": ["google"]})
         self.assertEqual(client.begin_signup("person@example.invalid", "synthetic password"), CHALLENGE)
         self.assertTrue(opener.calls[1][0].full_url.endswith("/api/auth/signup"))
+        self.assertIsNone(opener.calls[1][0].get_header("X-pidailey-login-mode"))
         self.assertIsNone(client._session)
+
+    def test_strict_login_and_code_rejections_are_distinct(self):
+        client, opener = self.client(failure(401), failure(400))
+        with self.assertRaises(InvalidCredentialsError) as caught:
+            client.begin_login("person@example.invalid", "synthetic password")
+        self.assertEqual(caught.exception.status, 401)
+        self.assertEqual(caught.exception.code, "INVALID_CREDENTIALS")
+        self.assertNotIn("sensitive", str(caught.exception))
+        with self.assertRaises(InvalidVerificationCodeError) as caught:
+            client.verify(CHALLENGE, "012345")
+        self.assertEqual(caught.exception.status, 400)
+        self.assertNotIn("sensitive", str(caught.exception))
+        self.assertEqual(len(opener.calls), 2)
+        self.assertIsNone(client._session)
+
+    def test_only_allowlisted_credential_codes_are_exposed(self):
+        for payload, expected in (
+            ({"error": "EMAIL_NOT_REGISTERED"}, "EMAIL_NOT_REGISTERED"),
+            ({"error": "INCORRECT_PASSWORD"}, "INCORRECT_PASSWORD"),
+            ({"error": "private@example.invalid"}, "INVALID_CREDENTIALS"),
+            ({"error": "INCORRECT_PASSWORD", "secret": "x" * 1000}, "INVALID_CREDENTIALS"),
+        ):
+            with self.subTest(expected=expected):
+                response = HTTPError(DEFAULT_ORIGIN, 401, "sensitive", headers(),
+                                     io.BytesIO(json.dumps(payload).encode()))
+                client, _ = self.client(response)
+                with self.assertRaises(InvalidCredentialsError) as caught:
+                    client.begin_login("person@example.invalid", "synthetic password")
+                self.assertEqual(caught.exception.code, expected)
+                self.assertNotIn("private@example.invalid", str(caught.exception))
 
     def test_filter_run_projection(self):
         shared = {"name": "abc", "format": "short", "steps": [{"id": "01-research", "state": "done", "private": "x"}],

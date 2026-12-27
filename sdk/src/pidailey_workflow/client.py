@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
 from .errors import (
-    AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
+    AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError,
 )
 
@@ -194,6 +194,8 @@ class WorkflowClient:
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if method == "POST":
             headers["Origin"] = self.origin
+        if method == "POST" and path == "/api/auth/login":
+            headers["X-Pidailey-Login-Mode"] = "strict"
         data = None
         if body is not None:
             try:
@@ -224,9 +226,27 @@ class WorkflowClient:
         except error.HTTPError as exc:
             status = exc.code
             retry = exc.headers.get("Retry-After") if exc.headers else None
-            exc.close()
+            credential_code = None
+            try:
+                if method == "POST" and path == "/api/auth/login" and status == 401:
+                    if exc.headers is not None and exc.headers.get_content_type() == "application/json":
+                        raw_error = exc.read(513)
+                        if len(raw_error) <= 512:
+                            detail = json.loads(raw_error.decode("utf-8"))
+                            if isinstance(detail, dict):
+                                code = detail.get("error")
+                                if isinstance(code, str) and code in ("EMAIL_NOT_REGISTERED", "INCORRECT_PASSWORD"):
+                                    credential_code = code
+            except (ValueError, UnicodeError, OSError, HTTPException, RecursionError):
+                pass
+            finally:
+                exc.close()
             if 300 <= status < 400:
                 raise ProtocolError("Redirects are disabled.") from None
+            if method == "POST" and path == "/api/auth/login" and status == 401:
+                raise InvalidCredentialsError(status, credential_code) from None
+            if method == "POST" and path == "/api/auth/verify" and status == 400:
+                raise InvalidVerificationCodeError(status) from None
             if authenticated and status in (401, 403):
                 self._session = None
                 raise AuthenticationError(status) from None
@@ -274,7 +294,8 @@ class WorkflowClient:
     def begin_login(self, email, password):
         """Request an emailed code and return its opaque challenge.
 
-        A challenge is not evidence of account existence or email delivery.
+        A strict login rejects invalid credential pairs; a challenge still does
+        not guarantee email delivery. Older servers may return generic challenges.
         """
         return self._begin("login", email, password)
 
