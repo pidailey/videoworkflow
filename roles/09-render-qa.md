@@ -1,4 +1,4 @@
-# 09-render-qa Render / QA (Muse)
+# 09-render-qa Render / QA (assigned agent)
 
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
@@ -28,9 +28,9 @@ Colab (after the owner picks it):
 4. With the Drive connector, find `subhajit-workflow/<run>/` and download `final.mp4`, `thumbnail.png` and `evidence.txt` (written last; if missing or older than this request, the render did not finish). Check the MP4 SHA-256 against `evidence.txt`.
 5. Share the MP4 and thumbnail, then do QA, register and report as usual.
 
-Rules: AGENTS.md. Inputs, skills and dependencies: workflow.json (`workflow.py context`). End your report with `## Handoff` (3–5 bullets).
+Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).
 
 
-For v4, verify the exact local final video with the controller. FFprobe verifies decodable MP4 video/audio streams, export dimensions, frame rate and duration; FFmpeg measures integrated loudness and true peak. Shorts/videos must match verified narration duration (up to a short ending) and the target loudness range. Clips have no narration prerequisite. Do not claim the technical checks pass without reading the actual verified artifact QA; report failures honestly and fix them. Verify the thumbnail from its actual local source. No automated technical check replaces full audiovisual QC.
+For v4/v5, verify the exact local final video with the controller. FFprobe verifies decodable MP4 video/audio streams, export dimensions, frame rate and duration; FFmpeg measures integrated loudness and true peak. Shorts/videos must match verified narration duration (up to a short ending) and the target loudness range. Clips have no narration prerequisite. Do not claim the technical checks pass without reading the actual verified artifact QA; report failures honestly and fix them. Verify the thumbnail from its actual local source. No automated technical check replaces full audiovisual QC.
 
 **New Shorts and Videos with a creative brief.** Verify the actual export so the registry receives decoded style measurements. Review reported drift against real scenes. Include important timestamps, caption readability, timing and any justified deviations in the handoff.

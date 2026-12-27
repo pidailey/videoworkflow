@@ -12,10 +12,10 @@ Shorts follow the `short` skill: Node canvas animation · Whisper (word timestam
 1080×1920, 30 fps (24 only if the reference demands), duration = narration + gentle end, ≈ −14 LUFS, music ducked, end fade.
 
 ## Voice
-Gemini TTS **Charon**. Direction format, quota, checks and trim: `roles/07-voice.md`. No heavy denoise; clean sentence ends. Gemini does not mux or burn captions.
+Gemini TTS **Charon**. Direction format, quota, checks and trim: `roles/07-voice.md`. No heavy denoise; clean sentence ends. The voice step does not mux or burn captions; use the verified assigned agent with authorized Charon capability.
 
 ## Reference learning
-For each new Short or Video with an owner-supplied public YouTube reference, Muse completes [reference learning](../codevideo/presets/README.md) before research starts. Art waits for the approved storyline and completed or skipped reference step. Otherwise use the pinned creative brief. Follow live dependencies for earlier runs. Only original assets belong in the new work.
+For each new Short or Video with an owner-supplied public YouTube reference, The assigned 05 agent completes [reference learning](../codevideo/presets/README.md) before research starts. Art waits for the approved storyline and completed or skipped reference step. Otherwise use the pinned creative brief. Follow live dependencies for earlier runs. Only original assets belong in the new work.
 
 ## Motion and art
 Purposeful animation; no still pose held over narration; no morph/region-move passed off as character animation; no code shapes over painted plates.

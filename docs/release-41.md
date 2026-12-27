@@ -1,5 +1,7 @@
 # Workflow Studio coordinated release (historical)
 
+Historical release record: pre-v5 defaults and cover references are not current instructions. Follow [AGENTS.md](../AGENTS.md) and [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md) for v5.
+
 This is the original release inventory, not the current Console navigation or
 workflow specification. Refer to [the live workflow definition](../workflow.json)
 and [Console guidance](../console/README.md) for current behavior.
@@ -19,10 +21,10 @@ authorize itself.
   do not autonomously contact a service, publish, claim a workflow step, or
   create a run. External providers must already be configured by the owner
   against the intended account; an unconfigured provider is unavailable.
-* Reference analysis is optional for Shorts/Videos. Muse may analyze an
+* Historical v2–v4 behavior: reference analysis was optional for Shorts/Videos. Muse could analyze an
   owner-provided existing YouTube reference for visual characteristics and
   inspiration. The initial release allowed parallel script work; new runs now
-  complete or skip reference learning before Gemini begins research. It is not a license to
+  complete or skip reference learning before the assigned research agent begins research. It is not a license to
   copy protected material, footage, characters, music, hooks, or assets.
   Without a reference the branch is skipped; original assets are produced
   according to the approved creative brief.

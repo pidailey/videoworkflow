@@ -1,6 +1,6 @@
 # Pidailey agent quick guide
 
-Follow [agent policy](../AGENTS.md#choose-the-task-first) and your card. Open only the section needed for this task.
+Follow [agent policy](../AGENTS.md#choose-the-task-first) and your card. V5 work requires manual owner selection and an actual trusted receipt; no default agent, shadow completion or stale evidence grants a claim. See [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 ## Live work
 

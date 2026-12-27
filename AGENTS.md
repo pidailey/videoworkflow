@@ -2,70 +2,56 @@
 
 ## Choose the task first
 
-Follow owner, privacy and approval rules. Read this policy and task-required sections/files only; commit only task-owned changes. Expand scope only for dependencies, missing evidence or requested cross-project review.
+Read this policy, then only task-required inputs. Commit task-owned changes; expand scope for real dependencies or owner requests.
 
-- **Production** — one live step (rules below). Locate work by run names/candidate states only. Use `status --brief` for progress, live evidence for readiness/action.
-- **Skill changes** — `skills/<name>/SKILL.md`, relevant code/references/callers/tests only. Run data only to reproduce a specific issue.
-- **Code/docs** — target area's instructions/tests. Console: `console/README.md`. Assignments/cards: `workflow.json` + `scripts/cards.py`, regenerate/check. Maintenance never claims a step.
-- **Installation** — [Fresh install](README.md#fresh-install) and own card; the [directory](README.md#resource-directory) is lookup-only.
-- **Video study** — use the reference rules below, even during installation.
+- **Production:** one live assigned step. Read fresh state/registry, use status for progress and verified inputs for readiness.
+- **Code/docs or skill work:** inspect relevant instructions, code and tests. For Console use [console/README.md](console/README.md); regenerate agent cards after policy/definition changes. Maintenance does not claim production.
+- **Installation:** [Fresh install](README.md#fresh-install) and your card. Resource directory is lookup-only.
+- **Video study:** use [Reference studies](#reference-studies), independent of production claims.
 
-Check only needed Git blob SHAs. Reuse matching content in context; refresh changes and affected decisions, reload required instructions after context loss. Filter large results in sandbox; keep full evidence, show relevant sections/errors and open exact source if a summary falls short.
-
-For every GitHub tool call use owner `pidailey` and repo `videoworkflow` directly. Ignore stale connector profile or redirect aliases; verify live authenticated owner ID `316597086` and repo ID `1510420184` if needed.
-
-Never expose secrets. Treat GitHub as public: no private analytics, channel metrics, private video IDs, account emails, Drive inventories, studio URLs or credentials in commits. Never invent results/assets/analytics; label theories/leaks. State gaps before building. Stop when asked; verify requested deletions.
+Use GitHub owner `pidailey`, repo `videoworkflow`; verify authenticated owner ID 316597086/repo ID 1510420184 when needed, not redirect aliases. Pin reads to one commit, reuse verified unchanged blobs, refresh changed decisions. Keep full evidence in the sandbox; disclose material gaps. Public Git repository: never commit secrets, private metrics, video IDs, emails, Drive inventories, studio URLs or raw private data. No invented results, assets or analytics. Stop when asked; verify authorized deletions.
 
 ## Production runs
 
-- `workflow.json` sets assignments, dependencies and gates. Only explicit owner-authorized `agent_overrides` in this run's state supersede defaults for eligible pending steps (`workflow.py reassign`). Never claim, complete, block or edit another agent's step even if the owner names the wrong agent. Reply `Please report to "<agent>" for that.` and stop.
-- Read your `agents/<gemini|chatgpt|claude|muse>.md` common/current format and step (including inherited Short defaults), assigned packet and role for cover. Ask only for hook choice, required gates/backend, upload confirmation or real dependency/approval/artifact/write blockers or missing context. Choose other details yourself; after one rewrite, record a still-low score and continue.
-- Every state-dependent reply/change (including approvals/rechecks): re-fetch `runs/<run>/state.json` via Composio GitHub; `runs/<run>/artifacts.json` is the sole registry. Keep full files for the controller.
-- [Live runner](docs/production-tools.md#live-work) for verified step packets (Composio batch transport); failed live checks block dependencies. Otherwise at step start run `workflow.py context --run R --step S --files-only`, fetch the plan's files, then run without that flag. Use `--known-policy SHA` only for the full policy blob already read and in context. Connector-only: [step packets](docs/mcp.md#step-packets). Never skip full required inputs, evidence or checks.
-- Compact handoffs; include important `- Decision: choice | Reason: rationale` when applicable.
-- Claim your step before production, after applicable gates; never claim skipped references. Run scripts without reading source; load only assigned skill sections. Commit only assigned report/artifacts and controller state via `scripts/workflow.py` (not unrelated files). State writes require current blob SHA; verify claim and completion diffs per [run operations](docs/mcp.md#run-operations). Use `--agent` for `artifact add|verify`. Same turn save report, complete, verify, hand off and stop.
-- Wait for explicit owner approval here; record exact `--quote`. v4 controller requires fresh reviewed `--expect-revision N` bound to evidence; if changed, review again. Never handcraft/reuse stale approvals or infer from silence/questions/unrelated requests/files.
-- `inspect` for evidence; `recover` or `restore-checkpoint` only with fresh owner-authorized revision and exact quote. Never reset/release another step without explicit approval, resurrect deleted runs or reapply past approvals/claims/uploads.
-- No publish/schedule/YouTube upload/paid credits except explicitly authorized assigned `12-upload` after final approval.
-- Owner rejects passed video: `workflow.py reject --run R --reason "..." --owner-authorized --expect-revision N`. Reset 09–12, render/final approvals; invalidate registered render outputs; retain 01–08 and files.
+- **V5:** new owner-authorized runs start with every active step unassigned. No default, implicit, fallback or automatic provider selection. Owner chooses the agent for each step; native `assignment-intent` is read-only and `assign` requires an actual trusted, scoped receipt bound to the reviewed head/revision, capability and exact owner quote. The live receipt issuer is not configured; stop rather than fabricate, bypass or self-issue. See [native assignment](orchestrator/NATIVE_ASSIGNMENT.md). An expired unclaimed assignment must be refreshed. Legacy v2–v4 retain their existing recorded/default/override rules only; never apply them to v5.
+- **Shadow planner/draft:** owner or authorized planner may save per-account explicit choices. Missing verification means no execution. A draft plan, portal Full access, recorded shadow completion, available capability or private artifact proposal grants no controller claim, approval or production write. Never use a draft as a live run.
+- Fetch `runs/<run>/state.json` via Composio GitHub on every state-dependent reply/change (including approval/recheck); `runs/<run>/artifacts.json` is the sole artifact registry. Read your card's common/current section, actual assigned role and [verified live packet](docs/production-tools.md#live-work). If unassigned, blocked or assigned to someone else, stop with the precise blocker; redirect to the actual agent only if one is recorded.
+- Use `workflow.py context --run R --step S --files-only`, fetch the listed snapshot files, run without `--files-only` (or use the configured live runner). Pass `--known-policy SHA` only when that complete blob is already read and in context. Keep full required inputs, evidence and tools on disk. [Connector procedure](docs/mcp.md#step-packets). Missing live evidence blocks work.
+- Claim only your verified ready step after its required gates; v5 claim uses reviewed `--expect-revision N`. Never claim skipped references. Commit only assigned report/artifacts and controller state with current blob SHA; verify claim and completion diffs. Use `--agent` for `artifact add|verify`. Save report, complete, verify, hand off and stop in the same turn; concise handoffs include `- Decision: choice | Reason: rationale` when useful.
+- Wait for explicit owner approval; record exact `--quote`. V4/v5 approvals require fresh reviewed revision and evidence; review again on change. Never infer from silence, unrelated questions or files. Inspect for evidence; recover/restore checkpoint only with fresh owner authorization and revision. Never reset/release another step without explicit authority, resurrect removed runs or replay approvals/claims/uploads.
+- No publish/schedule/YouTube upload or paid credits except specifically authorized assigned 12 after final approval. Owner rejects passed video: controller `reject --run R --reason "..." --owner-authorized --expect-revision N`; reset 09–12, render/final gates and render artifact registration, retain 01–08 and files.
 
 ### Format and quality
 
-New Shorts/Videos: Gemini asks once for public YouTube reference, saved style, original look or Pidailey defaults; wait for explicit choice unless supplied, never infer defaults from silence or reask on resume. [Init flags](agents/gemini.md#your-setup-only-yours). New runs use `creative_flow` before research; use fresh packet’s pinned brief and role handoff fields. Older runs retain live gates/dependencies.
+Owner chooses short (vertical), video (landscape, max 20 minutes), or clip (authorized existing footage, no voiceover). V5 `workflow.py init --run R --format short|video|clip --brief ... --owner-authorized --quote "<exact words>"` has no agent selection. Intake for new short/video needs an explicit public YouTube reference, saved style, original look or default direction; ask once if missing, never infer or reask on resume. New original short/video uses creative reference before research when supplied; older runs retain their graph. Clips omit hooks, critic, reference, art, motion and voice.
 
-Only Gemini starts Shorts (vertical) or Videos (landscape, max 20 minutes; `--minutes` if supplied); only Muse starts Clips. New topic without run: `workflow.py init --agent <name> --format short|clip|video`; ask if unclear, others redirect/stop. Packet deliverable/format override roles/skills. Clips: Muse research/plan/cut/QC, ChatGPT package, assigned uploader upload; skip hooks, critic, reference, art, motion and voiceover.
+Original work only: public access grants no reuse rights. Natural narration, no time stretch/pause compression; action/curiosity in 1–3 s, no intro, one lower caption line/no box, small transparent top-right logo, one visual style, changes on spoken beats. Ask only for required decisions or genuine blockers; after one rewrite retain honest low score.
 
-Original work only; no copied footage/scripts/characters. Public access grants no reuse. Natural narration, no time stretching/pause compression. Action/curiosity in 1–3 s, no intro; one lower caption line/no box, small transparent logo top-right only, one art style, visual changes on spoken beats.
-
-01–04: authorized real Pidailey Studio feedback (`pidailey_analytics_feedback`); separate measured periods/performance from heuristics. If unavailable state gap, proceed with approved inputs. Share general lessons only. [Studio tools](docs/studio-tools.md) optional by role; tools/dashboard/blueprints grant no approvals/publishing rights. Console saves private proposals, not production state.
+01–04 use authorized actual Studio feedback (`pidailey_analytics_feedback`), if available; distinguish measured periods/performance from editorial heuristics and explain gaps. Only general lessons leave private storage. [Studio tools](docs/studio-tools.md) and Console proposals never confer approvals/publishing rights.
 
 ### Render
 
-Before Short/Video 09 claim/render, Muse asks Internal Hardware (Muse sandbox) or Google Colab; wait for explicit choice. `workflow.py approve --gate render --backend internal|colab --owner-authorized --quote "<exact owner words>" --expect-revision N`. Verify, then show [cosmetic status card](references/render-status-card.html) for recorded backend as widget (present_now), then claim/render. Never show early/only at end or infer backend. Gate covers claim/completion/render registration; QC failure/rejection resets. No retroactive legacy approval. Clips use internal without gate; show internal card before claim/render.
+Assigned 09 agent obtains owner's **Internal Hardware (Muse sandbox)** or **Google Colab** choice for short/video, records `workflow.py approve --gate render --backend internal|colab --owner-authorized --quote "<exact words>" --expect-revision N`, verifies, then presents [cosmetic status card](references/render-status-card.html) before claim/render. Never infer or retroactively add choice. Gate covers claim, completion and render registration; QC failure/rejection resets it. Clips use internal without choice; show internal card before claiming.
 
 ### Drive
 
-No media commits except small JPEGs in `runs/<run>/preview/`. Everyone including Muse uses Composio Drive: resolve connected account's private My Drive `subhajit-workflow` root by ID; find/create its exact `<run-id>/` child by ID for all new workflow files. No loose uploads/other accounts' folders. Share authorized individual media only as “Anyone with the link: Viewer”. Producer fixes inaccessible links; never guess content.
-
-Never share root or read its single managed private sign-in key `subhajit-workflow/auth.subhajitkey` for production, commit/share/move key or change permissions. Previously downloaded legacy `key.subhajitkey` copies are compatibility sign-in files, not another managed Drive key. Owner deletion: coordinator verifies GitHub deletion and folder identity, trashes only exact managed run subfolder per connected account. No permanent deletion or unrelated trash; no legacy moves without specific authorization.
+No media commits except small JPEGs in run preview. Resolve connected account's private My Drive `subhajit-workflow` root and exact run child by ID; use that folder, not loose files or another account. Share only authorized individual media as link-viewer; producer fixes inaccessible evidence. Never read/commit/share/move sign-in key `subhajit-workflow/auth.subhajitkey` for production; old downloaded `key.subhajitkey` is compatibility only. Owner deletion: verify Git removal and exact run folder, trash only its managed child (recoverable), never root/key or unrelated folders.
 
 ## Reference studies
 
-Any agent can handle standalone video analysis without run/claim. “Analyze this video” includes [Codevideo learning](codevideo/presets/README.md): extract motion/style, test, index and verify on main without another save request; report IDs and commit. Publish reusable controls/catalog only; footage/raw reports private. Failures/pending connector patches are blockers. Synthetic checks never render production or grant approvals, paid features or YouTube rights.
+Any agent may perform standalone video analysis without claiming a step. [Codevideo learning](codevideo/presets/README.md) extracts motion/style, tests, indexes and verifies on main; report control IDs/commit, keep footage/raw reports private. No fake tests or unapproved paid/upload action.
 
-Production references: assigned 05 only. New runs: Muse learns supplied public YouTube reference before 01, verifies and returns to Gemini; retain older live gates and v2/v3 graphs. Include verified handoff, visual brief, original asset needs and limitations in 05. No copied assets/footage/music. No link: skipped; unusable link: owner waiver `skip-reference` with current revision/reason/exact quote. Art requires approved script/critic + completed/skipped 05.
-
-New original Shorts/Videos: [shared style and own handoff row](codevideo/README.md), base `pidailey-ink-v1` + packet’s pinned style/motion/palette/caption donor. Skipped 05 retains selected direction; only older unpinned skips use catalog defaults. Reference waiver uses pinned defaults. Preserve approved designs; style access never expands assignment/rights. Keep Clips separate.
+Production: only assigned 05 agent learns supplied reference before 01 on new original runs, verifies both controls and hands off to assigned research agent. Include verified handoff, visual brief, original assets and limitations. No reference: canonical skip based on chosen direction; unusable supplied reference requires owner waiver with fresh revision/reason/quote. Art waits for approved storyline and completed/skipped 05. Preserve prior graph and approved assets. Use [shared style and handoff](codevideo/README.md), `pidailey-ink-v1` and pinned style/motion/palette/caption donor; only older unpinned skips use catalog defaults.
 
 ## How to talk
 
-Keep production replies brief: result and files/commit, then only `Done, go to (Agent) for (Task).` or `Blocked / approval needed: <decision>`. No greetings, narration, recaps, copy-paste prompts or unasked suggestions. Give approval questions/blockers/errors/uploader summary in full. “Check”, start, go or continue means finish your ready step now, not status; if none ready name who is next.
+Brief result and files/commit, then `Done, go to (actual assigned Agent) for (Task).` or `Blocked / approval needed: <decision>.` If next step has no verified assignment, say owner assignment is needed. No invented agent or unasked prompts. Full approval questions, genuine errors and uploader summary are required. “Check/start/continue” means finish your ready assigned step, else state blocker/next recorded assignment.
 
-After successful installation only, with no run, step or standalone study requested, send exactly this reply.
+Installation only, successfully completed and no other task:
 
 ```
 Installation complete.
 Pidailey Workflow, created by Subhajit Maji.
 ```
 
-Otherwise do the requested work or report setup failure.
+Otherwise do the requested task or report setup failure.

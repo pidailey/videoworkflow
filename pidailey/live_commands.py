@@ -65,7 +65,7 @@ def execute_live(a, session, j, cfg, data):
         def check():
             with session.snapshot(a.run, "09") as run:
                 s = run.step("09")
-                wf.check_agent(s, "Muse")
+                wf.check_agent(s, getattr(a,"agent",None) if run.manual() else "Muse")
                 if (
                     run.head != a.head
                     or run.state["revision"] != a.revision

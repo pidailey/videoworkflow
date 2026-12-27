@@ -74,7 +74,7 @@ Keep the plan's base `style` set to `pidailey-ink-v1`. The [checker](../check.mj
 
 ## Style library
 
-Gemini asks once before research. For a public link use `--reference URL`. Muse needs an authorized local copy for the procedure above. For other choices use `--direction saved --selection selection.json`, `--direction original` or `--direction default`. Original starts with a distinct palette and brand captions. Supply an optional selection to customize it. Preserve the graph on earlier runs.
+Ask once at intake; the explicitly assigned 05 agent handles the reference. For a public link use `--reference URL`. The assigned reference agent needs an authorized local copy for the procedure above. For other choices use `--direction saved --selection selection.json`, `--direction original` or `--direction default`. Original starts with a distinct palette and brand captions. Supply an optional selection to customize it. Preserve the graph on earlier runs.
 
 - **Add** by studying an authorized source with the command above. This extracts reusable parameters without fine-tuning model weights. New studies also estimate median brightness, contrast, saturation, edge density and edge center. Inspect real frames for subject identity, composition and type. Never infer those from edge measurements alone.
 - **Mix** under Video review in the owner console or Styles in the private desk. Pick visual and motion records separately, choose brand captions or another style’s estimated geometry, then check the original animated preview. The preview approximates camera and type. Production applies brand safety limits. For newer catalog entries load the JSON output of `python3 -m codevideo.library list` from an updated checkout.

@@ -4,6 +4,10 @@ import argparse, datetime as dt, hashlib, json, math, os, re, shutil, subprocess
 from urllib.parse import urlparse,parse_qs
 from pathlib import Path
 from xml.etree import ElementTree as ET
+try:
+    from . import assignment_policy as manual_policy
+except ImportError:
+    import assignment_policy as manual_policy
 
 class Err(Exception): pass
 
@@ -98,6 +102,8 @@ class Run:
         if fmt not in self.wf["formats"]: raise Err(f"unknown format {fmt}")
         f = self.wf["formats"][fmt]; skip = f.get("skip", [])
         self.steps = {}
+        manual = self.manual()
+        roster = manual_policy.configured(self.wf) if manual else None
         for s in self.wf["steps"]:
             if s["id"] in skip: continue
             s = {**s, **f.get("steps", {}).get(s["id"], {})}
@@ -115,15 +121,31 @@ class Run:
             s["deps"] = [d for d in s["deps"] if d not in skip]
             s["inputs"] = [i for i in s["inputs"] if i.split(":")[0] not in skip]
             override = getattr(self, "state", {}).get("agent_overrides", {}).get(s["id"])
-            if override is not None:
+            if manual:
+                if override is not None: raise Err("v5 manual assignments cannot use legacy overrides")
+                record = manual_policy.assignment_record(self.state, s["id"], roster)
+                s["agent"] = record["agent"] if record else None
+            elif override is not None:
                 s["agent"] = cover_agent(s["id"], override)
             self.steps[s["id"]] = s
         unknown = set(getattr(self, "state", {}).get("agent_overrides", {})) - set(self.steps)
         if unknown: raise Err(f"unknown cover step: {', '.join(sorted(unknown))}")
+        if manual and set(self.state["manual_assignments"]) != set(self.steps): raise Err("manual assignment map differs from workflow graph")
+    def manual(self): return getattr(self, "state", {}).get("version", 0) >= manual_policy.VERSION
     def load(self):
         self.state = jload(self.dir / "state.json")
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
+        if self.manual():
+            logs=self.state.get("revision_log", [])
+            entry=logs[-1] if logs else {}
+            if (entry.get("revision")!=self.state["revision"] or entry.get("state_sha256")!=digest({k:v for k,v in self.state.items() if k!="revision_log"})
+                    or entry.get("artifacts_sha256")!=digest(self.arts)):
+                raise Err("v5 controller revision journal mismatch")
+            if set(self.state.get("steps",{}))!=set(self.steps): raise Err("v5 step graph differs from state")
+            for sid,v in self.state["steps"].items():
+                if v["state"] in ("claimed","done"): check_agent(self.steps[sid],v.get("agent"))
+                if v["state"]=="blocked" and not self.steps[sid].get("agent"): raise Err("unassigned v5 layer cannot be blocked by an agent")
         return self
     def step(self, sid):
         hit = [k for k in self.steps if k == sid or k.startswith(sid + "-")]
@@ -131,6 +153,7 @@ class Run:
         return self.steps[hit[0]]
     def st(self, sid): return self.state["steps"][sid]
     def ready(self, kind):
+        if self.manual() and not any(s.get("agent") and kind in s.get("produces", []) for s in self.steps.values()): return False
         return any(a["type"] == kind and a.get("verified") and (
             not self.modern() or (a.get("accessible") and isinstance(a.get("size"),int) and a["size"]>0
             and re.fullmatch(r"[0-9a-f]{64}",str(a.get("sha256","")))
@@ -214,6 +237,12 @@ class Run:
         self.save()
     def blockers(self, s):
         out = [f"dependency {d} not done" for d in s["deps"] if not self.satisfied(d)]
+        if self.manual():
+            record=self.state["manual_assignments"][s["id"]]
+            if not s.get("agent") or record is None:
+                out.insert(0,"manual agent assignment required")
+            elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.capability_current(record):
+                out.insert(0,"fresh verified agent capability required")
         if self.modern():
             for dep in s["deps"]:
                 expected = self.st(dep).get("report_sha256")
@@ -358,7 +387,7 @@ class Run:
         write(self.dir / "STATUS.md", self.status())
     def status(self):
         a = self.state["approvals"]
-        rows = [f"| {s['id']} | {s['agent']} | {self.st(s['id'])['state']} | {self.st(s['id']).get('updated','')} | {self.st(s['id']).get('note','')} |" for s in self.steps.values()]
+        rows = [f"| {s['id']} | {s['agent'] or 'Unassigned'} | {self.st(s['id'])['state']} | {self.st(s['id']).get('updated','')} | {self.st(s['id']).get('note','')} |" for s in self.steps.values()]
         return "\n".join([f"# STATUS — {self.name}", "", "<!-- generated from state.json; do not edit -->", "",
             f"- Topic: {self.state.get('topic','')}", *([f"- Visual reference: {self.state.get('reference') or 'none (optional)'}"] if self.modern() else []), f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
             *(["- Direction: " + self.state["creative"]["mode"]] if self.state.get("creative") else []),
@@ -366,6 +395,7 @@ class Run:
             f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.steps['09-render-qa']['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
 
 def check_agent(s, agent):
+    if not s.get("agent"): raise Err("Blocked / approval needed: manual agent assignment required")
     if (agent or "").strip().lower() not in [x.lower() for x in [s["agent"], *s["agent"].split("/")]]:
         raise Err(f'Please report to "{s["agent"]}" for that.')
 
@@ -662,6 +692,7 @@ def context_files(r, sid):
     """Plan a packet from workflow and state alone. This never certifies readiness."""
     s = r.step(sid)
     run = f"runs/{r.name}"
+    if not s.get("agent"): raise Err("Blocked / approval needed: manual agent assignment required")
     agent = s["agent"].split("/")[0].lower()
     inputs = {}
     for spec in s["inputs"]:
@@ -696,6 +727,7 @@ def context_files(r, sid):
 
 def context(r, sid, known_policy=None):
     s = r.step(sid); R = r.root
+    if not s.get("agent"): raise Err("Blocked / approval needed: manual agent assignment required")
     policy = R / "AGENTS.md"
     policy_text = (f"Using previously read AGENTS.md ({known_policy})."
                    if known_policy and known_policy == git_blob(policy)
@@ -739,7 +771,9 @@ def handoff(r):
     lines = [f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}).' for s in r.available()]
     if lines: return "\n".join(lines)
     for s in r.steps.values():
-        if r.st(s["id"])["state"] == "pending" and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
+        if r.st(s["id"])["state"] == "pending" and r.manual() and not s.get("agent") and all(r.satisfied(d) for d in s["deps"]):
+            return "Blocked / approval needed: manual agent assignment for "+s["id"]
+        if r.st(s["id"])["state"] == "pending" and s.get("agent") and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
             if s["id"] == "09-render-qa": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Owner must choose Internal Hardware or Google Colab before claim/render.'
             if s["id"] == "12-upload": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Final approval is asked there.'
             return f"Blocked / approval needed: {r.wf['gates'][s['gate']]}"
@@ -753,6 +787,9 @@ def handoff(r):
 def validate(root):
     root = Path(root); errors, warns = [], []
     wf = jload(root / "workflow.json"); ids = [s["id"] for s in wf["steps"]]; seen = set()
+    if wf["version"]>=manual_policy.VERSION:
+        try: manual_policy.configured(wf)
+        except ValueError as exc: errors.append(str(exc))
     if len(ids)!=len(set(ids)):errors.append("duplicate workflow step ids")
     for s in wf["steps"]:
         if s.get("optional") and s.get("optional")!="reference": errors.append(f"{s['id']}: unknown optional condition")
@@ -792,11 +829,14 @@ def validate(root):
         st = jload(f); fmt = wf["formats"].get(st.get("format", "short"), {})
         over = {**fmt.get("steps", {})}; name = f.parent.name
         owner = {sid: s["agent"] for sid, s in Run(root, name).load().steps.items()}
-        if st.get("started_by") != next(iter(owner.values())): errors.append(f"{name}: run must be started by {next(iter(owner.values()))}")
+        if st.get("version",2)>=manual_policy.VERSION:
+            start=st.get("start_authorization",{})
+            if st.get("started_by")!="Owner" or not isinstance(start.get("quote"),str) or not start["quote"].strip() or not start.get("at"): errors.append(f"{name}: v5 init requires explicit owner authorization")
+        elif st.get("started_by") != next(iter(owner.values())): errors.append(f"{name}: run must be started by {next(iter(owner.values()))}")
         for sid, v in st["steps"].items():
             if v["state"] in ("claimed", "done", "blocked") and sid in owner:
                 a = str(v.get("agent", "")).lower()
-                if a not in [n.lower() for n in [owner[sid], *owner[sid].split("/")]] and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid]}")
+                if not owner[sid] or a not in [n.lower() for n in [owner[sid], *owner[sid].split("/")]] and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
     return errors, warns
 
 def main(argv=None):
@@ -804,13 +844,13 @@ def main(argv=None):
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     sub = p.add_subparsers(dest="cmd", required=True)
     cmds = {}
-    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign inspect recover skip-reference restore-checkpoint".split():
+    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign assign assignment-intent inspect recover skip-reference restore-checkpoint".split():
         c = cmds[n] = sub.add_parser(n)
         if n != "validate": c.add_argument("--run", required=True)
-        if n in ("claim", "complete", "block", "context", "release", "reassign", "recover"): c.add_argument("--step", required=True)
-        if n in ("claim", "complete", "block", "reassign"): c.add_argument("--agent", required=True)
-        if n in ("claim", "complete", "block", "approve", "release", "reassign", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish"): c.add_argument("--expect-revision", type=int)
-        if n in ("approve", "release", "finish", "reject", "reassign", "recover", "skip-reference", "restore-checkpoint"): c.add_argument("--owner-authorized", action="store_true")
+        if n in ("claim", "complete", "block", "context", "release", "reassign", "assign", "assignment-intent", "recover"): c.add_argument("--step", required=True)
+        if n in ("claim", "complete", "block", "reassign", "assign", "assignment-intent"): c.add_argument("--agent", required=True)
+        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish"): c.add_argument("--expect-revision", type=int)
+        if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint"): c.add_argument("--owner-authorized", action="store_true")
     cmds["init"].add_argument("--format", default="short", choices=["short", "clip", "video"]); cmds["init"].add_argument("--minutes", type=float); cmds["init"].add_argument("--topic", default=""); cmds["init"].add_argument("--brief", default=""); cmds["init"].add_argument("--agent", default="")
     packet = cmds["context"].add_mutually_exclusive_group()
     packet.add_argument("--files-only", action="store_true", help="list packet paths as JSON before fetching inputs, without checking readiness")
@@ -836,6 +876,11 @@ def main(argv=None):
     cmds["block"].add_argument("--reason", required=True)
     cmds["release"].add_argument("--force", action="store_true")
     cmds["reassign"].add_argument("--quote", required=True, help="owner's exact approval words or delegated Console receipt")
+    cmds["init"].add_argument("--quote", default="", help="exact owner authorization for new v5 run")
+    for name in ("assign","assignment-intent"):
+        cmds[name].add_argument("--quote", required=True, help="owner's exact authorization of selected agent")
+        cmds[name].add_argument("--expect-head", required=True, help="exact reviewed canonical source SHA")
+    cmds["assign"].add_argument("--receipt-file", required=True, help="private signed capability receipt outside repository")
     cmds["reject"].add_argument("--reason", required=True)
     a = cmds["artifact"]; a.add_argument("action", choices=["add", "verify"]); a.add_argument("--agent", required=True); a.add_argument("--id", required=True)
     a.add_argument("--type"); a.add_argument("--file"); a.add_argument("--location"); a.add_argument("--source", default=""); a.add_argument("--license", default="")
@@ -859,9 +904,17 @@ def main(argv=None):
             if x.minutes is not None and (x.format != "video" or not 0 < x.minutes <= 20): raise Err("--minutes is for video only, up to 20")
             ref = public_reference(x.reference)
             if ref and x.format == "clip": raise Err("optional visual research is not used in clip runs")
-            r.use(x.format); first = next(iter(r.steps.values())); check_agent(first, x.agent)
-            r.state = {"started_by": first["agent"], "format": x.format, "minutes": x.minutes, "version": r.wf["version"], "run": r.name, "topic": x.topic, "brief": x.brief, "revision": 0,
+            r.use(x.format); first = next(iter(r.steps.values()))
+            manual_init = r.wf["version"] >= manual_policy.VERSION
+            if manual_init:
+                manual_policy.configured(r.wf)
+                if not x.owner_authorized or not x.quote.strip() or x.agent: raise Err("v5 init requires exact owner authorization; omit --agent (all layers unassigned)")
+            else: check_agent(first, x.agent)
+            r.state = {"started_by": "Owner" if manual_init else first["agent"], "format": x.format, "minutes": x.minutes, "version": r.wf["version"], "run": r.name, "topic": x.topic, "brief": x.brief, "revision": 0,
                        "approvals": {g: "pending" for g in r.wf["gates"] if g != "render" or x.format != "clip"}, "steps": {s: {"state": "pending"} for s in r.steps}}
+            if manual_init:
+                r.state["manual_assignments"] = {sid:None for sid in r.steps}
+                r.state["start_authorization"] = {"quote":x.quote.strip(),"at":now().isoformat()}
             if x.format == "clip" and (x.direction or x.selection):
                 raise Err("Clips use their own source intake")
             if r.modern() and x.format != "clip" and r.wf.get("creative_flow"):
@@ -870,6 +923,7 @@ def main(argv=None):
                     raise Err("Supply --reference URL for reference mode only, without --selection")
                 r.state["creative"] = direction(r.root, mode, jload(x.selection) if x.selection else None)
                 r.use(x.format)
+            elif manual_init: r.use(x.format)
             if ref: r.state["reference"] = ref
             if r.modern() and "05-reference" in r.steps and not ref:
                 r.state["steps"]["05-reference"] = {"state":"skipped","updated":now().isoformat(),"note":"No reference link supplied"}
@@ -892,7 +946,7 @@ def main(argv=None):
         r.load()
         rev = getattr(x, "expect_revision", None)
         lock = r.dir / ".lock"
-        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "recover", "skip-reference", "restore-checkpoint")
+        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "assign", "recover", "skip-reference", "restore-checkpoint")
         r.action = x.cmd
         if mutating:
             try: os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
@@ -900,7 +954,8 @@ def main(argv=None):
         try:
             if mutating: r.load()
             if rev is not None and rev != r.state["revision"]: raise Err(f"stale state: revision is {r.state['revision']}")
-            if r.modern() and x.cmd in ("finish","reject","reassign","release") and rev is None: raise Err("v4 owner action needs --expect-revision from fresh state")
+            if r.modern() and x.cmd in ("finish","reject","reassign","release") and rev is None: raise Err("v4+ owner action needs --expect-revision from fresh state")
+            if r.manual() and x.cmd == "claim" and rev is None: raise Err("v5 claim requires --expect-revision from fresh state")
             stamp = now().isoformat()
             if x.cmd == "status":
                 if x.write: write(r.dir / "STATUS.md", r.status())
@@ -1046,7 +1101,21 @@ def main(argv=None):
                     r.state["render_backend"] = x.backend
                     entry["backend"] = x.backend
                 r.state["approvals"][x.gate] = "approved"; r.state.setdefault("approval_log", []).append(entry); r.save(); print(handoff(r))
+            elif x.cmd in ("assign","assignment-intent"):
+                if not r.manual(): raise Err("manual assignment is for v5 runs; use legacy reassignment rules")
+                if not x.owner_authorized or not x.quote.strip() or rev is None: raise Err("exact owner authorization and --expect-revision required")
+                s=r.step(x.step);sid=s["id"];quote=x.quote.strip()
+                head=manual_policy.checkout_head(r.root,x.expect_head,r.name)
+                intent_sha=manual_policy.intent(r,sid,x.agent,head,quote)
+                if x.cmd=="assignment-intent":
+                    print(json.dumps({"run_id":r.name,"assignment_id":sid,"agent_id":x.agent,"source_head":head,"source_revision":rev,"input_digest":intent_sha}));return 0
+                record=manual_policy.verify_file(r,sid,x.agent,head,quote,x.receipt_file)
+                record["at"]=stamp
+                r.state["manual_assignments"][sid]=record
+                r.state.setdefault("assignment_log",[]).append({"step":sid,"from":s["agent"],"to":x.agent,"quote":quote,"at":stamp,"policy":"manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
+                r.use(r.state.get("format","short"));r.save();print(handoff(r))
             elif x.cmd == "reassign":
+                if r.manual(): raise Err("v5 reassignment requires fresh signed manual assign command")
                 if not x.owner_authorized or not x.quote.strip(): raise Err("reassign needs owner authorization and exact quote")
                 s = r.step(x.step); sid = s["id"]
                 if r.st(sid)["state"] != "pending": raise Err("only pending steps may be reassigned; release a claim first")
@@ -1073,7 +1142,11 @@ def main(argv=None):
                 kind = hit["type"] if hit else x.type
                 makers = [s for s in r.steps.values() if kind in s.get("produces", [])]
                 allowed = makers + ([s for s in r.steps.values() if kind in s.get("needs", [])] if x.action == "verify" else [])
-                if allowed and not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in allowed): check_agent(allowed[0], x.agent)
+                if r.manual():
+                    selected=[s for s in allowed if s.get("agent")]
+                    if not selected: raise Err("manual artifact producer/consumer assignment required")
+                    if not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in selected): check_agent(selected[0],x.agent)
+                elif allowed and not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in allowed): check_agent(allowed[0], x.agent)
                 if kind in ("timestamps", "final_video"):
                     render = r.steps["09-render-qa"]
                     if not r.gate_approved(render) and not r.legacy_render(render):

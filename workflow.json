@@ -1,5 +1,10 @@
 {
- "version": 4,
+ "version": 5,
+ "manual_assignment_policy": {
+  "version": 1,
+  "require_signed_capability": true,
+  "agents": ["Gemini", "ChatGPT", "Claude", "Muse/Subhajit"]
+ },
  "gates": {
   "topic": "Owner picks the topic",
   "storyline": "Owner approves the final script",

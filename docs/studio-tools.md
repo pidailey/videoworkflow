@@ -100,7 +100,7 @@ scorer is not a factual accuracy or performance predictor.
 `storyboard` validates shot timing, rejects overlaps, flags timeline gaps,
 and returns percentages for a visual timeline preview. A reference link is
 optional visual research, not reproduction permission or a mandatory gate.
-Use Muse's reference findings only as high-level visual inspiration and
+Use the recorded 05-reference findings only as high-level visual inspiration and
 original asset requirements.
 
 ```json

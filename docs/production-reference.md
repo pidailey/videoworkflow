@@ -10,13 +10,13 @@ Use [the quick guide](production-tools.md) for routine reads. Use `status --brie
 
 ```sh
 python3 -m pidailey status --run RUN
-python3 -m pidailey prepare --run RUN --step 02 --agent ChatGPT
+python3 -m pidailey prepare --run RUN --step STEP --agent AGENT
 python3 -m pidailey impact --run RUN --changed 03
 python3 -m pidailey review --run RUN --gate storyline
 python3 -m pidailey desk --run RUN
 ```
 
-Replace RUN with a live run. The desk also works without a run. Its address
+Replace RUN with a live run, STEP and AGENT with its verified current assignment. New v5 runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
 is private and temporary. Open it on the same computer. It binds only to
 loopback and saves script reviews outside the repository. It is separate from
 the hosted console. Keep private output, links, exports and analytics off GitHub.
@@ -49,7 +49,7 @@ the hosted console. Keep private output, links, exports and analytics off GitHub
   copies and the existing Drive rules. Commit any required art, motion or preview
   dependencies first. The controller stages and verifies report, registry and
   state in isolation before a single expected-parent Git push. It never retries
-  an ambiguous push. Reconcile on main before doing anything again. V4 only.
+  an ambiguous push. Reconcile on main before retrying. V4/v5 controller evidence-bound state. V5 claims additionally require an actual trusted assignment and reviewed revision. V5 `pidailey render` requires explicit `--agent AGENT`; legacy Muse default is historical only.
 - Immediately before an authorized upload, the assigned human-supervised uploader
   can use `reserve-upload --run RUN --head HEAD --revision N --agent AGENT`
   in the shared private channel journal. This requires a claimed upload and live
@@ -63,7 +63,7 @@ the hosted console. Keep private output, links, exports and analytics off GitHub
   need reconciliation. Never replay upload, owner approval or publishing.
 - `review` compares the current evidence with the previous private review of
   that gate, including source hashes. It grants no approval. Inspect `impact`
-  before an owner-authorized controller recovery. The tool never resets a run.
+  before an owner-authorized controller recovery. The tool never resets a run or grants assignment.
 - `python3 -m pidailey lint` checks generated cards and flags likely rule
   contradictions and duplication. Review matches in context.
 

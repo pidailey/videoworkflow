@@ -282,6 +282,10 @@ class Session:
             controller = "scripts/workflow.py"
             if controller in tree and wf.git_blob(Path(wf.__file__)) != tree[controller]:
                 raise ValueError("local controller differs from main, refresh the runner")
+            if run.manual():
+                assignment = "scripts/assignment_policy.py"
+                if assignment not in tree or wf.git_blob(Path(wf.manual_policy.__file__)) != tree[assignment]:
+                    raise ValueError("local manual assignment policy differs from main")
             if self.source.current() != head:
                 raise ValueError("snapshot expired")
             run.head = head

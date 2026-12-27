@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import workflow as wf
+from scripts import workflow as wf, cards
 from pidailey import desk, editorial, media, operations, packets, render
 from pidailey.live import Composio, Git, Session
 from pidailey.store import Journal, now
@@ -39,6 +39,10 @@ class Sandbox(unittest.TestCase):
                 dest = self.root / p.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(p, dest)
+        # Existing integration tests exercise historical v4 production semantics.
+        policy=wf.jload(self.root/"workflow.json");policy["version"]=4;wf.jdump(self.root/"workflow.json",policy)
+        for name in cards.AGENTS:
+            (self.root / "agents" / (name + ".md")).write_text(cards.card(policy, name), encoding="utf-8")
         self.j = Journal(self.home / "data", "default")
         self.addCleanup(self.j.db.close)
 

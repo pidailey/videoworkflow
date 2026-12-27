@@ -1,10 +1,6 @@
 # Pidailey Studio console source
 
-Portable source for the authenticated Cloudflare Worker and historical static
-frontend regression fixture. This directory deliberately excludes generated Pages files,
-deployment identifiers, account selectors, OAuth credentials, owner keys,
-private logs, provider response payloads, and real user data. Do not commit
-these from a deployment environment.
+Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 ## Task-local starting points
 Use the current Git blob hashes and open only the files for the requested change.
@@ -65,8 +61,7 @@ private key file, updates the one-way verifier only after file integrity
 verification, and revokes prior sessions. Intermediate recovery journals store
 only hashes, never raw keys. Do not retrieve or display key material.
 
-The console does not auto-publish or grant approval. Planning panels export
-local proposals for owner review or use by the repository's validators.
+The Console never auto-publishes or confers native approval. Private planner panels save proposals for review; canonical v5 assignment requires a genuine owner-authorized receipt, never a Console role alone.
 Provider-dependent operations require already configured authorized sources.
 The free-tier reference and observed quota counters are not a billing plan
 verification. Unapproved costs must not be incurred.
@@ -79,6 +74,8 @@ emails, selectors, OAuth tokens, or provider data in that record. A connected
 toolkit is not proof of live API health, remaining quota or provider cost.
 
 ## Console access policy
+
+Console master-key/Drive authentication and its three existing roles differ from the public Workflow email/password/OTP portal. The [portal access policy](../portal/README.md) and per-account draft planner are separate. Shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native v5 assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,

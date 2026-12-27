@@ -286,6 +286,7 @@ class ModernWorkflowTests(unittest.TestCase):
         # Keep this suite on the original, parallel v4 graph for in-flight runs.
         path = self.t / "workflow.json"
         cfg = W.jload(path)
+        cfg["version"] = 4  # Historical v4 fixture; new default is manual v5.
         cfg.pop("creative_flow")
         W.jdump(path, cfg)
         self.assertEqual(self.run_("init","--agent","Gemini"),0,self.err)
@@ -572,27 +573,37 @@ class ModernWorkflowTests(unittest.TestCase):
         self.assertFalse(W.qc_pass("Verdict: FAIL\n## Handoff\n"))
 
 class InitializationSafetyTests(unittest.TestCase):
+    version = 4
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        shutil.copy(ROOT / "workflow.json", self.root / "workflow.json")
+        cfg = W.jload(ROOT / "workflow.json")
+        cfg["version"] = self.version
+        W.jdump(self.root / "workflow.json", cfg)
 
     def init(self, topic, *extra):
+        authorization = (["--owner-authorized", "--quote", "Start synthetic run"]
+                         if self.version == 5 else ["--agent", "Muse"])
         return W.main(["--root", str(self.root), "init", "--run", "fixture-race",
-                       "--format", "clip", "--agent", "Muse", "--topic", topic, *extra])
+                       "--format", "clip", *authorization, "--topic", topic, *extra])
 
     def test_concurrent_same_run_init_has_exactly_one_winner(self):
         import concurrent.futures
         import threading
         from unittest.mock import patch
         barrier = threading.Barrier(2, timeout=5)
-        original = W.check_agent
+        target, member = (W.manual_policy, "configured") if self.version == 5 else (W, "check_agent")
+        original = getattr(target, member)
+        synced = threading.local()
         def synchronized_check(*args, **kwargs):
-            original(*args, **kwargs)
-            barrier.wait()
+            result = original(*args, **kwargs)
+            if not getattr(synced, "done", False):
+                synced.done = True
+                barrier.wait()
+            return result
         topics = ("first synthetic topic", "second synthetic topic")
-        with patch.object(W, "check_agent", synchronized_check):
+        with patch.object(target, member, synchronized_check):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(self.init, topics))
         self.assertEqual(sorted(results), [0, 2])
@@ -600,6 +611,9 @@ class InitializationSafetyTests(unittest.TestCase):
         state = W.jload(run / "state.json")
         self.assertEqual(state["topic"], topics[results.index(0)])
         self.assertEqual(state["revision"], 1)
+        if self.version == 5:
+            self.assertTrue(state["manual_assignments"])
+            self.assertTrue(all(value is None for value in state["manual_assignments"].values()))
         self.assertEqual(W.jload(run / "artifacts.json"), {"artifacts": []})
         self.assertEqual(self.init("must not overwrite"), 2)
         self.assertEqual(W.jload(run / "state.json"), state)
@@ -617,6 +631,9 @@ class InitializationSafetyTests(unittest.TestCase):
         self.assertFalse((run / "state.json").exists())
         self.assertEqual(self.init("must reconcile first"), 2)
         self.assertFalse((run / "state.json").exists())
+
+class ManualInitializationSafetyTests(InitializationSafetyTests):
+    version = 5
 
 class ExistingRunTests(unittest.TestCase):
     def test_repo_valid(self):

@@ -140,7 +140,7 @@ def preflight(run, sid, profile, providers, health, directory):
     matching.sort(key=lambda p: p["level"] != level)
     if not matching:
         errors.append("no authorized available zero-cost route")
-    covers = sorted(
+    covers = [] if run.manual() else sorted(
         {
             p["agent"]
             for p in candidates
@@ -191,11 +191,13 @@ def dispatch(session, journal, profile, name, execute=False):
     """Start independent ready jobs in the connected queue. Queue workers must recheck on dequeue."""
     if profile["channel"] != journal.channel:
         raise ValueError("channel mismatch")
-    providers = discover(profile)
     with session.snapshot(name) as run:
         if timeline(run)["changed"]:
             raise ValueError("modified evidence, review impact")
         ready = run.available()
+        if run.manual() and not ready:
+            return []  # No provider probe/enqueue before explicit verified assignment.
+        providers = discover(profile)
         health = check_health(
             run, lambda a: adapter(profile, "artifact", {"run": name, "artifact": a}),
             kinds={kind for step in ready for kind in step.get("needs", [])},

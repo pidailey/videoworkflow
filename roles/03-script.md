@@ -1,8 +1,8 @@
-# 03-script Scriptwriter (Gemini)
+# 03-script Scriptwriter (assigned agent)
 
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
-Rules: AGENTS.md. Inputs, skills and dependencies: workflow.json (`workflow.py context`). End your report with `## Handoff` (3–5 bullets).
+Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).
 
 ## Private feedback
 Use authorized private Pidailey Studio analytics feedback to inform pacing and structure when available; do not claim causal evidence or expose private analytics in the public report.
