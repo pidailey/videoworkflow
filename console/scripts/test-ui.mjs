@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
 const app=readFileSync(new URL('../pages/app.js',import.meta.url),'utf8'), html=readFileSync(new URL('../pages/index.html',import.meta.url),'utf8'), css=readFileSync(new URL('../pages/studio.css',import.meta.url),'utf8');
+assert(app.includes("'Updated '+fmt(w.syncedAt):'Awaiting first sync'"));assert(!app.includes(" · auto refresh"));
 // A stale operator environment must not turn the historical fixture into a
 // deployable full frontend or modify the synthetic outputs.
 const fixtureFiles=['index.html','key.js','app.js','studio.css'];
@@ -903,7 +904,7 @@ for(const markup of [staticModuleTemplate,hostedModules]){
  const launcher=markup.match(/<section id="console-home"[\s\S]*?<\/section>/)?.[0];assert(launcher);
  assert.equal([...launcher.matchAll(/data-module="([^"]+)"/g)].map(x=>x[1]).join(','),'pidailey,gng-house');
  assert(launcher.includes('<h1>Modules</h1>'));assert(launcher.includes('2 modules'));assert(!launcher.includes('Your apps'));assert(!launcher.includes('Applications'));
- assert(launcher.includes('<strong>Pidailey Workflow</strong>'));assert(launcher.includes('<strong>the gng house</strong>'));
+ assert(launcher.includes('<strong>Pidailey Workflow</strong>'));assert(markup.includes('<img class="brand-logo" src="/logo.png" alt="Pidailey" width="34" height="38"><div><strong>workflow</strong></div>'));assert(!markup.includes('<div><strong>Pidailey Workflow</strong><div class="small">Workflow studio</div></div>'));assert(launcher.includes('<strong>the gng house</strong>'));
  assert(launcher.includes('<button type="button" class="console-module-card" id="open-pidailey"'));
  const publicTag=launcher.match(/<(?:a|button)\b[^>]*\bid="open-gng-house"[^>]*>/)?.[0];assert(publicTag);
  assert(publicTag.startsWith('<a '));assert(publicTag.includes('href="https://pidailey.github.io/birthday/"'));assert(publicTag.includes('target="_blank"'));assert(publicTag.includes('rel="noopener noreferrer"'));assert(publicTag.includes('referrerpolicy="no-referrer"'));
