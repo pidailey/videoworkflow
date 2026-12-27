@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 
 from pidailey_workflow import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
-    TransportError, WorkflowClient,
+    RequestTimeoutError, TransportError, WorkflowClient,
 )
 from pidailey_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
 
@@ -245,6 +245,14 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(cm.exception.status, 403)
         self.assertNotIn("sensitive", str(cm.exception))
         self.assertIsNone(client._session)
+
+    def test_request_timeout_is_typed_and_no_retry(self):
+        for failure in (TimeoutError("secret"), URLError(TimeoutError("secret"))):
+            client, opener = self.client(failure)
+            with self.assertRaises(RequestTimeoutError) as cm:
+                client.readiness()
+            self.assertNotIn("secret", str(cm.exception))
+            self.assertEqual(len(opener.calls), 1)
 
     def test_rate_limit_no_retry(self):
         client, opener = self.client(failure(429, retry="600"))

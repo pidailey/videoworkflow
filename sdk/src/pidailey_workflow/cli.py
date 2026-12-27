@@ -1,16 +1,15 @@
 """Command-line interface for the Pidailey Workflow Python package."""
 
 import argparse
-import getpass
 import json
 import shlex
 import sys
-import warnings
 
 from .client import WorkflowClient
+from .terminal import SecureInputUnavailable, masked_input
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
-    TransportError, WorkflowError,
+    RequestTimeoutError, TransportError, WorkflowError,
 )
 
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
@@ -29,6 +28,7 @@ _EXAMPLES = """Examples:
   pidailey-workflow logout
 
 Operational commands require email/password, emailed code and owner approval.
+Passwords and codes are masked with ● in supported secure terminals.
 Read only and Full access can view runs and recorded assignments.
 Only Full access can view the safe resource summary. None and pending are locked.
 No credentials or sessions are saved; logout within login ends that session.
@@ -57,26 +57,18 @@ def _parser():
     return parser
 
 
-def _secret(prompt):
-    # Fail closed rather than let getpass fall back to visible input.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            return getpass.getpass(prompt)
-        except getpass.GetPassWarning:
-            raise ValueError("A terminal with hidden input is required.") from None
-
-
 def _authenticate(client):
     email = input("Email: ").strip()
-    password = _secret("Password: ")
+    password = masked_input("Password (hidden as ●, press Return): ")
     try:
+        print("Password entered. Requesting email verification code...", flush=True)
         challenge = client.begin_login(email, password)
     finally:
         del password
-    print("Check your mail inbox for a six digit code.")
-    code = _secret("Verification code: ")
+    print("Check your mail inbox for a six digit code.", flush=True)
+    code = masked_input("Verification code (hidden as ●, press Return): ")
     try:
+        print("Code entered. Verifying your account and owner access...", flush=True)
         client.verify(challenge, code)
     finally:
         del code, challenge
@@ -87,7 +79,11 @@ def _json(value):
 
 
 def _report_error(exc):
-    if isinstance(exc, AccessDeniedError):
+    if isinstance(exc, SecureInputUnavailable):
+        message = ("This terminal cannot provide secure masked input. No visible-input fallback is used. "
+                   "Use a terminal with secure TTY input, or open https://workflow.pidailey.workers.dev/login in your browser. "
+                   "If terminal input remains affected, restart the terminal.")
+    elif isinstance(exc, AccessDeniedError):
         if exc.status == "pending":
             message = "Owner approval is pending. Operational commands are unavailable."
         elif exc.access == "none":
@@ -104,13 +100,16 @@ def _report_error(exc):
         message = f"Workflow request failed (HTTP {exc.status})."
     elif isinstance(exc, ProtocolError):
         message = "The Workflow portal returned an unexpected response."
+    elif isinstance(exc, RequestTimeoutError):
+        message = ("Workflow request timed out. Check your connection using pidailey readiness; "
+                   "if you requested a code, wait for email before retrying.")
     elif isinstance(exc, TransportError):
-        message = "Unable to contact the Workflow portal."
+        message = "Unable to contact the Workflow portal. Try pidailey readiness to check your connection."
     elif isinstance(exc, ValueError):
-        message = "Invalid input or a terminal with hidden input is required."
+        message = "Invalid input."
     else:
         message = "Workflow request failed."
-    print(message, file=sys.stderr)
+    print(message, file=sys.stderr, flush=True)
 
 
 def _approved_workspace(client):
@@ -199,7 +198,7 @@ def _authenticated_command(client, args):
             result = _interactive(client, workspace)
         else:
             result = _action(client, args.command, getattr(args, "run", None), workspace=workspace)
-    except (WorkflowError, ValueError) as exc:
+    except (WorkflowError, ValueError, SecureInputUnavailable) as exc:
         _report_error(exc)
         result = 1
     except EOFError:

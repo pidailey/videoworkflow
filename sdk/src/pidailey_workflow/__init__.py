@@ -3,10 +3,10 @@
 from .client import WorkflowClient
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
-    TransportError, WorkflowError,
+    RequestTimeoutError, TransportError, WorkflowError,
 )
 
 __all__ = [
     "WorkflowClient", "WorkflowError", "AccessDeniedError", "AuthenticationError",
-    "HTTPStatusError", "ProtocolError", "RateLimitError", "TransportError",
+    "HTTPStatusError", "ProtocolError", "RateLimitError", "RequestTimeoutError", "TransportError",
 ]

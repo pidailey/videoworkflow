@@ -15,7 +15,7 @@ from urllib import error, request
 
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
-    TransportError,
+    RequestTimeoutError, TransportError,
 )
 
 DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
@@ -234,7 +234,13 @@ class WorkflowClient:
                 seconds = int(retry) if retry and retry.isascii() and retry.isdigit() and len(retry) <= 9 else None
                 raise RateLimitError(status, seconds) from None
             raise HTTPStatusError(status) from None
-        except (error.URLError, HTTPException, OSError):
+        except error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise RequestTimeoutError("Workflow request timed out.") from None
+            raise TransportError("Unable to contact the Workflow portal.") from None
+        except TimeoutError:
+            raise RequestTimeoutError("Workflow request timed out.") from None
+        except (HTTPException, OSError):
             raise TransportError("Unable to contact the Workflow portal.") from None
         try:
             result = json.loads(raw.decode("utf-8"))

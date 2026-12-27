@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.0.0`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.0.1`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -38,8 +38,16 @@ python -m pidailey_workflow login
 
 Login prompts for email, password and an emailed six-digit code. The owner
 must approve the account and set its access level before operational commands
-become available. Passwords and codes are hidden when the terminal supports
-secure input; credentials and session tokens are not stored on disk.
+become available. Passwords and codes are masked as circular dots (●) in secure interactive
+terminals. Press Return to submit; a progress message appears before each
+network request. If the terminal cannot disable input echo, the CLI refuses to
+read the secret instead of falling back to visible input. Use a compatible
+terminal or sign in on the Workflow website. Credentials and session tokens
+are not stored on disk.
+
+If submission stalls, `pidailey readiness` checks public service connectivity
+without sending a verification email. A timed-out verification request may
+already have reached the server; wait for email before retrying.
 
 - `help`: available syntax, command descriptions, and examples.
 - `readiness`: public server connectivity and verification availability only.

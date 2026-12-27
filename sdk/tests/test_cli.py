@@ -1,16 +1,14 @@
 """Offline CLI tests: no real authentication, OTP or HTTP traffic."""
 
 import contextlib
-import getpass
 import io
 import json
 import unittest
-import warnings
 from unittest.mock import Mock, patch
 
 from pidailey_workflow import cli
 from pidailey_workflow.errors import (
-    AuthenticationError, ProtocolError, RateLimitError, TransportError,
+    AuthenticationError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
 )
 
 EMAIL = "person@example.invalid"
@@ -30,10 +28,10 @@ class CLITests(unittest.TestCase):
         client = client or Mock()
         secret_mock = Mock(side_effect=list(secrets))
         if hidden_failure:
-            secret_mock.side_effect = lambda prompt: warnings.warn("fallback", getpass.GetPassWarning)
+            secret_mock.side_effect = cli.SecureInputUnavailable
         with patch.object(cli, "WorkflowClient", return_value=client) as factory, \
                 patch("builtins.input", side_effect=list(inputs)) as prompt, \
-                patch.object(cli.getpass, "getpass", side_effect=secret_mock), \
+                patch.object(cli, "masked_input", side_effect=secret_mock), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(args)
         return rc, out.getvalue(), err.getvalue(), factory, prompt, secret_mock
@@ -228,8 +226,39 @@ class CLITests(unittest.TestCase):
         client = Mock()
         rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], hidden_failure=True)
         self.assertEqual(rc, 1)
-        self.assertIn("terminal with hidden input", err)
+        self.assertIn("secure masked input", err)
+        self.assertIn("https://workflow.pidailey.workers.dev/login", err)
         client.begin_login.assert_not_called()
+
+    def test_progress_before_network_and_otp_no_secret_leak(self):
+        client = Mock()
+        client.begin_login.return_value = CHALLENGE
+        client.workspace.return_value = APPROVED
+        seen = []
+        def begin(email, password):
+            seen.append("Password entered. Requesting email verification code..." in __import__("sys").stdout.getvalue())
+            return CHALLENGE
+        def verify(challenge, code):
+            seen.append("Code entered. Verifying your account and owner access..." in __import__("sys").stdout.getvalue())
+        client.begin_login.side_effect = begin
+        client.verify.side_effect = verify
+        rc, out, err, _, _, secret = self.invoke(["workspace"], client, [EMAIL], [PASSWORD, OTP])
+        self.assertEqual((rc, seen), (0, [True, True]))
+        self.assertTrue(all("hidden as ●" in call.args[0] for call in secret.call_args_list))
+        self.assertNotIn(PASSWORD, out + err)
+        self.assertNotIn(OTP, out + err)
+
+    def test_network_timeout_has_clear_message_and_no_retry(self):
+        client = Mock()
+        client.begin_login.side_effect = RequestTimeoutError("private details")
+        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [PASSWORD])
+        self.assertEqual(rc, 1)
+        self.assertIn("Password entered.", out)
+        self.assertIn("request timed out", err)
+        self.assertIn("pidailey readiness", err)
+        self.assertNotIn("private details", err)
+        client.begin_login.assert_called_once()
+        client.verify.assert_not_called()
 
     def test_logout_failure_is_reported(self):
         client = Mock()

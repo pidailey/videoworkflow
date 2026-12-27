@@ -8,6 +8,10 @@ class TransportError(WorkflowError):
     """A connection, timeout or response read failed."""
 
 
+class RequestTimeoutError(TransportError):
+    """The portal did not respond before the network timeout."""
+
+
 class ProtocolError(WorkflowError):
     """The server returned an unexpected response."""
 
