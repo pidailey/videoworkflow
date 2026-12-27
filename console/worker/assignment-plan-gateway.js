@@ -45,11 +45,11 @@ function safeProjection(j,run){
  return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,fresh:j.fresh,layers}
 }
 export async function assignmentPlanGateway(req,env,actor,body,recheck){
- const url=new URL(req.url),run=url.searchParams.get('run');
+ const url=new URL(req.url),blueprint=url.pathname==='/api/assignment-blueprint',parameter=blueprint?'format':'run',input=url.searchParams.get(parameter),run=blueprint?'draft-'+input:input;
  if(!actor||!['owner','drive'].includes(actor.scope)||!['full','read_only'].includes(actor.role)||req.method==='POST'&&actor.role!=='full'||typeof recheck!=='function'||!await recheck())return err(403,'Access denied');
- if(!['GET','POST'].includes(req.method))return err(405,'Method not allowed');
- if(!scopeId(run)||url.searchParams.getAll('run').length!==1||[...url.searchParams.keys()].some(k=>k!=='run'))return err(400,'Invalid run');
- if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||!body||Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_revision'||body.confirmed!==true||!assignmentId(body.assignment_id)||!agentId(body.agent_id)||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision)))return err(400,'Invalid selection request');
+ if(!['GET','POST'].includes(req.method)||blueprint&&req.method!=='POST')return err(405,'Method not allowed');
+ if((blueprint?!['short','video','clip'].includes(input):!scopeId(run))||url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(k=>k!==parameter))return err(400,'Invalid run');
+ if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||!body||typeof body!=='object'||Array.isArray(body)||body.confirmed!==true||(blueprint?Object.keys(body).join(',')!=='confirmed':Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_revision'||!assignmentId(body.assignment_id)||!agentId(body.agent_id)||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision))))return err(400,'Invalid selection request');
  const secret=env.ORCHESTRATION_AUTH_SECRET,service=env.ORCHESTRATION_SERVICE,configuredOrigin=env.ORCHESTRATION_ORIGIN;
  let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
  if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||!service||typeof service.fetch!=='function')return err(503,'Assignment planning unavailable');
@@ -57,7 +57,7 @@ export async function assignmentPlanGateway(req,env,actor,body,recheck){
   const principal=await planPrincipal(env,actor);if(!principal)return err(actor.scope==='drive'?403:503,'Assignment planning unavailable');
   const jwt=await sign(secret,run,principal,Math.floor(Date.now()/1000));
   if(!await recheck())return err(403,'Access denied');
-  const upstream=await service.fetch(new Request(new URL('/v1/runs/'+encodeURIComponent(run)+'/plan',origin),{method:req.method,redirect:'error',headers:{authorization:'Bearer '+jwt,...(req.method==='POST'?{'content-type':'application/json'}:{})},...(req.method==='POST'?{body:JSON.stringify(body)}:{})}));
+  const upstream=await service.fetch(new Request(new URL(blueprint?'/v1/blueprints/'+input:'/v1/runs/'+encodeURIComponent(run)+'/plan',origin),{method:req.method,redirect:'error',headers:{authorization:'Bearer '+jwt,...(req.method==='POST'?{'content-type':'application/json'}:{})},...(req.method==='POST'?{body:JSON.stringify(blueprint?{}:body)}:{})}));
   if(!await recheck())return err(403,'Access denied');
   if(!upstream.ok){const allowed=[400,403,404,409,503].includes(upstream.status)?upstream.status:503;return err(allowed,allowed===409?'Plan changed. Refresh and review.':allowed===404?'Plan unavailable for this run.':'Assignment planning unavailable')}
   const projected=safeProjection(await limitedJson(upstream),run);

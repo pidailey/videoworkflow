@@ -106,6 +106,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | POST /api/workflow-portal/users | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
 | POST /api/assignment-plan | Own account only, confirmed | No | No |
+| POST /api/assignment-blueprint?format=short\|video\|clip | Create/open own unassigned pre-run plan, `{confirmed:true}` | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
 | GET /api/reliability/checkpoint | Yes | No | No |
 | POST /api/request, /api/planner-drafts, /api/native-sync, /api/reliability/retry, /api/push/*, /api/discord/verify | Explicit Full controls | No | No |
@@ -429,4 +430,4 @@ Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
-Console Assignments is deployed for private plans for existing verified runs; explicit pre-run blueprint creation is available in the Workflow portal, not yet in Console. A plan choice never starts or publishes a workflow. Synthetic role and gateway regression tests passed; live public entry and unauthenticated private-route denial verified. Actual authenticated device/approval testing remains outstanding.
+Console Assignments supports private plans for existing verified runs and explicit Full-only pre-run creation (`POST /api/assignment-blueprint?format=short|video|clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual authenticated device/approval testing remains outstanding.

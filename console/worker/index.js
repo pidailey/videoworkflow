@@ -962,7 +962,7 @@ export default {
     }
     if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
-     if(path==='/api/assignment-plan'){if(req.method==='POST'&&(!sameOrigin(req)||!canChange(scoped)))return denied(403);return assignmentPlanGateway(req,env,scoped,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,scoped))}
+     if(path==='/api/assignment-plan'||path==='/api/assignment-blueprint'){if(req.method==='POST'&&(!sameOrigin(req)||!canChange(scoped)))return denied(403);return assignmentPlanGateway(req,env,scoped,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,scoped))}
      if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,scoped,write?await smallBody(req,512):undefined);
      if(path==='/api/monitor-permissions')return monitorPermissionsApi(req,env.DB,scoped);
      if(path==='/api/drive-key/lifecycle'||driveKeyRoute(path))return technicalKeyRoute(req,env,path,scoped,true);
@@ -991,7 +991,7 @@ export default {
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
-   if(path==='/api/assignment-plan'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method==='POST'&&!sameOrigin(req))return denied(403);return assignmentPlanGateway(req,env,ownerActor,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,ownerActor))}
+   if(path==='/api/assignment-plan'||path==='/api/assignment-blueprint'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method==='POST'&&!sameOrigin(req))return denied(403);return assignmentPlanGateway(req,env,ownerActor,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,ownerActor))}
    if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,ownerActor,req.method==='POST'&&url.origin===CONSOLE_BROWSER_ORIGIN&&sameOrigin(req)?await smallBody(req,512):undefined);
    if(path==='/api/discord/verify')return discordIdentityApi(req,env,ownerActor);
    if(discordNotificationRoutes.has(path))return discordNotificationApi(req,env,path,ownerActor);
