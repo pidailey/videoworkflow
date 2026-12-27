@@ -7,9 +7,14 @@ itself; account approval and access levels are evaluated on the server.
 ## Install
 
 ```sh
-pip install pidailey-workflow
-python -m pidailey_workflow
+python -m pip install pidailey
+pidailey
 ```
+
+The short installer depends on the exact tested implementation,
+`pidailey-workflow==1.0.0`, and adds the `pidailey` command without duplicating
+runtime modules. Existing `pidailey-workflow` installations and
+`python -m pidailey_workflow` remain supported.
 
 The first CLI invocation shows:
 
