@@ -19,8 +19,13 @@ python -m pip install 'git+https://github.com/pidailey/videoworkflow.git#subdire
 ```
 
 For a reproducible installation, replace the branch with the reviewed full
-commit SHA (append `@<commit-sha>` before `#subdirectory=sdk`). This package is
-not published to PyPI.
+commit SHA (append `@<commit-sha>` before `#subdirectory=sdk`). For a released version on the Python Package Index, use
+
+```sh
+python -m pip install pidailey-workflow
+```
+
+Git installations remain available for unreleased commits.
 
 ## Use
 
