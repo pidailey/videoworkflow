@@ -421,7 +421,7 @@ console.log('PASS: owner session and key maintenance preserved in Users; checkpo
 dctx.tab='users';dctx.accessMode='drive';dctx.data.role='none';dctx.data.access='drive';dctx.data={access:'drive',role:'full',monitorAccess:'full',roster:{accessState:'fresh'},profiles:[{id:'profile-own',label:'Own account'},{id:'profile-a',label:'Fixture A'},{id:'profile-b',label:'Revoked fixture'}]};
 vm.runInContext('monitorPermissions=[{profile:"profile-a",label:"Fixture A",mode:"read_only"}];relay={security:{ownerSessions:1,driveSessions:[{profile:"profile-a",count:2}]},sessionInfo:{observedAt:1700000000,total:1,sessions:[{scope:"drive",profile:"profile-a",id:"12345678-0000-0000-0000-000000000000",device:"Phone",browser:"Safari",os:"iOS",current:true,loginAt:null,lastSeen:1700000000,expires:1700086400,location:{city:"<fixture>",region:null,country:"IN",approximate:true}}]}};rotationStatus={accounts:[{profile:"profile-a",label:"Fixture A",status:"registered"},{profile:"profile-b",label:"Revoked fixture",status:"revoked"}],jobs:[]};rotationAt=Date.now();relayAt=rotationAt;relayError="";rotationError="";',dctx);
 // Reduced fixture has role card helper but the real account-permission selector is tested below.
-dctx.monitorPermissionControl=()=>'';dctx.monitorPermissionsLoading=false;dctx.monitorPermissionsError='';
+dctx.monitorPermissionControl=()=>'';dctx.monitorPermissionsLoading=false;dctx.monitorPermissionsError='';dctx.currentMonitorPermissionRows=()=>dctx.monitorPermissions||[];
 let techView=vm.runInContext('securityControls()',dctx);assert(techView.includes('Master-key sessions'));assert(techView.includes('Phone · Safari · iOS'));assert(techView.includes('Approximate location: &lt;fixture&gt;, IN'));assert(techView.includes('Login Unknown'));assert(techView.includes('This device'));assert(techView.includes('Revoked fixture'));assert(techView.includes('Revoke profile sessions'));assert(techView.includes('Revoke master-key sessions'));assert(vm.runInContext('checkpointControls()',dctx).includes('Private recovery checkpoints'));assert.equal(dctx.data.profiles.length,3);
 dctx.data.role=dctx.data.monitorAccess='read_only';techView=vm.runInContext('securityControls()',dctx);assert(techView.includes('Read-only technical access'));assert(techView.includes('Phone · Safari · iOS'));assert(!techView.includes('Revoke master-key sessions'));assert(!techView.includes('Revoke profile sessions'));assert.match(techView,/data-key-action="generate" data-key-profile="profile-b" disabled/);
 dctx.data.role=dctx.data.monitorAccess='none';assert.equal(vm.runInContext('securityControls()',dctx),'');dctx.accessMode='owner';dctx.data.role='full';dctx.data.access='owner';
@@ -669,6 +669,37 @@ let latePermissionList;permCtx.window.studioFetch=()=>new Promise(r=>latePermiss
 const requestsBeforeDrive=permRequests.length;
 permCtx.accessMode='drive';permCtx.data.role='none';await vm.runInContext('refreshMonitorPermissions(true)',permCtx);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests.length,requestsBeforeDrive);assert.equal(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx),'');
 permCtx.data={access:'drive',role:'read_only',monitorAccess:'read_only',roster:{accessState:'fresh'},profiles:[{id:'own-only',label:'Own'}]};permCtx.window.studioFetch=async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',label:'Fixture',mode:'full',revision:permRevision,updated:null}]})}};await vm.runInContext('refreshMonitorPermissions(true)',permCtx);assert(!vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));const before=permRequests.filter(x=>x[1]==='POST').length;await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests.filter(x=>x[1]==='POST').length,before);permCtx.data.role=permCtx.data.monitorAccess='full';permCtx.data.profiles.push({id:'synthetic-profile',label:'Fixture'});assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));assert.equal(permCtx.data.profiles[0].id,'own-only');console.log('PASS: technical Full explicit Apply/CAS; Read-only views without writes; None denied, workflow profile stays isolated.');
+// A master-key owner must not be stuck on a cached 503 after the coordinator
+// re-verifies Drive identities. Keep old grants hidden until the fresh GET,
+// clear role drafts, and ignore late responses from a prior roster epoch.
+{
+ const requests=[];let stale=true,rev='d'.repeat(64),lateResolve;
+ const profile='googledrive_fixture',context=vm.createContext({accessMode:'owner',tab:'users',data:{access:'owner',role:'full',roster:{accessState:'paused',syncedAt:'2026-12-26T01:00:00Z'},profiles:[{id:profile,label:'Fixture'}]},canPoll:()=>true,render(){},toast(){},esc:String,telemetryEpoch:0,rotationStatus:null,confirm:()=>true,window:{studioFetch:async(path,opts)=>{requests.push([path,opts.method||'GET']);return stale?{ok:false,status:503,json:async()=>({code:'drive_roster_stale'})}:{ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'full',revision:rev}]})}}}});
+ vm.runInContext(techCode+stepCode+permCode,context);
+ await vm.runInContext('refreshMonitorPermissions()',context);
+ assert.match(vm.runInContext('monitorPermissionsError',context),/Request account sync/);
+ assert(!vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Apply'));
+ await vm.runInContext('refreshMonitorPermissions()',context);assert.equal(requests.length,1,'no immediate retry loop on stale roster');
+ vm.runInContext('monitorPermissionAttemptAt-=MONITOR_PERMISSION_RETRY_MS+1',context);await vm.runInContext('refreshMonitorPermissions()',context);assert.equal(requests.length,2,'retry is bounded but not permanently cached');
+ context.data.roster={accessState:'fresh',syncedAt:'2026-12-26T02:00:00Z'};stale=false;
+ await vm.runInContext('refreshMonitorPermissions()',context);assert.equal(requests.length,3);
+ assert(vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Apply'));
+ assert.equal(vm.runInContext('monitorPermissionsError',context),'');
+ vm.runInContext('pendingMonitorModes.set("googledrive_fixture","none")',context);
+ context.data.roster={accessState:'paused',syncedAt:'2026-12-26T02:00:00Z'};stale=true;
+ assert(!vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Apply'),'old cached grant is hidden immediately');
+ await vm.runInContext('applyMonitorPermission("googledrive_fixture")',context);assert.equal(requests.length,3,'unverified roster must not send a role mutation');
+ await vm.runInContext('refreshMonitorPermissions()',context);assert.equal(vm.runInContext('pendingMonitorModes.size',context),0);
+ context.data.roster={accessState:'fresh',syncedAt:'2026-12-26T03:00:00Z'};context.window.studioFetch=()=>new Promise(r=>lateResolve=r);
+ const late=vm.runInContext('refreshMonitorPermissions()',context);
+ context.data.roster={accessState:'fresh',syncedAt:'2026-12-26T03:30:00Z'};
+ context.window.studioFetch=async()=>({ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'read_only',revision:'e'.repeat(64)}]})});
+ await vm.runInContext('refreshMonitorPermissions()',context);lateResolve({ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'full',revision:rev}]})});await late;
+ assert(vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Technical access: <strong>Read-only'));
+ assert.equal(vm.runInContext('monitorPermissionsLoading',context),false);
+ assert(requests.every(x=>x[1]==='GET'));
+ console.log('PASS: owner permissions recover from stale roster, reject stale draft writes and late prior-roster responses.');
+}
 uctx.accessMode='drive';uctx.data.role='read_only';userView=vm.runInContext('users()',uctx);assert(userView.includes('Refresh saved view'));assert(!userView.includes('Registration pending'));assert(!userView.includes('Request account sync'));
 await vm.runInContext('requestAccountSync()',uctx);assert.equal(accountRequests.length,1);assert.equal(accountReads,2);
 console.log('PASS: account sync queues authoritative owner request; displays truthful registration and stale status; Drive view read-only.');
