@@ -22,7 +22,7 @@ for(const html of [login,signup])assert.doesNotMatch(html,/Subhajit Workflow/);
 assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey Workflow account<\/h1>/);
 assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
 assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/<div class="sidebar-header"><span><img[^>]*> workflow<\/span>/);assert.doesNotMatch(html,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
+for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/<div class="sidebar-header"><img class="sidebar-logo" src="\/brand\.png"/);assert.doesNotMatch(html,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
 assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
@@ -88,6 +88,18 @@ for(const provider of ['google','apple','github','unknown']){
 assert.equal((await worker('/api/workspace')).status,401);
 const [,client]=await text('/app.js',/javascript/);
 
+assert.match(login,/<button id="account-select"/);
+assert.doesNotMatch(login,/id="workspace-email"/);
+assert.doesNotMatch(css,/\.brand-divider\{|\.brand-sub\{|\.top-link\{/);
+assert.match(login,/<input id="nav-search"[^>]*aria-label="Quick search navigation"/);
+for(const id of ['help-toggle','notifications-toggle','account-toggle','open-settings','logout-top','nav-assignments','nav-resources'])assert.match(login,new RegExp('id="'+id+'"'));
+assert.match(login,/<span id="notification-badge"[^>]*hidden>/,'no fabricated notification count');
+assert.match(css,/width:min\(67vw,302px\)/,'reference mobile drawer width');
+assert.match(css,/body\.signed-in \.dashboard\{grid-template-columns:260px/);
+assert.match(css,/\.home-hero h2\{font-size:clamp\(30px,5vw,42px\)/);
+assert.match(css,/\.chart-legend/);
+
+
 // A deliberately small DOM surface implementing only APIs the client currently
 // uses. It fails on unsupported selectors or requests rather than masking them.
 class Element {
@@ -126,7 +138,7 @@ function makeHarness(html,path,ready){
   if(attrs.id)nodes[attrs.id]=el;
   if(attrs['data-provider'])buttons.push(el);
  }
- const nav=['nav-overview','nav-runs','nav-account'].map(id=>nodes[id]);
+ const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
  let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
@@ -142,12 +154,14 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,resourceResult={status:200,json:{status:'pending'}};
+ let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
   if(path==='/api/workspace')r=result;
   else if(path==='/api/resources')r=await resourceResult;
+  else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
+  else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
   else if(path==='/api/readiness')r={status:200,json:readyData};
   else if(path==='/api/auth/signup'||path==='/api/auth/login')r={status:202,json:{challenge:'synthetic-fixture'}};
   else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
@@ -157,7 +171,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,
+ return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -169,6 +183,7 @@ assert.equal(n['form-title'].textContent,'Create your Pidailey Workflow account'
 assert.equal(n.password.autocomplete,'new-password');
 assert.equal(n['submit'].disabled,false);
 assert.equal(n['oauth-methods'].hidden,false);
+assert(!h.requests.some(([p])=>p==='/api/profile'),'no profile fetch before authenticated session');
 assert.deepEqual(h.buttons.filter(x=>!x.hidden).map(x=>x.dataset.provider),['google','github']);
 assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=signup');
 await h.open('login-tab');
@@ -223,6 +238,47 @@ search.value='sample';search.oninput();assert.match(n['workspace-content'].textC
 assert.match(n['workspace-content'].textContent,/Gemini/);
 assert.match(n['workspace-content'].textContent,/Read-only/);
 assert(!h.requests.some(([p])=>p==='/api/resources'),'read-only never fetches resource data');
+
+assert.equal(n['workspace-tools'].hidden,false);
+assert.equal(n['sidebar-email'].textContent,'fixture@example.test');
+await h.open('account-select');assert.equal(n['account-select-panel'].hidden,false);
+assert.equal(n['selected-email'].textContent,'fixture@example.test');
+h.events.keydown({key:'Escape'});assert.equal(n['account-select-panel'].hidden,true);
+n['nav-search'].value='runs';n['nav-search'].oninput();
+assert.equal(n['nav-runs'].hidden,false);assert.equal(n['nav-overview'].hidden,true);
+n['nav-search'].value='not-a-section';n['nav-search'].oninput();assert.equal(n['nav-no-results'].hidden,false);
+n['nav-search'].value='';n['nav-search'].oninput();
+await h.open('notifications-toggle');assert.equal(n['notifications-popover'].hidden,false);assert.equal(n['notification-badge'].hidden,true);
+await h.open('help-toggle');assert.equal(n['notifications-popover'].hidden,true);assert.equal(n['help-popover'].hidden,false);
+await h.open('account-toggle');assert.equal(n['help-popover'].hidden,true);assert.equal(n['account-popover'].hidden,false);
+await h.open('open-settings');assert.equal(n['account-popover'].hidden,true);
+assert.match(n['workspace-content'].textContent,/Profile settings/);
+const nameField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-username');
+const nameForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(nameField));
+assert(nameField&&nameForm);nameField.value='fixture_user';await nameForm.onsubmit({preventDefault(){}});
+assert.equal(n['menu-username'].textContent,'fixture_user');
+const profileReq=h.requests.find(([p,o])=>p==='/api/profile'&&o.method==='POST');
+assert.deepEqual(JSON.parse(profileReq[1].body),{username:'fixture_user'});
+nameField.value='bad username';
+await nameForm.onsubmit({preventDefault(){}});
+assert.equal(h.requests.filter(([p,o])=>p==='/api/profile'&&o.method==='POST').length,1,'invalid username does not transmit');
+const photoField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo');
+const photoForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(photoField));
+photoField.files=[{type:'image/svg+xml',size:100}];await photoForm.onsubmit({preventDefault(){}});
+assert(!h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST'),'SVG upload blocked');
+photoField.files=[{type:'image/png',size:100}];await photoForm.onsubmit({preventDefault(){}});
+const avatarReq=h.requests.find(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST');
+assert.equal(avatarReq[1].headers['content-type'],'image/png');assert.match(n['top-avatar'].getAttribute('src'),/^\/api\/profile\/avatar\?v=\d+$/);
+const removePhoto=find(n['workspace-content'],e=>e.tagName==='button'&&e.textContent==='Remove photo');await removePhoto.onclick();
+assert(n['top-avatar'].hidden);assert.equal(n['top-avatar'].getAttribute('src'),null);
+assert(h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='DELETE'));
+await h.open('nav-assignments');assert.match(n['workspace-content'].textContent,/Recorded assignments/);assert.match(n['workspace-content'].textContent,/Gemini/);
+assert(n['nav-resources'].hidden);
+await h.open('nav-runs');
+const statusSelect=find(n['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Filter run status');assert(statusSelect);
+statusSelect.value='blocked';statusSelect.onchange();assert.match(n['workspace-content'].textContent,/No matching runs/);
+statusSelect.value='done';statusSelect.onchange();assert.match(n['workspace-content'].textContent,/sample-run/);
+
 const run={name:'role-test',steps:[{id:'assignment-1',state:'claimed',agent:'Claude'},{id:'assignment-2',state:'ready',agent:'PRIVATE_AGENT'}]};
 h.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test',runs:[run]}});
 await h.open('refresh');assert.match(n['workspace-content'].textContent,/No Workflow access/);assert(!n['workspace-content'].textContent.includes('role-test'));
@@ -231,7 +287,7 @@ h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@
 h.setResources({status:200,json:{status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:6,today:{requests:812,errors:null}},d1:{count:2,storageBytes:0},secret:'PRIVATE_RESOURCE'}});
 await h.open('nav-overview');await h.open('refresh');
 let roleText=n['workspace-content'].textContent;
-for(const s of ['Full access','Cloudflare resource usage','812','Unavailable','0 bytes','Claude'])assert(roleText.includes(s),s);
+for(const s of ['Full access','Cloudflare resource usage','812','Unavailable','0 bytes','Step outcomes','Historical time-series is not available'])assert(roleText.includes(s),s);
 for(const s of ['PRIVATE_RESOURCE','PRIVATE_AGENT'])assert(!roleText.includes(s),s);
 assert(h.requests.some(([p])=>p==='/api/resources'));
 h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[run]}});
@@ -241,6 +297,7 @@ h.setResources({status:403,json:{error:'denied'}});await h.open('refresh');
 assert.match(n['workspace-content'].textContent,/Access changed/);assert(!n['workspace-content'].textContent.includes('role-test'));
 h.setResources({status:200,json:{status:'pending'}});await h.open('refresh');assert.match(n['workspace-content'].textContent,/Waiting for a verified resource report/);
 let resolveResource;h.setResources(new Promise(r=>resolveResource=r));const slow=h.open('refresh');await flush();await h.open('logout');resolveResource({status:200,json:{status:'ok',workers:{count:999}}});await slow;assert(!n['workspace-content'].textContent.includes('999'));
+assert(n['workspace-tools'].hidden);assert(n['top-avatar'].hidden);assert.equal(n['menu-email'].textContent,'My account');
 
 assert.equal(n.auth.hidden,false);
 assert.equal(n.workspace.hidden,true);
@@ -254,4 +311,19 @@ const failed=makeHarness(login,'/login?oauth=failed',{emailVerification:true,oau
 await flush();
 assert.match(failed.nodes.status.textContent,/not completed/i);
 assert.equal(failed.loc.search,'');
+
+const staleProfile=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+staleProfile.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test'}});
+let resolveProfile;staleProfile.setProfileResponse(new Promise(r=>resolveProfile=r));
+const pendingProfile=staleProfile.open('refresh');await flush();
+assert.equal(staleProfile.nodes.workspace.hidden,false);
+await staleProfile.open('logout');
+resolveProfile({status:200,json:{username:'STALE_PROFILE',hasAvatar:true}});
+await pendingProfile;
+assert(staleProfile.nodes.workspace.hidden);
+assert(staleProfile.nodes['workspace-tools'].hidden);
+assert(staleProfile.nodes['top-avatar'].hidden);
+assert.equal(staleProfile.nodes['top-avatar'].getAttribute('src'),null);
+assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'));
+
 console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, fail-closed unconfigured OAuth, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');

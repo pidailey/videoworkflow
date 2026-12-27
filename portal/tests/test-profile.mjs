@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import portal from '../worker/index.js';
+import {sessionHash} from '../worker/auth.js';
+import {validAvatar} from '../worker/profile.js';
+
+const origin='https://workflow.example.test',raw=new DatabaseSync(':memory:');
+raw.exec('PRAGMA foreign_keys=ON');
+for(const file of ['0001_portal.sql','0003_portal_access.sql','0004_portal_profiles.sql'])raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+let afterRead=null,beforeRun=null;
+function binding(raw){return {prepare(sql){const make=(params=[])=>({
+ bind(...p){return make(p)},
+ first:async()=>{const value=raw.prepare(sql).get(...params)??null;if(afterRead)afterRead(sql);return value},
+ run:async()=>{if(beforeRun)beforeRun(sql);return {success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}}
+ });return make()}}}
+const env={WORKFLOW_DB:binding(raw),WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32)};
+const now=()=>Math.floor(Date.now()/1000);
+function account(id,email,status,access,token,expires=now()+3600){
+ raw.prepare('INSERT INTO portal_accounts(id,email,salt,password_hash,status,access,revision,created,updated) VALUES(?,?,?,?,?,?,1,?,?)').run(id,email,'fixture','fixture',status,access,now(),now());
+ raw.prepare('INSERT INTO portal_sessions(id,account_id,expires,created) VALUES(?,?,?,?)').run(sessionHash(env,token),id,expires,now());
+ return '__Host-pidailey_workflow='+token;
+}
+const a=account('A'.repeat(22),'a@example.test','pending','none','A'.repeat(43));
+const b=account('B'.repeat(22),'b@example.test','approved','none','B'.repeat(43));
+const c=account('C'.repeat(22),'c@example.test','approved','read_only','C'.repeat(43));
+const d=account('D'.repeat(22),'d@example.test','approved','full','D'.repeat(43));
+const expired=account('E'.repeat(22),'e@example.test','approved','full','E'.repeat(43),now()-1);
+const fixtures={"PNG":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMUmhTAwMDAxMDAwMDAAAALXAD4Bv47zwAAAABJRU5ErkJggg==","JPEG":"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDDooorlPiz/9k=","WEBP":"UklGRjgAAABXRUJQVlA4ICwAAABwAQCdASoCAAIAAUAmJaACdAFAAAD+7gpmDZIpuR/9ZX//zK//+ZX+7sAAAA==","BIGPNG":"iVBORw0KGgoAAAANSUhEUgAACAEAAAABCAIAAAAqtLKbAAAAIklEQVR4nO3BAREAAAQEMCpI9tkk1sNt69kUAAAAAADwzgETCwD2bU+bUwAAAABJRU5ErkJggg==","BIGJPEG":"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABCAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDDooorlPiwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/2Q==","BIGWEBP":"UklGRoAAAABXRUJQVlA4IHQAAAAQCgCdASoBCAEAPm02mUmkIyKhIEgAgA2JaW7hdrEbQBPa9FXCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20XCDIIaqk122i4QZBDVUmu20WcAD+/0R3/6TiCkCf//5+Z//A//unuAAAAAAAAA==","PROGRESSIVE":"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wgARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAVAQEBAAAAAAAAAAAAAAAAAAADBf/aAAwDAQACEAMQAAABhBRf/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oADAMBAAIAAwAAABAD/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPxB//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPxB//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxB//9k=","LOSSLESS":"UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQyUoUqv+BiOh/AAA="};
+const bytes=Object.fromEntries(Object.entries(fixtures).map(([k,v])=>[k,Buffer.from(v,'base64')]));
+const types={PNG:'image/png',JPEG:'image/jpeg',WEBP:'image/webp'};
+const utf8=s=>new TextEncoder().encode(s);
+function call(path,{method='GET',session,body,type,originHeader=origin}={}){
+ const h={...(session?{cookie:session}:{}),...(type?{'content-type':type}:{}),...(method!=='GET'&&originHeader!==null?{origin:originHeader}:{})};
+ return portal.fetch(new Request(origin+path,{method,headers:h,body}),env);
+}
+function setName(session,value,extra={}){return call('/api/profile',{method:'POST',session,type:'application/json',body:JSON.stringify(value),...extra})}
+function photo(session,mime,body,extra={}){return call('/api/profile/avatar',{method:'POST',session,type:mime,body,...extra})}
+async function checkProfile(session,expected){const r=await call('/api/profile',{session});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(await r.json(),expected)}
+function clearLimits(){raw.exec('DELETE FROM portal_limits')}
+
+assert.equal((await call('/api/profile')).status,401);
+assert.equal((await call('/api/profile/avatar')).status,401);
+assert.equal((await call('/api/profile',{session:'__Host-pidailey_key='+'X'.repeat(43)})).status,401);
+assert.equal((await call('/api/profile/avatar',{session:expired})).status,401);
+assert.equal((await setName(expired,{username:'Expired'})).status,401);
+assert.equal((await photo(expired,'image/png',bytes.PNG)).status,401);
+assert.equal((await setName(a,{username:'Unsafe'},{originHeader:null})).status,403);
+assert.equal((await setName(a,{username:'Unsafe'},{originHeader:'https://evil.example.test'})).status,403);
+assert.equal((await photo(a,'image/png',bytes.PNG,{originHeader:'https://evil.example.test'})).status,403);
+assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:a,originHeader:null})).status,403);
+assert.equal((await call('/api/profile?account_id='+ 'B'.repeat(22),{session:a})).status,404);
+
+await checkProfile(a,{username:null,hasAvatar:false});
+let r=await setName(a,{username:'Pidailey.Test'});
+assert.equal(r.status,200);assert.deepEqual(await r.json(),{username:'Pidailey.Test',hasAvatar:false});
+await checkProfile(b,{username:null,hasAvatar:false});
+assert.equal((await setName(b,{username:'NoneAccount'})).status,200);
+await checkProfile(b,{username:'NoneAccount',hasAvatar:false});
+for(const value of [{username:'<script>'},{username:'ab'},{username:'-wrong'},{username:'a'.repeat(33)},{username:'Valid',id:'B'.repeat(22)},{username:12},{email:'private@example.test'}])assert.equal((await setName(a,value)).status,400);
+assert.equal((await setName(a,{username:'Valid'},{type:'text/plain'})).status,400);
+assert.equal((await setName(a,{username:'Valid'},{body:'x'.repeat(1100)})).status,413);
+await checkProfile(a,{username:'Pidailey.Test',hasAvatar:false});
+assert.deepEqual(raw.prepare('SELECT status,access,revision FROM portal_accounts WHERE id=?').get('A'.repeat(22)),Object.assign(Object.create(null),{status:'pending',access:'none',revision:1}));
+let workspace=await(await call('/api/workspace',{session:a})).json();
+assert.equal(workspace.status,'pending');assert.equal(workspace.access,'none');assert.deepEqual(workspace.runs,[]);
+assert.equal((await call('/api/resources',{session:a})).status,403);
+
+clearLimits();
+for(const [format,mime] of Object.entries(types)){
+ assert(validAvatar(mime,bytes[format]),format+' fixture must be valid');
+ assert(!validAvatar(mime,bytes[format].subarray(0,bytes[format].length-1)),format+' truncated');
+ assert(!validAvatar(mime,Buffer.concat([bytes[format],utf8('<svg onload=alert(1)>')])),format+' trailing payload');
+ assert(!validAvatar(mime,utf8('<svg xmlns="http://www.w3.org/2000/svg"/>')),format+' SVG disguise');
+ const up=await photo(a,mime,bytes[format]);assert.equal(up.status,200);assert.deepEqual(await up.json(),{username:'Pidailey.Test',hasAvatar:true});
+ const img=await call('/api/profile/avatar?v=1700000000000',{session:a});assert.equal(img.status,200);
+ assert.equal(img.headers.get('content-type'),mime);assert.equal(img.headers.get('cache-control'),'private, no-store');
+ assert.equal(img.headers.get('cross-origin-resource-policy'),'same-origin');assert.equal(img.headers.get('x-content-type-options'),'nosniff');
+ assert.match(img.headers.get('content-security-policy'),/default-src 'none'/);
+ assert.deepEqual(Buffer.from(await img.arrayBuffer()),bytes[format]);
+ assert.equal((await call('/api/profile/avatar',{session:b})).status,404);
+ assert.equal((await call('/api/profile/avatar?account_id='+ 'A'.repeat(22),{session:b})).status,404);
+}
+const jpegPoly=Buffer.concat([bytes.JPEG,utf8('<svg onload=alert(1)>'),Buffer.from([0xff,0xd9])]);
+assert(!validAvatar(types.JPEG,jpegPoly),'JPEG early EOI/trailing polyglot rejected');
+const corruptPng=Buffer.from(bytes.PNG);corruptPng[29]^=1;assert(!validAvatar(types.PNG,corruptPng),'PNG invalid CRC');
+assert(!validAvatar(types.PNG,bytes.BIGPNG),'PNG large width rejected');
+assert(!validAvatar(types.JPEG,bytes.BIGJPEG),'JPEG large width rejected');
+assert(!validAvatar(types.WEBP,bytes.BIGWEBP),'WebP large width rejected');
+assert(validAvatar(types.JPEG,bytes.PROGRESSIVE),'progressive JPEG');
+assert(validAvatar(types.WEBP,bytes.LOSSLESS),'lossless WebP');
+clearLimits();
+assert.equal((await photo(a,'image/svg+xml',utf8('<svg/>'))).status,400);
+assert.equal((await photo(a,'image/png',bytes.JPEG)).status,400);
+assert.equal((await photo(a,'image/png',bytes.BIGPNG)).status,400);
+assert.equal((await photo(a,'image/png',Buffer.alloc(512*1024+1))).status,413);
+assert.equal((await photo(a,'image/png',utf8('<html>unsafe</html>'))).status,400);
+assert.equal((await photo(a,'image/png; charset=utf-8',bytes.PNG)).status,400);
+clearLimits();
+assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:a})).status,200);
+await checkProfile(a,{username:'Pidailey.Test',hasAvatar:false});
+assert.equal((await call('/api/profile/avatar',{session:a})).status,404);
+clearLimits();
+assert.equal((await setName(a,{username:null})).status,200);
+await checkProfile(a,{username:null,hasAvatar:false});
+
+// D1-wide bounded private avatar storage; fixture rows do not represent users.
+const stmt=raw.prepare('INSERT INTO portal_account_profiles(account_id,avatar_mime,avatar_bytes,updated) VALUES(?,\'image/png\',zeroblob(524288),?)');
+const acc=raw.prepare('INSERT INTO portal_accounts(id,email,salt,password_hash,status,access,revision,created,updated) VALUES(?,?,\'fixture\',\'fixture\',\'approved\',\'none\',1,?,?)');
+for(let i=0;i<64;i++){const id='quota-'+i;acc.run(id,id+'@example.test',now(),now());stmt.run(id,now())}
+assert.equal((await photo(c,'image/png',bytes.PNG)).status,409);
+assert.equal((await call('/api/profile/avatar',{session:c})).status,404);
+raw.exec("DELETE FROM portal_accounts WHERE id LIKE 'quota-%'");
+assert.equal(raw.prepare("SELECT count(*) n FROM portal_account_profiles WHERE account_id LIKE 'quota-%'").get().n,0);
+assert.equal((await photo(c,'image/png',bytes.PNG)).status,200);
+
+// Race: revision changes after authorization but before either write.
+// SQL CAS must prevent the stale request from mutating self-profile data.
+assert.equal((await setName(d,{username:'Original'})).status,200);
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_account_profiles(account_id,username')){beforeRun=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
+assert.equal((await setName(d,{username:'StaleWrite'})).status,403);
+await checkProfile(d,{username:'Original',hasAvatar:false});
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_account_profiles(account_id,avatar_mime')){beforeRun=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
+assert.equal((await photo(d,'image/png',bytes.PNG)).status,403);
+await checkProfile(d,{username:'Original',hasAvatar:false});
+
+// Race: revision changes after private row read; do not send the stale profile.
+afterRead=sql=>{if(sql.includes('SELECT username, avatar_mime')){afterRead=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
+assert.equal((await call('/api/profile',{session:c})).status,403);
+afterRead=sql=>{if(sql.includes('SELECT avatar_mime,avatar_bytes')){afterRead=null;raw.prepare("UPDATE portal_accounts SET status='revoked',revision=revision+1 WHERE id=?").run('C'.repeat(22))}};
+assert.equal((await call('/api/profile/avatar',{session:c})).status,403);
+assert.equal((await call('/api/profile/avatar',{session:c})).status,401);
+assert.equal((await setName(c,{username:'Revoked'})).status,401);
+assert.equal((await photo(c,'image/png',bytes.PNG)).status,401);
+
+// Existing owner-managed role and logout semantics remain unchanged.
+for(const [session,role] of [[b,'none'],[d,'full']]){
+ assert.equal((await setName(session,{username:'Account_'+role})).status,200)
+}
+assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:d})).status,200);
+const before=raw.prepare('SELECT username FROM portal_account_profiles WHERE account_id=?').get('D'.repeat(22)).username;
+clearLimits();
+raw.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,?)').run('profile-username:'+'D'.repeat(22),Math.floor(now()/600)*600,12);
+assert.equal((await setName(d,{username:'RateLimited'})).status,429);
+assert.equal(raw.prepare('SELECT username FROM portal_account_profiles WHERE account_id=?').get('D'.repeat(22)).username,before);
+assert.equal((await call('/api/auth/logout',{method:'POST',session:d})).status,200);
+assert.equal((await call('/api/profile',{session:d})).status,401);
+assert.equal((await call('/api/profile/avatar',{session:d})).status,401);
+raw.close();
+console.log('Profile migration, isolation, role/CSRF/session/read+write race gates, image format/bounds, quota, rate, and logout tests passed.');
