@@ -12,6 +12,7 @@ import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNot
 export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
 import {portalAdminApi} from './workflow-portal.js';
+import {assignmentPlanGateway} from './assignment-plan-gateway.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
 import {readDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
@@ -959,7 +960,9 @@ export default {
     if(canonical&&path==='/api/security/recover-owner'&&req.method==='POST'){
      const ok=await recoverOwnerKey(env.DB,authorization,await smallBody(req,512));return ok?json({ok:true,message:'Master key replaced; previous master sessions revoked.'}):denied(409);
     }
+    if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
+     if(path==='/api/assignment-plan'){if(req.method==='POST'&&(!sameOrigin(req)||!canChange(scoped)))return denied(403);return assignmentPlanGateway(req,env,scoped,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,scoped))}
      if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,scoped,write?await smallBody(req,512):undefined);
      if(path==='/api/monitor-permissions')return monitorPermissionsApi(req,env.DB,scoped);
      if(path==='/api/drive-key/lifecycle'||driveKeyRoute(path))return technicalKeyRoute(req,env,path,scoped,true);
@@ -988,6 +991,7 @@ export default {
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
+   if(path==='/api/assignment-plan'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method==='POST'&&!sameOrigin(req))return denied(403);return assignmentPlanGateway(req,env,ownerActor,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,ownerActor))}
    if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,ownerActor,req.method==='POST'&&url.origin===CONSOLE_BROWSER_ORIGIN&&sameOrigin(req)?await smallBody(req,512):undefined);
    if(path==='/api/discord/verify')return discordIdentityApi(req,env,ownerActor);
    if(discordNotificationRoutes.has(path))return discordNotificationApi(req,env,path,ownerActor);

@@ -85,7 +85,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
   provider refresh, recovery, checkpoint export, notifications and session
-  management. Existing workflow revision, provider quota, review and
+  management. Staged portal account approval, explicit role grants (including Full), and revocation are available to verified Full sessions (master-key or Drive); no separate owner authorization role. Existing workflow revision, provider quota, review and
   confirmation gates still apply; no service/MCP or raw credentials.
 - **Read-only**: all safe section views, existing workflow summary and own
   Drive inventory. No mutation or refresh. Numeric provider/Drive storage
@@ -102,6 +102,10 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
+| GET /api/workflow-portal/users (staged) | Pending/all portal accounts | No | No |
+| POST /api/workflow-portal/users (staged) | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
+| GET /api/assignment-plan (staged) | Own verified account | Own verified account | No |
+| POST /api/assignment-plan (staged) | Own account only, confirmed | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
 | GET /api/reliability/checkpoint | Yes | No | No |
 | POST /api/request, /api/planner-drafts, /api/native-sync, /api/reliability/retry, /api/push/*, /api/discord/verify | Explicit Full controls | No | No |
@@ -286,7 +290,7 @@ connection is authorized.
 
 ### Confirmed Drive key lifecycle
 
-In Users, the actual owner or a Full technical actor may explicitly confirm
+In Users, a verified Full actor may explicitly confirm
 **Revoke Key** for one verified active Drive account. The canonical
 cookie-authenticated technical API
 atomically removes that exact registration and its sessions, records a durable
@@ -353,8 +357,7 @@ fingerprint is stored or exposed. Session IDs shown are unrelated random
 display aliases. Metadata collection is best-effort and cannot block a valid
 login. The existing technical reliability response carries a bounded list of
 active sessions, including the owner, with an exact current-session indicator;
-None and unauthenticated users cannot read it. Only the actual owner may
-revoke owner sessions. Metadata cascades away on session deletion and is
+None and unauthenticated users cannot read it. A verified Full actor may explicitly revoke master sessions; Drive Full requires fresh own-key confirmation. No master credential is disclosed. Metadata cascades away on session deletion and is
 pruned daily at UTC midnight for expired or invalid registrations; no session
 history is maintained.
 
@@ -425,3 +428,5 @@ not delete messages already accepted by Discord. No channel history or moderatio
 Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
+
+Console Assignments currently shows private plans for existing verified runs; explicit pre-run blueprint creation is available in the Workflow portal, not yet in Console. A plan choice never starts or publishes a workflow.

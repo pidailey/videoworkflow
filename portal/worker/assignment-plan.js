@@ -1,0 +1,86 @@
+// Portal account-scoped shadow plan bridge. No browser token or provider dispatch.
+import {currentAccount} from './auth.js';
+const enc=new TextEncoder(), dec=new TextDecoder();
+const BOUNDS=131072;
+const scopeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
+const assignmentId=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s);
+const agentId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$/.test(s);
+const validRev=s=>Number.isSafeInteger(s)&&s>=0;
+const status=(code,body)=>Response.json(body,{status:code,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+const err=(code,message)=>status(code,{ok:false,error:message});
+const b64url=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function sign(secret,run,account,subject,role,time){
+ const key=await crypto.subtle.importKey('raw',Uint8Array.from(secret.match(/../g),x=>parseInt(x,16)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const raw=b64url(enc.encode(JSON.stringify({account_id:account,aud:'pidailey-orchestration-shadow-v1',sub:subject,role,run_id:run,iat:time,exp:time+90})));
+ return raw+'.'+b64url(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(raw))));
+}
+async function limitedJson(response,max=BOUNDS){
+ const reader=response.body?.getReader();if(!reader)throw Error('empty response');let size=0,parts=[];try{while(true){let {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)throw Error('response too large');parts.push(value)}}finally{await reader.cancel().catch(()=>{})}
+ const bytes=new Uint8Array(size);let at=0;for(let p of parts){bytes.set(p,at);at+=p.byteLength}return JSON.parse(dec.decode(bytes))
+}
+function safeProjection(j,run){
+ if(!j||j.ok!==true||j.mode!=='shadow'||j.run_id!==run||!validRev(j.plan_revision)||!validRev(j.source_revision)||typeof j.fresh!=='boolean'||j.fresh&&!/^[a-f0-9]{40}$/.test(j.source_head||'')||!Array.isArray(j.layers)||j.layers.length>64)throw Error('invalid plan');
+ const seen=new Set(),layers=j.layers.map(l=>{
+  if(!l||!scopeId(l.layer_id)||!Array.isArray(l.assignments)||l.assignments.length>64)throw Error('invalid layer');
+  const assignments=l.assignments.map(a=>{
+   if(!a||!assignmentId(a.assignment_id)||seen.has(a.assignment_id)||!assignmentId(a.step_id)||!(a.effective_agent===null||agentId(a.effective_agent))||!(a.planned_agent===null||agentId(a.planned_agent))||!['pending','claimed','blocked','done','skipped','failed','cancelled'].includes(a.state)||!Array.isArray(a.deps)||a.deps.length>64||!a.deps.every(assignmentId)||!(a.selection_revision===null||Number.isSafeInteger(a.selection_revision)&&a.selection_revision>=0)||!['unassigned','planned','authorized','needs_review'].includes(a.selection_state)||typeof a.requires_canonical_review!=='boolean'||!Array.isArray(a.eligible_agents)||a.eligible_agents.length>32)throw Error('invalid assignment');
+   seen.add(a.assignment_id);return {assignment_id:a.assignment_id,step_id:a.step_id,effective_agent:a.effective_agent,canonical_agent:agentId(a.canonical_agent)?a.canonical_agent:null,planned_agent:a.planned_agent,state:a.state,shadow_state:['queued','leased','retry_wait','shadow_done','dead','superseded'].includes(a.shadow_state)?a.shadow_state:null,deps:a.deps,selection_revision:a.selection_revision,selection_state:a.selection_state,requires_canonical_review:a.requires_canonical_review,eligible_agents:a.eligible_agents.map(x=>{
+    if(!x||!agentId(x.agent_id)||!['verified','unknown','unavailable'].includes(x.availability)||!['verified','unknown','incompatible'].includes(x.capability_status)||typeof x.selectable!=='boolean')throw Error('invalid agent');
+    return {agent_id:x.agent_id,availability:x.availability,capability_status:x.capability_status,selectable:x.selectable}
+   })}
+  });return {layer_id:l.layer_id,assignments};
+ });
+ if(seen.size>128)throw Error('too many assignments');
+ return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,fresh:j.fresh,layers}
+}
+
+const formats=new Set(['short','video','clip']),draftId=run=>/^draft-(short|video|clip)$/.test(run);
+function approved(a,write=false){return a?.status==='approved'&&/^[A-Za-z0-9_-]{22}$/.test(a.id)&&Number.isSafeInteger(a.revision)&&(write?a.access==='full':['full','read_only'].includes(a.access))}
+function sameAccount(a,b,write){return approved(b,write)&&a.id===b.id&&a.revision===b.revision&&a.status===b.status&&a.access===b.access}
+async function authorizedRun(env,run){
+ if(draftId(run))return true;
+ if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.listSharedRuns!=='function')return false;
+ try{const shared=await env.CONSOLE_SHARED.listSharedRuns();return Array.isArray(shared?.runs)&&shared.runs.length<=100&&shared.runs.some(r=>r?.name===run)}catch{return false}
+}
+export function createAssignmentPlanHandler(resolve=currentAccount){
+ return async function assignmentPlan(req,env){
+  const url=new URL(req.url),blueprint=url.pathname==='/api/assignment-blueprint',write=req.method==='POST';
+  if(!['/api/assignment-plan','/api/assignment-blueprint'].includes(url.pathname))return err(404,'Not found');
+  if(!env.WORKFLOW_ORIGIN||url.origin!==env.WORKFLOW_ORIGIN||req.headers.has('origin')&&req.headers.get('origin')!==url.origin)return err(403,'Access denied');
+  if(!['GET','POST'].includes(req.method)||blueprint&&!write)return err(405,'Method not allowed');
+  if(write&&req.headers.get('origin')!==url.origin)return err(403,'Access denied');
+  if(url.hash)return err(400,'Invalid request');
+  const parameter=blueprint?'format':'run',input=url.searchParams.get(parameter);
+  if(url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(x=>x!==parameter)||(blueprint?!formats.has(input):!scopeId(input)))return err(400,'Invalid request');
+  const run=blueprint?'draft-'+input:input;
+  let account;try{account=await resolve(req,env)}catch{return err(503,'Assignment planning unavailable')}
+  if(!account)return err(401,'Sign in required');
+  if(!approved(account,write))return err(403,'Assignment access denied');
+  let body=null;
+  if(write){
+   if(req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return err(400,'Invalid request');
+   try{body=await limitedJson(req,2048)}catch{return err(400,'Invalid request')}
+   if(!body||typeof body!=='object'||Array.isArray(body)||body.confirmed!==true)return err(400,'Invalid request');
+   if(blueprint){if(Object.keys(body).join(',')!=='confirmed')return err(400,'Invalid draft request');body={}}
+   else if(Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_revision'||!assignmentId(body.assignment_id)||!agentId(body.agent_id)||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision))return err(400,'Invalid selection request')
+  }
+  const secret=env.ORCHESTRATION_PORTAL_AUTH_SECRET,service=env.ORCHESTRATION_SERVICE,configuredOrigin=env.ORCHESTRATION_ORIGIN;
+  let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
+  if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||!service||typeof service.fetch!=='function')return err(503,'Assignment planning unavailable');
+  if(!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
+  const recheck=async()=>sameAccount(account,await resolve(req,env),write);
+  try{
+   const accountId='portal-'+account.id,subject='portal-account-'+account.id,role=account.access==='full'?'planner':'viewer';
+   const bearer=await sign(secret,run,accountId,subject,role,Math.floor(Date.now()/1000));
+   if(!await recheck())return err(403,'Access denied');
+   const path=blueprint?'/v1/blueprints/'+input:'/v1/runs/'+encodeURIComponent(run)+'/plan';
+   const upstream=await service.fetch(new Request(new URL(path,origin),{method:req.method,redirect:'error',headers:{authorization:'Bearer '+bearer,...(write?{'content-type':'application/json'}:{})},...(write?{body:JSON.stringify(body)}:{})}));
+   if(!await recheck())return err(403,'Access denied');
+   if(!upstream.ok){const allowed=[400,403,404,409,503].includes(upstream.status)?upstream.status:503;return err(allowed,allowed===409?'Plan changed. Refresh and review.':allowed===404?'Plan unavailable.':'Assignment planning unavailable')}
+   const projected=safeProjection(await limitedJson(upstream),run);
+   if(!await recheck()||!await authorizedRun(env,run))return err(403,'Access denied');
+   return status(200,projected);
+  }catch{return err(503,'Assignment planning unavailable')}
+ }
+}
+export const assignmentPlan=createAssignmentPlanHandler();

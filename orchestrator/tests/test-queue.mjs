@@ -53,6 +53,23 @@ assert.equal((await call('GET','/v1/readiness','owner',undefined,undefined,{head
 assert.equal((await call('GET','/v1/readiness','planner',undefined,undefined,{headers:{authorization:'Bearer '+token('planner',undefined,{},secret)}})).status,401,'private/portal keys are distinct domains');
 assert.equal((await call('GET','/v1/readiness','planner',undefined,undefined,{claims:{account_id:'console-owner-fixture'}})).status,401,'portal key cannot target owner namespace');
 assert.equal((await call('GET','/v1/readiness','planner',undefined,undefined,{env:{...env,ORCHESTRATION_PORTAL_AUTH_SECRET:secret}})).status,401,'same secret not accepted for portal delegation');
+
+// Verified Console principals have private plan-only scopes, not owner/agent authority.
+const consoleA='console-drive-'+'1'.repeat(64),consoleB='console-drive-'+'2'.repeat(64),consoleMaster='console-master-'+'3'.repeat(64);
+const consoleRun='draft-video';
+const scopedConsole=(role,account_id,run_id=consoleRun,forceSecret=secret)=>({claims:{account_id,run_id},headers:{authorization:'Bearer '+token(role,undefined,{account_id,run_id,sub:account_id},forceSecret)}});
+assert.equal((await call('POST','/v1/blueprints/video','planner',undefined,{},scopedConsole('planner',consoleA))).status,200);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,200);
+assert.equal((await call('POST','/v1/blueprints/video','viewer',undefined,{},scopedConsole('viewer',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleB))).status,404);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','planner',undefined,undefined,scopedConsole('planner',consoleMaster))).status,404);
+assert.equal((await call('POST','/v1/blueprints/video','planner',undefined,{},scopedConsole('planner',consoleMaster))).status,200);
+assert.equal((await call('GET','/v1/runs/draft-video/selection-receipts','planner',undefined,undefined,scopedConsole('planner',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-video','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','planner',undefined,undefined,scopedConsole('planner','console-drive-invalid'))).status,401);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','planner',undefined,undefined,scopedConsole('planner',consoleA,consoleRun,portalSecret))).status,401);
+assert.equal((await call('GET','/v1/runs/draft-video/plan','planner',undefined,undefined,{headers:{authorization:'Bearer '+token('planner',undefined,{account_id:consoleA,run_id:consoleRun,sub:consoleB},secret)}})).status,401,'Console account and subject must match');
+assert.equal((await call('GET','/v1/runs/draft-video/plan','viewer',undefined,undefined,{...scopedConsole('viewer',consoleA),env:{...env,ORCHESTRATION_PORTAL_AUTH_SECRET:secret}})).status,401,'equal keys cannot authorize Console planning');
 assert.equal((await call('POST','/v1/runs/snapshot','owner',undefined,snapshot)).status,403);
 assert.equal((await ingest({...snapshot,steps:[...initial.slice(0,1),authorized(initial[1],'Gemini',1),initial[2]]})).status,400,'dependency cannot be bypassed');
 assert.equal((await ingest({...snapshot,steps:[{...initial[0],deps:['02-hooks']},...initial.slice(1)]})).status,400,'cycle rejected');

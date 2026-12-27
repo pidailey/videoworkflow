@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {statusFor} from '../worker/studio.js';
+import {projectSharedRuns} from '../worker/workflow-portal.js';
+const now=Math.floor(Date.now()/1000),at=new Date().toISOString(),hex='a'.repeat(64);
+const v5={run:'manual-v5',version:5,revision:2,format:'short',steps:{'01-research':{state:'pending',agent:'Gemini'}},agent_overrides:{'01-research':'ChatGPT'},manual_assignments:{'01-research':null},assignment_log:[]};
+const view=s=>statusFor(s).steps[0],shared=s=>projectSharedRuns(JSON.stringify({runs:[s]})).runs[0].steps[0];
+assert.equal(view(v5).agent,'Unassigned');assert.equal(view(v5).ready,false);assert.equal(shared(v5).agent,'Unassigned');
+assert.equal(view({...v5,version:4}).agent,'Gemini');assert.equal(shared({...v5,version:4}).agent,'Gemini');
+const a={agent:'Muse/Subhajit',source_head:'b'.repeat(40),source_revision:1,selection_revision:1,input_digest:hex,capability_digest:hex,receipt_sha256:hex,owner_quote_sha256:hex,iat:now-5,exp:now+60,at};
+v5.manual_assignments['01-research']=a;
+assert.equal(view(v5).agent,'Unassigned','without matching audit event projection fails closed');
+v5.assignment_log.push({step:'01-research',from:null,to:a.agent,quote:'PRIVATE_OWNER_QUOTE',at,policy:'manual-v5',source_revision:1,receipt_sha256:hex});
+assert.equal(view(v5).agent,'Muse/Subhajit');assert.equal(view(v5).ready,true);assert.equal(shared(v5).agent,'Muse/Subhajit');assert(!JSON.stringify(shared(v5)).includes('PRIVATE_OWNER_QUOTE')&&!JSON.stringify(shared(v5)).includes(hex));
+a.exp=now-1;assert.equal(view(v5).ready,false);assert.equal(view(v5).agent,'Muse/Subhajit');v5.steps['01-research'].state='ready';assert.equal(shared(v5).state,'pending');
+a.agent='unknown-agent';assert.equal(view(v5).agent,'Unassigned');assert.equal(shared(v5).agent,'Unassigned');
+console.log('Native v5 projection: no legacy defaults, verified manual record and log, expired readiness blocked, legacy v4 unchanged, portal audit data redacted');

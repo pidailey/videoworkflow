@@ -22,11 +22,14 @@ export async function verifyToken(request,secret,t,portalSecret){
   const [,encoded,signature]=m,sig=unb64(signature);if(sig.length!==32)return null;
   const p=JSON.parse(decoder.decode(unb64(encoded)));
   if(!p||typeof p!=='object'||Array.isArray(p)||!['owner','coordinator','agent','planner','viewer'].includes(p.role))return null;
-  // Role is untrusted here and only selects a distinct verification domain.
-  // Portal gateway cannot sign owner/coordinator/agent tokens.
-  const portalRole=['planner','viewer'].includes(p.role);
-  if(portalRole&&(!secretReady(portalSecret)||portalSecret===secret||typeof p.account_id!=='string'||!p.account_id.startsWith('portal-')||p.account_id.length<=7))return null;
-  const signingSecret=portalRole?portalSecret:secret;
+  // The unverified account and role select a signing domain, not authority.
+  // Only portal-prefixed planner/viewer claims use the distinct portal key.
+  // Console plan claims use the private key and an exact opaque account namespace.
+  const planRole=['planner','viewer'].includes(p.role);
+  const portalPlan=planRole&&typeof p.account_id==='string'&&p.account_id.startsWith('portal-')&&p.account_id.length>7;
+  const consolePlan=planRole&&typeof p.account_id==='string'&&/^console-(?:drive|master)-[0-9a-f]{64}$/.test(p.account_id)&&p.sub===p.account_id;
+  if(planRole&&(!portalPlan&&!consolePlan||portalSecret===secret||portalPlan&&!secretReady(portalSecret)))return null;
+  const signingSecret=portalPlan?portalSecret:secret;
   const key=await crypto.subtle.importKey('raw',secretBytes(signingSecret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
   if(!await crypto.subtle.verify('HMAC',key,sig,encoder.encode(encoded)))return null;
   const fields=p.role==='agent'?'account_id,agent,aud,exp,iat,role,run_id,sub':'account_id,aud,exp,iat,role,run_id,sub';

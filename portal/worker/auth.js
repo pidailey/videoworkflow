@@ -9,7 +9,7 @@ const invalid=()=>json({error:'The code is invalid or expired. Reload the page t
 const unavailable=()=>json({error:'Workflow authentication is temporarily unavailable.'},503);
 const now=()=>Math.floor(Date.now()/1000);
 export const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
-function readCookie(req){let list=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+'='));if(list.length!==1)return null;const t=list[0].slice(COOKIE.length+1);return validToken(t)?t:null}
+export function readCookie(req){let list=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+'='));if(list.length!==1)return null;const t=list[0].slice(COOKIE.length+1);return validToken(t)?t:null}
 function validOrigin(req,env){return new URL(req.url).origin===env.WORKFLOW_ORIGIN&&req.headers.get('origin')===env.WORKFLOW_ORIGIN}
 async function body(req,keys){
  if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json')||Number(req.headers.get('content-length')||0)>4096)return null;

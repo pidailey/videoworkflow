@@ -4,6 +4,7 @@ import {eventNoticeStatement,policyReady} from './discord-notifications.js';
 import {icon,assetBytes,iconPng,logoPng,icon512} from './studio-assets.js';
 import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
+import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
 // MCP connection ID is the stable user key, never an email or a display alias.
 const validProfileId=id=>typeof id==="string"&&/^googledrive_[a-zA-Z0-9_-]{1,128}$/.test(id);
 const STEPS={
@@ -67,13 +68,20 @@ function statusFor(s){
  const resolved=x=>x==="done"||x==="skipped";
  const steps=Object.entries(s?.steps||{}).map(([id,v])=>{
   const required=(deps[id]||[]).filter(x=>ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),gateWaiting=gate&&s.approvals?.[gate]!=="approved";
-  return {id,label:id==="05-reference"&&modern?"Optional visual brief":STEPS[id]?.[0]||id,agent:v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:v.state==="pending"&&!unmet.length&&!gateWaiting};
+  return {id,label:id==="05-reference"&&modern?"Optional visual brief":STEPS[id]?.[0]||id,agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
  const waiting=next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
  const completed=steps.filter(x=>x.state==="done").length,skipped=steps.filter(x=>x.state==="skipped").length,done=completed+skipped;
  return {steps,next,stale,waiting,done,completed,skipped,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
+}
+function projectDashboardRun(s){
+ const view=statusFor(s);
+ if(!manualV5(s))return {...s,view};
+ const {manual_assignments,assignment_log,agent_overrides,...rest}=s;
+ const steps=Object.fromEntries(Object.entries(s.steps||{}).map(([id,v])=>[id,{...v,agent:manualAssignment(s,id)?.agent||null}]));
+ return {...rest,steps,view};
 }
 function validateSnapshot(data){
  if(!data||!Array.isArray(data.runs)||data.runs.length>50||!data.runs.every(r=>r&&/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(r.run)&&Number.isInteger(r.revision)&&r.steps&&Object.keys(r.steps).length<=12))throw Error("Invalid run snapshot");
@@ -123,6 +131,7 @@ async function enqueue(db,req,actor,cap=null){
  if(delegated&&profile!=='workspace'&&!target)return json({error:"Target account changed"},409);
  if(kind!=="refresh"&&(!s||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
  if(kind==="render_backend"&&(s.format==="clip"||s.steps["09-render-qa"]?.state!=="pending"||s.approvals?.render==="approved"))return json({error:"Render choice is not pending"},409);
+ if(kind==="reassign"&&manualV5(s))return json({error:"Use the manual assignment plan for this workflow version"},409);
  if(kind==="reassign"&&s.steps[value.split(":")[0]]?.state!=="pending")return json({error:"Only pending steps can be reassigned"},409);
  const run=s?.run||"",revision=s?.revision||0,id=[actor,profile,run,revision,...((w?.eventEpochs?.[run]||1)>1?["g"+w.eventEpochs[run]]:[]),kind,value].join("|"),t=now();
  let head=null;
@@ -142,7 +151,7 @@ async function getDashboard(db,actor,profile,full=false){
  const connected=await profiles(db),selected=connected.some(x=>x.id===profile)?profile:(connected[0]?.id||"workspace");
  const w=await row(db),p=await db.prepare("SELECT payload,updated FROM drive_profiles WHERE id=? AND active=1").bind(selected).first(),q=await db.prepare("SELECT * FROM handoffs ORDER BY created DESC,id DESC LIMIT 80").all();
  const history=await db.prepare("SELECT payload,updated FROM analytics_history ORDER BY updated DESC LIMIT 30").all();
- return {account:selected,profiles:connected,roster:await driveRosterView(db),history:history.results.map(x=>({...parse(x.payload,{}),syncedAt:x.updated})),workspace:w?{...w,runs:w.runs.map(s=>({...s,view:statusFor(s)}))}:null,drive:p?{...cleanInventory(p.payload),updated:p.updated}:null,events:q.results,requests:await listRequests(db,actor,selected,full)};
+ return {account:selected,profiles:connected,roster:await driveRosterView(db),history:history.results.map(x=>({...parse(x.payload,{}),syncedAt:x.updated})),workspace:w?{...w,runs:w.runs.map(projectDashboardRun)}:null,drive:p?{...cleanInventory(p.payload),updated:p.updated}:null,events:q.results,requests:await listRequests(db,actor,selected,full)};
 }
 // Connected Drive-key access is scoped to exactly one active profile; no owner analytics,
  // owner requests, other profiles, or provider configuration are returned.
@@ -157,7 +166,7 @@ async function driveDashboard(db,sessionId){
  const p=await db.prepare("SELECT p.id,p.email,p.label,p.payload,p.updated,w.updated AS rosterUpdated,COALESCE(m.mode,'none') AS monitorAccess FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 JOIN workspace w ON w.id='drive_roster' AND julianday(w.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email WHERE s.id=? AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1").bind(...driveRosterBounds(),sessionId,Math.floor(Date.now()/1000)).first();
  if(!p)return null;
  const profileData={id:p.id,label:'Your connected account',updated:p.updated,connected:true,status:parse(p.payload,{}).status||'pending'};
- const w=await row(db);return {access:'drive',role:p.monitorAccess,actorProfile:p.id,monitorAccess:p.monitorAccess,account:p.id,profiles:[profileData],roster:{count:1,syncedAt:p.rosterUpdated,accessState:'fresh'},history:[],workspace:w?{runs:w.runs.map(s=>({...s,view:statusFor(s)})),qa:w.qa||{},syncedAt:w.syncedAt,syncNote:w.syncNote}:null,drive:{...cleanInventory(p.payload),updated:p.updated},events:[],requests:[]}
+ const w=await row(db);return {access:'drive',role:p.monitorAccess,actorProfile:p.id,monitorAccess:p.monitorAccess,account:p.id,profiles:[profileData],roster:{count:1,syncedAt:p.rosterUpdated,accessState:'fresh'},history:[],workspace:w?{runs:w.runs.map(projectDashboardRun),qa:w.qa||{},syncedAt:w.syncedAt,syncNote:w.syncNote}:null,drive:{...cleanInventory(p.payload),updated:p.updated},events:[],requests:[]}
 }
 // Standards-based Web Push (RFC 8291/8292/8188), WebCrypto only; no credentials shipped to browsers.
 const enc=new TextEncoder();

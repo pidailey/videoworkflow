@@ -12,7 +12,7 @@ assert.equal(PASSWORD_ITERATIONS,600000);
 assert.equal(await hashPassword('Synthetic-password-012345','0123456789abcdef0123456789abcdef','a'.repeat(64)),'f5b4c8363c09dd525f6bf4dc32d92e1e73d032dddc3c01253462be37e7373ecb','six sequential native stages match independent vector');
 const origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev';
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{let out=[];for(let s of stmts)out.push(s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
-const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0003_portal_access.sql',import.meta.url),'utf8'));const pDB=binding(praw);
+const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0003_portal_access.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0005_portal_access_audit.sql',import.meta.url),'utf8'));const pDB=binding(praw);
 const craw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())craw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));const cDB=binding(craw);
 const now=()=>Math.floor(Date.now()/1000),sha=x=>createHash('sha256').update(x).digest('hex');
 const master=Buffer.alloc(32,17).toString('base64url'),ownerId=sha(master),owner={scope:'owner',id:ownerId,role:'full',profile:null};craw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,now()+3600);
@@ -81,7 +81,19 @@ try{
  let revoked=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(revoked.status,401);assert.deepEqual(await revoked.json(),invalidPair);assert.equal(sends.length,2);
  for(let i=0;i<2;i++){let rejected=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(rejected.status,401);assert.deepEqual(await rejected.json(),invalidPair)}
  assert.equal((await call('/api/auth/login','POST',{email,password:pass},undefined,strict)).status,429);assert.equal(sends.length,2);
+ // Explicit reapproval permits a new credential+OTP login, never old cookies.
+ assert.equal((await admin(undefined,'POST',{id:a.id,action:'approve',access:'read_only',revision:8,confirmed:true})).status,200);
+ assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);
+ assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_sessions WHERE account_id=?').get(a.id).n,0);
+ praw.prepare('DELETE FROM portal_limits').run();
+ r=await call('/api/auth/login','POST',{email,password:pass},undefined,strict);assert.equal(r.status,202);j=await r.json();assert.equal(sends.length,3);
+ const freshLogin=await call('/api/auth/verify','POST',{challenge:j.challenge,code:sends[2].code});assert.equal(freshLogin.status,200);
+ const freshCookie=freshLogin.headers.get('set-cookie').split(';')[0];assert.notEqual(freshCookie,session);
+ const freshWorkspace=await (await call('/api/workspace','GET',undefined,freshCookie)).json();assert.equal(freshWorkspace.access,'read_only');
+ assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);
+ assert.equal((await call('/api/users','GET',undefined,freshCookie)).status,403);
+
  praw.prepare('DELETE FROM portal_limits').run();r=await call('/api/auth/signup','POST',{email:'other@example.test',password:pass});let other=await r.json();let wrong=sends.at(-1).code==='111111'?'222222':'111111';for(let i=0;i<5;i++)assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:wrong})).status,400);assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:sends.at(-1).code})).status,400);
  sender='wrong@example.test';await assert.rejects(sendCode(env,'target@example.test','123456','signup'),/Sender identity/);sender='youtube.pidailey@gmail.com';
- console.log('PASS: isolated portal signup + login OTP, fail closed when unconfigured, verified sender, password hash, no pre-approval runs, master-only approval, redaction, bounded attempts, replay/race, revocation and scope isolation.');
+ console.log('PASS: isolated portal signup + login OTP, fail closed when unconfigured, verified sender, password hash, no pre-approval runs, Full-role approval, redaction, bounded attempts, replay/race, revocation and scope isolation.');
 }finally{globalThis.fetch=realFetch;praw.close();craw.close()}

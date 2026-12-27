@@ -22,7 +22,7 @@ for(const html of [login,signup])assert.doesNotMatch(html,/Subhajit Workflow/);
 assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey Workflow account<\/h1>/);
 assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
 assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/<div class="sidebar-header"><img class="sidebar-logo" src="\/brand\.png"/);assert.doesNotMatch(html,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
+for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/<div class="sidebar-header"><img class="sidebar-logo" src="\/brand\.png"/);assert.doesNotMatch(html,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);assert.match(html,/Access requires approval by a Full access user/);}
 assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
@@ -138,7 +138,7 @@ function makeHarness(html,path,ready){
   if(attrs.id)nodes[attrs.id]=el;
   if(attrs['data-provider'])buttons.push(el);
  }
- const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-account'].map(id=>nodes[id]);
+ const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-users','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
  let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
@@ -154,7 +154,7 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null;
+ let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
@@ -162,6 +162,10 @@ function makeHarness(html,path,ready){
   else if(path==='/api/resources')r=await resourceResult;
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
   else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
+  else if(path.startsWith('/api/assignment-plan?run='))r=opts.method==='POST'?await assignmentWrite:await assignmentResult;
+  else if(path.startsWith('/api/assignment-blueprint?format='))r=await blueprintResult;
+  else if(path.startsWith('/api/users?status='))r=await userResult;
+  else if(path==='/api/users'&&opts.method==='POST')r=await userWrite;
   else if(path==='/api/readiness')r={status:200,json:readyData};
   else if(path==='/api/auth/signup'||path==='/api/auth/login')r={status:202,json:{challenge:'synthetic-fixture'}};
   else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
@@ -171,7 +175,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,
+ return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -211,7 +215,7 @@ n.code.value='123456';
 await h.submit('verification');
 assert.equal(n.workspace.hidden,false);
 assert.equal(n.auth.hidden,true);
-assert.match(n['workspace-content'].textContent,/owner must approve/i);
+assert.match(n['workspace-content'].textContent,/Full access user must approve/i);
 assert(!n['workspace-content'].textContent.includes('Shared runs'));
 await h.open('menu');
 assert.equal(n.menu.getAttribute('aria-expanded'),'true');
@@ -272,7 +276,7 @@ assert.equal(avatarReq[1].headers['content-type'],'image/png');assert.match(n['t
 const removePhoto=find(n['workspace-content'],e=>e.tagName==='button'&&e.textContent==='Remove photo');await removePhoto.onclick();
 assert(n['top-avatar'].hidden);assert.equal(n['top-avatar'].getAttribute('src'),null);
 assert(h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='DELETE'));
-await h.open('nav-assignments');assert.match(n['workspace-content'].textContent,/Recorded assignments/);assert.match(n['workspace-content'].textContent,/Gemini/);
+await h.open('nav-assignments');await flush();assert.match(n['workspace-content'].textContent,/Recorded assignments/);assert.match(n['workspace-content'].textContent,/Gemini/);
 assert(n['nav-resources'].hidden);
 await h.open('nav-runs');
 const statusSelect=find(n['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Filter run status');assert(statusSelect);
@@ -326,4 +330,103 @@ assert(staleProfile.nodes['top-avatar'].hidden);
 assert.equal(staleProfile.nodes['top-avatar'].getAttribute('src'),null);
 assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'));
 
+
+const basePlanFixture=(run,agent=null,revision=0,source=11)=>({ok:true,mode:'shadow',run_id:run,plan_revision:revision,source_revision:source,source_head:null,fresh:true,layers:[{layer_id:'Layer 1',assignments:[{assignment_id:'reference-analysis',step_id:'05-reference',effective_agent:null,canonical_agent:null,planned_agent:agent,state:'pending',shadow_state:null,deps:[],selection_revision:agent?revision:null,selection_state:agent?'planned':'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'Gemini',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Claude',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Unverified',availability:'unknown',capability_status:'unknown',selectable:false}]}]}]});
+
+const planFixture=(...args)=>{const p=basePlanFixture(...args);p.layers.push({layer_id:'Layer 2',assignments:[{assignment_id:'research',step_id:'01-research',effective_agent:null,canonical_agent:null,planned_agent:null,state:'pending',shadow_state:null,deps:['05-reference'],selection_revision:null,selection_state:'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'ChatGPT',availability:'verified',capability_status:'verified',selectable:true}]}]});return p};
+
+const draftHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+draftHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
+await draftHarness.open('refresh');await draftHarness.open('nav-assignments');await flush();
+const draftArea=draftHarness.nodes['workspace-content'];
+assert.match(draftArea.textContent,/New plan/);assert(!draftHarness.requests.some(([p])=>p.startsWith('/api/assignment-')),'no automatic draft requests');
+const fmt=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='New plan format');
+const createDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Create draft');
+assert(createDraft.disabled);fmt.value='short';fmt.onchange();assert(!createDraft.disabled);
+draftHarness.setBlueprint({status:200,json:planFixture('draft-short')});await createDraft.onclick();await flush();
+const blueprintReq=draftHarness.requests.find(([p])=>p==='/api/assignment-blueprint?format=short');
+assert(blueprintReq);assert.deepEqual(JSON.parse(blueprintReq[1].body),{confirmed:true});
+assert.match(draftArea.textContent,/Layer 1/);assert.match(draftArea.textContent,/Unassigned/);
+const agentPicker=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');
+const applyDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment');assert.equal(agentPicker.value,'');assert(applyDraft.disabled);assert.match(draftArea.textContent,/Layer 2/);assert.equal(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for research').value,'','every assignment starts Unassigned');
+assert(agentPicker.children.find(o=>o.value==='Unverified').disabled);
+assert(!draftHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-plan')&&o.method==='POST'));
+agentPicker.value='Gemini';agentPicker.onchange();assert(!applyDraft.disabled);
+draftHarness.setAssignmentWrite({status:200,json:planFixture('draft-short','Gemini',1)});
+await applyDraft.onclick();await flush();
+const assignReq=draftHarness.requests.find(([p,o])=>p==='/api/assignment-plan?run=draft-short'&&o.method==='POST');
+assert.deepEqual(JSON.parse(assignReq[1].body),{assignment_id:'reference-analysis',agent_id:'Gemini',expected_plan_revision:0,expected_source_revision:11,confirmed:true});
+assert.equal(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Gemini');
+const conflictPicker=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis'),conflictButton=find(draftArea,e=>e.textContent==='Apply assignment'&&e.tagName==='button');
+conflictPicker.value='Claude';conflictPicker.onchange();
+draftHarness.setAssignmentWrite({status:409,json:{error:'stale'}});draftHarness.setAssignment({status:200,json:planFixture('draft-short','Gemini',2)});
+await conflictButton.onclick();await flush();
+assert.match(draftArea.textContent,/Assignment plan changed/);assert.equal(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Gemini','conflict leaves refreshed saved selection');
+
+const lockedRetry=planFixture('draft-short','Gemini',3);lockedRetry.layers[0].assignments[0].shadow_state='retry_wait';
+draftHarness.setAssignment({status:200,json:lockedRetry});
+await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
+assert(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').disabled,'retry-wait assignment is locked');
+const blockedDraft=planFixture('draft-short',null,4);blockedDraft.layers[0].assignments[0].state='blocked';
+draftHarness.setAssignment({status:200,json:blockedDraft});
+await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
+assert(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').disabled,'non-pending assignment is locked');
+
+const readHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+readHarness.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');await readHarness.open('nav-assignments');await flush();
+const readArea=readHarness.nodes['workspace-content'];assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Create draft'));
+readHarness.setAssignment({status:200,json:planFixture('draft-short')});const readRun=find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');readRun.value='draft-short';readRun.onchange();await flush();
+assert(find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').disabled);assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment'));
+assert(!readHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-')&&o.method==='POST'));
+readHarness.setWorkspace({status:200,json:{status:'approved',access:'none',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');const priorCount=readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length;await readHarness.open('nav-assignments');await flush();assert.equal(readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length,priorCount);
+assert(!readArea.textContent.includes('Layer 1'));
+const planRace=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();planRace.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await planRace.open('refresh');await planRace.open('nav-assignments');
+let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-short';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-short','Gemini',3)});await flush();
+assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-content'].textContent.includes('Gemini'),'late plan response cannot rehydrate signed-out view');
+
 console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, fail-closed unconfigured OAuth, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');
+
+const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'pending',access:'none',revision:1};
+const fullUsers=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+const adminArea=fullUsers.nodes['workspace-content'];
+assert(fullUsers.nodes['nav-users'].hidden);
+assert(!fullUsers.requests.some(([p])=>p.startsWith('/api/users')));
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'admin@example.test',runs:[]}});
+await fullUsers.open('refresh');assert(!fullUsers.nodes['nav-users'].hidden);
+fullUsers.setUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});
+await fullUsers.open('nav-users');await flush();
+assert.match(adminArea.textContent,/1 pending request(?!s)/);
+assert.match(adminArea.textContent,/pending@example.test/);
+const byText=(area,label)=>find(area,e=>e.tagName==='button'&&e.textContent===label);
+const selectRole=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');
+selectRole.value='full';selectRole.onchange();
+byText(adminArea,'Approve account').onclick();assert(byText(adminArea,'Confirm approval'));
+assert(!fullUsers.requests.some(([p])=>p==='/api/users'),'no automatic grant');
+byText(adminArea,'Cancel').onclick();assert(!byText(adminArea,'Confirm approval'));
+byText(adminArea,'Approve account').onclick();
+fullUsers.setUsersWrite({status:200,json:{ok:true,status:'approved',access:'full',revision:2}});
+fullUsers.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});
+await byText(adminArea,'Confirm approval').onclick();await flush();
+assert.deepEqual(JSON.parse(fullUsers.requests.find(([p])=>p==='/api/users')[1].body),{id:member.id,revision:1,action:'approve',confirmed:true,access:'full'});
+assert.match(adminArea.textContent,/0 pending requests/);
+assert(!adminArea.textContent.includes(member.email));
+const approved={...member,status:'approved',access:'full',revision:2};
+fullUsers.setUsers({status:200,json:{accounts:[approved],next:null,pendingCount:0}});
+byText(adminArea,'All accounts').onclick();await flush();
+assert(fullUsers.requests.some(([p])=>p==='/api/users?status=all'));
+const change=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');
+change.value='read_only';change.onchange();byText(adminArea,'Apply access').onclick();
+fullUsers.setUsersWrite({status:409,json:{error:'stale'}});
+await byText(adminArea,'Confirm access change').onclick();await flush();
+assert.match(adminArea.textContent,/Account changed/);
+assert(!adminArea.textContent.includes(member.email));
+fullUsers.setUsers({status:200,json:{accounts:[approved],next:null,pendingCount:0}});
+await byText(adminArea,'Refresh requests').onclick();await flush();
+byText(adminArea,'Revoke access').onclick();assert(byText(adminArea,'Confirm revocation'));
+fullUsers.setUsersWrite({status:200,json:{ok:true,status:'revoked',access:'none',revision:3}});
+fullUsers.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});
+await byText(adminArea,'Confirm revocation').onclick();await flush();
+assert.deepEqual(JSON.parse(fullUsers.requests.filter(([p])=>p==='/api/users').at(-1)[1].body),{id:member.id,revision:2,action:'revoke',confirmed:true});
+for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
+console.log('PASS: Full-only Users visibility, pending count, explicit grants and revoke, CAS conflict, downgrade and late logout response privacy');
