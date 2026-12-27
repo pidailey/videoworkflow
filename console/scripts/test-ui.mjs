@@ -271,7 +271,7 @@ statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};s
 {
  const email='verified-cache@example.test',driveEmail='drive-cache@example.test',snapshot={...billingFixture,composioUsage:{...billingFixture.composioUsage,accounts:[{...billAccount,toolCallsTotal:733,walletBalanceUsdCents:1265}]},composioAccountIdentities:[{id:'account-1',email}],driveProviderObservations:{...pairedDrive,accounts:[{...pairedDrive.accounts[0],email:driveEmail}]}};
  let visible=true,online=true,paint='',events={},calls=0,resolveOld,resolveFresh;
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',monitorAccess:'full'},appOpen:true,tab:'api',
+ const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',monitorAccess:'full'},appOpen:true,tab:'api',loading:false,consoleRouteEpoch:0,
   canPoll:()=>visible&&online,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},updatePulse(){},refresh(){},relevantOwnerMaintenance(){},
   document:{addEventListener:(name,fn)=>events[name]=fn},window:{addEventListener:(name,fn)=>events[name]=fn,studioFetch:async()=>{calls++;return {ok:true,json:async()=>snapshot}}}});
  Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);c.render=()=>{paint=vm.runInContext('apiMonitor()',c)};
@@ -550,6 +550,77 @@ assert.equal(clearedMonitor,3);ac.tab='cloudflare';accessResponse={ok:true,json:
 const beforeSwitch=clearedMonitor;accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert(clearedMonitor>beforeSwitch);assert.equal(ac.data.actorProfile,'other-fixture');await new Promise(r=>setImmediate(r));
 accessResponse={ok:false,status:500};await vm.runInContext('refresh()',ac);assert.equal(ac.data,null);assert(els['#body'].innerHTML.includes('Access check unavailable'));
 let lateDashboard;ac.window.studioFetch=()=>new Promise(r=>lateDashboard=r);ac.canPoll=()=>true;const hiddenRead=vm.runInContext('refresh()',ac);ac.canPoll=()=>false;lateDashboard({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[]},events:[]})});await hiddenRead;assert.equal(ac.data,null);ac.canPoll=()=>true;ac.window.studioFetch=async()=>accessResponse;
+// Read-only technical views are also private to the current authority. A failed
+// read cannot leave stale Monitoring/Settings on screen after another session
+// changes permissions. Unknown authority is not a substitute for a saved role.
+for(const priorView of ['api','users']){
+  ac.tab=priorView;
+  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})};
+  await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');assert.equal(ac.tab,priorView);
+  els['#body'].innerHTML='old monitoring or settings snapshot';
+  accessResponse={ok:false,status:500};await vm.runInContext('refresh()',ac);
+  assert.equal(ac.data,null);assert(els['#body'].innerHTML.includes('Access check unavailable'));assert(!els['#body'].innerHTML.includes('old monitoring or settings snapshot'));assert.equal(vm.runInContext("viewAllowed('api')",ac),false);
+  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})};
+  await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'none');assert.equal(ac.tab,'dashboard');assert.equal(ac.data.workspace.runs[0].run,'allowed');assert.equal(vm.runInContext("viewAllowed('api')",ac),false);
+}
+// Actual generated visibility/offline handlers must invalidate Read-only epochs
+// before an in-flight old authorized response can repaint a technical view.
+const roleEvents={};
+Object.assign(ac,{navigator:{onLine:true},pauseInfraIdentity(){},resumeVisible(){},clearConsoleView(){ac.data=null;els['#body'].innerHTML='redacted';},});
+ac.document.addEventListener=(event,handler)=>roleEvents[event]=handler;
+ac.window.addEventListener=(event,handler)=>roleEvents[event]=handler;
+ac.document.visibilityState='visible';ac.canPoll=()=>ac.document.visibilityState==='visible'&&ac.navigator.onLine;
+vm.runInContext(app.slice(app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())resumeVisible()"),app.indexOf('let resizeTimer;')),ac);
+for(const event of ['visibilitychange','offline']){
+  ac.document.visibilityState='visible';ac.navigator.onLine=true;
+  ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[]},events:[]})});ac.tab='api';
+  await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');
+  let lateRole;ac.window.studioFetch=()=>new Promise(r=>lateRole=r);
+  const pendingRole=vm.runInContext('refresh()',ac),oldEpoch=ac.consoleRouteEpoch;
+  if(event==='offline')ac.navigator.onLine=false;else ac.document.visibilityState='hidden';
+  els['#body'].innerHTML='old private cached view';roleEvents[event]();
+  assert.equal(ac.data,null);assert.equal(ac.consoleRouteEpoch,oldEpoch+1);assert.equal(els['#body'].innerHTML,'redacted');
+  // Return online/visible before the old response arrives: canPoll alone
+  // would now accept it, so the incremented epoch must reject it.
+  ac.document.visibilityState='visible';ac.navigator.onLine=true;
+  let nextRole;ac.window.studioFetch=()=>new Promise(r=>nextRole=r);
+  lateRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[]},events:[]})});
+  await pendingRole;assert.equal(ac.data,null);assert.equal(vm.runInContext("viewAllowed('api')",ac),false);assert.equal(typeof nextRole,'function');
+  nextRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})});
+  await new Promise(r=>setImmediate(r));assert.equal(ac.data.role,'none');assert.equal(ac.tab,'dashboard');assert.equal(ac.data.workspace.runs[0].run,'allowed');
+}
+ac.document.visibilityState='visible';ac.navigator.onLine=true;ac.canPoll=()=>true;
+ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})});
+ac.tab='api';await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');assert.equal(ac.tab,'api');assert.equal(ac.data.workspace.runs[0].run,'allowed');assert.equal(vm.runInContext("viewAllowed('api')",ac),true);
+console.log('PASS: Read-only Monitoring/Settings redacts on failed authorization, hidden/offline epoch fences reject late reads, and only fresh role restores access.');
+// Initial/restore checks have no verified role yet. A hidden/offline
+// round trip must fence their old response too, without clearing an already
+// permitted None Workflow snapshot or advancing the epoch twice.
+for(const prior of [null,'none'])for(const event of ['visibilitychange','offline']){
+  ac.document.visibilityState='visible';ac.navigator.onLine=true;ac.canPoll=()=>ac.document.visibilityState==='visible'&&ac.navigator.onLine;
+  ac.tab=prior==='none'?'dashboard':'api';
+  if(prior==='none'){
+    ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})});
+    await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'none');
+  }else ac.data=null;
+  const beforeData=ac.data,priorClear=clearedMonitor;
+  let initialRole;ac.window.studioFetch=()=>new Promise(r=>initialRole=r);
+  const check=vm.runInContext('refresh()',ac),initialEpoch=ac.consoleRouteEpoch;
+  if(event==='offline')ac.navigator.onLine=false;else ac.document.visibilityState='hidden';
+  roleEvents[event]();assert.equal(ac.consoleRouteEpoch,initialEpoch+1);assert.equal(ac.data,beforeData);assert.equal(clearedMonitor,priorClear);
+  if(prior==='none')assert.equal(ac.data.workspace.runs[0].run,'allowed');
+  ac.document.visibilityState='visible';ac.navigator.onLine=true;
+  let nextInitialRole;ac.window.studioFetch=()=>new Promise(r=>nextInitialRole=r);
+  initialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[{run:'old'}]},events:[]})});
+  await check;assert.equal(ac.data,beforeData);assert.equal(vm.runInContext("viewAllowed('api')",ac),false);assert.equal(typeof nextInitialRole,'function');
+  nextInitialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})});
+  await new Promise(r=>setImmediate(r));assert.equal(ac.data.role,'read_only');assert.equal(ac.data.workspace.runs[0].run,'allowed');
+}
+ac.canPoll=()=>true;
+console.log('PASS: in-flight initial/None authority reads are epoch-fenced across hidden/offline, existing permitted Workflow retained, old Full rejected, fresh Read-only restored.');
+
+ac.window.studioFetch=async()=>accessResponse;
+
 accessResponse={ok:false,status:401};await vm.runInContext('refresh()',ac);assert.equal(ac.studioLocked,true);assert.equal(ac.data,null);assert.equal(navigations.length,1);
 const pausedStore=memory({[STORAGE]:token}),pausedLaunch=launch(pausedStore,memory(),503);await wait();assert(!pausedLaunch.shown());assert.equal(pausedStore.getItem(STORAGE),token);assert.equal(pausedLaunch.reloads.length,0);
 console.log('PASS: stale roster temporarily clears displayed private data; fresh sync resumes without re-login; revocation clears and returns to lock.');
