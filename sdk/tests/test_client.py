@@ -90,6 +90,21 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(verify.get_header("Cookie"))
         self.assertTrue(all(t == 10 for r, t in opener.calls))
 
+    def test_descriptive_user_agent_on_every_request(self):
+        client, opener = self.client(
+            Response({"emailVerification": True, "oauthProviders": []}),
+            Response({"ok": True, "challenge": CHALLENGE}, 202),
+            Response({"ok": True}, cookie=SET_COOKIE),
+            Response({"ok": True}),
+        )
+        client.readiness()
+        client.begin_login("person@example.invalid", "synthetic password")
+        client.verify(CHALLENGE, "012345")
+        client.logout()
+        from importlib.metadata import version
+        expected = f"pidailey-workflow/{version('pidailey-workflow')} (+https://github.com/pidailey/videoworkflow)"
+        self.assertTrue(all(req.get_header("User-agent") == expected for req, _ in opener.calls))
+
     def test_signup_and_readiness(self):
         client, opener = self.client(
             Response({"emailVerification": True, "oauthProviders": ["google", "alien"], "extra": "private"}),

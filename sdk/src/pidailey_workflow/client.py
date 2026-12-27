@@ -8,6 +8,7 @@ import json
 import math
 import re
 from http.client import HTTPException
+from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
@@ -17,6 +18,12 @@ from .errors import (
 )
 
 DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
+try:
+    _VERSION = version("pidailey-workflow")
+except PackageNotFoundError:
+    _VERSION = "dev"
+# Cloudflare's workers.dev API supports a descriptive, non-browser User-Agent.
+USER_AGENT = f"pidailey-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
@@ -84,7 +91,7 @@ class WorkflowClient:
         return self._origin
 
     def _request(self, method, path, expected, *, body=None, authenticated=False):
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if method == "POST":
             headers["Origin"] = self.origin
         data = None

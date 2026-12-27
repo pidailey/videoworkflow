@@ -1,6 +1,6 @@
 # Pidailey Workflow Python SDK
 
-Version 0.1.0 is the dependency-free, synchronous Python 3.10+ client for the
+Version 0.1.1 is the dependency-free, synchronous Python 3.10+ client for the
 existing Workflow account portal. It uses the same email/password and one-time
 code flow as the website, with the approved shared-run projection.
 
@@ -71,6 +71,7 @@ A verified registration remains pending until the owner approves it.
   owner Console. Passwords and codes are submitted only to the selected origin;
   the session is kept in memory. No redirect or automatic retry is followed.
   Only use a custom origin you control and trust with your credentials.
+- The SDK sends a descriptive versioned User-Agent (not a browser impersonation), as required by Cloudflare for API clients on workers.dev.
 - The server must grant access. Sign-up or successful OTP verification alone
   grants no access to shared runs. Revocation and expired sessions are enforced
   server-side. There are no local approval overrides.
