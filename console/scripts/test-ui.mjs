@@ -210,13 +210,62 @@ managed=vm.runInContext('nativeStatusCard()',statsContext);
 assert(managed.includes('GitHub</strong><span data-tone="warning">Cooling down</span>'));assert(!managed.includes('data-tone="ok">Cooling down'));assert(managed.includes('Provider cooldown active; last verified data retained.'));assert(!managed.includes('GitHub reconciled'));assert(managed.includes('Last native success'));
 driveManagedFixture.sources[0].lastSuccessAt=null;
 managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Cooling down</span>'));assert(managed.includes('Provider cooldown active; no successful native read yet.'));assert(!managed.includes('last verified data retained'));
-delete driveManagedFixture.sources[0].cooldownUntil;
-managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="ok">done</span>'));assert(managed.includes('GitHub reconciled'));
+// A cached cooldown can expire between successful saved reads. Its old
+// timestamp is not an active rate limit or evidence of provider readiness.
+const nativeFixture=driveManagedFixture.sources[0],freshNative=new Date().toISOString();
+nativeFixture.lastSuccessAt=freshNative;nativeFixture.cooldownUntil=new Date(Date.now()-1000).toISOString();
+managed=vm.runInContext('nativeStatusCard()',statsContext);
+assert(managed.includes('GitHub</strong><span data-tone="warning">Cooldown recheck needed</span>'));
+assert(managed.includes('Cooldown window passed since last check.'));assert(!managed.includes('Cooling down'));assert(!managed.includes('Provider cooldown active;'));
+for(const deadline of ['invalid-date','2099','2099-02-31T00:00:00.000Z']){
+ nativeFixture.cooldownUntil=deadline;
+ managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Cooldown recheck needed</span>'));assert(managed.includes('Cooldown deadline unverified.'));assert(!managed.includes('Invalid Date'));
+}
+delete nativeFixture.cooldownUntil;nativeFixture.lastSuccessAt=null;
+managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Last observation stale</span>'));assert(managed.includes('GitHub reconciled'));
+for(const stamp of [new Date(Date.now()-71*60000).toISOString(),'invalid-date',new Date(Date.now()+60000).toISOString()]){
+ nativeFixture.lastSuccessAt=stamp;nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Last observation stale</span>'));
+}
+nativeFixture.lastSuccessAt=freshNative;nativeFixture.stale=true;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="warning">Last observation stale</span>'));
+nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span data-tone="ok">done</span>'));assert(managed.includes('GitHub reconciled'));
+console.log('PASS: native saved cooldown expiry/malformed horizon and stale success downgrade display without claiming provider readiness or issuing requests.');
+// Actual generated HTML must retain quoted attributes. Parse the emitted
+// Full button's real attributes into a synthetic DOM dataset, then invoke
+// the generated delegate and request function with no provider transport.
+function assertNativeSyncMarkupAndDelegate(script,markup){
+ assert(markup.includes('<div class="task"><div class="row">'));
+ assert(!markup.includes(String.fromCharCode(92,34)));
+ const syncButton=markup.match(/<button data-kind="([^"]+)" data-value="([^"]*)">Sync now<[/]button>/);
+ assert(syncButton);assert.deepEqual(syncButton.slice(1),['refresh','']);
+ const clickEvents={},clickActions=[];let syncFull=true;
+ const clickCtx=vm.createContext({document:{addEventListener:(name,fn)=>clickEvents[name]=fn},technicalRead:()=>true,technicalWrite:()=>syncFull,activeRun:()=>null,sourceSync:kind=>clickActions.push(['sync',kind]),refresh:()=>clickActions.push(['saved']),toast(){},fetch(){throw Error('Unexpected provider transport')}});
+ const requestStart=script.indexOf('async function request(kind,'),clickStart=script.indexOf("document.addEventListener('click',e=>{let b=e.target.closest('button')");
+ assert(requestStart>=0&&clickStart>=0);
+ vm.runInContext(script.slice(requestStart,script.indexOf('\n',requestStart)),clickCtx);
+ vm.runInContext(script.slice(clickStart,script.indexOf('\n',clickStart)),clickCtx);
+ const actualButton={dataset:{kind:syncButton[1],value:syncButton[2]}};
+ clickEvents.click({target:{closest:selector=>{assert.equal(selector,'button');return actualButton}}});
+ assert.deepEqual(clickActions,[['sync','all']]);
+ syncFull=false;clickEvents.click({target:{closest:()=>actualButton}});assert.deepEqual(clickActions,[['sync','all'],['saved']]);
+}
+function assertServedNativeRuntime(script){
+ const start=script.indexOf('function nativeStatusPresentation('),end=script.indexOf('async function sourceSync(',start);assert(start>=0&&end>start);
+ let full=true;const stamp=new Date().toISOString(),context=vm.createContext({data:{roster:{accessState:'fresh',syncedAt:stamp}},nativeSources:{sources:[{source:'github',status:'done',configured:true,updated:stamp,lastSuccessAt:stamp}]},technicalWrite:()=>full,card:(name,body)=>body,esc:String,fmt:String,pill:(tone,label)=>label});
+ vm.runInContext(script.slice(start,end),context);
+ assertNativeSyncMarkupAndDelegate(script,vm.runInContext('nativeStatusCard()',context));
+ full=false;assert(!vm.runInContext('nativeStatusCard()',context).includes('Sync now'));
+}
+assertNativeSyncMarkupAndDelegate(app,managed);
+statsContext.data.role='read_only';statsContext.accessMode='drive';assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync now'));
+statsContext.data.role='full';statsContext.accessMode='owner';
+console.log('PASS: emitted native cards and actual Full-only Sync now button attributes activate the generated delegate; downgraded click only refreshes saved data.');
 statsContext.data.roster.accessState='paused';managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Roster stale or access paused'));assert(!managed.includes('Roster verified at last check'));
 statsContext.data.roster={accessState:'fresh',syncedAt:new Date(Date.now()-71*60000).toISOString()};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster stale or access paused'));
 statsContext.data.roster={accessState:'unknown'};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster not yet verified'));
 driveManagedFixture.sources[2]={source:'cloudflare',status:'needs_setup',configured:false};managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Cloudflare</strong><span data-tone="warning">needs setup</span>'));assert(managed.includes('Provider credential setup required'));
 driveManagedFixture.sources[1]={source:'drive',status:'done',configured:true,updated:new Date().toISOString(),lastSuccessAt:new Date().toISOString()};managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: done'));assert(managed.includes('Roster not yet verified'));assert(managed.includes('Google Drive</strong><span data-tone="pending">Composio only</span>'));
+driveManagedFixture.sources[1].cooldownUntil=new Date(Date.now()-1000).toISOString();managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: Cooldown recheck needed'));assert(!managed.includes('Optional Composio-backed native read: Cooling down'));
+delete driveManagedFixture.sources[1].cooldownUntil;driveManagedFixture.sources[1].lastSuccessAt=new Date(Date.now()-71*60000).toISOString();managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: Last observation stale'));assert(managed.includes('Composio only'));driveManagedFixture.sources[1].lastSuccessAt=new Date().toISOString();
 statsContext.setTimeout=()=>1;statsContext.clearTimeout=()=>{};statsContext.refresh=async()=>{};statsContext.render=()=>{};statsContext.tab='live';
 statsContext.window.studioFetch=async(path,opts)=>({ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'github',status:'queued'},{source:'drive',status:'needs_setup'},{source:'cloudflare',status:'queued'}]}:driveManagedFixture});
 await vm.runInContext('sourceSync("all")',statsContext);assert(messages.at(-1).includes('Google Drive is managed through Composio'));assert(!messages.at(-1).includes('setup'));
@@ -853,6 +902,9 @@ const hostedModules=await hostedModulesResponse.text();
 const {page,manifest:moduleManifest,sw:moduleSW}=await import('../worker/studio-page.js');
 const {css:moduleCSS}=await import('../worker/studio-style.js');
 const {client:moduleClient,lockClient:moduleLock}=await import('../worker/studio-client.js');
+const hostedNativeApp=await(await studioModuleWorker.fetch(new Request(fixtureOrigin+'/app.js'),{})).text();
+assert.equal(hostedNativeApp,moduleClient+moduleLock);
+assertServedNativeRuntime(hostedNativeApp);
 const {assetBytes,icon,iconPng,icon512,logoPng}=await import('../worker/studio-assets.js');
 assert.equal(hostedModules,page);assert.equal(moduleCSS,css);
 for(const [path,value] of [['/app.js',moduleClient+moduleLock],['/manifest.webmanifest',JSON.stringify(moduleManifest)],['/sw.js',moduleSW],['/icon.svg',icon]]){
@@ -879,6 +931,8 @@ try{
  assert.throws(()=>writeWorkerPackage(upload));
  writeFixture(join(packageTemp,'package.json'),'{"type":"module"}');
  const {default:packaged}=await import(pathToFileURL(join(upload,'studio.js')).href);
+ const packagedNativeApp=await(await packaged.fetch(new Request(fixtureOrigin+'/app.js'),{})).text();
+ assert.equal(packagedNativeApp,hostedNativeApp);assertServedNativeRuntime(packagedNativeApp);
  const {default:packagedGate}=await import(pathToFileURL(join(upload,'index.js')).href);
  const {default:canonicalGate}=await import('../worker/index.js');
  for(const path of ['/','/stats','/app.js','/manifest.webmanifest','/sw.js','/icon.svg','/icon.png','/icon-512.png','/logo.png']){
@@ -893,6 +947,7 @@ try{
  }
 }finally{rmSync(packageTemp,{recursive:true,force:true})}
 console.log('PASS: packaged ESM catalog and full existing route responses match source exactly.');
+console.log('PASS: actual hosted and packed Worker /app.js emits correct native markup and delegated Full-only sync contract.');
 
 
 const anonymousModules=await studioModuleWorker.fetch(new Request(fixtureOrigin+'/'),{});

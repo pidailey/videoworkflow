@@ -181,17 +181,30 @@ function relevantNative(force=false){
  if(!force&&Date.now()-lastNativePoll<NATIVE_POLL_MS)return;
  readNative(force).then(()=>{if(monitorNativeAccess()&&canPoll()&&['live','cloudflare'].includes(tab))render()});
 }
+// Saved native status can age while a read is unavailable. Use the same
+// 70-minute successful-read freshness boundary as nativeStatus on the server.
+function nativeStatusPresentation(x,now=Date.now()){
+ const parse=v=>{if(typeof v!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,3})?Z$/.test(v))return NaN;const t=Date.parse(v);return Number.isFinite(t)&&new Date(t).toISOString().slice(0,19)===v.slice(0,19)?t:NaN};
+ const deadline=parse(x?.cooldownUntil),success=parse(x?.lastSuccessAt),checked=parse(x?.updated);
+ const hasCooldown=x?.cooldownUntil!==null&&x?.cooldownUntil!==undefined&&x?.cooldownUntil!=='';
+ const active=Number.isFinite(deadline)&&deadline>now,stale=x?.stale===true||!Number.isFinite(success)||success>now+5000||now-success>70*60000;
+ const status=typeof x?.status==='string'?x.status:'unknown';
+ const tone=active||hasCooldown||status==='done'&&stale?'warning':status==='done'?'ok':status==='needs_setup'?'warning':status==='failed'?'blocked':'pending';
+ const label=active?'Cooling down':hasCooldown?'Cooldown recheck needed':status==='done'&&stale?'Last observation stale':status.replaceAll('_',' ');
+ const message=active?(Number.isFinite(success)&&success<=now+5000?'Provider cooldown active; last verified data retained.':'Provider cooldown active; no successful native read yet.'):hasCooldown?(Number.isFinite(deadline)?'Cooldown window passed since last check.':'Cooldown deadline unverified.'):(x?.message||(x?.configured?'Awaiting provider read':'Provider credential setup required'));
+ return {tone,label,message,cooldownUntil:Number.isFinite(deadline)?x.cooldownUntil:null,lastSuccessAt:Number.isFinite(success)?x.lastSuccessAt:null,updated:Number.isFinite(checked)?x.updated:null}
+}
 function composioDriveStatus(x){
  const roster=data?.roster,stamp=Date.parse(roster?.syncedAt||''),age=Date.now()-stamp;
  const verified=roster?.accessState==='fresh'&&Number.isFinite(stamp)&&age>=-5000&&age<=70*60000;
  const state=verified?'Roster verified at last check':roster?.accessState==='paused'||roster?.accessState==='fresh'?'Roster stale or access paused':'Roster not yet verified';
- const native=x?.configured&&x.status!=='needs_setup'&&x.updated?'<br><small>Optional Composio-backed native read: '+esc(x.cooldownUntil?'Cooling down':String(x.status||'unknown').replaceAll('_',' '))+' · Checked '+esc(fmt(x.updated))+' · Last native success '+esc(fmt(x.lastSuccessAt))+'</small>':'';
+ const saved=nativeStatusPresentation(x),native=x?.configured&&x.status!=='needs_setup'&&saved.updated?'<br><small>Optional Composio-backed native read: '+esc(saved.label)+' · Checked '+esc(fmt(saved.updated))+' · Last native success '+esc(fmt(saved.lastSuccessAt))+'</small>':'';
  return '<div class="task"><div class="row"><strong>Google Drive</strong>'+pill('pending','Composio only')+'</div><small>Managed through Composio. No independent Drive setup is required.</small><br><small>'+esc(state)+' · Roster checked '+esc(fmt(Number.isFinite(stamp)?roster.syncedAt:null))+'</small>'+native+'</div>'
 }
 function nativeStatusCard(){
  const owner=technicalWrite(),list=nativeSources?.sources||[];
  const heading='Provider status from the saved observation; GitHub and Cloudflare are checked independently. Google Drive is managed through Composio.';
- const body=list.length?list.map(x=>x.source==='drive'?composioDriveStatus(x):'<div class="task"><div class="row"><strong>'+esc(x.source==='github'?'GitHub':'Cloudflare')+'</strong>'+pill(x.cooldownUntil?'warning':x.status==='done'?'ok':x.status==='needs_setup'?'warning':x.status==='failed'?'blocked':'pending',(x.cooldownUntil?'Cooling down':x.status.replaceAll('_',' ')))+'</div><small>'+esc(x.cooldownUntil?(x.lastSuccessAt?'Provider cooldown active; last verified data retained.':'Provider cooldown active; no successful native read yet.'):x.message||(x.configured?'Awaiting provider read':'Provider credential setup required'))+'</small><br><small>Last native success '+esc(fmt(x.lastSuccessAt))+' · Checked '+esc(fmt(x.updated))+'</small>'+(x.cooldownUntil?'<p class="small">Provider cooldown until '+esc(fmt(x.cooldownUntil))+'</p>':'')+'</div>').join(''):'<p class="small">Checking source status…</p>';
+ const now=Date.now(),body=list.length?list.map(x=>{if(x.source==='drive')return composioDriveStatus(x);const saved=nativeStatusPresentation(x,now);return '<div class="task"><div class="row"><strong>'+esc(x.source==='github'?'GitHub':'Cloudflare')+'</strong>'+pill(saved.tone,saved.label)+'</div><small>'+esc(saved.message)+'</small><br><small>Last native success '+esc(fmt(saved.lastSuccessAt))+' · Checked '+esc(fmt(saved.updated))+'</small>'+(saved.cooldownUntil?'<p class="small">Provider cooldown until '+esc(fmt(saved.cooldownUntil))+'</p>':'')+'</div>'}).join(''):'<p class="small">Checking source status…</p>';
  return card('Independent sync','<p class="meta">'+heading+' Manual sync queues a fresh read, not a publishing action.</p>'+body+(owner&&!list.some(x=>x.source==='drive')?composioDriveStatus(): '')+(owner?'<button data-kind="refresh" data-value="">Sync now</button>':''),'span12')
 }
 async function sourceSync(source){
