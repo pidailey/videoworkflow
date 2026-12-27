@@ -15,14 +15,14 @@ const text=async(path,type)=>{
 };
 const [lr,login]=await text('/login',/text\/html/);
 const [,signup]=await text('/signup',/text\/html/);
-assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Subhajit Workflow<\/h1>/);
-assert.match(login,/<title>Sign in · Subhajit Workflow<\/title>/);
-assert.match(signup,/<title>Sign up · Subhajit Workflow<\/title>/);
-for(const html of [login,signup])assert.doesNotMatch(html,/Pidailey Workflow/);
-assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Subhajit Workflow account<\/h1>/);
+assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Pidailey Workflow<\/h1>/);
+assert.match(login,/<title>Sign in · Pidailey Workflow<\/title>/);
+assert.match(signup,/<title>Sign up · Pidailey Workflow<\/title>/);
+for(const html of [login,signup])assert.doesNotMatch(html,/Subhajit Workflow/);
+assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey Workflow account<\/h1>/);
 assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
 assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>Subhajit Workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
+for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
 assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
@@ -74,6 +74,7 @@ assert.match(css,/scale\(4\.8\)/);
 assert.match(css,/@keyframes intro-crossfade\{0%\{opacity:1;visibility:visible\}99%\{visibility:visible\}100%\{opacity:0;visibility:hidden\}\}/);
 assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.intro\s*\{\s*display:none/);
 assert.match(css,/@media\s*\(max-width:\s*760px\)/);
+assert.match(css,/scroll-behavior:smooth/);assert.match(css,/drawer-dim-in/);assert.match(css,/prefers-reduced-motion:reduce[^}]*scroll-behavior:auto/);
 assert.match(css,/\.sidebar\.open\{[^}]*transform:translateX\(0\)/);
 const readiness=await worker('/api/readiness');
 assert.equal(readiness.status,200);
@@ -113,6 +114,8 @@ class Element {
  removeAttribute(k){delete this.attrs[k];if(k==='href')this.href=''}
  addEventListener(name,fn){(this.listeners[name]??=[]).push(fn)}
  focus(){this.focused=true}
+ animate(frames,opts){this.motion={frames,opts};return {cancel(){}}}
+ getAnimations(){return []}
 }
 function makeHarness(html,path,ready){
  const nodes=Object.create(null),buttons=[];
@@ -152,7 +155,7 @@ function makeHarness(html,path,ready){
   else throw Error('Unexpected request '+path);
   return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>r.json};
  }
- let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:()=>({matches:true,addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
  return {nodes,buttons,loc,requests,events,back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
@@ -162,7 +165,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
 const h=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:['google','github','not-valid']});
 await flush();
 const n=h.nodes;
-assert.equal(n['form-title'].textContent,'Create your Subhajit Workflow account');
+assert.equal(n['form-title'].textContent,'Create your Pidailey Workflow account');
 assert.equal(n.password.autocomplete,'new-password');
 assert.equal(n['submit'].disabled,false);
 assert.equal(n['oauth-methods'].hidden,false);
@@ -207,6 +210,7 @@ assert.equal(n.menu.focused,true);
 h.setWorkspace({status:200,json:{status:'pending',email:'fixture@example.test',runs:[{name:'DO_NOT_SHOW',steps:[]}]}});
 await h.open('refresh');
 await h.open('nav-runs');
+assert.equal(n['workspace-content'].motion?.opts.duration,240);
 assert(!n['workspace-content'].textContent.includes('DO_NOT_SHOW'));
 h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[{name:'sample-run',format:'short',steps:[{id:'stage-one',state:'done',agent:'Gemini'}]}]}});
 await h.open('refresh');

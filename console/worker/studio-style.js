@@ -308,6 +308,40 @@ body{background:var(--bg);color:var(--text)}
 }
 @media(max-width:360px){#workflow-shell .brand strong{font-size:12px}.module-action span:first-child{display:none}}
 
+/* Restrained interaction motion: transitions never delay authorization or controls. */
+@media(prefers-reduced-motion:no-preference){
+ :root{--console-motion-fast:130ms;--console-motion-press:80ms;--console-motion-drawer:280ms;--console-motion-ease:cubic-bezier(.22,.8,.24,1)}
+ #workflow-shell :is(button,select,input,textarea,summary),.console-module-card{
+  transition-property:background-color,border-color,color,opacity,transform;
+  transition-duration:var(--console-motion-fast);transition-timing-function:var(--console-motion-ease)
+ }
+ #workflow-shell button:not(:disabled):not(.node):active,.console-module-card:not(:disabled):active{
+  transform:scale(.985);transition-duration:var(--console-motion-press)
+ }
+ #workflow-shell .nav button b{transition:color var(--console-motion-fast) var(--console-motion-ease)}
+ @media(max-width:860px){
+  @keyframes console-drawer-enter{from{opacity:0;transform:translateX(-100%)}to{opacity:1;transform:translateX(0)}}
+  @keyframes console-backdrop-enter{from{opacity:0}to{opacity:1}}
+  #workflow-shell .sidebar[data-menu-open="true"] .nav{animation:console-drawer-enter var(--console-motion-drawer) var(--console-motion-ease)}
+  #workflow-shell .sidebar[data-menu-open="true"]~main::before{animation:console-backdrop-enter 200ms ease-out}
+  @supports(transition-behavior:allow-discrete){
+   #workflow-shell .sidebar .nav{
+    transform:translateX(-100%);opacity:0;pointer-events:none;
+    transition:transform var(--console-motion-drawer) var(--console-motion-ease),opacity 200ms ease,display var(--console-motion-drawer) allow-discrete
+   }
+   #workflow-shell .sidebar[data-menu-open="true"] .nav{transform:translateX(0);opacity:1;pointer-events:auto;animation:none}
+   @starting-style{#workflow-shell .sidebar[data-menu-open="true"] .nav{transform:translateX(-100%);opacity:0}}
+   #workflow-shell main::before{
+    content:"";position:fixed;inset:0;background:#0008;z-index:11;opacity:0;pointer-events:none;transition:opacity 200ms ease
+   }
+   #workflow-shell .sidebar[data-menu-open="true"]~main::before{opacity:1;pointer-events:auto;animation:none}
+  }
+ }
+}
+@media(prefers-reduced-motion:reduce){
+ #workflow-shell :is(button,select,input,textarea,summary),.console-module-card{transition:none!important;animation:none!important}
+}
+
 `;
 
 export {css};
