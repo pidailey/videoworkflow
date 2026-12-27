@@ -504,6 +504,84 @@ body{background:var(--bg);color:var(--text)}
 @media(max-width:760px){#workflow-shell .assignment-flow{grid-template-columns:repeat(2,minmax(0,1fr))}#workflow-shell .assignment-flow>.field:nth-child(2){grid-column:1/-1;grid-row:1}}
 @media(max-width:480px){#workflow-shell .assignment-flow{grid-template-columns:1fr}#workflow-shell .assignment-flow>.field:nth-child(2){grid-column:auto;grid-row:auto}#workflow-shell .assignment-row.task{padding:11px}#workflow-shell .assignment-row>.row>button{width:100%}}
 
+
+/* A mobile drawer has one scrollable section. The account/search/module
+   controls and Lock Studio footer never overlap or shrink into the list.
+   The document lock is applied by setSectionScrollLock, not to the drawer. */
+@media(max-width:760px){
+ #workflow-shell .sidebar{height:100vh;height:100dvh;max-height:100dvh;min-height:0;overflow:hidden;overscroll-behavior:none;display:flex;flex-direction:column;gap:9px;padding-top:max(14px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+ #workflow-shell .sidebar>.sidebar-account,#workflow-shell .sidebar>.console-nav-search,#workflow-shell .sidebar>.console-back,#workflow-shell .sidebar>#console-nav-no-results,#workflow-shell .sidebar>.foot{flex:0 0 auto}
+ #workflow-shell .sidebar .sidebar-account{margin-top:calc(-1 * max(14px,env(safe-area-inset-top)));padding-top:max(7px,env(safe-area-inset-top));min-height:57px}
+ #workflow-shell .sidebar #section-nav,#workflow-shell .sidebar[data-menu-open="true"] #section-nav{position:static;display:flex;flex:1 1 0%;min-height:0;max-height:none;height:auto;width:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:thin;padding-bottom:6px}
+ #workflow-shell .sidebar #section-nav>.nav-group{flex:0 0 auto;min-width:0}
+ #workflow-shell .sidebar #section-nav button{touch-action:pan-y;flex-shrink:0}
+ #workflow-shell .sidebar>.foot{margin-top:0;padding:7px 0 0;background:var(--bg);border-top:1px solid var(--line);position:relative;inset:auto;transform:none}
+ #workflow-shell .sidebar #lock-studio{min-height:44px;padding:10px 11px;white-space:nowrap}
+ #workflow-shell #section-backdrop:not([hidden]){touch-action:none;overscroll-behavior:none;height:100vh;height:100dvh}
+}
+/* Monitoring: flat OLED surfaces, hierarchy, observed status and data only. */
+#workflow-shell .monitor-overview{grid-column:1/-1;background:#000;border:1px solid #393939;border-left:1px solid #393939;border-radius:10px;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:19px;align-items:start}
+#workflow-shell .monitor-overview .section{font-size:11px;letter-spacing:.055em;color:#a9a9a9;font-weight:600}
+#workflow-shell .monitor-overview h2{font-size:23px;line-height:1.3;font-weight:600;letter-spacing:-.025em;margin:4px 0 6px}
+#workflow-shell .monitor-overview .small[role=status]{grid-column:1/-1;margin:0;color:#aaa}
+#workflow-shell .monitor-card{background:#000;border:1px solid #383838;border-radius:10px;padding:18px;overflow:hidden}
+#workflow-shell .monitor-card h2{font-size:17px;letter-spacing:-.015em;line-height:1.35;font-weight:600;margin-bottom:15px}
+#workflow-shell .monitor-card h3{font-size:14px;letter-spacing:-.01em;font-weight:600;color:#e9e9e9;margin:16px 0 10px}
+#workflow-shell .monitor-card .stat-grid,#workflow-shell .monitor-card .cf-metrics,#workflow-shell .monitor-card .quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:9px;margin:8px 0 12px}
+#workflow-shell .monitor-card :is(.stat,.quota-item,.performance-item){background:#000;border:1px solid #343434;border-radius:8px;padding:14px;min-width:0;box-shadow:none}
+#workflow-shell .monitor-card .stat strong{font-size:clamp(18px,2.5vw,26px);font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:#f3f3f3;overflow-wrap:anywhere}
+#workflow-shell .monitor-card .stat span{display:block;font-size:12px;color:#a8a8a8;margin-top:6px;line-height:1.4}
+#workflow-shell .monitor-card .quota-value{font-size:23px;font-weight:600;letter-spacing:-.025em;color:#f3f3f3}
+#workflow-shell .monitor-card .quota-track{background:#282828;height:6px;border-radius:20px}
+#workflow-shell .monitor-card .quota-track.unknown{background:transparent;border:1px dashed #626262}
+#workflow-shell .monitor-card :is(button,.cf-link),#workflow-shell .monitor-overview button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:9px 12px;border-radius:7px;background:#000;border:1px solid #4b4b4b;color:#eee;font-size:13px;font-weight:550;line-height:1.4;text-decoration:none;white-space:normal}
+#workflow-shell .monitor-card :is(button,.cf-link):hover,#workflow-shell .monitor-overview button:hover{border-color:#aaa;background:#121212}
+#workflow-shell .monitor-card button.primary,#workflow-shell .monitor-overview button.primary{background:#ffdf43;color:#080808;border-color:#ffdf43}
+#workflow-shell .monitor-card button.primary:hover,#workflow-shell .monitor-overview button.primary:hover{background:#ffe66b;box-shadow:none}
+#workflow-shell .monitor-card :is(button,.cf-link,input,select):focus-visible,#workflow-shell .monitor-overview button:focus-visible{outline:2px solid #ffdf43;outline-offset:3px}
+#workflow-shell .monitor-card .field label,#workflow-shell .monitor-filter label{font-size:13px;font-weight:500;color:#ccc}
+#workflow-shell .monitor-filter{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+#workflow-shell .monitor-filter input,#workflow-shell .monitor-card select{background:#000;border:1px solid #4b4b4b;border-radius:7px;color:#eee;padding:9px 11px;min-height:38px;font-size:13px;min-width:0;max-width:100%}
+#workflow-shell .monitor-filter input{flex:1 1 200px}
+#workflow-shell .monitor-card .performance-layout{grid-template-columns:minmax(180px,230px) minmax(0,1fr);gap:13px}
+#workflow-shell .monitor-card .performance-item{border-left:3px solid #666}
+#workflow-shell .monitor-card .performance-plot{background:#000;border:1px solid #343434;border-radius:8px;padding:12px;min-width:0}
+#workflow-shell .monitor-card .performance-plot h3{margin:0 0 5px;color:#eee}
+#workflow-shell .monitor-card .performance-plot .plot-grid{stroke:#383838;stroke-dasharray:4 5}
+#workflow-shell .monitor-card .performance-plot .plot-trace{stroke-width:2}
+#workflow-shell .monitor-card .performance-plot .plot-label{font-size:11px;fill:#a6a6a6}
+#workflow-shell .monitor-card .performance-legend{padding:6px 2px;gap:12px}
+#workflow-shell .monitor-card .performance-plot details{border-top:1px solid #333;padding-top:7px}
+#workflow-shell .monitor-card .infra-table{background:#000;border:1px solid #343434;border-radius:8px;overflow-x:auto;max-width:100%}
+#workflow-shell .monitor-card .infra-table th{background:#111;color:#bcbcbc;font-weight:550}
+#workflow-shell .monitor-card .infra-table th,#workflow-shell .monitor-card .infra-table td{padding:11px 12px;border-bottom:1px solid #333}
+#workflow-shell .monitor-video-table table{min-width:550px}
+#workflow-shell .monitor-video-table td:first-child{white-space:normal;min-width:185px;max-width:380px;overflow-wrap:anywhere}
+#workflow-shell .monitor-video-table [hidden],#workflow-shell #videoMetricsEmpty[hidden]{display:none!important}
+#workflow-shell .monitor-card .task{background:transparent;padding:13px 0;border-bottom:1px solid #303030}
+#workflow-shell .monitor-card .task:last-child{border-bottom:0}
+#workflow-shell .monitor-card .task strong{font-weight:600;overflow-wrap:anywhere;min-width:0}
+#workflow-shell .monitor-card .empty{border:1px dashed #424242;border-radius:8px;color:#aaa;background:#000;padding:18px 12px}
+#workflow-shell .monitor-card .notice{background:#090909;border-left:2px solid #a58843;color:#ccc;border-radius:5px}
+#workflow-shell .monitor-card .hardware-profile>div{background:#000;border:1px solid #343434;border-radius:8px;color:#eee}
+#workflow-shell .monitor-card .hardware-profile>div span{color:#aaa;overflow-wrap:anywhere}
+#workflow-shell .monitor-card .source-links{gap:9px;flex-wrap:wrap}
+#workflow-shell .monitor-badge{display:inline-flex;align-items:center;gap:7px;max-width:100%;width:max-content;padding:4px 8px;border:1px solid #555;border-radius:20px;font-size:12px;font-weight:500;line-height:1.3;color:#c8c8c8;white-space:normal;background:#080808}
+#workflow-shell .monitor-badge i{width:7px;height:7px;flex:none;border-radius:50%;background:currentColor}
+#workflow-shell .monitor-badge.monitor-up{color:#64cf93;border-color:#35694a}
+#workflow-shell .monitor-badge.monitor-down{color:#f08a8a;border-color:#834949}
+#workflow-shell .monitor-badge.monitor-warn{color:#e8c66a;border-color:#786338}
+#workflow-shell .monitor-outcomes{border:1px solid #343434;border-radius:8px;overflow:hidden}
+#workflow-shell .monitor-outcome{display:grid;grid-template-columns:5px minmax(0,1fr) auto;align-items:center;gap:10px;padding:11px 13px;border-bottom:1px solid #333}
+#workflow-shell .monitor-outcome:last-child{border-bottom:0}
+#workflow-shell .monitor-outcome-bar{width:4px;height:34px;background:#777;border-radius:4px}
+#workflow-shell .monitor-outcome-bar.monitor-up{background:#64cf93}#workflow-shell .monitor-outcome-bar.monitor-down{background:#e96060}
+#workflow-shell .monitor-outcome strong{overflow-wrap:anywhere}
+#workflow-shell .monitor-outcome p{margin:4px 0 0}
+@media(max-width:940px){#workflow-shell .monitor-card .performance-layout{grid-template-columns:1fr}#workflow-shell .monitor-card .performance-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){#workflow-shell .monitor-overview{grid-template-columns:1fr;padding:14px}#workflow-shell .monitor-overview .cf-actions{justify-content:flex-start}#workflow-shell .monitor-overview h2{font-size:21px}#workflow-shell .monitor-card{padding:13px}#workflow-shell .monitor-card h2{font-size:16px}#workflow-shell .monitor-card .performance-plot{padding:8px}#workflow-shell .monitor-card .performance-plot svg{min-height:100px}#workflow-shell .monitor-card .performance-list{grid-template-columns:repeat(2,minmax(0,1fr))}#workflow-shell .monitor-card :is(.stat,.quota-item){padding:11px}}
+@media(max-width:360px){#workflow-shell .monitor-card .performance-list,#workflow-shell .monitor-card :is(.stat-grid,.cf-metrics,.quota-grid){grid-template-columns:minmax(0,1fr)}#workflow-shell .monitor-card{padding:10px}}
+
 `;
 
 export {css};
