@@ -13,7 +13,7 @@
  "gates": {
   "topic": "Owner picks the topic",
   "storyline": "Owner approves the final script",
-  "render": "Owner chooses Internal Hardware (Muse sandbox) or Google Colab before render",
+  "render": "Owner chooses Internal Hardware (Muse sandbox) or Better Colab MCP before render",
   "final": "Owner approves the quality-checked video and says upload now or the schedule time"
  },
  "stale_claim_hours": 6,
@@ -190,7 +190,7 @@
     "short"
    ],
    "report": "09-render-qa.md",
-   "done": "Ask the owner to choose Internal Hardware (Muse sandbox) or Google Colab before showing the render status card, claiming, or rendering; wait for explicit choice and record with workflow.py approve --gate render --backend internal|colab --owner-authorized --quote \"<exact words>\". Verify the recorded choice, then present references/render-status-card.html configured for that backend (before claim/render). Render only on the selected backend. Then: Final MP4 + thumbnail + upload kit (with the music credit), ffprobe specs, loudness, QA list, honest gaps. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts. Render the committed art and motion code, register timestamps, and commit a text evidence file (checksum, specs, loudness, transcript, seam check) plus a small frame sheet and thumbnail JPEG under runs/<run>/preview/. Report the selected backend. v4 artifact verification automatically checks media streams, dimensions, FPS, duration and measured loudness; resolve failing checks before completion. In the handoff give actual first-frame and thumbnail evidence, style and sync exceptions.",
+   "done": "Ask the owner to choose Internal Hardware (Muse sandbox) or Better Colab MCP before showing the render status card, claiming, or rendering; wait for explicit choice and record with workflow.py approve --gate render --backend internal|better_colab_mcp --owner-authorized --quote \"<exact words>\". Verify the recorded choice, then present references/render-status-card.html configured for that backend (before claim/render). Render only on the selected backend. Then: Final MP4 + thumbnail + upload kit (with the music credit), ffprobe specs, loudness, QA list, honest gaps. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts. Render the committed art and motion code, register timestamps, and commit a text evidence file (checksum, specs, loudness, transcript, seam check) plus a small frame sheet and thumbnail JPEG under runs/<run>/preview/. Report the selected backend. v4 artifact verification automatically checks media streams, dimensions, FPS, duration and measured loudness; resolve failing checks before completion. In the handoff give actual first-frame and thumbnail evidence, style and sync exceptions.",
    "needs": [
     "narration",
     "thumbnail"
@@ -414,5 +414,15 @@
    }
   },
   "recommendation_only": true
+ },
+ "render_backend_policy": {
+  "version": 2,
+  "choices": [
+   "internal",
+   "better_colab_mcp"
+  ],
+  "historical_read_only": [
+   "colab"
+  ]
  }
 }

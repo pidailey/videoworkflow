@@ -146,8 +146,8 @@ changes in an object's `intentional` list. Example input follows.
   Use only authorized media. Low-resolution frame differences, transcript
   mismatches, level comparisons and contrast are review cues. They cannot
   certify pronunciation, readability, natural motion or editorial quality.
-- `render --run RUN --head HEAD --revision N --input FILE` requires the
-  verified, claimed 09 step and matching profile backend. Supply
+- `render --run RUN --head HEAD --revision N --agent AGENT --input FILE` requires the
+  verified, claimed 09 step and matching profile backend. Internal remains the local renderer. Better Colab MCP requires a separately verified, authorized private same-host worker ([setup](colab.md)); a legacy `colab` record is not executable. For Internal Hardware supply
   `{"scenes":[{"id":"intro","seconds":3,"source":"/path/scene.mp4","complexity":1}]}`.
   Omit source for an authorized scene adapter. Include every dependency in
   `assets` and the full visual specification in the scene. Supply both

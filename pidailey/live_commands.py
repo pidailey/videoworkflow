@@ -81,6 +81,14 @@ def execute_live(a, session, j, cfg, data):
                 return run.state["format"]
 
         fmt = check()
+        if cfg.get("backend")=="colab": raise ValueError("legacy Colab renderer retired; explicitly review a current backend")
+        if cfg.get("backend")=="better_colab_mcp":
+            from . import better_colab_mcp
+            from .live import Git
+            if not isinstance(session.source,Git): raise ValueError("Better Colab MCP requires exact verified local Git source")
+            with session.snapshot(a.run,"09",all_reports=True) as run:
+                if run.head!=a.head or run.state["revision"]!=a.revision: raise ValueError("stale render plan")
+                return better_colab_mcp.execute(session.source,run,j,cfg,data,check)
         return render.render(
             data["scenes"],
             j.dir / "renders" / a.run,

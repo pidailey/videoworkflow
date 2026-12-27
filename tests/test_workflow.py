@@ -157,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(r.gate_approved(r.step("09")))
 
     def test_render_choice_is_required_short_and_video(self):
-        for fmt, backend in (("short", "internal"), ("video", "colab")):
+        for fmt, backend in (("short", "internal"), ("video", "better_colab_mcp")):
             with self.subTest(fmt=fmt):
                 self.seed_render_ready(fmt)
                 self.assertEqual(self.run_("next"), 0); self.assertIn("Owner must choose", self.out)
@@ -174,6 +174,19 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(self.run_("claim", "--step", "09", "--agent", "Muse"), 0, self.err)
                 self.assertEqual(self.run_("approve", "--gate", "render", "--backend", backend, "--owner-authorized", "--quote", "switch"), 2)
                 self.assertEqual(W.validate(self.t)[0], [])
+
+    def test_retired_colab_record_readable_but_execution_requires_explicit_review(self):
+        r=self.seed_render_ready()
+        r.state["render_backend"]="colab"
+        r.state["approvals"]["render"]="approved"
+        r.state.setdefault("approval_log",[]).append({"gate":"render","backend":"colab","quote":"Historical choice","at":"historical","revision":r.state["revision"],"scope_sha256":r.approval_scope("render","colab")})
+        r.save()
+        r=W.Run(self.t,"r1").load()
+        self.assertTrue(r.gate_approved(r.step("09")))
+        self.assertEqual(self.run_("claim","--step","09","--agent","Muse"),2)
+        self.assertIn("retired",self.err)
+        self.assertEqual(self.run_("approve","--gate","render","--backend","internal","--owner-authorized","--quote","Explicit new choice"),0,self.err)
+        self.assertEqual(W.Run(self.t,"r1").load().state["render_backend"],"internal")
 
     def test_render_gate_no_bypass_and_legacy(self):
         r = self.seed_render_ready(legacy=True)
@@ -193,12 +206,12 @@ class WorkflowTests(unittest.TestCase):
     def test_clip_render_choice_exempt(self):
         r = self.seed_render_ready("clip")
         self.assertNotIn("render", r.state["approvals"])
-        self.assertEqual(self.run_("approve", "--gate", "render", "--backend", "colab", "--owner-authorized", "--quote", "Colab"), 2)
+        self.assertEqual(self.run_("approve", "--gate", "render", "--backend", "better_colab_mcp", "--owner-authorized", "--quote", "Colab"), 2)
         self.assertEqual(self.run_("claim", "--step", "09", "--agent", "Muse"), 0, self.err)
 
     def test_render_choice_reset_on_rerender(self):
         r = self.seed_render_ready()
-        self.assertEqual(self.run_("approve", "--gate", "render", "--backend", "colab", "--owner-authorized", "--quote", "Colab"), 0)
+        self.assertEqual(self.run_("approve", "--gate", "render", "--backend", "better_colab_mcp", "--owner-authorized", "--quote", "Colab"), 0)
         r = W.Run(self.t, "r1").load()
         for sid in ("09-render-qa", "10-package", "11-quality-check"):
             r.state["steps"][sid] = {"state": "done", "agent": r.steps[sid]["agent"]}

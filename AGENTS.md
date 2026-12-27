@@ -31,7 +31,7 @@ Original work only: public access grants no reuse rights. Natural narration, no 
 
 ### Render
 
-Assigned 09 agent obtains owner's **Internal Hardware (Muse sandbox)** or **Google Colab** choice for short/video, records `workflow.py approve --gate render --backend internal|colab --owner-authorized --quote "<exact words>" --expect-revision N`, verifies, then presents [cosmetic status card](references/render-status-card.html) before claim/render. Never infer or retroactively add choice. Gate covers claim, completion and render registration; QC failure/rejection resets it. Clips use internal without choice; show internal card before claiming.
+Assigned 09 agent obtains owner's **Internal Hardware (Muse sandbox)** or **Better Colab MCP** choice for short/video, records `workflow.py approve --gate render --backend internal|better_colab_mcp --owner-authorized --quote "<exact words>" --expect-revision N`, verifies, then presents [cosmetic status card](references/render-status-card.html) before claim/render. Never infer or retroactively add choice. Better Colab MCP requires a verified, authorized private local worker and provider entitlement; see [render setup](docs/colab.md). Legacy `colab` is historical only; never start it. Gate covers claim, completion and render registration; QC failure/rejection resets it. Clips use internal without choice; show internal card before claiming.
 
 ### Drive
 

@@ -67,12 +67,12 @@ function statusFor(s){
  if(modern)gates["06-art"]="storyline";if(clip)gates["03-script"]="topic";
  const resolved=x=>x==="done"||x==="skipped";
  const steps=Object.entries(s?.steps||{}).map(([id,v])=>{
-  const required=(deps[id]||[]).filter(x=>ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),gateWaiting=gate&&s.approvals?.[gate]!=="approved";
+  const required=(deps[id]||[]).filter(x=>ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),legacyRender=gate==="render"&&s.render_backend==="colab"&&["pending","blocked"].includes(v.state),gateWaiting=gate&&(s.approvals?.[gate]!=="approved"||legacyRender);
   return {id,label:id==="05-reference"&&modern?"Optional visual brief":STEPS[id]?.[0]||id,agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
- const waiting=next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
+ const waiting=(next?.state==="pending"||next?.state==="blocked"&&next.gate==="render"&&s.render_backend==="colab")&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
  const completed=steps.filter(x=>x.state==="done").length,skipped=steps.filter(x=>x.state==="skipped").length,done=completed+skipped;
  return {steps,next,stale,waiting,done,completed,skipped,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
 }
@@ -106,7 +106,7 @@ async function ingest(db,data,env={}){
  if(data.analytics?.status==="ok"&&Array.isArray(data.analytics.videos)&&data.analytics.videos.length)batch.push(db.prepare("INSERT OR IGNORE INTO analytics_history(id,payload,updated) VALUES(?,?,?)").bind(data.analytics.date||t.slice(0,10),JSON.stringify(data.analytics),t));
  batch.push(...eventPushBatch(db,events,data.runs,t));await db.batch(batch);const push=await deliverPush(db,env);return {ok:true,updated:t,events,revision:data.runs[0]?.revision??null,profiles:(data.drives||[]).map(p=>({id:p.id,count:p.files.length})),push};
 }
-const actionTypes={refresh:()=>true,render_backend:v=>["internal","colab"].includes(v),recovery_review:v=>["stale_claim","blocked","rerender","quota"].includes(v),reassign:v=>["06-art:Muse","06-art:Claude","08-motion:Muse","08-motion:Claude","12-upload:ChatGPT","12-upload:Claude"].includes(v)};
+const actionTypes={refresh:()=>true,render_backend:v=>["internal","better_colab_mcp"].includes(v),recovery_review:v=>["stale_claim","blocked","rerender","quota"].includes(v),reassign:v=>["06-art:Muse","06-art:Claude","08-motion:Muse","08-motion:Claude","12-upload:ChatGPT","12-upload:Claude"].includes(v)};
 async function enqueue(db,req,actor,cap=null){
  const delegated=cap?.scope==='drive',g=delegated?technicalGuard(cap,true):'1=1',bindings=()=>delegated?technicalBindings(cap,driveRosterBounds()):[];
  if(delegated&&!await technicalAllowed(db,cap,driveRosterBounds(),true))return json({error:'Full access required'},403);
@@ -130,7 +130,7 @@ async function enqueue(db,req,actor,cap=null){
  const target=delegated&&profile!=='workspace'?await db.prepare("SELECT k.email,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(profile).first():null;
  if(delegated&&profile!=='workspace'&&!target)return json({error:"Target account changed"},409);
  if(kind!=="refresh"&&(!s||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
- if(kind==="render_backend"&&(s.format==="clip"||s.steps["09-render-qa"]?.state!=="pending"||s.approvals?.render==="approved"))return json({error:"Render choice is not pending"},409);
+ if(kind==="render_backend"){const legacy=s.render_backend==="colab",state=s.steps["09-render-qa"]?.state;if(s.format==="clip"||(!legacy&&state!=="pending")||(legacy&&!["pending","blocked"].includes(state))||(!legacy&&s.approvals?.render==="approved"))return json({error:"Render choice is not pending"},409)}
  if(kind==="reassign"&&manualV5(s))return json({error:"Use the manual assignment plan for this workflow version"},409);
  if(kind==="reassign"&&s.steps[value.split(":")[0]]?.state!=="pending")return json({error:"Only pending steps can be reassigned"},409);
  const run=s?.run||"",revision=s?.revision||0,id=[actor,profile,run,revision,...((w?.eventEpochs?.[run]||1)>1?["g"+w.eventEpochs[run]]:[]),kind,value].join("|"),t=now();

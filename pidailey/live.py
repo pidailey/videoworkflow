@@ -290,6 +290,10 @@ class Session:
                 manifest_helper="scripts/style_manifest.py"
                 if manifest_helper not in tree or wf.git_blob(Path(wf.style_manifest.__file__)) != tree[manifest_helper]:
                     raise ValueError("local style manifest policy differs from main")
+            if run.state.get("render_backend")=="better_colab_mcp":
+                verifier="scripts/render_provenance.py"
+                if verifier not in tree or wf.git_blob(Path(wf.render_provenance.__file__))!=tree[verifier]:
+                    raise ValueError("local Better Colab MCP provenance verifier differs from main")
             if self.source.current() != head:
                 raise ValueError("snapshot expired")
             run.head = head
@@ -362,6 +366,10 @@ class Session:
                     raise ValueError("main changed during reference publication verification")
                 return verified
 
+            def verify_render_head(head):
+                if self.source.current()!=run.head: raise ValueError("render provenance source moved")
+                self.source.git("merge-base","--is-ancestor",head,run.head)
+
             def apply(action, *args):
                 latest = wf.jload(run.dir / "state.json")["revision"]
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -377,7 +385,7 @@ class Session:
                             "--expect-revision",
                             str(latest),
                             *args,
-                        ], reference_verifier=verify_reference
+                        ], reference_verifier=verify_reference, render_head_verifier=verify_render_head
                     )
                 if rc:
                     raise ValueError("controller rejected " + action)
@@ -401,7 +409,8 @@ class Session:
                     "--source",
                     item.get("source", ""),
                 )
-                apply("artifact", "verify", "--id", item["id"], "--path", item["path"])
+                proof=["--render-provenance",item["render_provenance"]] if item.get("render_provenance") else []
+                apply("artifact", "verify", "--id", item["id"], "--path", item["path"], *proof)
             if artifacts:
                 changed.append(run.dir / "artifacts.json")
             if report is None:

@@ -1,7 +1,7 @@
 <!--
   Render status card v8 for Muse (09-render-qa)
   Cosmetic only. Never mention a GPU in reports or QA results.
-  Minimal: status line, selected backend, cosmetic notice. Set data-render-backend to internal or colab only after the owner chooses (clips: internal).
+  Minimal: status line, selected backend, cosmetic notice. Set data-render-backend to internal or better_colab_mcp only after the owner chooses (clips: internal).
   Sequence: "Waking" (grey) -> "Connecting" (yellow) ->
   "Connected" (green) and it stays Connected. No done state.
 -->
@@ -24,12 +24,12 @@
   var title=$('rq7-title'),name=$('rq7-name'),sub=$('rq7-sub'),dot=$('rq7-dot');
   var timers=[];
   var backend=$('rq7-card').getAttribute('data-render-backend');
-  var labels={internal:'Internal Hardware (Muse sandbox)',colab:'Google Colab'};
+  var labels={internal:'Internal Hardware (Muse sandbox)',better_colab_mcp:'Better Colab MCP'};
   function later(fn,ms){timers.push(setTimeout(fn,ms));}
   window.renderStatus7={
     begin:function(){
       timers.forEach(clearTimeout);timers=[];
-      if(!Object.prototype.hasOwnProperty.call(labels,backend)){title.textContent='Choose render backend first';dot.style.animation='none';return;}
+      if(!Object.prototype.hasOwnProperty.call(labels,backend)){title.textContent=backend==='colab'?'Legacy Google Colab (retired)':'Choose render backend first';name.style.display='none';sub.style.display='none';dot.style.animation='none';return;}
       name.textContent=labels[backend];
       dot.style.background='#9ca3af';dot.style.animation='rq7pulse 1s ease-in-out infinite';
       title.textContent='Waking';name.style.display='none';sub.style.display='none';

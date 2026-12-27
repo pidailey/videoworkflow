@@ -5,10 +5,11 @@ from urllib.parse import urlparse,parse_qs
 from pathlib import Path
 from xml.etree import ElementTree as ET
 try:
-    from . import assignment_policy as manual_policy, style_manifest
+    from . import assignment_policy as manual_policy, style_manifest, render_provenance
 except ImportError:
     import assignment_policy as manual_policy
     import style_manifest
+    import render_provenance
 
 class Err(Exception): pass
 
@@ -49,7 +50,8 @@ def cover_agent(sid, agent):
         if agent.strip().lower() in [x.lower() for x in [name, *name.split("/")]]:
             return name
     raise Err(f"invalid cover assignment for {sid}: {agent}")
-RENDER_BACKENDS = ("internal", "colab")
+RENDER_BACKENDS = ("internal", "better_colab_mcp")
+HISTORICAL_RENDER_BACKENDS = (*RENDER_BACKENDS, "colab")
 DELEGATED_SCOPE = "delegated_full"
 
 def delegated_receipt(kind, value, revision):
@@ -62,7 +64,7 @@ def delegated_log_valid(entry, kind):
     if entry["authorization_scope"] != DELEGATED_SCOPE or type(rev) is not int or rev < 1: return False
     if kind == "approval":
         value = entry.get("backend")
-        return entry.get("gate") == "render" and value in RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
+        return entry.get("gate") == "render" and value in HISTORICAL_RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
     target = entry.get("to")
     sid = entry.get("step")
     if not isinstance(target, str) or not isinstance(sid, str) or target not in COVER.get(sid, ()): return False
@@ -171,7 +173,7 @@ class Run:
     def st(self, sid): return self.state["steps"][sid]
     def ready(self, kind):
         if self.manual() and not any(s.get("agent") and kind in s.get("produces", []) for s in self.steps.values()): return False
-        return any(a["type"] == kind and a.get("verified") and (not self.reference_intake() or (self.style_digest() and a.get("style_manifest_sha256")==self.style_digest())) and (
+        return any(a["type"] == kind and a.get("verified") and (kind!="final_video" or self.state.get("render_backend")!="better_colab_mcp" or (a.get("render_backend")=="better_colab_mcp" and re.fullmatch(r"[0-9a-f]{64}",str(a.get("render_provenance_sha256",""))) and re.fullmatch(r"[0-9a-f]{64}",str(a.get("render_manifest_sha256",""))))) and (not self.reference_intake() or (self.style_digest() and a.get("style_manifest_sha256")==self.style_digest())) and (
             not self.modern() or (a.get("accessible") and isinstance(a.get("size"),int) and a["size"]>0
             and re.fullmatch(r"[0-9a-f]{64}",str(a.get("sha256","")))
             and (kind!="final_video" or bool(a.get("qa"))))) for a in self.arts["artifacts"])
@@ -206,6 +208,7 @@ class Run:
         kinds = {"topic": set(), "storyline": set(), "render": {"thumbnail", "narration"},
                  "final": {"thumbnail", "narration", "timestamps", "final_video"}}[gate]
         artifact_keys=("id","type","file","location","sha256","size","duration","verified") + (("style_manifest_sha256",) if self.reference_intake() else ())
+        if self.state.get("render_backend")=="better_colab_mcp" and gate=="final": artifact_keys+=("render_backend","render_provenance_sha256","render_manifest_sha256","render_upstream")
         artifacts = [{k:a.get(k) for k in artifact_keys}
                      for a in self.arts["artifacts"] if a["type"] in kinds]
         return digest({**({"creative":self.state["creative"]} if self.state.get("creative") else {}), "gate":gate,"run":self.name,"format":self.state.get("format"),
@@ -226,7 +229,7 @@ class Run:
             if entry.get("scope_sha256") != self.approval_scope(gate, self.state.get("render_backend") if gate=="render" else None): return False
         if gate != "render": return True
         backend = self.state.get("render_backend")
-        return backend in RENDER_BACKENDS and any(
+        return backend in HISTORICAL_RENDER_BACKENDS and any(
             e.get("gate") == "render" and e.get("backend") == backend and
             str(e.get("quote", "")).strip() and e.get("at") and delegated_log_valid(e, "approval")
             for e in self.state.get("approval_log", []))
@@ -277,7 +280,9 @@ class Run:
                     and "05-reference" in self.steps and self.satisfied("05-reference")):
                 try: codevideo_pair(self, check_plan=s["id"] != "06-art")
                 except Err as exc: out.append(str(exc))
-        if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or colab)" if s["gate"] == "render" else ""))
+        if s["id"]=="09-render-qa" and self.state.get("render_backend")=="colab" and self.st(s["id"])["state"] not in ("done","skipped"):
+            out.append("legacy Colab renderer retired; release/recover if claimed and explicitly re-review Internal Hardware or Better Colab MCP")
+        if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or better_colab_mcp)" if s["gate"] == "render" else ""))
         out += [f"verified artifact '{k}' missing" for k in s.get("needs", []) if not self.ready(k)]
         return out
     def inspect(self):
@@ -820,7 +825,7 @@ def handoff(r):
         if r.st(s["id"])["state"] == "pending" and r.manual() and not s.get("agent") and all(r.satisfied(d) for d in s["deps"]):
             return "Blocked / approval needed: manual agent assignment for "+s["id"]
         if r.st(s["id"])["state"] == "pending" and s.get("agent") and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
-            if s["id"] == "09-render-qa": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Owner must choose Internal Hardware or Google Colab before claim/render.'
+            if s["id"] == "09-render-qa": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Owner must choose Internal Hardware or Better Colab MCP before claim/render.'
             if s["id"] == "12-upload": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Final approval is asked there.'
             return f"Blocked / approval needed: {r.wf['gates'][s['gate']]}"
     pending = [f"{s['id']}: {', '.join(r.blockers(s))}" for s in r.steps.values() if r.st(s["id"])["state"] == "pending"]
@@ -885,7 +890,7 @@ def validate(root):
                 if not owner[sid] or a not in [n.lower() for n in [owner[sid], *owner[sid].split("/")]] and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
     return errors, warns
 
-def main(argv=None, *, reference_verifier=None):
+def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     p = argparse.ArgumentParser(prog="workflow.py", description=__doc__)
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -919,7 +924,7 @@ def main(argv=None, *, reference_verifier=None):
     cmds["approve"].add_argument("--quote", default="", help="owner's exact approval words or delegated Console receipt")
     for name in ("approve", "reassign"):
         cmds[name].add_argument("--delegated-full", action="store_true", help="verified delegated Full Access Console confirmation; render/reassign only")
-    cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; internal hardware or Google Colab")
+    cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; Internal Hardware or Better Colab MCP")
     cmds["approve"].add_argument("--publish-at", help="exact owner-confirmed ISO date/time with timezone for scheduled final approval")
     cmds["complete"].add_argument("--report", help="file to install as the step report")
     cmds["complete"].add_argument("--note", default="")
@@ -934,7 +939,7 @@ def main(argv=None, *, reference_verifier=None):
     cmds["reject"].add_argument("--reason", required=True)
     a = cmds["artifact"]; a.add_argument("action", choices=["add", "verify"]); a.add_argument("--agent", required=True); a.add_argument("--id", required=True)
     a.add_argument("--type"); a.add_argument("--file"); a.add_argument("--location"); a.add_argument("--source", default=""); a.add_argument("--license", default="")
-    a.add_argument("--duration", type=float); a.add_argument("--path", help="local copy to verify"); a.add_argument("--by", default="")
+    a.add_argument("--duration", type=float); a.add_argument("--path", help="local copy to verify"); a.add_argument("--by", default=""); a.add_argument("--render-provenance", help="private signed Better Colab MCP output receipt outside checkout")
     x = p.parse_args(argv)
     try:
         if x.cmd == "validate":
@@ -1143,7 +1148,7 @@ def main(argv=None, *, reference_verifier=None):
                     r.state["steps"]["05-reference"] = {"state":"pending","updated":stamp}
                 if x.gate == "render":
                     if r.steps["09-render-qa"]["gate"] != "render": raise Err("clips always render internally; render gate not applicable")
-                    if x.backend is None: raise Err("render approval requires --backend internal or colab")
+                    if x.backend is None: raise Err("render approval requires --backend internal or better_colab_mcp")
                     if r.st("09-render-qa")["state"] not in ("pending", "blocked"): raise Err("select backend before claiming or rendering")
                 elif x.backend is not None: raise Err("--backend is only for --gate render")
                 prior = {"topic": "01-research", "storyline": "04-critic", "render": "08-motion", "final": "11-quality-check"}[x.gate]
@@ -1225,6 +1230,8 @@ def main(argv=None, *, reference_verifier=None):
                 elif allowed and not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in allowed): check_agent(allowed[0], x.agent)
                 if kind in ("timestamps", "final_video"):
                     render = r.steps["09-render-qa"]
+                    if r.state.get("render_backend")=="colab" and r.st(render["id"])["state"]!="done":
+                        raise Err("legacy Colab renderer retired; explicitly re-review backend before registering outputs")
                     if not r.gate_approved(render) and not r.legacy_render(render):
                         raise Err("owner must choose render backend before registering render outputs")
                 if x.action == "add" and makers and all(r.st(s["id"])["state"] == "done" for s in makers): raise Err(f"{makers[0]['id']} already done")
@@ -1292,6 +1299,9 @@ def main(argv=None, *, reference_verifier=None):
                                 prev=end
                         end = float(words[-1]["end"])
                         if not 0 <= nar["duration"] - end <= 3: raise Err(f"timestamps end {end}s, narration {nar['duration']}s")
+                    if hit["type"]=="final_video" and r.state.get("render_backend")=="better_colab_mcp":
+                        hit.update(render_provenance.verify_file(r,x.render_provenance,digest,head_verifier=render_head_verifier))
+                    elif x.render_provenance: raise Err("render provenance is only for Better Colab MCP final video")
                     hit.update(size=f.stat().st_size, sha256=digest, duration=dur or hit.get("duration"), accessible=True, verified=True, verified_by=x.by or x.agent, verified_at=stamp)
                     if quality:
                         if style_digest: quality["style_manifest_sha256"]=style_digest

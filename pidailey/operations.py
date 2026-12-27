@@ -108,6 +108,10 @@ def preflight(run, sid, profile, providers, health, directory):
     s = run.step(sid)
     cfg = profile.get("steps", {}).get(s["id"], {})
     errors = list(run.blockers(s))
+    if s["id"]=="09-render-qa" and run.state.get("render_backend")=="better_colab_mcp":
+        from . import better_colab_mcp
+        try: better_colab_mcp.host_config(profile)
+        except (ValueError,KeyError,TypeError,OSError) as exc: errors.append(str(exc))
     if run.st(s["id"])["state"] not in ("pending", "claimed"):
         errors.append("not pending or claimed")
     if shutil.disk_usage(directory).free < cfg.get("min_bytes", 64 * 1024 * 1024):
@@ -209,7 +213,7 @@ def dispatch(session, journal, profile, name, execute=False):
             result = dict(step=sid, agent=s["agent"], **check)
             results.append(result)
             # Upload always requires a human handoff. The render card is shown by Muse first.
-            if sid == "12-upload" or sid not in profile.get("dispatch_steps", []):
+            if sid == "12-upload" or sid not in profile.get("dispatch_steps", []) or (sid=="09-render-qa" and run.state.get("render_backend")=="better_colab_mcp"):
                 result["errors"].append("manual handoff")
             if not execute or check["errors"]:
                 continue
