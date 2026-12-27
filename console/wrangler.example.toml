@@ -37,3 +37,10 @@ crons = ["*/2 * * * *"]
 # DISCORD_NOTIFICATION_POLICY_READY = "false"
 # DISCORD_INTERACTIONS_READY = "false"
 # The future ingress Worker binds to this Console's named DiscordSetup entrypoint.
+
+# Optional separate public Workflow portal account store (master-owner UI only).
+# Never bind the private Console DB to the public Worker.
+# [[d1_databases]]
+# binding = "WORKFLOW_DB"
+# database_name = "pidailey-workflow-portal"
+# database_id = "REPLACE-WITH-PORTAL-D1-ID"

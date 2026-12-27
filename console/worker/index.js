@@ -10,6 +10,8 @@ import {plannerDraftApi} from './planner-drafts.js';
 import {projectRunCreative} from './creative-projection.js';
 import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive} from './discord-notifications.js';
 export {DiscordSetup} from './discord-setup-entry.js';
+export {WorkflowSharedRuns} from './workflow-portal.js';
+import {portalAdminApi} from './workflow-portal.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
 import {readDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
@@ -985,6 +987,7 @@ export default {
     return denied();
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};
+   if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
    if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,ownerActor,req.method==='POST'&&url.origin===CONSOLE_BROWSER_ORIGIN&&sameOrigin(req)?await smallBody(req,512):undefined);
    if(path==='/api/discord/verify')return discordIdentityApi(req,env,ownerActor);
    if(discordNotificationRoutes.has(path))return discordNotificationApi(req,env,path,ownerActor);

@@ -24,6 +24,7 @@ jobs:
       - run: python console/scripts/test_exact_snapshot.py
       - run: npm test
         working-directory: console
+      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
       - run: python scripts/test_drive_onboarding.py
         working-directory: console
       - run: python scripts/test_drive_rotation.py

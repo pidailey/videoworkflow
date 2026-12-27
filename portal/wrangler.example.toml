@@ -1,0 +1,22 @@
+name = "workflow"
+main = "worker/index.js"
+compatibility_date = "2026-12-25"
+workers_dev = true
+preview_urls = false
+[vars]
+WORKFLOW_ORIGIN = "https://workflow.REPLACE-SUBDOMAIN.workers.dev"
+# Keep disabled until the exact Gmail sender and provider quota are verified.
+WORKFLOW_EMAIL_AUTH_ENABLED = "false"
+[[d1_databases]]
+binding = "WORKFLOW_DB"
+database_name = "pidailey-workflow-portal"
+database_id = "REPLACE-WITH-PORTAL-D1-ID"
+migrations_dir = "migrations"
+[[services]]
+binding = "CONSOLE_SHARED"
+service = "console"
+entrypoint = "WorkflowSharedRuns"
+[triggers]
+crons = ["0 0 * * *"]
+# Private Worker secrets: WORKFLOW_AUTH_SECRET (32 random bytes, hex),
+# WORKFLOW_COMPOSIO_API_KEY, WORKFLOW_COMPOSIO_USER_ID, WORKFLOW_GMAIL_CONNECTION_ID.
