@@ -85,7 +85,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
   provider refresh, recovery, checkpoint export, notifications and session
-  management. Staged portal account approval, explicit role grants (including Full), and revocation are available to verified Full sessions (master-key or Drive); no separate owner authorization role. Existing workflow revision, provider quota, review and
+  management. Portal account approval, explicit role grants (including Full), and revocation are available to verified Full sessions (master-key or Drive); no separate owner authorization role. Existing workflow revision, provider quota, review and
   confirmation gates still apply; no service/MCP or raw credentials.
 - **Read-only**: all safe section views, existing workflow summary and own
   Drive inventory. No mutation or refresh. Numeric provider/Drive storage
@@ -102,10 +102,10 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
-| GET /api/workflow-portal/users (staged) | Pending/all portal accounts | No | No |
-| POST /api/workflow-portal/users (staged) | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
-| GET /api/assignment-plan (staged) | Own verified account | Own verified account | No |
-| POST /api/assignment-plan (staged) | Own account only, confirmed | No | No |
+| GET /api/workflow-portal/users | Pending/all portal accounts | No | No |
+| POST /api/workflow-portal/users | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
+| GET /api/assignment-plan | Own verified account | Own verified account | No |
+| POST /api/assignment-plan | Own account only, confirmed | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
 | GET /api/reliability/checkpoint | Yes | No | No |
 | POST /api/request, /api/planner-drafts, /api/native-sync, /api/reliability/retry, /api/push/*, /api/discord/verify | Explicit Full controls | No | No |
@@ -429,4 +429,4 @@ Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
-Console Assignments currently shows private plans for existing verified runs; explicit pre-run blueprint creation is available in the Workflow portal, not yet in Console. A plan choice never starts or publishes a workflow.
+Console Assignments is deployed for private plans for existing verified runs; explicit pre-run blueprint creation is available in the Workflow portal, not yet in Console. A plan choice never starts or publishes a workflow. Synthetic role and gateway regression tests passed; live public entry and unauthenticated private-route denial verified. Actual authenticated device/approval testing remains outstanding.
