@@ -5,7 +5,7 @@ export const TTL=7*86400;
 const CODE_TTL=600, MAX_ATTEMPTS=5;
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 export const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,...extra}});
-const invalid=()=>json({error:'The code is invalid or expired. Start again if necessary.'},400);
+const invalid=()=>json({error:'The code is invalid or expired. Reload the page to request a new code.'},400);
 const unavailable=()=>json({error:'Workflow authentication is temporarily unavailable.'},503);
 const now=()=>Math.floor(Date.now()/1000);
 export const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
@@ -25,7 +25,7 @@ export function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown'
 const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'challenge',id);
 const otpHash=(env,id,purpose,code)=>mac(env.WORKFLOW_AUTH_SECRET,'otp',id+':'+purpose+':'+code);
 export const sessionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'session',id);
-const generic=challenge=>json({ok:true,challenge,message:'If the details are valid and email delivery is available, check your inbox for a six-digit code.'},202);
+const generic=challenge=>json({ok:true,challenge,message:'Check your mail inbox for a six digit code.'},202);
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
 export async function currentAccount(req,env){
  if(!portalReady(env))return null;const t=readCookie(req);if(!t)return null;

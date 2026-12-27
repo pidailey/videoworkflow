@@ -845,23 +845,23 @@ assert(!app.includes('studioOpenGngHouse'));assert(!app.includes('pidailey.githu
 const legacyLink=html.match(/<a[^>]*id="legacy-gng-link"[^>]*>/)?.[0];assert(legacyLink);assert(legacyLink.includes('href="https://pidailey.github.io/birthday/"'));assert(legacyLink.includes('target="_blank"'));assert(legacyLink.includes('rel="noopener noreferrer"'));assert(legacyLink.includes('referrerpolicy="no-referrer"'));assert(legacyLink.includes('hidden'));
 const hostedCSS=hostedModules.match(/<style>([\s\S]*?)<\/style>/)?.[1];assert.equal(hostedCSS,css);
 for(const detail of ['.console-module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))','.console-module-grid{grid-template-columns:1fr','.console-module-card:focus-visible','.console-module-card{display:flex;min-width:0','background-image:none','@media(max-width:340px)','min-height:44px'])assert(css.includes(detail),detail);
-// Charcoal palette: allow restrained blue, yellow and pink semantic accents; retain pattern distinction and legible text.
+// OLED palette: yellow primary actions and restrained blue, yellow and pink data accents; retain pattern distinction and legible text.
 const dotRules=[...css.matchAll(/\.live-dot(?:\.(?:good|warm|bad))?:before\{[^}]+\}/g)].map(m=>m[0]);
 assert.equal(dotRules.length,4);assert(dotRules[0].includes('background:#facc15;box-shadow:none'));
 assert.deepEqual(dotRules.slice(1),['.live-dot.good:before{background:#22c55e}','.live-dot.warm:before{background:#facc15}','.live-dot.bad:before{background:#ef4444}']);
 assert(!dotRules.join('').includes('box-shadow:0'));assert(!dotRules.join('').includes('filter:'));
-const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','2458a0','3c73bb','2d63ad','5c8dc9','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455']);
+const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455']);
 const charcoalCSS=dotRules.reduce((remaining,rule)=>remaining.replace(rule,''),css);
 for(const [color] of charcoalCSS.matchAll(/#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{4}\b|#[0-9a-f]{3}\b/gi)){
  const h=color.slice(1),n=h.length<=4?1:2;assert(h.slice(0,n)===h.slice(n,n*2)&&h.slice(0,n)===h.slice(n*2,n*3)||semanticColors.has(h),color);
 }
-for(const detail of ['--bg:#202020','--panel:#262626','--text:#f3f3f3','--muted:#b8b8b8','border-style:dashed','border-style:double','outline:2px solid var(--blue)','background-image:none','width:min(82vw,344px)','~main::before','stroke-dasharray:3 4'])assert(css.includes(detail),detail);
+for(const detail of ['--bg:#000000','--panel:#101010','--text:#f3f3f3','--muted:#b8b8b8','border-style:dashed','border-style:double','outline:2px solid var(--accent)','background:#ffdf43;border-color:#ffdf43;color:#000','background-image:none','width:min(82vw,344px)','~main::before','stroke-dasharray:3 4'])assert(css.includes(detail),detail);
 assert(!html.includes('Private workspace · adaptive refresh · GitHub push'));
 assert(app.includes('stroke-dasharray'));assert(app.includes('data-dash'));
 const relativeLuminance=hex=>{const v=parseInt(hex,16)/255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)};
 const contrast=(a,b)=>(relativeLuminance(a)+.05)/(relativeLuminance(b)+.05);
 assert(contrast('ff','10')>=4.5);assert(contrast('b8','18')>=4.5);assert(contrast('f0','08')>=4.5);
-console.log('PASS: charcoal workspace, curated semantic accents, pattern-distinct status/series, responsive drawer and footer removed.');
+console.log('PASS: OLED workspace, yellow actions and curated semantic data accents, pattern-distinct status/series, responsive drawer and footer removed.');
 assert(html.includes('Pidailey Workflow'));assert(!html.includes('id="lock-console"'));assert(html.includes('id="lock-mobile"'));assert(html.includes('id="lock-studio"'));assert(html.includes('id="back-console"'));
 const manifest54=JSON.parse(readFileSync(new URL('../pages/manifest.webmanifest',import.meta.url),'utf8'));
 assert.equal(manifest54.name,'Subhajit’s Console');assert.equal(manifest54.start_url,'/');

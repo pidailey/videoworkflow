@@ -19,8 +19,9 @@ assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Pidailey Workflow<\/
 assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey account<\/h1>/);
 assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
 assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-assert.match(login,/<a id="header-switch"[^>]*href="\/signup"/);
-assert.match(signup,/<a id="header-switch"[^>]*href="\/login"/);
+for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/Access requires owner approval/);}
+assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
+assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
 assert.equal((await worker('/')).status,200);
 assert.equal((await worker('/login?oauth=failed')).status,200);
@@ -50,7 +51,16 @@ assert.equal(logoBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
 assert.deepEqual(logoBytes,Buffer.from(logoPng,'base64url'),'actual existing Console logo');
 const [,css]=await text('/style.css',/text\/css/);
 assert.match(css,/\.intro\{[^}]*place-items:center[^}]*pointer-events:none[^}]*animation:/);
-assert.match(css,/@keyframes dot-bounce/);
+assert.match(css,/--bg:#000000/);
+assert.match(css,/--primary:#ffdf43/);
+assert.match(css,/\.primary\{[^}]*background:var\(--primary\);color:#000000/);
+assert.doesNotMatch(css,/--blue:/);
+assert.match(css,/animation:intro-letter \.48s/);
+assert.match(css,/animation:intro-yellow-dot 1\.56s linear \.34s both/);
+assert.match(css,/animation:intro-crossfade \.95s[^;]*1\.9s both/);
+assert.match(css,/@keyframes intro-yellow-dot\{0%\{opacity:0/);
+assert.match(css,/scale\(4\.4\)/);
+assert.match(css,/@keyframes intro-crossfade\{0%\{opacity:1;visibility:visible\}99%\{visibility:visible\}100%\{opacity:0;visibility:hidden\}\}/);
 assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.intro\s*\{\s*display:none/);
 assert.match(css,/@media\s*\(max-width:\s*760px\)/);
 assert.match(css,/\.sidebar\.open\{[^}]*transform:translateX\(0\)/);
@@ -111,7 +121,7 @@ function makeHarness(html,path,ready){
   body,documentElement:new Element('html'), title:'', createElementNS:(_,tag)=>new Element(tag),
   getElementById:id=>nodes[id]??null,createElement:tag=>new Element(tag),
   querySelectorAll:s=>{
-   if(s==='#auth button,#auth input')return ['password','email','password-toggle','submit','code','back'].map(id=>nodes[id]);
+   if(s==='#auth button,#auth input')return ['password','email','password-toggle','submit','code'].map(id=>nodes[id]);
    if(s==='.oauth[data-provider]')return buttons;
    if(s==='.nav-item[data-view]')return nav;
    throw Error('Unexpected selector: '+s);
@@ -146,7 +156,7 @@ assert.equal(n['submit'].disabled,false);
 assert.equal(n['oauth-methods'].hidden,false);
 assert.deepEqual(h.buttons.filter(x=>!x.hidden).map(x=>x.dataset.provider),['google','github']);
 assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=signup');
-await h.open('header-switch');
+await h.open('login-tab');
 assert.equal(h.loc.pathname,'/login');
 assert.equal(n.password.autocomplete,'current-password');
 assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=login');
@@ -165,6 +175,7 @@ assert.deepEqual(JSON.parse(req[1].body),{email:'fixture@example.test',password:
 assert.equal(n.password.value,'');
 assert.equal(n.credentials.hidden,true);
 assert.equal(n.verification.hidden,false);
+assert.equal(n.status.textContent,'Check your mail inbox for a six digit code.');
 assert.equal(n['oauth-methods'].hidden,true);
 n.code.value='123456';
 await h.submit('verification');

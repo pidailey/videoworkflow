@@ -193,9 +193,9 @@ const css=`
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 
-/* Pidailey Console: a flat charcoal workspace with restrained semantic accents.
+/* Pidailey Console: an OLED black workspace with Pidailey yellow actions.
    The role-gated controls, data grid, graph and responsive disclosure remain intact. */
-:root{--bg:#202020;--panel:#262626;--panel2:#2c2c2c;--line:#3c3c3c;--text:#f3f3f3;--muted:#b8b8b8;--blue:#8db5fa;--accent:#8db5fa;--warn:#e4b24f;--red:#ef9aaf;--radius:7px}
+:root{--bg:#000000;--panel:#101010;--panel2:#181818;--line:#3c3c3c;--text:#f3f3f3;--muted:#b8b8b8;--blue:#8db5fa;--accent:#ffdf43;--warn:#e4b24f;--red:#ef9aaf;--radius:7px}
 body{background:var(--bg);color:var(--text)}
 .console-home{background:var(--bg);color:var(--text);padding-inline:0}
 .console-wrap{max-width:1100px;margin:0 auto;padding-top:0}
@@ -207,13 +207,13 @@ body{background:var(--bg);color:var(--text)}
 .console-count{font-family:inherit;font-size:13px;color:var(--muted)}
 .console-module-grid{display:grid;grid-template-columns:1fr;gap:0;border-block:1px solid var(--line)}
 .console-module-card{display:grid;grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"icon title action";align-items:center;gap:10px;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;min-height:76px;padding:12px 10px}
-.console-module-card:last-child{border-bottom:0}.console-module-card:hover{background:#2b2b2b}.console-module-card:active{background:#333}
+.console-module-card:last-child{border-bottom:0}.console-module-card:hover{background:#171717}.console-module-card:active{background:#222222}
 .console-module-card .module-title{grid-area:title;background:none;border:0;padding:0;font-size:15px;font-weight:600}
 .module-port{display:none}.module-body{grid-area:icon;padding:0;justify-content:flex-start}
-.module-icon{width:40px;height:40px;border:1px solid #474747;background:#292929;border-radius:6px;flex-basis:40px}
+.module-icon{width:40px;height:40px;border:1px solid #474747;background:#171717;border-radius:6px;flex-basis:40px}
 .module-icon img{width:21px;height:25px}.module-icon .gng-bow{width:29px;height:29px}
 .module-action{grid-area:action;background:transparent;border:0;padding:0;min-height:0;color:var(--muted);font-size:12px;font-weight:500;gap:9px}.module-action span:last-child{color:var(--muted)}
-#workflow-shell{--bg:#202020;--panel:#262626;--panel2:#2c2c2c;--line:#3c3c3c;--text:#f3f3f3;--muted:#b8b8b8;--blue:#8db5fa;--accent:#8db5fa;--warn:#e4b24f;--red:#ef9aaf;--radius:7px;background:var(--bg);color:var(--text);grid-template-columns:238px minmax(0,1fr)}
+#workflow-shell{--bg:#000000;--panel:#101010;--panel2:#181818;--line:#3c3c3c;--text:#f3f3f3;--muted:#b8b8b8;--blue:#8db5fa;--accent:#ffdf43;--warn:#e4b24f;--red:#ef9aaf;--radius:7px;background:var(--bg);color:var(--text);grid-template-columns:238px minmax(0,1fr)}
 #workflow-shell .sidebar{background:var(--bg);border-right:1px solid var(--line);padding:14px 12px;gap:18px}
 #workflow-shell .brand{padding:0 4px;min-height:40px}
 #workflow-shell .brand strong{font-size:15px;font-weight:600;letter-spacing:-.01em}
@@ -222,9 +222,9 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .nav{gap:16px}
 #workflow-shell .nav-label{padding:4px 10px;color:#a9a9a9;font-size:12px;font-weight:500;letter-spacing:0;text-transform:none}
 #workflow-shell .nav button{background:transparent;border-color:transparent;border-radius:6px;font-size:14px;font-weight:500;min-height:38px;padding:8px 10px;color:#dedede}
-#workflow-shell .nav button:hover{background:#292929;color:var(--text)}
-#workflow-shell .nav button.active{background:#2d2d2d;color:var(--text);border-color:transparent;box-shadow:inset 2px 0 var(--blue);font-weight:600}
-#workflow-shell .nav button.active b{color:var(--blue)}
+#workflow-shell .nav button:hover{background:#171717;color:var(--text)}
+#workflow-shell .nav button.active{background:#1c1c1c;color:var(--text);border-color:transparent;box-shadow:inset 2px 0 var(--accent);font-weight:600}
+#workflow-shell .nav button.active b{color:var(--accent)}
 #workflow-shell .sidebar .foot{border-color:var(--line)}
 #workflow-shell main{padding:22px clamp(16px,3vw,36px) 36px}
 #workflow-shell .top{padding-bottom:15px;margin-bottom:18px}
@@ -232,21 +232,21 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .header-kicker{color:var(--muted);font-size:12px;letter-spacing:0;font-weight:500;text-transform:none}
 #workflow-shell .top p{font-size:13px}
 #workflow-shell .live-strip{font-family:inherit;font-size:12px;gap:6px}
-#workflow-shell .live-strip>span{background:#262626;border-color:var(--line);padding:4px 7px}
-#workflow-shell button,#workflow-shell select,#workflow-shell input,#workflow-shell textarea{background:#272727;border-color:#464646;min-height:36px;border-radius:6px}
-#workflow-shell button:hover{background:#333;border-color:#666}
-#workflow-shell .primary,#workflow-shell .account #refresh{background:#2458a0;border-color:#3c73bb;color:#fff;font-weight:600}
-#workflow-shell .primary:hover,#workflow-shell .account #refresh:hover{background:#2d63ad;border-color:#5c8dc9}
-#workflow-shell :is(button,a,select,input,textarea,summary):focus-visible,.console-module-card:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#workflow-shell .live-strip>span{background:#111111;border-color:var(--line);padding:4px 7px}
+#workflow-shell button,#workflow-shell select,#workflow-shell input,#workflow-shell textarea{background:#161616;border-color:#464646;min-height:36px;border-radius:6px}
+#workflow-shell button:hover{background:#222222;border-color:#666}
+#workflow-shell .primary,#workflow-shell .account #refresh{background:#ffdf43;border-color:#ffdf43;color:#000;font-weight:600}
+#workflow-shell .primary:hover,#workflow-shell .account #refresh:hover{background:#f2cc35;border-color:#ffdf43;color:#000}
+#workflow-shell :is(button,a,select,input,textarea,summary):focus-visible,.console-module-card:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #workflow-shell .grid{gap:14px}
 #workflow-shell :is(.card,.runbar,.canvas,.inspect-panel){background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:none}
 #workflow-shell .card{padding:16px}
 #workflow-shell .card h2{font-size:16px;font-weight:600;margin-bottom:12px}
 #workflow-shell .runbar{padding:16px}
 #workflow-shell .metric,#workflow-shell .runstats strong{color:var(--text)}
-#workflow-shell :is(.stat,.quota-item,.performance-item,.hardware-profile>div,.tile,.file){background:#222;border-color:var(--line);padding:12px}
+#workflow-shell :is(.stat,.quota-item,.performance-item,.hardware-profile>div,.tile,.file){background:#0c0c0c;border-color:var(--line);padding:12px}
 #workflow-shell .cf-head{border-left:3px solid var(--warn)}
-#workflow-shell .performance-plot{background:#222;border-color:var(--line);padding:14px}
+#workflow-shell .performance-plot{background:#0c0c0c;border-color:var(--line);padding:14px}
 #workflow-shell .performance-plot .plot-grid{stroke:#444;stroke-dasharray:3 4}
 #workflow-shell .performance-plot .plot-label{fill:#b8b8b8;font-family:inherit}
 #workflow-shell .performance-plot .plot-trace{stroke-width:2.5}
@@ -261,27 +261,27 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .chart-bar i{background:var(--blue)}
 #workflow-shell .resource-bars i{background:var(--blue)}#workflow-shell .resource-bars i.p99{background:var(--warn)}
 #workflow-shell .infra-table{border-color:var(--line);border-radius:7px}
-#workflow-shell .infra-table th{background:#2e2e2e;color:#e0e0e0;font-weight:600}
+#workflow-shell .infra-table th{background:#1b1b1b;color:#e0e0e0;font-weight:600}
 #workflow-shell .infra-table :is(th,td){border-bottom-color:var(--line);padding:11px 12px}
-#workflow-shell .infra-table tbody tr:nth-child(2n){background:#252525}
-#workflow-shell .infra-table tbody tr:hover{background:#303030}
-#workflow-shell .notice{background:#292929;border-left-color:var(--warn)}
-#workflow-shell .ok{background:#292929;border-left-color:var(--blue)}
-#workflow-shell .pill{background:#292929;color:#ddd;border-color:#686868}
+#workflow-shell .infra-table tbody tr:nth-child(2n){background:#101010}
+#workflow-shell .infra-table tbody tr:hover{background:#1a1a1a}
+#workflow-shell .notice{background:#171717;border-left-color:var(--warn)}
+#workflow-shell .ok{background:#171717;border-left-color:var(--blue)}
+#workflow-shell .pill{background:#171717;color:#ddd;border-color:#686868}
 #workflow-shell .pill.good{color:#a2c5ff;border-style:solid;border-color:#5d7caa;background:#252e3d}
 #workflow-shell .pill.warn{color:#f0cb7a;border-style:dashed;border-color:#977744;background:#322d23}
 #workflow-shell .pill.bad{color:#f2aabc;border-style:double;border-width:3px;border-color:#a66776;background:#34272c}
-#workflow-shell .canvas-head,#workflow-shell .inspect-head{background:#292929;border-color:var(--line)}
-#workflow-shell .graph-stage{background-color:#202020;background-image:radial-gradient(circle,#414141 1px,transparent 1px)}
-#workflow-shell .canvas-foot{background:#252525;border-color:var(--line)}
-#workflow-shell .node{border-color:#535353;background:#2c2c2c;box-shadow:none;padding:0}
-#workflow-shell .node-head{background:#333;border-color:#4a4a4a}
+#workflow-shell .canvas-head,#workflow-shell .inspect-head{background:#171717;border-color:var(--line)}
+#workflow-shell .graph-stage{background-color:#080808;background-image:radial-gradient(circle,#414141 1px,transparent 1px)}
+#workflow-shell .canvas-foot{background:#101010;border-color:var(--line)}
+#workflow-shell .node{border-color:#535353;background:#181818;box-shadow:none;padding:0}
+#workflow-shell .node-head{background:#222222;border-color:#4a4a4a}
 #workflow-shell .node.done{border-color:#7898c6}#workflow-shell .node.claimed,#workflow-shell .node.ready{border-color:#b69455;border-style:dashed}
 #workflow-shell .node.blocked{border-color:#a66776;border-style:double;border-width:3px}
-#workflow-shell .node.selected{outline:2px solid var(--blue);outline-offset:2px;box-shadow:none}
-#workflow-shell .segmented{background:#222;border-color:#444}
+#workflow-shell .node.selected{outline:2px solid var(--accent);outline-offset:2px;box-shadow:none}
+#workflow-shell .segmented{background:#0c0c0c;border-color:#444}
 #workflow-shell .segmented button{background:transparent;border:0}
-#workflow-shell .segmented button.active{background:#3a3a3a}
+#workflow-shell .segmented button.active{background:#292929}
 #workflow-shell .footer{color:var(--muted)}
 @media(max-width:1100px){#workflow-shell{grid-template-columns:204px minmax(0,1fr)}#workflow-shell main{padding:18px}}
 @media(max-width:860px){
