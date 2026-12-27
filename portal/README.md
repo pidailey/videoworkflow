@@ -1,4 +1,4 @@
-# Subhajit Workflow account portal
+# Pidailey Workflow account portal
 
 A **separate** public Worker (`workflow`) with its own D1 database and HTTPS origin, distinct from Subhajit's private Console (`console`). Intended direct entry: `https://workflow.pidailey.workers.dev/`. The name is a deployment target, **not evidence that the URL is already live**. No change to the existing public root redirect or Console encryption/Drive authentication.
 

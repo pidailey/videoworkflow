@@ -1,4 +1,4 @@
-"""Run the Subhajit Workflow CLI with python -m subhajit_workflow."""
+"""Run the Pidailey Workflow CLI with python -m pidailey_workflow."""
 
 from .cli import main
 

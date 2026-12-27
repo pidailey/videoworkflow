@@ -1,4 +1,4 @@
-"""Command-line interface for the Subhajit Workflow Python package."""
+"""Command-line interface for the Pidailey Workflow Python package."""
 
 import argparse
 import getpass
@@ -16,30 +16,30 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Commands: workspace | list-runs | status RUN (run RUN) | assignments [RUN] | resources (Full only) | logout | help"
 _EXAMPLES = """Examples:
-  subhajit-workflow help
-  subhajit-workflow readiness
-  subhajit-workflow login
-  subhajit-workflow workspace
-  subhajit-workflow list-runs
-  subhajit-workflow status example-run
-  subhajit-workflow run example-run
-  subhajit-workflow assignments
-  subhajit-workflow assignments example-run
-  subhajit-workflow resources
-  subhajit-workflow logout
+  pidailey-workflow help
+  pidailey-workflow readiness
+  pidailey-workflow login
+  pidailey-workflow workspace
+  pidailey-workflow list-runs
+  pidailey-workflow status example-run
+  pidailey-workflow run example-run
+  pidailey-workflow assignments
+  pidailey-workflow assignments example-run
+  pidailey-workflow resources
+  pidailey-workflow logout
 
 Operational commands require email/password, emailed code and owner approval.
 Read only and Full access can view runs and recorded assignments.
 Only Full access can view the safe resource summary. None and pending are locked.
 No credentials or sessions are saved; logout within login ends that session.
 The public readiness command reports service health only.
-Use python -m subhajit_workflow in place of subhajit-workflow if preferred.
+Use python -m pidailey_workflow in place of pidailey-workflow if preferred.
 """
 
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="subhajit-workflow", description="Subhajit Workflow Python package",
+        prog="pidailey-workflow", description="Pidailey Workflow Python package",
         epilog=_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = parser.add_subparsers(dest="command")
@@ -155,7 +155,7 @@ def _interactive(client, workspace):
     _action(client, "workspace", workspace=workspace)
     while True:
         try:
-            command_line = input("subhajit-workflow> ")
+            command_line = input("pidailey-workflow> ")
         except EOFError:
             return 0
         try:

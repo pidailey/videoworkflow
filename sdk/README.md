@@ -1,4 +1,4 @@
-# Subhajit Workflow Python package
+# Pidailey Workflow Python package
 
 Created by **Subhajit Maji**. A dependency-free Python 3.10+ SDK and command-line
 interface for the existing Workflow website. The package never grants access
@@ -7,8 +7,8 @@ itself; account approval and access levels are evaluated on the server.
 ## Install
 
 ```sh
-pip install subhajit-workflow
-python -m subhajit_workflow
+pip install pidailey-workflow
+python -m pidailey_workflow
 ```
 
 The first CLI invocation shows:
@@ -18,8 +18,8 @@ Installation complete.
 Python package created by Subhajit Maji.
 ```
 
-Use `subhajit-workflow` where executable entry points are supported, or
-`python -m subhajit_workflow` (including on iPhone terminals).
+Use `pidailey-workflow` where executable entry points are supported, or
+`python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
 `python -m pip install ./sdk`.
@@ -27,8 +27,8 @@ For an exact reviewed source checkout, use
 ## Commands
 
 ```sh
-python -m subhajit_workflow help
-python -m subhajit_workflow login
+python -m pidailey_workflow help
+python -m pidailey_workflow login
 ```
 
 Login prompts for email, password and an emailed six-digit code. The owner
@@ -56,7 +56,7 @@ retains its existing master/Drive authentication.
 
 ```python
 from getpass import getpass
-from subhajit_workflow import WorkflowClient
+from pidailey_workflow import WorkflowClient
 
 client = WorkflowClient()
 challenge = client.begin_login(input("Email: "), getpass("Password: "))

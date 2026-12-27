@@ -1,4 +1,4 @@
-"""Subhajit Workflow's owner-approved, role-scoped portal client."""
+"""Pidailey Workflow's owner-approved, role-scoped portal client."""
 
 from .client import WorkflowClient
 from .errors import (

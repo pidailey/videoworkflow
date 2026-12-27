@@ -8,8 +8,8 @@ import unittest
 import warnings
 from unittest.mock import Mock, patch
 
-from subhajit_workflow import cli
-from subhajit_workflow.errors import (
+from pidailey_workflow import cli
+from pidailey_workflow.errors import (
     AuthenticationError, ProtocolError, RateLimitError, TransportError,
 )
 
@@ -50,7 +50,7 @@ class CLITests(unittest.TestCase):
         rc, out, err, factory, prompt, secret = self.invoke(["help"])
         self.assertEqual(rc, 0)
         for command in ("login", "readiness", "workspace", "list-runs", "status example-run", "run example-run", "assignments", "resources", "logout"):
-            self.assertIn("subhajit-workflow " + command, out)
+            self.assertIn("pidailey-workflow " + command, out)
         self.assertIn("owner approval", out)
         factory.assert_not_called()
         prompt.assert_not_called()

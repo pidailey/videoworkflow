@@ -20,11 +20,11 @@ from .errors import (
 
 DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
 try:
-    _VERSION = version("subhajit-workflow")
+    _VERSION = version("pidailey-workflow")
 except PackageNotFoundError:
     _VERSION = "dev"
 # Cloudflare's workers.dev API supports a descriptive, non-browser User-Agent.
-USER_AGENT = f"subhajit-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
+USER_AGENT = f"pidailey-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")

@@ -6,11 +6,11 @@ import unittest
 from email.message import Message
 from urllib.error import HTTPError, URLError
 
-from subhajit_workflow import (
+from pidailey_workflow import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, RateLimitError,
     TransportError, WorkflowClient,
 )
-from subhajit_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
+from pidailey_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
 
 CHALLENGE = "A" * 43
 SESSION = "S" * 43
@@ -102,7 +102,7 @@ class ClientTests(unittest.TestCase):
         client.verify(CHALLENGE, "012345")
         client.logout()
         expected = USER_AGENT
-        self.assertTrue(expected.startswith("subhajit-workflow/"))
+        self.assertTrue(expected.startswith("pidailey-workflow/"))
         self.assertTrue(all(req.get_header("User-agent") == expected for req, _ in opener.calls))
 
     def test_signup_and_readiness(self):
