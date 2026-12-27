@@ -74,7 +74,7 @@ verify source HEAD/revision in its claim transaction.
 
 **Current integration boundary:** the shadow coordinator issues signed
 account-scoped planning receipts; the genuine controller assignment/capability
-issuer is not yet connected. No test receipt, inferred provider availability,
+issuer is not yet connected. The [private issuer helper](ISSUER.md) has tested code only and requires a real account-specific provider adapter and trusted current administrative/selection resolver. No test receipt, inferred provider availability,
 or planning receipt is a production capability proof. New v5 layers correctly
 remain blocked until a trusted issuer is available. The synthetic tests verify
 the native enforcement, not any deployed provider integration or actual

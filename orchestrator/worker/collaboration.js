@@ -25,6 +25,7 @@ const proposalView=r=>({proposal_id:r.proposal_id,context_id:r.context_id,source
 const fields='job_id,account_id,run_id,step_id,generation,lease_epoch,agent,input_digest';
 const placeholders=n=>Array(n).fill('?').join(',');
 const cols=at=>[at.job_id,at.account_id,at.run_id,at.step_id,at.generation,at.lease_epoch,at.agent,at.input_digest];
+const storageScope=at=>Object.fromEntries(fields.split(',').map(k=>[k,at[k]]));
 // leaseFence is trusted code, never request-provided SQL. It must atomically check current lease, actor,
 // step generation, current readiness/evidence and source freshness; check again after external broker I/O.
 // Broker is private injected service; putChunk must be immutable/idempotent by transfer+index+digest;
@@ -82,7 +83,7 @@ export function createCollaboration({db,broker,leaseFence,authorizePath=()=>fals
   let row=await first('SELECT * FROM orch_transfer_chunks WHERE transfer_id=? AND chunk_index=?',[tid,index]);
   if(row){await current(actor,job);if(row.sha256!==checksum||row.size_bytes!==chunk.length)err('chunk conflict');return receipt(row)}
   const sealed=await first('SELECT artifact_id FROM orch_artifact_manifests WHERE transfer_id=?',[tid]);if(sealed)err('transfer finalized');
-  const result=await broker.putChunk({transfer_id:tid,index,sha256:checksum,bytes:chunk});
+  const result=await broker.putChunk({scope:storageScope(t),transfer_id:tid,index,sha256:checksum,bytes:chunk});
   if(!result||result.sha256!==checksum||result.size_bytes!==chunk.length||!opaque(result.storage_ref))err('broker receipt invalid');
   await insert(actor,job,'orch_transfer_chunks','transfer_id,chunk_index,sha256,size_bytes,storage_ref,created_at',[tid,index,checksum,chunk.length,result.storage_ref,clock()],
    'NOT EXISTS (SELECT 1 FROM orch_artifact_manifests WHERE transfer_id=?)',[tid]);
@@ -95,7 +96,7 @@ export function createCollaboration({db,broker,leaseFence,authorizePath=()=>fals
   let existing=await first('SELECT * FROM orch_artifact_manifests WHERE transfer_id=?',[tid]);if(existing)return publicManifest(existing);
   const rows=await all('SELECT * FROM orch_transfer_chunks WHERE transfer_id=? ORDER BY chunk_index',[tid]);
   if(rows.length!==Math.ceil(t.size_bytes/t.chunk_size)||rows.some((r,i)=>r.chunk_index!==i||r.size_bytes!==Math.min(t.chunk_size,t.size_bytes-i*t.chunk_size)||!sha(r.sha256)||!opaque(r.storage_ref)))err('transfer incomplete');
-  const result=await broker.verifyAndSeal({transfer_id:tid,chunks:rows.map(r=>({index:r.chunk_index,sha256:r.sha256,size_bytes:r.size_bytes,storage_ref:r.storage_ref})),sha256:t.sha256,size_bytes:t.size_bytes});
+  const result=await broker.verifyAndSeal({scope:storageScope(t),transfer_id:tid,chunks:rows.map(r=>({index:r.chunk_index,sha256:r.sha256,size_bytes:r.size_bytes,storage_ref:r.storage_ref})),sha256:t.sha256,size_bytes:t.size_bytes});
   if(!result||result.sha256!==t.sha256||result.size_bytes!==t.size_bytes||!opaque(result.storage_ref))err('artifact integrity failed');
   const aid=await digest(canonical(['manifest-v1',tid,t.sha256,t.size_bytes]));
   await insert(actor,job,'orch_artifact_manifests',fields+',artifact_id,transfer_id,sha256,size_bytes,mime_type,storage_ref,source_head,source_revision,source_artifact_ids,created_at',
@@ -120,7 +121,7 @@ export function createCollaboration({db,broker,leaseFence,authorizePath=()=>fals
   if(!int(index,0,count-1)||!opaque(a.storage_ref))err('invalid chunk index');
   const r=await first('SELECT sha256,size_bytes FROM orch_transfer_chunks WHERE transfer_id=? AND chunk_index=?',[a.transfer_id,index]);
   if(!r||!sha(r.sha256)||r.size_bytes!==Math.min(t.chunk_size,a.size_bytes-index*t.chunk_size))err('artifact receipt unavailable');
-  const chunk=bytes(await broker.readSealedChunk({storage_ref:a.storage_ref,index,offset:index*t.chunk_size,size_bytes:r.size_bytes})).slice();
+  const chunk=bytes(await broker.readSealedChunk({scope:storageScope(a),transfer_id:a.transfer_id,storage_ref:a.storage_ref,index,offset:index*t.chunk_size,size_bytes:r.size_bytes})).slice();
   if(chunk.length!==r.size_bytes||await digest(chunk)!==r.sha256)err('artifact integrity failed');
   await readableManifest(actor,job,aid);return {artifact_id:aid,chunk_index:index,sha256:r.sha256,size_bytes:r.size_bytes,bytes:chunk};
  }
