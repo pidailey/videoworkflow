@@ -25,6 +25,31 @@ run.view.steps[0].deps=['missing-step'];m=exec('assignmentModel()');assert.equal
 assert(!app.includes("id=\"assignTask\"")&&!app.includes("id=\"assignAgent\"")&&!app.includes("id=\"reassignButton\""));
 console.log('Integrated effective DAG assignment groups, per-account unassigned plan, role/claim/revision guards, existing reassign path and obsolete selector removal passed');
 
+// V5 canonical revision is numeric; a fresh shadow plan at a different revision cannot edit.
+run.version=5;run.view.steps[0].deps=['05-reference'];ctx.data.workspace.runs=[run];
+write=true;read=true;ctx.accessMode='owner';ctx.data.access='owner';exec("clearAssignmentPlan(); assignmentRunId=''");
+const beforeStaleSave=saved.length;
+result={...fixture,source_revision:41};
+await exec('refreshAssignmentPlan(true)');
+assert.equal(saved.length,beforeStaleSave+1);
+exec("changePlanChoice('01-research','Muse')");
+await exec("savePlanChoice('01-research')");
+assert.equal(saved.length,beforeStaleSave+1,'stale plan must not send a POST');
+assert.equal(exec('currentPlan(assignmentModel())'),null,'fresh stale-revision plan must be locked');
+assert(!exec('assignments()').includes('data-save-plan'));
+for(const wrong of [43,'42',null]){result={...fixture,source_revision:wrong};await exec('refreshAssignmentPlan(true)');assert.equal(exec('currentPlan(assignmentModel())'),null);}
+result=structuredClone(fixture);await exec('refreshAssignmentPlan(true)');
+assert.equal(exec('currentPlan(assignmentModel()).source_revision'),42);
+exec("changePlanChoice('01-research','Muse')");const beforeExactSave=saved.length;await exec("savePlanChoice('01-research')");
+assert.equal(saved.length,beforeExactSave+1);assert.equal(JSON.parse(saved.at(-1)[1].body).expected_source_revision,42);
+// Preserve exact head-based legacy contract and reject unrelated invalid revision shapes.
+const numericRevision=run.revision;const head='a'.repeat(40);run.revision=head;
+result={...structuredClone(fixture),source_head:'b'.repeat(40)};await exec('refreshAssignmentPlan(true)');assert.equal(exec('currentPlan(assignmentModel())'),null);
+result={...structuredClone(fixture),source_head:head};await exec('refreshAssignmentPlan(true)');assert(exec('currentPlan(assignmentModel())'));
+for(const wrong of [0,-1,1.5,'42','draft',undefined]){run.revision=wrong;result=structuredClone(fixture);await exec('refreshAssignmentPlan(true)');assert.equal(exec('currentPlan(assignmentModel())'),null);}
+run.revision=numericRevision;
+console.log('V5 canonical numeric revision mismatch locks plan and direct save; equal revision and legacy SHA remain usable');
+
 // First-use draft UX does not manufacture run rows, and permits explicit Full create only.
 ctx.data.workspace.runs=[];
 exec("clearAssignmentPlan(); assignmentRunId='';");

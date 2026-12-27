@@ -80,7 +80,7 @@ const draftFormats=['short','video','clip'],isDraftRun=id=>/^draft-(short|video|
 function canPlanAssignments(){return technicalRead()&&tab==='assignments'}
 function clearAssignmentPlan(){planEpoch++;planKey='';planData=null;planBusy=false;planNotice='';draftMissing=false;planSelections.clear()}
 function planModelKey(model){return JSON.stringify([accessMode,data?.actorProfile,model.run?.run,model.run?.revision])}
-function currentPlan(model){return canPlanAssignments()&&planKey===planModelKey(model)&&planData?.fresh===true&&planData.run_id===model.run?.run&&(!/^[a-f0-9]{40}$/.test(String(model.run?.revision||''))||!planData.source_head||planData.source_head===model.run.revision)?planData:null}
+function currentPlan(model){const rev=model.run?.revision,source=planData?.source_revision;const matches=Number.isSafeInteger(rev)&&rev>0?source===rev:model.draft===true&&rev==='draft'||typeof rev==='string'&&/^[a-f0-9]{40}$/.test(rev)&&(!planData?.source_head||planData.source_head===rev);return canPlanAssignments()&&planKey===planModelKey(model)&&planData?.fresh===true&&planData.run_id===model.run?.run&&matches?planData:null}
 function validPlanResponse(v,run){return v?.ok===true&&v.mode==='shadow'&&v.run_id===run&&typeof v.fresh==='boolean'&&Number.isSafeInteger(v.plan_revision)&&v.plan_revision>=0&&Number.isSafeInteger(v.source_revision)&&v.source_revision>=0&&Array.isArray(v.layers)&&v.layers.length<=64&&v.layers.every(l=>Array.isArray(l.assignments)&&l.assignments.length<=64&&l.assignments.every(a=>typeof a.assignment_id==='string'&&typeof a.step_id==='string'&&Array.isArray(a.eligible_agents)&&['unassigned','planned','authorized','needs_review'].includes(a.selection_state)))}
 async function refreshAssignmentPlan(force=false){
  const model=assignmentModel();if(!canPlanAssignments()||!canPoll()||!model.run){if(planKey)clearAssignmentPlan();return}
@@ -280,17 +280,29 @@ function relevantNative(force=false){
  if(!force&&Date.now()-lastNativePoll<NATIVE_POLL_MS)return;
  readNative(force).then(()=>{if(monitorNativeAccess()&&canPoll()&&['live','cloudflare'].includes(tab))render()});
 }
+// Saved native observations may age between reads; match the server's 70-minute success horizon.
+function nativeStatusPresentation(x,now=Date.now()){
+ const parse=v=>{if(typeof v!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,3})?Z$/.test(v))return NaN;const t=Date.parse(v);return Number.isFinite(t)&&new Date(t).toISOString().slice(0,19)===v.slice(0,19)?t:NaN};
+ const deadline=parse(x?.cooldownUntil),success=parse(x?.lastSuccessAt),checked=parse(x?.updated);
+ const hasCooldown=x?.cooldownUntil!==null&&x?.cooldownUntil!==undefined&&x?.cooldownUntil!=='';
+ const active=Number.isFinite(deadline)&&deadline>now,stale=x?.stale===true||!Number.isFinite(success)||success>now+5000||now-success>70*60000;
+ const status=typeof x?.status==='string'?x.status:'unknown';
+ const tone=active||hasCooldown||status==='done'&&stale?'warn':status==='done'?'up':status==='failed'?'down':'neutral';
+ const label=active?'Cooling down':hasCooldown?'Cooldown recheck needed':status==='done'&&stale?'Last observation stale':status.replaceAll('_',' ');
+ const message=active?(Number.isFinite(success)&&success<=now+5000?'Provider cooldown active; last verified data retained.':'Provider cooldown active; no successful native read yet.'):hasCooldown?(Number.isFinite(deadline)?'Cooldown window passed since last check.':'Cooldown deadline unverified.'):(x?.message||(x?.configured?'Awaiting provider read':'Provider credential setup required'));
+ return {tone,label,message,cooldownUntil:Number.isFinite(deadline)?x.cooldownUntil:null,lastSuccessAt:Number.isFinite(success)?x.lastSuccessAt:null,updated:Number.isFinite(checked)?x.updated:null}
+}
 function composioDriveStatus(x){
  const roster=data?.roster,stamp=Date.parse(roster?.syncedAt||''),age=Date.now()-stamp;
  const verified=roster?.accessState==='fresh'&&Number.isFinite(stamp)&&age>=-5000&&age<=70*60000;
  const state=verified?'Roster verified at last check':roster?.accessState==='paused'||roster?.accessState==='fresh'?'Roster stale or access paused':'Roster not yet verified';
- const native=x?.configured&&x.status!=='needs_setup'&&x.updated?'<br><small>Optional Composio-backed native read: '+esc(x.cooldownUntil?'Cooling down':String(x.status||'unknown').replaceAll('_',' '))+' · Checked '+esc(fmt(x.updated))+' · Last native success '+esc(fmt(x.lastSuccessAt))+'</small>':'';
+ const saved=nativeStatusPresentation(x),native=x?.configured&&x.status!=='needs_setup'&&saved.updated?'<br><small>Optional Composio-backed native read: '+esc(saved.label)+' · Checked '+esc(fmt(saved.updated))+' · Last native success '+esc(fmt(saved.lastSuccessAt))+'</small>':'';
  return '<div class="task"><div class="row"><strong>Google Drive</strong>'+monitorBadge('neutral','Composio only')+'</div><small>Managed through Composio. No independent Drive setup is required.</small><br><small>'+esc(state)+' · Roster checked '+esc(fmt(Number.isFinite(stamp)?roster.syncedAt:null))+'</small>'+native+'</div>'
 }
 function nativeStatusCard(){
  const owner=technicalWrite(),list=nativeSources?.sources||[];
  const heading='Provider status from the saved observation; GitHub and Cloudflare are checked independently. Google Drive is managed through Composio.';
- const body=list.length?list.map(x=>x.source==='drive'?composioDriveStatus(x):'<div class="task"><div class="row"><strong>'+esc(x.source==='github'?'GitHub':'Cloudflare')+'</strong>'+monitorBadge(x.cooldownUntil?'warn':x.status==='done'?'up':x.status==='failed'?'down':'neutral',(x.cooldownUntil?'Cooling down':String(x.status||'unknown').replaceAll('_',' ')))+'</div><small>'+esc(x.cooldownUntil?(x.lastSuccessAt?'Provider cooldown active; last verified data retained.':'Provider cooldown active; no successful native read yet.'):x.message||(x.configured?'Awaiting provider read':'Provider credential setup required'))+'</small><br><small>Last native success '+esc(fmt(x.lastSuccessAt))+' · Checked '+esc(fmt(x.updated))+'</small>'+(x.cooldownUntil?'<p class="small">Provider cooldown until '+esc(fmt(x.cooldownUntil))+'</p>':'')+'</div>').join(''):'<p class="small">Checking source status…</p>';
+ const now=Date.now(),body=list.length?list.map(x=>{if(x.source==='drive')return composioDriveStatus(x);const saved=nativeStatusPresentation(x,now);return '<div class="task"><div class="row"><strong>'+esc(x.source==='github'?'GitHub':'Cloudflare')+'</strong>'+monitorBadge(saved.tone,saved.label)+'</div><small>'+esc(saved.message)+'</small><br><small>Last native success '+esc(fmt(saved.lastSuccessAt))+' · Checked '+esc(fmt(saved.updated))+'</small>'+(saved.cooldownUntil?'<p class="small">Provider cooldown until '+esc(fmt(saved.cooldownUntil))+'</p>':'')+'</div>'}).join(''):'<p class="small">Checking source status…</p>';
  return card('Independent sync','<p class="meta">'+heading+' Manual sync queues a fresh read, not a publishing action.</p>'+body+(owner&&!list.some(x=>x.source==='drive')?composioDriveStatus(): '')+(owner?'<button data-kind="refresh" data-value="">Sync now</button>':''),'span12')
 }
 async function sourceSync(source){

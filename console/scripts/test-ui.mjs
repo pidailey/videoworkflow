@@ -209,13 +209,36 @@ managed=vm.runInContext('nativeStatusCard()',statsContext);
 assert(managed.includes('GitHub</strong><span class="monitor-badge monitor-warn"><i aria-hidden="true"></i>Cooling down</span>'));assert(!managed.includes('class="monitor-badge monitor-up"><i aria-hidden="true"></i>Cooling down'));assert(managed.includes('Provider cooldown active; last verified data retained.'));assert(!managed.includes('GitHub reconciled'));assert(managed.includes('Last native success'));
 driveManagedFixture.sources[0].lastSuccessAt=null;
 managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span class="monitor-badge monitor-warn"><i aria-hidden="true"></i>Cooling down</span>'));assert(managed.includes('Provider cooldown active; no successful native read yet.'));assert(!managed.includes('last verified data retained'));
-delete driveManagedFixture.sources[0].cooldownUntil;
-managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('GitHub</strong><span class="monitor-badge monitor-up"><i aria-hidden="true"></i>done</span>'));assert(managed.includes('GitHub reconciled'));
+const nativeFixture=driveManagedFixture.sources[0],freshNative=new Date().toISOString();
+const nativeBadge=(tone,label)=>'GitHub</strong><span class="monitor-badge monitor-'+tone+'"><i aria-hidden="true"></i>'+label+'</span>';
+nativeFixture.lastSuccessAt=freshNative;nativeFixture.cooldownUntil=new Date(Date.now()-1000).toISOString();
+managed=vm.runInContext('nativeStatusCard()',statsContext);
+assert(managed.includes(nativeBadge('warn','Cooldown recheck needed')));
+assert(managed.includes('Cooldown window passed since last check.'));assert(!managed.includes('Cooling down'));assert(!managed.includes('Provider cooldown active;'));
+for(const deadline of ['invalid-date','2099','2099-02-31T00:00:00.000Z']){
+ nativeFixture.cooldownUntil=deadline;managed=vm.runInContext('nativeStatusCard()',statsContext);
+ assert(managed.includes(nativeBadge('warn','Cooldown recheck needed')));assert(managed.includes('Cooldown deadline unverified.'));assert(!managed.includes('Invalid Date'));
+}
+delete nativeFixture.cooldownUntil;nativeFixture.lastSuccessAt=null;
+managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('warn','Last observation stale')));assert(managed.includes('GitHub reconciled'));
+for(const stamp of [new Date(Date.now()-71*60000).toISOString(),'invalid-date',new Date(Date.now()+60000).toISOString()]){
+ nativeFixture.lastSuccessAt=stamp;nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);
+ assert(managed.includes(nativeBadge('warn','Last observation stale')));
+}
+nativeFixture.lastSuccessAt=freshNative;nativeFixture.stale=true;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('warn','Last observation stale')));
+nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('up','done')));assert(managed.includes('GitHub reconciled'));
+assert(managed.includes('<div class="task"><div class="row">'));assert(!managed.includes(String.fromCharCode(92,34)));
+assert(managed.includes('<button data-kind="refresh" data-value="">Sync now</button>'));
+statsContext.data.role='read_only';statsContext.data.access='drive';statsContext.accessMode='drive';assert.equal(vm.runInContext('monitorRole()',statsContext),'read_only');assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync now'));
+statsContext.data.role='full';statsContext.data.access='owner';statsContext.accessMode='owner';
+console.log('PASS: native saved cooldown expiry and malformed deadlines, stale success display, exact markup, Full-only Sync now.');
 statsContext.data.roster.accessState='paused';managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Roster stale or access paused'));assert(!managed.includes('Roster verified at last check'));
 statsContext.data.roster={accessState:'fresh',syncedAt:new Date(Date.now()-71*60000).toISOString()};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster stale or access paused'));
 statsContext.data.roster={accessState:'unknown'};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster not yet verified'));
 driveManagedFixture.sources[2]={source:'cloudflare',status:'needs_setup',configured:false};managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Cloudflare</strong><span class="monitor-badge monitor-neutral"><i aria-hidden="true"></i>needs setup</span>'));assert(managed.includes('Provider credential setup required'));
 driveManagedFixture.sources[1]={source:'drive',status:'done',configured:true,updated:new Date().toISOString(),lastSuccessAt:new Date().toISOString()};managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: done'));assert(managed.includes('Roster not yet verified'));assert(managed.includes('Google Drive</strong><span class="monitor-badge monitor-neutral"><i aria-hidden="true"></i>Composio only</span>'));
+driveManagedFixture.sources[1].cooldownUntil=new Date(Date.now()-1000).toISOString();managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: Cooldown recheck needed'));assert(!managed.includes('Optional Composio-backed native read: Cooling down'));
+delete driveManagedFixture.sources[1].cooldownUntil;driveManagedFixture.sources[1].lastSuccessAt=new Date(Date.now()-71*60000).toISOString();managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Optional Composio-backed native read: Last observation stale'));assert(managed.includes('Composio only'));driveManagedFixture.sources[1].lastSuccessAt=new Date().toISOString();
 statsContext.setTimeout=()=>1;statsContext.clearTimeout=()=>{};statsContext.refresh=async()=>{};statsContext.render=()=>{};statsContext.tab='live';
 statsContext.window.studioFetch=async(path,opts)=>({ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'github',status:'queued'},{source:'drive',status:'needs_setup'},{source:'cloudflare',status:'queued'}]}:driveManagedFixture});
 await vm.runInContext('sourceSync("all")',statsContext);assert(messages.at(-1).includes('Google Drive is managed through Composio'));assert(!messages.at(-1).includes('setup'));
