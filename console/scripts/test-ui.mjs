@@ -241,7 +241,7 @@ statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};s
  choose('nvidia_nim');assert.equal(saveButton.disabled,false);choose('none');assert.equal(saveButton.disabled,true);choose('openrouter_free');assert.equal(saveButton.disabled,false);choose('nvidia_nim');assert.equal(saveButton.disabled,false);
  assert.equal(paints,beforePicker,'native picker is not recreated by a selection change');assert.equal(queryCalls.length,4);assert.equal(calls.length,1);
  allow=false;await act('apply');assert.equal(calls.length,1);
- allow=true;c.applyFixture=async(path,body)=>{calls.push({path,body:JSON.parse(JSON.stringify(body))});return {ok:true,json:async()=>status('nvidia_nim',1)}};vm.runInContext('securityPost=applyFixture',c);await act('apply');assert.deepEqual(calls.at(-1),{path:'/api/ai-gateway',body:{confirmed:true,expectedRevision:0,enabled:false,provider:'nvidia_nim',model:null}});assert(paint.includes('Preference saved. Execution remains disabled.'));assert(paint.includes('Not connected'));await act('apply');assert.equal(calls.length,2);
+ allow=true;c.applyFixture=async(path,body,owns)=>{assert.equal(typeof owns,'function');assert(owns());calls.push({path,body:JSON.parse(JSON.stringify(body))});return {ok:true,json:async()=>status('nvidia_nim',1)}};vm.runInContext('securityPost=applyFixture',c);await act('apply');assert.deepEqual(calls.at(-1),{path:'/api/ai-gateway',body:{confirmed:true,expectedRevision:0,enabled:false,provider:'nvidia_nim',model:null}});assert(paint.includes('Preference saved. Execution remains disabled.'));assert(paint.includes('Not connected'));await act('apply');assert.equal(calls.length,2);
  for(const role of ['read_only','none']){
   clear();c.accessMode='drive';c.data={access:'drive',role,actorProfile:'synthetic'};const before=calls.length;await load();paint=vm.runInContext('apiMonitor()',c);choose('openrouter_free');await act('apply');assert.equal(calls.length,before+(role==='read_only'?1:0));assert.equal(paint.includes('<h2>AI Gateway</h2>'),role==='read_only');assert(!paint.includes('Save gateway preference'));assert(!paint.includes('id="gatewayProvider"'))
  }
@@ -692,6 +692,26 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
  c.data.role='read_only';await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,2);
  c.data.role='full';vm.runInContext('localProofDialog=async()=>syntheticKey',c);c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);c.data.role='none';return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,3);
  c.data.role='full';c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()-1).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,4);
+ // The Gateway caller binds a confirmed but not-yet-sent action to its API view.
+ c.syntheticPath='/api/ai-gateway';c.syntheticBody={confirmed:true,expectedRevision:0,enabled:false,provider:'nvidia_nim',model:null};let viewCurrent=true,dispatches=[];
+ c.currentView=()=>viewCurrent;c.data.role='full';c.data.actorProfile='fixture';
+ const challengeResult=()=>({ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})});
+ c.window.studioFetch=async(url,opts)=>{dispatches.push(url);return url.endsWith('/challenge')?challengeResult():{ok:true}};
+ let finishProof;c.proofFixture=()=>new Promise(r=>finishProof=r);vm.runInContext('localProofDialog=proofFixture',c);
+ const proofPending=vm.runInContext('securityPost(syntheticPath,syntheticBody,currentView)',c);assert(finishProof);
+ viewCurrent=false;finishProof(key);await assert.rejects(proofPending);assert.deepEqual(dispatches,[]);
+ viewCurrent=true;vm.runInContext('localProofDialog=async()=>syntheticKey',c);
+ c.window.studioFetch=async(url,opts)=>{dispatches.push(url);viewCurrent=false;return challengeResult()};
+ await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody,currentView)',c));assert.deepEqual(dispatches,['/api/security/step-up/challenge']);
+ viewCurrent=true;dispatches=[];c.window.studioFetch=async(url,opts)=>{dispatches.push(url);return challengeResult()};
+ c.deriveFixture=async()=>{viewCurrent=false;return 'Q'.repeat(43)};vm.runInContext('deriveConsoleProof=deriveFixture',c);
+ await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody,currentView)',c));assert.deepEqual(dispatches,['/api/security/step-up/challenge']);
+ viewCurrent=true;dispatches=[];c.deriveFixture=async()=>{c.data.actorProfile='other-fixture';return 'Q'.repeat(43)};vm.runInContext('deriveConsoleProof=deriveFixture',c);
+ await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody,currentView)',c));assert.deepEqual(dispatches,['/api/security/step-up/challenge']);
+ c.data.actorProfile='fixture';dispatches=[];c.deriveFixture=async()=>('Q'.repeat(43));vm.runInContext('deriveConsoleProof=deriveFixture',c);c.window.studioFetch=async(url,opts)=>{dispatches.push(url);if(url.endsWith('/challenge'))return challengeResult();viewCurrent=false;return {ok:true}};
+ assert((await vm.runInContext('securityPost(syntheticPath,syntheticBody,currentView)',c)).ok);assert.deepEqual(dispatches,['/api/security/step-up/challenge','/api/ai-gateway']);
+ assert.equal(vm.runInContext('stepUpBusy',c),false);
+ console.log('PASS: Gateway view departure during local proof, challenge or derivation, and same-role actor switch, stop the unsent mutation; already dispatched writes complete normally.');
  console.log('PASS: delegated Full fresh proof is action/body-bound, raw key never transmitted, cancelled/expired/downgraded step-up sends no mutation.')
 }
 {

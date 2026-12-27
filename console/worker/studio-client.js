@@ -122,9 +122,11 @@ const toBase64Url=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll(
 async function deriveConsoleProof(key,salt){
  const enc=new TextEncoder(),raw=await crypto.subtle.importKey('raw',enc.encode(key),'PBKDF2',false,['deriveBits']);return toBase64Url(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('Pidailey Studio key v1:'+salt),iterations:600000},raw,256))
 }
-async function securityPost(path,body){
- if(!technicalWrite()||!canPoll())throw Error('Full access is required.');
- const raw=JSON.stringify(body),headers={'content-type':'application/json'},epoch=telemetryEpoch,mode=accessMode,actor=data?.actorProfile,owns=()=>technicalWrite()&&canPoll()&&epoch===telemetryEpoch&&accessMode===mode&&data?.actorProfile===actor;
+async function securityPost(path,body,stillCurrent=()=>true){
+ if(!technicalWrite()||!canPoll()||!stillCurrent())throw Error('Full access is required.');
+ // A caller may bind its not-yet-dispatched action to a specific view epoch.
+ // Already dispatched writes still receive the normal backend authorization/CAS.
+ const raw=JSON.stringify(body),headers={'content-type':'application/json'},epoch=telemetryEpoch,mode=accessMode,actor=data?.actorProfile,owns=()=>stillCurrent()&&technicalWrite()&&canPoll()&&epoch===telemetryEpoch&&accessMode===mode&&data?.actorProfile===actor;
  if(mode!=='drive'||!stepUpPaths.has(path))return fetch(path,{method:'POST',headers,body:raw,cache:'no-store'});
  if(stepUpBusy)throw Error('Another security confirmation is active.');stepUpBusy=true;
  let key,proof;
@@ -332,7 +334,7 @@ async function gatewayAction(action){
  if(action==='check')gatewayAttempted=true;gatewayBusy=true;gatewayMessage='';render();
  try{
   let result;
-  if(body){const response=await securityPost('/api/ai-gateway',body);if(!owns())return;result={response,body:response.ok?await response.json():null}}
+  if(body){const response=await securityPost('/api/ai-gateway',body,owns);if(!owns())return;result={response,body:response.ok?await response.json():null}}
   else result=await savedGet('/api/ai-gateway');
   if(!owns())return;
   if(!result.response.ok){gatewayStatus=null;gatewayDraftProvider=null;gatewayMessage=result.response.status===409?'Preference changed. Reopen API Monitor to retry.':'Gateway unavailable. Reopen API Monitor to retry.';return}
