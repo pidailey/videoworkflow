@@ -6,6 +6,9 @@ import portal from '../worker/index.js';
 import consoleWorker from '../../console/worker/index.js';
 import {WorkflowSharedRuns,projectSharedRuns,portalAdminApi} from '../../console/worker/workflow-portal.js';
 import {sendCode} from '../worker/mail.js';
+import {hashPassword,PASSWORD_ITERATIONS} from '../worker/crypto.js';
+assert.equal(PASSWORD_ITERATIONS,600000);
+assert.equal(await hashPassword('Synthetic-password-012345','0123456789abcdef0123456789abcdef','a'.repeat(64)),'f5b4c8363c09dd525f6bf4dc32d92e1e73d032dddc3c01253462be37e7373ecb','six sequential native stages match independent vector');
 const origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev';
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{let out=[];for(let s of stmts)out.push(s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
 const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));const pDB=binding(praw);

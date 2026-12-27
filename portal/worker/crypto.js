@@ -11,8 +11,10 @@ export function secretReady(secret){return typeof secret==='string'&&/^[a-f0-9]{
 export function mac(secret,kind,value){if(!secretReady(secret))throw Error('Portal auth not configured');return createHmac('sha256',Buffer.from(secret,'hex')).update(kind+'\0'+value).digest('hex')}
 export function hashPassword(password,salt,secret){
  if(typeof password!=='string'||typeof salt!=='string'||!/^[0-9a-f]{32}$/.test(salt))throw Error('Invalid password input');
- const pre=mac(secret,'password-v1',password);
- return new Promise((resolve,reject)=>pbkdf2(pre,Buffer.from(salt,'hex'),PASSWORD_ITERATIONS,KEY_BYTES,'sha256',(err,value)=>err?reject(err):resolve(value.toString('hex'))));
+ // Workers cap each native PBKDF2 call at 100,000 rounds. Six distinct,
+ // sequential stages preserve the full 600,000-round work factor.
+ const pre=mac(secret,'password-v2',password);
+ return (async()=>{let state=Buffer.from(pre,'hex');const base=Buffer.from(salt,'hex');for(let round=0;round<6;round++){const stageSalt=Buffer.concat([base,Buffer.from([round])]);state=await new Promise((resolve,reject)=>pbkdf2(state,stageSalt,100000,KEY_BYTES,'sha256',(err,value)=>err?reject(err):resolve(value)));}return state.toString('hex')})();
 }
 export function normalizeEmail(x){
  if(typeof x!=='string')return null;let s=x.trim().toLowerCase();
