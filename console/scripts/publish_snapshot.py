@@ -118,6 +118,7 @@ def send(body, secret, opener=None):
     signature = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
     request = urllib.request.Request(ENDPOINT, data=body, method="POST",
                                     headers={"Content-Type": "application/json",
+                                             "User-Agent": "PidaileyWorkflow/1.1.0",
                                              "X-Pidailey-Snapshot-Signature": signature})
     opener = opener or urllib.request.build_opener(RejectRedirect())
     try:
@@ -178,6 +179,10 @@ def main():
     except Superseded:
         print("Superseded checkout; newer main will publish its snapshot.")
         return 0
+    except PublishError as exc:
+        # Compiler-owned fixed diagnostics only; never echo provider bodies or keys.
+        print("Snapshot publication failed: " + str(exc), file=sys.stderr)
+        return 2
     except Exception:
         # Deliberately avoid displaying exceptions that may contain raw data.
         print("Snapshot publication failed; check checkout, configuration or ingress.", file=sys.stderr)

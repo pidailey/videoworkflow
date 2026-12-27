@@ -99,6 +99,7 @@ class PublisherTests(unittest.TestCase):
         req = opener.request
         self.assertEqual(req.full_url, p.ENDPOINT)
         self.assertEqual(req.get_method(), "POST")
+        self.assertEqual(req.get_header("User-agent"), "PidaileyWorkflow/1.1.0")
         self.assertEqual(req.data, body)
         self.assertEqual(req.get_header("X-pidailey-snapshot-signature"),
                          "sha256=" + hmac.new(KEY.encode(), body, hashlib.sha256).hexdigest())
