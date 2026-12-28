@@ -10,7 +10,7 @@ import hmac
 import json
 import re
 import time
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
 from scripts import workflow as wf

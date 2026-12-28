@@ -1,6 +1,7 @@
 """Derive and deliver only owner-approved, verified project notification events."""
 import datetime as dt
 import hashlib
+import json
 try:
     send_verified_event
 except NameError:
@@ -67,25 +68,36 @@ def scheduled_notifications(*,roster,sender_email,sender_account,approved_at,own
     active=[x for x in roster if x.get("active") is True and x.get("private") is True]
     active_ids={x["id"] for x in active}
     if len(active_ids)!=len(active):return []
-    registered=db("SELECT k.profile,k.email FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email")
+    registered=db("SELECT k.profile,k.email FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email") if active else []
     registered_map={x["profile"]:x["email"] for x in registered}
-    safe_targets=[x for x in active if registered_map.get(x["id"])==x.get("email","").lower()]
-    previously_welcomed={x["recipient"] for x in db("SELECT DISTINCT recipient FROM project_mail_events WHERE kind='welcome' AND status IN ('sent','sending','uncertain')")}
-    rotations=db("SELECT id,profile,email,updated FROM drive_key_rotations WHERE status='completed' AND updated>=? ORDER BY updated DESC LIMIT 30",(approved_at,))
+    safe_targets=[x for x in active if registered_map.get(x["id"])==x.get("email","").lower()][:20]
+    # Scope all notification-only reads to the bounded currently authorized
+    # recipient set, rather than pulling unrelated journal history.
+    previously_welcomed={x["recipient"] for x in db("SELECT DISTINCT recipient FROM project_mail_events WHERE kind='welcome' AND status IN ('sent','sending','uncertain') AND recipient IN (SELECT value FROM json_each(?))",
+        (json.dumps([x["email"].lower() for x in safe_targets]),))} if safe_targets else set()
+    rotations=db("SELECT id,profile,email,updated FROM drive_key_rotations WHERE status='completed' AND updated>=? ORDER BY updated DESC LIMIT 30",(approved_at,)) if safe_targets else []
     runs=db("""SELECT json_extract(r.value,'$.run') run,json_extract(r.value,'$.topic') topic,json_extract(r.value,'$.revision') revision,
         json_extract(r.value,'$.approvals.topic') approval_topic,json_extract(r.value,'$.approvals.storyline') approval_storyline,
         json_extract(r.value,'$.approvals.render') approval_render,json_extract(r.value,'$.approvals.final') approval_final,
         l.generation,l.active FROM workspace w,json_each(json_extract(w.payload,'$.runs')) r
-        JOIN run_lifecycle l ON l.run=json_extract(r.value,'$.run') WHERE w.id='workflow' AND l.active=1""")
+        JOIN run_lifecycle l ON l.run=json_extract(r.value,'$.run') WHERE w.id='workflow' AND l.active=1""") if safe_targets else []
+    events=db("SELECT id,run,revision,title,detail,created FROM handoffs WHERE created>=? ORDER BY created DESC LIMIT 100",(approved_at,)) if runs else []
     stages=db("""SELECT json_extract(r.value,'$.run') run,s.key step,json_extract(s.value,'$.state') state FROM workspace w,
-        json_each(json_extract(w.payload,'$.runs')) r,json_each(json_extract(r.value,'$.steps')) s WHERE w.id='workflow'""")
-    events=db("SELECT id,run,revision,title,detail,created FROM handoffs WHERE created>=? ORDER BY created DESC LIMIT 100",(approved_at,))
+        json_each(json_extract(w.payload,'$.runs')) r,json_each(json_extract(r.value,'$.steps')) s WHERE w.id='workflow'""") if events else []
     updates=plan_updates(events,runs,stages,approved_at)
-    existing={x["event_key"]:x["status"] for x in db("SELECT event_key,status FROM project_mail_events WHERE created>=? ORDER BY created DESC LIMIT 500",(approved_at,))}
+    def reference(kind,event_id,profile):
+        return "pm-"+hashlib.sha256(f"{VERSION}\0{kind}\0{event_id}\0{profile}".encode()).hexdigest()[:24]
+    # At most 20 * 100 run-event keys plus 30 matching rotation keys. A
+    # capped recent-history scan could miss older accepted/uncertain events
+    # and repeatedly invoke the delivery verifier for work already handled.
+    candidates={reference(e["kind"],e["event_id"],target["id"]) for target in safe_targets for e in updates}
+    candidates.update(reference("key_replaced",job["id"],target["id"]) for target in safe_targets
+                      for job in rotations if job["profile"]==target["id"] and job["email"]==target["email"].lower())
+    existing={x["event_key"] for x in db("SELECT event_key FROM project_mail_events WHERE event_key IN (SELECT value FROM json_each(?)) AND status IN ('sending','sent','uncertain','cancelled')",
+               (json.dumps(sorted(candidates)),))} if candidates else set()
     out=[]
     def already_handled(kind,event_id,profile):
-        reference="pm-"+hashlib.sha256(f"{VERSION}\0{kind}\0{event_id}\0{profile}".encode()).hexdigest()[:24]
-        return existing.get(reference) in ("sending","sent","uncertain","cancelled")
+        return reference(kind,event_id,profile) in existing
     def send(kind,event_id,target,context):
         result=send_verified_event(kind=kind,event_id=event_id,profile=target["id"],context=context,roster=active,
           sender_email=sender_email,sender_account=sender_account,owner_approved=True,allowed_kinds={"welcome","key_replaced","run_update","owner_review"},
@@ -103,16 +115,27 @@ def scheduled_notifications(*,roster,sender_email,sender_account,approved_at,own
         # never cancelled or retried automatically, and a temporarily absent
         # account cannot cause destructive journal changes. Bound each sweep.
         db("UPDATE project_mail_events SET status='cancelled',updated=? WHERE status='pending' AND event_key IN (SELECT event_key FROM project_mail_events WHERE kind='drive_login' AND status='pending' AND julianday(created)<julianday(?) ORDER BY created LIMIT 500)",(now.isoformat(),login_start.isoformat()))
-        for target in safe_targets[:20]:
-            rows=db("SELECT event_key,profile,recipient,created FROM project_mail_events WHERE kind='drive_login' AND status='pending' AND profile=? AND recipient=? AND julianday(created)>=julianday(?) AND julianday(created)<=julianday(?) ORDER BY created DESC,event_key LIMIT 3",(target["id"],target["email"].lower(),login_start.isoformat(),now.isoformat()))
-            for event in rows:
+        # One bounded query instead of one remote D1 tool call per recipient.
+        # Keep the same exact profile+email scope and per-recipient top-three
+        # order; send_verified_event independently rechecks roster, identity,
+        # sender, exact persisted event and atomic claim before each send.
+        pairs=[{"profile":x["id"],"recipient":x["email"].lower()} for x in safe_targets]
+        rows=db("""WITH targets AS (SELECT json_extract(value,'$.profile') profile,json_extract(value,'$.recipient') recipient FROM json_each(?)),
+            ranked AS (SELECT e.event_key,e.profile,e.recipient,e.created,
+              ROW_NUMBER() OVER (PARTITION BY e.profile,e.recipient ORDER BY e.created DESC,e.event_key) AS rn
+              FROM project_mail_events e JOIN targets t ON t.profile=e.profile AND t.recipient=e.recipient
+              WHERE e.kind='drive_login' AND e.status='pending' AND julianday(e.created)>=julianday(?) AND julianday(e.created)<=julianday(?))
+            SELECT event_key,profile,recipient,created FROM ranked WHERE rn<=3 ORDER BY profile,rn""",
+            (json.dumps(pairs),login_start.isoformat(),now.isoformat())) if pairs else []
+        for target in safe_targets:
+            for event in (e for e in rows if e["profile"]==target["id"] and e["recipient"]==target["email"].lower()):
                 result=send_verified_event(kind="drive_login",event_id=event["event_key"],profile=target["id"],context={"authenticated_at":event["created"]},roster=roster,
                   sender_email=sender_email,sender_account=sender_account,owner_approved=True,allowed_kinds={"drive_login"},login_owner_approved=True,
                   login_approved_at=login_approved_at,login_sender_email=login_sender_email,invoke=invoke,cf_account=cf_account,account_id=account_id,database_id=database_id)
                 out.append({"kind":"drive_login","profile":target["id"],**result})
     # Owners already welcomed before a reconnect do not get another welcome.
     # Security notifications have priority; avoid burst of stale production mail.
-    for target in safe_targets[:20]:
+    for target in safe_targets:
         if target["email"].lower() not in previously_welcomed:
             out.append(send("welcome","drive-account-welcome",target,{}))
         for job in rotations:

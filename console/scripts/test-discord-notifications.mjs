@@ -6,8 +6,8 @@ import {ingest} from '../worker/studio.js';
 import {pruneNoticeData,drainNotice,issueSetupCode,acceptSignedSetup} from '../worker/discord-notifications.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
-let beforeRun;
-const DB={prepare(sql){const p=raw.prepare(sql),bind=(...a)=>({first:async()=>p.get(...a),all:async()=>({results:p.all(...a)}),run:async()=>{if(beforeRun)await beforeRun(sql);return {meta:p.run(...a)}}});return {bind,...bind()}},batch:async items=>{raw.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}};
+let beforeRun,statements=0;
+const DB={prepare(sql){const p=raw.prepare(sql),bind=(...a)=>({first:async()=>{statements++;return p.get(...a)},all:async()=>{statements++;return {results:p.all(...a)}},run:async()=>{statements++;if(beforeRun)await beforeRun(sql);return {meta:p.run(...a)}}});return {bind,...bind()}},batch:async items=>{raw.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}};
 const base='https://console.pidailey.workers.dev',env={DB};
 const epoch=()=>Math.floor(Date.now()/1000),token=Buffer.alloc(32,19).toString('base64url'),ownerId=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex'),cookie='__Host-pidailey_key='+token;
 raw.prepare('INSERT INTO owner_sessions VALUES(?,?)').run(ownerId,epoch()+86400);
@@ -72,7 +72,25 @@ raw.prepare("INSERT INTO discord_notice_outbox(event_id,generation,category,stat
 env.DISCORD_IDENTITY.notify=async n=>{calls.push(n);return {status:'rate_limited',retryAfterMs:1500}};
 let ms=Date.now(),clock=()=>ms;
 assert.deepEqual(await drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock),{status:'rate_limited'});
+const duringCooldown=calls.length;let checks=statements;
 assert.deepEqual(await drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock),{status:'idle'});
+assert.equal(statements-checks,1,'future provider cooldown needs only one DB probe');
+assert.equal(calls.length,duringCooldown);
+// A recent sending row and an unrelated stale/obsolete row must still stay
+// safe during cooldown: no duplicate send, due cleanup only.
+const t=Math.floor(ms/1000);
+raw.prepare("INSERT INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt) VALUES('recent-sending',?,'test','sending',?,?,?)").run(c.generation,t,t,t);
+checks=statements;assert.deepEqual(await drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock),{status:'idle'});assert.equal(statements-checks,1);
+raw.prepare("INSERT INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt) VALUES('stale-sending',?,'test','sending',?,?,?)").run(c.generation,t-61,t-61,t);
+raw.prepare("INSERT INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt) VALUES('obsolete-pending',?,'test','pending',?,?,?)").run(c.generation-1,t,t,t+3600);
+checks=statements;assert.deepEqual(await drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock),{status:'idle'});
+assert.equal(statements-checks,3,'one probe + two genuinely required cleanup statements');
+assert.equal(raw.prepare("SELECT status FROM discord_notice_outbox WHERE event_id='stale-sending'").get().status,'uncertain');
+assert.equal(raw.prepare("SELECT status FROM discord_notice_outbox WHERE event_id='obsolete-pending'").get().status,'cancelled');
+assert.equal(raw.prepare("SELECT status FROM discord_notice_outbox WHERE event_id='recent-sending'").get().status,'sending');
+assert.equal(calls.length,duringCooldown);
+raw.prepare("DELETE FROM discord_notice_outbox WHERE event_id='recent-sending'").run(); // synthetic fixture only
+console.log('Deferred Discord notification fixture: 4→1 DB statements, no extra provider calls; genuine expiry/revocation cleanup preserved.');
 const originalNonce=calls.at(-1).nonce;ms+=2000;
 env.DISCORD_IDENTITY.notify=async n=>{calls.push(n);return {status:'accepted',messageId:'123456789012345683'}};
 const both=await Promise.all([drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock),drainNotice(DB,env.DISCORD_IDENTITY,true,ms,clock)]);

@@ -81,17 +81,34 @@ export async function queueNoticeTest(db,actor,body,ready,ms=Date.now(),rng=rand
 async function finish(db,id,status,t,next=t){
  await db.prepare("UPDATE discord_notice_outbox SET status=?,updated=?,next_attempt=? WHERE event_id=? AND status='sending'").bind(status,t,next,id).run();
 }
+// Keep the cron skip and actual delivery/cancellation checks identical.
+// Stale ambiguous sends and obsolete authorization need cleanup even while
+// other deliveries are waiting for a provider cooldown.
+const obsoleteNotice="(c.id IS NULL OR e.created<=? OR NOT "+eligible+")";
+const dueNotice="e.status='pending' AND e.attempts<3 AND e.next_attempt<=? AND c.cooldown_until<=? AND "+eligible;
+const staleNoticeCheck="EXISTS(SELECT 1 FROM discord_notice_outbox WHERE status='sending' AND updated<=?)";
+const obsoleteNoticeCheck="EXISTS(SELECT 1 FROM discord_notice_outbox e LEFT JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE e.status='pending' AND "+obsoleteNotice+")";
+const dueNoticeCheck="EXISTS(SELECT 1 FROM discord_notice_outbox e JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE "+dueNotice+")";
+export function noticeWorkProbe(ms=Date.now()){
+ const t=epoch(ms);
+ return {sql:"("+staleNoticeCheck+" OR "+obsoleteNoticeCheck+" OR "+dueNoticeCheck+")",args:[t-60,t-86400,t,t]};
+}
 // Use one call per invocation of the existing processInbox lease, after the
 // workflow batch and within the existing quota/provider request budget.
 // No separate cron, no unbounded queue reads, no automatic ambiguity retry.
 export async function drainNotice(db,service,ready,ms=Date.now(),clock=Date.now,allowSend=()=>true){
  const t=epoch(ms);
  if(!ready||!service||typeof service.notify!=='function')return {status:'disabled'};
- if(!await db.prepare("SELECT 1 FROM discord_notice_outbox WHERE status IN ('pending','sending') LIMIT 1").first())return {status:'idle'};
+ // A single bounded probe distinguishes eligible work from idle/future
+ // cooldowns and recent in-flight sends. Do not run empty UPDATEs or a
+ // second selection every cron tick while no action is due. Never cache
+ // the result across ticks: configuration, authorization and time can change.
+ const work=await db.prepare("SELECT "+staleNoticeCheck+" stale, "+obsoleteNoticeCheck+" cancel, "+dueNoticeCheck+" due").bind(t-60,t-86400,t,t).first();
  // A stale sending item may have reached Discord. Never resend automatically.
- await db.prepare("UPDATE discord_notice_outbox SET status='uncertain',updated=? WHERE event_id IN (SELECT event_id FROM discord_notice_outbox WHERE status='sending' AND updated<=? LIMIT 100)").bind(t,t-60).run();
- await db.prepare("UPDATE discord_notice_outbox SET status='cancelled',updated=? WHERE event_id IN (SELECT e.event_id FROM discord_notice_outbox e LEFT JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE e.status='pending' AND (c.id IS NULL OR e.created<=? OR NOT "+eligible+") LIMIT 100)").bind(t,t-86400).run();
- const row=await db.prepare("SELECT e.event_id,e.generation,e.category,e.attempts,c.guild_id,c.channel_id FROM discord_notice_outbox e JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE e.status='pending' AND e.attempts<3 AND e.next_attempt<=? AND c.cooldown_until<=? AND "+eligible+" ORDER BY e.created,e.event_id LIMIT 1").bind(t,t).first();
+ if(work?.stale)await db.prepare("UPDATE discord_notice_outbox SET status='uncertain',updated=? WHERE event_id IN (SELECT event_id FROM discord_notice_outbox WHERE status='sending' AND updated<=? LIMIT 100)").bind(t,t-60).run();
+ if(work?.cancel)await db.prepare("UPDATE discord_notice_outbox SET status='cancelled',updated=? WHERE event_id IN (SELECT e.event_id FROM discord_notice_outbox e LEFT JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE e.status='pending' AND "+obsoleteNotice+" LIMIT 100)").bind(t,t-86400).run();
+ if(!work?.due)return {status:'idle'};
+ const row=await db.prepare("SELECT e.event_id,e.generation,e.category,e.attempts,c.guild_id,c.channel_id FROM discord_notice_outbox e JOIN discord_notification_config c ON c.id=1 AND c.generation=e.generation WHERE "+dueNotice+" AND e.created>? ORDER BY e.created,e.event_id LIMIT 1").bind(t,t,t-86400).first();
  if(!row||!snowflake(row.guild_id)||!snowflake(row.channel_id))return {status:'idle'};
  if(!await allowSend())return {status:'deferred_quota'};
  const claim=await db.prepare("UPDATE discord_notice_outbox SET status='sending',attempts=attempts+1,updated=? WHERE event_id=? AND status='pending' AND attempts=? AND next_attempt<=? AND EXISTS(SELECT 1 FROM discord_notification_config c JOIN discord_notice_outbox e ON e.generation=c.generation WHERE c.id=1 AND e.event_id=? AND c.cooldown_until<=? AND "+eligible+")")

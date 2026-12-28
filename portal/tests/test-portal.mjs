@@ -40,6 +40,20 @@ try{
  const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',steps:[{id:'01-research',state:'done',agent:'Gemini'},{id:'02-hooks',state:'pending'},{id:'03-script',state:'pending',agent:'Gemini'},{id:'04-critic',state:'pending',agent:'Claude'}]}]);assert(!JSON.stringify(summary).includes('PRIVATE_FILE'));assert(!JSON.stringify(summary).includes('private title'));assert(!JSON.stringify(summary).includes('SECRET_INFO'));assert.equal(projectSharedRuns('not-json'),null);
  // Second projection preserves only safe canonical revision/mode for
  // both apps' post-commit freshness fence; no receipt, raw proof or identities.
+ // Exact conditional body and grant, no stored response or auth bypass.
+ const ws=await call('/api/workspace','GET',undefined,session),tag=ws.headers.get('etag'),wsText=await ws.text();
+ assert.match(tag,/^"[a-f0-9]{64}"$/);assert.match(ws.headers.get('cache-control'),/no-store/);
+ const unchanged=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(unchanged.status,304);assert.equal(await unchanged.text(),'');
+ assert.equal((await call('/api/workspace','GET',undefined,undefined,{'If-None-Match':tag})).status,401);
+ const sourceRow=craw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get();
+ const changed=JSON.parse(sourceRow.payload);changed.runs[0].steps['02-hooks'].state='done';
+ craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(changed));
+ const updated=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(updated.status,200);assert.notEqual(updated.headers.get('etag'),tag);assert.equal((await updated.json()).runs[0].steps[1].state,'done');
+ craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(sourceRow.payload);
+ const ownerDash=await admin('/api/dashboard'),ownerTag=ownerDash.headers.get('etag'),ownerText=await ownerDash.text();assert.match(ownerTag,/^"[a-f0-9]{64}"$/);
+ const ownerUnchanged=await admin('/api/dashboard','GET',undefined,'__Host-pidailey_key='+master,{'If-None-Match':ownerTag});assert.equal(ownerUnchanged.status,304);assert.equal(await ownerUnchanged.text(),'');
+ assert.equal((await admin('/api/dashboard','GET',undefined,'',{'If-None-Match':ownerTag})).status,401);
+ console.log('PASS: authenticated exact ETag, changed source invalidation, denied anonymous matching validator; unchanged bodies '+Buffer.byteLength(wsText)+' and '+Buffer.byteLength(ownerText)+' bytes -> 0');
  env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'native-v5',format:'short',version:5,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external',receipt:'SECRET'},{id:'02-hooks',state:'pending',agent:'Unassigned',assignment_mode:'manual_external'},{id:'03-script',state:'pending',agent:'Claude',assignment_mode:'fake'}]},{name:'legacy',format:'clip',version:4,revision:'9',steps:[{id:'01-research',state:'pending',agent:'Muse',assignment_mode:'manual_external'}]}]})};
  const safeManual=await(await call('/api/workspace','GET',undefined,session)).json();
  assert.deepEqual(safeManual.runs,[{name:'native-v5',format:'short',version:5,revision:9,steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external'},{id:'02-hooks',state:'pending',agent:'Unassigned'},{id:'03-script',state:'pending',agent:'Claude'}]},{name:'legacy',format:'clip',version:4,steps:[{id:'01-research',state:'pending',agent:'Muse'}]}]);assert(!JSON.stringify(safeManual).includes('SECRET')&&!JSON.stringify(safeManual).includes('DO_NOT_COPY'));env.CONSOLE_SHARED=shared;

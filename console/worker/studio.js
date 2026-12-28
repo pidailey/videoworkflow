@@ -23,7 +23,7 @@ function parse(v,def){try{return JSON.parse(v)}catch{return def}}
 function compact(v,len=200){return typeof v==="string"?v.slice(0,len):""}
 async function body(req){let n=Number(req.headers.get("content-length")||0);if(n>MAX)throw Error("Request too large");let s=await req.text();if(s.length>MAX)throw Error("Request too large");return JSON.parse(s)}
 async function row(db,id="workflow"){let r=await db.prepare("SELECT payload,updated FROM workspace WHERE id=?").bind(id).first();return r?{...parse(r.payload,{}),syncedAt:r.updated}:null}
-async function profiles(db){const q=await db.prepare("SELECT p.id,p.email,p.label,p.payload,p.updated,k.profile IS NOT NULL AS accessKeyRegistered FROM drive_profiles p LEFT JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) WHERE p.active=1 ORDER BY p.label,p.id").all();return q.results.map(r=>({id:r.id,email:r.email,label:r.label||r.email||r.id,updated:r.updated||null,connected:true,status:parse(r.payload,{}).status||"pending",accessKeyRegistered:!!r.accessKeyRegistered}))}
+async function profiles(db){const q=await db.prepare("SELECT p.id,p.email,p.label,CASE WHEN json_valid(p.payload) THEN CASE WHEN json_type(p.payload,'$.status')='text' THEN json_extract(p.payload,'$.status') END END AS status,p.updated,k.profile IS NOT NULL AS accessKeyRegistered FROM drive_profiles p LEFT JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) WHERE p.active=1 ORDER BY p.label,p.id").all();return q.results.map(r=>({id:r.id,email:r.email,label:r.label||r.email||r.id,updated:r.updated||null,connected:true,status:r.status||"pending",accessKeyRegistered:!!r.accessKeyRegistered}))}
 async function isActive(db,id){return validProfileId(id)&&!!(await db.prepare("SELECT id FROM drive_profiles WHERE id=? AND active=1").bind(id).first())}
 // Never include authentication file metadata in either account dashboard.
 function visibleFiles(files){return (Array.isArray(files)?files:[]).filter(f=>f&&typeof f.name==='string'&&!/^(?:key[.]txt|.*[.]subhajitkey)$/i.test(f.name))}
@@ -281,12 +281,19 @@ function eventPushBatch(db,events,runs,t){
   return db.prepare("INSERT OR IGNORE INTO push_deliveries(event_id,subscription_id,payload,status,attempts,next_attempt,updated) SELECT ?,id,?,'pending',0,?,? FROM push_subscriptions WHERE active=1 AND "+delegatedPushGuard("push_subscriptions")).bind(e.id,JSON.stringify(payload),t,t);
  });
 }
+// Shared read-only due predicate: cron may skip the lease only when no
+// authorized retry is eligible. Delivery still claims and rechecks authorization.
+const pushRetryDue="s.active=1 AND "+delegatedPushGuard("s")+" AND d.attempts<3 AND ((d.status='pending' AND d.next_attempt<=?) OR (d.status='sending' AND d.updated<?))";
+export function pushRetryProbe(env,ms=Date.now()){
+ if(!vapidJwk(env))return null;
+ return {sql:"EXISTS(SELECT 1 FROM push_deliveries d JOIN push_subscriptions s ON s.id=d.subscription_id WHERE "+pushRetryDue+")",args:[new Date(ms).toISOString(),new Date(ms-10*60000).toISOString()]};
+}
 async function deliverPush(db,env,fetcher=fetch){
  const summary={subscribed:0,accepted:0,failed:0,acceptedEvents:[],failedEvents:[]};
  const n=await db.prepare("SELECT COUNT(*) n FROM push_subscriptions WHERE active=1").first();summary.subscribed=n?.n||0;
  const j=vapidJwk(env);if(!j||!summary.subscribed)return summary;
  const t=now(),stale=new Date(Date.now()-10*60000).toISOString();
- const q=await db.prepare("SELECT d.event_id,d.subscription_id,d.payload,d.attempts,s.endpoint,s.p256dh,s.auth FROM push_deliveries d JOIN push_subscriptions s ON s.id=d.subscription_id WHERE s.active=1 AND "+delegatedPushGuard("s")+" AND d.attempts<3 AND ((d.status='pending' AND d.next_attempt<=?) OR (d.status='sending' AND d.updated<?)) ORDER BY d.next_attempt LIMIT 10").bind(t,stale).all();
+ const q=await db.prepare("SELECT d.event_id,d.subscription_id,d.payload,d.attempts,s.endpoint,s.p256dh,s.auth FROM push_deliveries d JOIN push_subscriptions s ON s.id=d.subscription_id WHERE "+pushRetryDue+" ORDER BY d.next_attempt LIMIT 10").bind(t,stale).all();
  for(const p of q.results){
    const lock=await db.prepare("UPDATE push_deliveries SET status='sending',attempts=attempts+1,updated=? WHERE event_id=? AND subscription_id=? AND (status='pending' OR (status='sending' AND updated<?))").bind(t,p.event_id,p.subscription_id,stale).run();if(!lock.meta?.changes)continue;
    const authorized=await db.prepare("SELECT 1 FROM push_subscriptions s WHERE s.id=? AND s.active=1 AND "+delegatedPushGuard("s")).bind(p.subscription_id).first();if(!authorized){await db.prepare("UPDATE push_deliveries SET status='failed',result='Subscription authorization changed',updated=? WHERE event_id=? AND subscription_id=? AND status='sending'").bind(now(),p.event_id,p.subscription_id).run();continue}

@@ -1,4 +1,6 @@
 import datetime as dt
+import hashlib
+import json
 import unittest
 from project_mail_events import plan_updates, scheduled_notifications
 from project_mail_delivery import send_verified_event
@@ -37,7 +39,7 @@ class LoginProvider:
         self.now=dt.datetime.now(dt.timezone.utc)
         self.approved=(self.now-dt.timedelta(hours=1)).isoformat()
         self.roster=[{"id":"googledrive_a","email":"a@example.test","active":True,"private":True},{"id":"googledrive_b","email":"b@example.test","active":True,"private":True}]
-        self.mails=[];self.fail=False;self.sender="project@example.test"
+        self.mails=[];self.fail=False;self.sender="project@example.test";self.calls=[];self.queries=[]
         for p in self.roster:
             self.db.execute("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,?,?,1)",(p["id"],p["email"],"fixture","{}",self.now.isoformat()))
             self.db.execute("INSERT INTO drive_access_keys(profile,email,verifier,folder_id,key_file_id,created) VALUES(?,?,?,?,?,?)",(p["id"],p["email"],"fixture-verifier","fixture-folder","fixture-key",self.now.isoformat()))
@@ -50,10 +52,12 @@ class LoginProvider:
         self.db.execute("INSERT INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) VALUES(?,?,?,'drive_login',1,'pending',?,?)",(ref,p["id"],recipient or p["email"],at,at));self.db.commit()
         return ref,at
     def call(self,slug,args,account):
+        self.calls.append(slug)
         if slug=="CLOUDFLARE_EXECUTE_D1_QUERY":
             with self.db:
                 cur=self.db.execute(args["sql"],args.get("params",[]))
                 rows=[dict(x) for x in cur]
+            self.queries.append((args["sql"],len(rows)))
             return {"success":True,"result":[{"success":True,"results":rows,"meta":{"changes":max(0,cur.rowcount)}}]}
         if slug=="GMAIL_GET_PROFILE":return {"emailAddress":self.sender}
         if slug=="GMAIL_SEND_EMAIL":
@@ -88,6 +92,50 @@ class LoginNotificationTests(unittest.TestCase):
         self.assertEqual(p.status(b),"sent");self.assertEqual(p.status(old),"cancelled");self.assertEqual(p.status(wrong),"pending")
         p.schedule();self.assertEqual(len(p.mails),5);p.schedule();self.assertEqual(len(p.mails),5)
         self.assertTrue(all(p.status(ref)=="sent" for ref in a))
+    def test_idle_twelve_recipient_cycle_uses_one_scoped_login_read(self):
+        p=LoginProvider()
+        # Native Drive's supported roster bound is twelve; all registered and
+        # welcomed, no runs, rotations or pending events.
+        for i in range(10):
+            row={"id":f"googledrive_fixture{i}","email":f"fixture{i}@example.test","active":True,"private":True}
+            p.roster.append(row)
+            p.db.execute("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,?,?,1)",(row["id"],row["email"],"fixture","{}",p.now.isoformat()))
+            p.db.execute("INSERT INTO drive_access_keys(profile,email,verifier,folder_id,key_file_id,created) VALUES(?,?,?,?,?,?)",(row["id"],row["email"],"fixture","root","key",p.now.isoformat()))
+            p.db.execute("INSERT INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) VALUES(?,?,?,'welcome',1,'sent',?,?)",("welcome-"+row["id"],row["id"],row["email"],p.now.isoformat(),p.now.isoformat()))
+        p.db.commit()
+        self.assertEqual(p.schedule(),[])
+        self.assertEqual(p.calls,["CLOUDFLARE_EXECUTE_D1_QUERY"]*6)
+        self.assertEqual(sum("ROW_NUMBER()" in q for q,_ in p.queries),1)
+        self.assertFalse(any("FROM handoffs" in q or "LIMIT 500" in q and "SELECT event_key,status" in q for q,_ in p.queries))
+        self.assertEqual(p.mails,[])
+        # Old code used seven base reads, one age sweep and 12 recipient reads.
+        print("Idle 12-recipient notification fixture: 20 -> 6 D1 provider calls; zero Gmail calls.")
+
+    def test_exact_journal_lookup_retains_handled_events_beyond_recent_window(self):
+        p=LoginProvider()
+        created=(p.now-dt.timedelta(minutes=40)).isoformat()
+        event_id="fixture-run:2:09-render-qa"
+        run={"run":"fixture-run","topic":"Synthetic","revision":2,"steps":{"09-render-qa":{"state":"done"}}}
+        p.db.execute("UPDATE workspace SET payload=? WHERE id='workflow'",(json.dumps({"runs":[run]}),))
+        p.db.execute("INSERT INTO run_lifecycle VALUES('fixture-run',1,1,?)",(p.now.isoformat(),))
+        p.db.execute("INSERT INTO handoffs VALUES(?,?,?,?,?,?)",(event_id,"fixture-run",2,"Render completed","Muse",created))
+        for row,status in zip(p.roster,("sent","uncertain")):
+            ref="pm-"+hashlib.sha256(f"1\0run_update\0{event_id}\0{row['id']}".encode()).hexdigest()[:24]
+            p.db.execute("INSERT INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) VALUES(?,?,?,'run_update',1,?,?,?)",
+                         (ref,row["id"],row["email"],status,created,created))
+        # Leave both relevant references outside the old 500-most-recent scan.
+        for i in range(501):
+            p.db.execute("INSERT INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) VALUES(?,?,?,'run_update',1,'sent',?,?)",
+                         (f"unrelated-{i}","external-fixture","unrelated@example.test",p.now.isoformat(),p.now.isoformat()))
+        p.db.commit()
+        self.assertEqual(p.schedule(),[])
+        self.assertEqual(p.calls,["CLOUDFLARE_EXECUTE_D1_QUERY"]*9)
+        matches=[n for q,n in p.queries if "WHERE event_key IN (SELECT value FROM json_each(" in q]
+        self.assertEqual(matches,[2])
+        self.assertEqual(p.mails,[])
+        self.assertFalse(any("WHERE event_key=?" in q for q,_ in p.queries))
+        print("Crowded journal fixture: exact two relevant references instead of 500 unrelated rows; no repeated delivery verification or Gmail.")
+
     def test_inactive_shared_ambiguous_stale_and_uncertain_no_resend(self):
         p=LoginProvider();ref,_=p.event(1)
         p.schedule(roster=[{**p.roster[0],"private":False},p.roster[1]]);self.assertEqual(len(p.mails),0)

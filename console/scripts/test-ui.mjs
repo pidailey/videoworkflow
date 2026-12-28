@@ -27,7 +27,7 @@ assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,ERROR
 assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
 const statsCode=app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
-const statsContext=vm.createContext({accessMode:'owner',data:{role:'full',access:'owner'},canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
+const statsContext=vm.createContext({consolePanelVisible:()=>true,accessMode:'owner',data:{role:'full',access:'owner'},canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
 Object.assign(statsContext,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,statsContext);
 const fixture={status:'ok',checkedAt:new Date().toISOString(),window:{todayUTC:'2026-12-25',start:'2026-12-25T06:00:00Z',end:'2026-12-26T06:00:00Z'},workers:{count:1,today:{requests:42},last24h:{requests:42,errors:0,subrequests:2,cpuP50Ms:2.4,cpuP99Ms:8.9},studio:{requests:12,errors:0,cpuP50Ms:1.2,cpuP99Ms:6.8},hourly:[{time:'2026-12-25T21:00Z',requests:42,cpuP50Ms:2.1,cpuP99Ms:9.2},{time:'2026-12-25T22:00Z',requests:0,cpuP50Ms:null,cpuP99Ms:null}],outcomes:[{status:'success',requests:42,errors:0}],items:[{name:'synthetic-worker',publicEndpoint:true}]},d1:{count:1,storageBytes:131072,days:[{date:'2026-12-25',database:'example',rowsRead:88,rowsWritten:11,readQueries:5,writeQueries:2,p90Ms:0.5}],items:[]},limits:{requestsDaily:100000,d1ReadsDaily:5000000,d1WritesDaily:100000,d1StorageBytes:5000000000,cpuMs:10},deployments:[],cron:[],build:{has_reached_build_minutes_limit:false}};
 statsContext.fixture=fixture;vm.runInContext('infra=fixture',statsContext);
@@ -179,7 +179,7 @@ pulse.tab='cloudflare';pulseState('Live','good');
 console.log('PASS: status dot distinguishes healthy live, offline/paused/loading/stale/unsynced, actual refresh error, and recovered live.');
 {
  const calls=[],notices=[];let refreshed=0;const c=vm.createContext({accessMode:'owner',data:{role:'full',access:'owner'},tab:'dashboard',canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast:x=>notices.push(x),refresh:async()=>refreshed++,AbortController,setTimeout,clearTimeout,window:{studioFetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({jobs:[{source:'github',status:'deferred_backoff',nextAttempt:'2026-12-28T00:00:00Z'}]})}}}});
- vm.runInContext(statsCode,c);await vm.runInContext('sourceSync("github")',c);assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/native-sync');assert.equal(calls[0][1].source,'github');assert(notices.some(x=>x.includes('held by GitHub')));assert.equal(refreshed,1);
+ vm.runInContext(statsCode,c);await vm.runInContext('sourceSync("github")',c);assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/native-sync');assert.equal(calls[0][1].source,'github');assert(notices.some(x=>x.includes('held by GitHub')));assert.equal(refreshed,0);
 }
 
 let reads=0;statsContext.canPoll=()=>false;statsContext.window.studioFetch=async()=>{reads++;return {ok:true,json:async()=>fixture}};
@@ -283,7 +283,7 @@ statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};s
  clear();c.tab='dashboard';await load();assert.equal(failures,1);c.tab='api';
  c.window.studioFetch=()=>new Promise(resolve=>lateResolve=resolve);const late=load();assert(lateResolve);visible=false;vm.runInContext('pauseInfraIdentity()',c);lateResolve({ok:true,json:async()=>status('nvidia_nim',3)});await late;assert(!paint.includes('Preference saved'));assert.equal(vm.runInContext('gatewayStatus',c),null);assert.match(paint,/data-gateway-action="apply" disabled/);
  visible=true;c.window.studioFetch=async()=>({ok:true,json:async()=>status('nvidia_nim',3)});await load();assert(paint.includes('Not connected'));assert.match(paint,/value="nvidia_nim" selected/);
- assert(app.includes("'/api/ai-gateway'"));assert(app.includes("if(b.dataset.gatewayAction==='apply')"));assert(app.includes("e.target.id==='gatewayProvider'"));assert(app.includes("if(tab==='api')ensureGatewayStatus()"));assert(!app.includes('Check saved AI Gateway'));assert(vm.runInContext("stepUpPaths.has('/api/ai-gateway')",c));
+ assert(app.includes("'/api/ai-gateway'"));assert(app.includes("if(b.dataset.gatewayAction==='apply')"));assert(app.includes("e.target.id==='gatewayProvider'"));assert(app.includes("if(tab==='api'&&consolePanelVisible('gateway'))ensureGatewayStatus()"));assert(!app.includes('Check saved AI Gateway'));assert(vm.runInContext("stepUpPaths.has('/api/ai-gateway')",c));
  console.log('PASS: compact AI Gateway top provider/save controls, truthful Not connected, one saved GET per visible authorized epoch, Full confirmation/CAS, Read-only view, None denied, no automatic provider calls or late/invalid state.');
 }
 
@@ -296,7 +296,7 @@ statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};s
  const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',monitorAccess:'full'},appOpen:true,tab:'api',loading:false,consoleRouteEpoch:0,
   canPoll:()=>visible&&online,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},updatePulse(){},refresh(){},relevantOwnerMaintenance(){},
   document:{addEventListener:(name,fn)=>events[name]=fn},window:{addEventListener:(name,fn)=>events[name]=fn,studioFetch:async()=>{calls++;return {ok:true,json:async()=>snapshot}}}});
- Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);c.render=()=>{paint=vm.runInContext('apiMonitor()',c)};
+ Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);c.render=()=>{paint=vm.runInContext('apiMonitor()',c)};c.refresh=()=>vm.runInContext('refreshInfra(false,true)',c); // successful authorized entry projection
  const start=app.indexOf('function resumeVisible(){'),end=app.indexOf('\n',start);
  vm.runInContext(app.slice(start,end),c);
  const eventStart=app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())resumeVisible()");
@@ -405,7 +405,7 @@ assert.equal(statusFor(legacy).steps.find(s=>s.id==='05-reference').gate,'storyl
 console.log('PASS: v4 optional parallel branch, real dependency readiness, skipped terminal states and legacy v3 gate discipline.');
 
 const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
-const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(){'));
+const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(opened=false){'));
 const techCode=app.slice(app.indexOf('function monitorRole()'),app.indexOf('function monitorNativeAccess()'));
 const techFixture="let monitorPermissions=null;"+techCode;
 const dctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
@@ -511,15 +511,15 @@ const rctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',lab
 vm.runInContext(techFixture+toolsCode,rctx);
 let clock=Date.now(),relayReads=[],relayVisible=true,relayFailure=false,rotationFailure=false;
 class RelayDate extends Date{static now(){return clock}}
-rctx.Date=RelayDate;rctx.tab='users';rctx.canPoll=()=>relayVisible;rctx.render=()=>{};
+rctx.Date=RelayDate;rctx.tab='users';rctx.canPoll=()=>relayVisible;rctx.render=()=>{};rctx.consolePanelVisible=()=>true;
 const relayFixture={queue:{pending:1,processing:0},sources:[{source:'github',status:'pending',cooldownUntil:'2099-01-01T00:00:00Z'}]};
 rctx.window.studioFetch=async(url,opts)=>{relayReads.push(url);assert.equal(opts.cache,'no-store');if(url.includes('rotations'))return {ok:!rotationFailure,status:503,json:async()=>({jobs:[],accounts:[{profile:'profile-a',status:'registered',revision:'fixture',rotating:false}]})};return {ok:!relayFailure,status:503,json:async()=>relayFixture}};
-await vm.runInContext('relevantOwnerMaintenance()',rctx);
+await vm.runInContext('relevantOwnerMaintenance(true)',rctx);
 assert.deepEqual(relayReads,['/api/reliability','/api/drive-key/rotations']);
 assert.equal(vm.runInContext('relayAt',rctx),clock);assert.equal(vm.runInContext('rotationAt',rctx),clock);
 assert.equal(vm.runInContext('maintenanceDelay()',rctx),300000); // provider work alone does not trigger maintenance polling
 vm.runInContext('relay.queue.recent=[{status:"pending",source:"coordinator"}]',rctx);assert.equal(vm.runInContext('maintenanceDelay()',rctx),300000);
-vm.runInContext('rotationStatus.jobs=[{status:"pending"}]',rctx);assert.equal(vm.runInContext('maintenanceDelay()',rctx),120000);vm.runInContext('rotationStatus.jobs=[]',rctx);
+vm.runInContext('rotationStatus.jobs=[{status:"pending"}]',rctx);assert.equal(vm.runInContext('maintenanceDelay()',rctx),30000);vm.runInContext('rotationStatus.jobs=[]',rctx);
 assert(vm.runInContext('rotationCurrent()',rctx));
 let lifecycleHtml=vm.runInContext('securityControls()',rctx);
 assert(lifecycleHtml.includes('Revoke Key'));assert(lifecycleHtml.includes('Generate Key'));
@@ -530,23 +530,23 @@ lifecycleHtml=vm.runInContext('securityControls()',rctx);
 assert.match(lifecycleHtml,/data-key-action="revoke" data-key-profile="profile-a" disabled/);
 assert.match(lifecycleHtml,/data-key-action="generate" data-key-profile="profile-a"\s*>Generate Key/);
 vm.runInContext("rotationStatus.accounts[0].status='generate_pending'",rctx);
-assert.equal(vm.runInContext('maintenanceDelay()',rctx),120000);
+assert.equal(vm.runInContext('maintenanceDelay()',rctx),30000);
 vm.runInContext("rotationStatus.accounts[0].status='registered'",rctx);
 clock+=299999;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.equal(relayReads.length,2);
-clock++;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.equal(relayReads.length,4);
+clock++;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.equal(relayReads.length,2,'settled maintenance is not polled');await vm.runInContext('relevantOwnerMaintenance(true)',rctx);assert.equal(relayReads.length,4);
 const confirmedAt=vm.runInContext('relayAt',rctx);
-relayFailure=true;clock+=300000;await vm.runInContext('relevantOwnerMaintenance()',rctx);
+relayFailure=true;clock+=300000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
 assert.equal(relayReads.length,5);assert.equal(vm.runInContext('relayAt',rctx),confirmedAt);
 assert.equal(vm.runInContext('relayAttemptAt',rctx),clock);assert.equal(vm.runInContext('maintenanceDelay()',rctx),120000);
 assert(!vm.runInContext('rotationCurrent()',rctx));assert(vm.runInContext('securityControls()',rctx).includes('Last confirmed snapshot shown'));
-relayFailure=false;rotationFailure=true;clock+=120000;await vm.runInContext('relevantOwnerMaintenance()',rctx);
+relayFailure=false;rotationFailure=true;clock+=120000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
 assert.equal(relayReads.length,7);assert.equal(vm.runInContext('relayAt',rctx),clock);
 assert.equal(vm.runInContext('rotationAt',rctx),confirmedAt);
 assert(vm.runInContext('securityControls()',rctx).includes('Key replacement controls disabled until verified'));
 assert(!vm.runInContext('rotationCurrent()',rctx));
-rotationFailure=false;clock+=120000;await vm.runInContext('relevantOwnerMaintenance()',rctx);
+rotationFailure=false;clock+=120000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
 assert.equal(relayReads.length,9);assert(vm.runInContext('rotationCurrent()',rctx));
-rctx.tab='recovery';clock+=600000;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.equal(relayReads.length,10);assert.equal(relayReads.at(-1),'/api/reliability');assert(!vm.runInContext('rotationCurrent()',rctx));
+rctx.tab='recovery';clock+=600000;await vm.runInContext('relevantOwnerMaintenance(true)',rctx);assert.equal(relayReads.length,10);assert.equal(relayReads.at(-1),'/api/reliability');assert(!vm.runInContext('rotationCurrent()',rctx));
 rctx.tab='dashboard';clock+=600000;await vm.runInContext('readOwnerMaintenance(true)',rctx);assert.equal(relayReads.length,10);
 rctx.tab='users';relayVisible=false;await vm.runInContext('readOwnerMaintenance(true)',rctx);assert.equal(relayReads.length,10);
 assert(vm.runInContext('securityControls()',rctx).includes('Refresh paused'));
@@ -1309,4 +1309,77 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  for(let i=0;i<60;i++)tick();assert.equal(writes,0);assert.equal(reads,0);
  visible=true;tick();assert.equal(writes,1);assert.equal(reads,1);
  console.log('PASS: hidden/offline/closed control tick performs neither DOM writes nor reads; visible cadence retained.');
+}
+
+// A validator is useful only for the same current authorized in-memory view.
+// The server checks the role/session before sending 304. The client must not
+// decode a 304 body, restore another account, or retain denied private data.
+{
+ let reads=[],parses=0,paints=0,clears=0,visible=true,clock=100000,pendingChecks=0;
+ class Clock extends Date{static now(){return clock}}
+ const snapshot={account:'fixture-account',actorProfile:'fixture-account',access:'drive',role:'full',workspace:{runs:[]},events:[]};
+ const etag='"'+ 'a'.repeat(64)+'"',nextTag='"'+ 'b'.repeat(64)+'"';
+ let response={ok:true,status:200,headers:{get:()=>etag},json:async()=>{parses++;return structuredClone(snapshot)}};
+ const c=vm.createContext({dashboardETag:null,data:null,profile:snapshot.account,runIndex:0,selectedNode:null,lastPoll:0,accessMode:'unknown',tab:'dashboard',assignmentRunId:'',draftRefreshPending:false,studioLocked:false,appOpen:true,consoleRouteEpoch:0,pollError:false,loading:false,nextPoll:0,Date:Clock,AbortController,setTimeout,clearTimeout,
+  window:{studioFetch:async(path,opts)=>{reads.push({path,headers:opts.headers});return response}},location:{pathname:'/',search:'',replace(){}},document:{querySelectorAll:()=>[]},localStorage:{setItem(){}},$:el,esc:String,clearPrivateDesk:()=>clears++,updatePulse(){},canPoll:()=>visible,pollDelay:()=>30000,activeRun:()=>null,toast(){},draftUserEditing:()=>false,render:()=>paints++,refreshVisiblePending:()=>pendingChecks++});
+ vm.runInContext(techCode+savedGetCode+accessCode,c);
+ c.profile='workspace';await vm.runInContext('refresh()',c);assert.equal(reads.length,1,'server-authorized profile normalization does not trigger duplicate read');assert.equal(c.profile,snapshot.account);assert.equal(reads[0].headers,undefined);assert.equal(parses,1);assert.equal(paints,1);assert.equal(c.dashboardETag,etag);
+ response={ok:false,status:304,headers:{get:()=>etag},json:async()=>{throw Error('304 body parsed')}};
+ clock+=30000;await vm.runInContext('refresh(true)',c);assert.equal(reads.length,2);assert.equal(reads[1].headers['If-None-Match'],etag);assert.equal(parses,1);assert.equal(paints,1);assert.equal(c.lastPoll,clock);assert.equal(c.data.role,'full');assert.equal(pendingChecks,2);
+ visible=false;await vm.runInContext('refresh(true)',c);assert.equal(reads.length,2);visible=true;
+ // A fresh authorization change cannot be suppressed by a cached validator.
+ response={ok:true,status:200,headers:{get:()=>nextTag},json:async()=>{parses++;return {...snapshot,role:'read_only'}}};
+ clock+=30000;await vm.runInContext('refresh(true)',c);assert.equal(reads[2].headers['If-None-Match'],etag);assert.equal(c.data.role,'read_only');assert.equal(c.dashboardETag,nextTag);assert.equal(paints,2);
+ // Explicit refresh always requests the full verified snapshot.
+ await vm.runInContext('refresh()',c);assert.equal(reads[3].headers,undefined);
+ // A fabricated/mismatched 304 is rejected and clears the private view.
+ response={ok:false,status:304,headers:{get:()=>etag}};await vm.runInContext('refresh(true)',c);assert.equal(c.dashboardETag,null);assert.equal(c.data,null);
+ response={ok:false,status:403};await vm.runInContext('refresh(true)',c);assert.equal(reads.at(-1).headers,undefined);assert(c.studioLocked);
+ assert(clears>=3);
+ console.log('PASS: exact current-account conditional dashboard validator; unchanged 304 skips decode/paint, explicit refresh unconditional, changed role and invalid/denied responses invalidate cache.');
+}
+
+// Exercise actual saved readers plus the single post-authorization dynamic
+// hook, using a deterministic clock (not an estimated provider/API count).
+{
+ let clock=1000000,visible=true,reads=[],nativeStatus='done',portalStatus='pending',shown=new Set(['infra','native']);
+ class Clock extends Date{static now(){return clock}}
+ const snapshot={status:'ok',checkedAt:'2026-12-28T00:00:00Z'};
+ const current=()=>({sources:[{source:'cloudflare',status:nativeStatus,configured:true}]});
+ const makePanel=name=>({hidden:false,closest:()=>null,getClientRects:()=>[{}],getBoundingClientRect:()=>shown.has(name)?{left:5,right:300,top:20,bottom:100}:{left:5,right:300,top:1200,bottom:1400}});
+ const doc={get visibilityState(){return visible?'visible':'hidden'},querySelectorAll:selector=>selector.includes('.monitor-card')?[makePanel('infra')]:[makePanel(selector.match(/data-console-poll="([^"]+)"/)?.[1])]};
+ const c=vm.createContext({Date:Clock,AbortController,setTimeout,clearTimeout,accessMode:'owner',data:{role:'full',access:'owner'},tab:'cloudflare',canPoll:()=>visible,document:doc,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+t,pill:(x,t)=>t,render(){},toast(){},$:()=>({disabled:false}),refresh(){throw Error('extra dashboard refresh')},window:{innerWidth:390,innerHeight:844,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'}),studioFetch:async(path,opts)=>{reads.push([path,opts.method||'GET']);if(path==='/api/native-sync')return {ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'cloudflare',status:'queued'}]}:current()};if(path==='/api/cloudflare-stats')return {ok:true,json:async()=>snapshot};if(path.startsWith('/api/workflow-portal/users?'))return {ok:true,json:async()=>({accounts:[],next:null,pendingCount:0})};if(path==='/api/reliability')return {ok:true,json:async()=>({sources:[],queue:{pending:0}})};if(path==='/api/drive-key/rotations')return {ok:true,json:async()=>({jobs:[],accounts:[]})};throw Error('Unexpected '+path)}}});
+ const {visiblePollPanel}=await import('../worker/scoped-poll.js');
+ vm.runInContext('const visiblePollPanel='+visiblePollPanel.toString()+';'+app.slice(app.indexOf('function consolePanelVisible('),app.indexOf('const stat=')),c);
+ vm.runInContext(statsCode,c);
+ vm.runInContext(app.slice(app.indexOf('const RELAY_POLL_MS='),app.indexOf('function maintenanceStatus()'))+app.slice(app.indexOf('let portalAccounts=null'),app.indexOf('async function changePortalAccess('))+app.slice(app.indexOf('function refreshVisiblePending(){'),app.indexOf("document.addEventListener('click',e=>{let b=e.target.closest?.('button')")),c);
+ const exec=x=>vm.runInContext(x,c),flush=()=>new Promise(r=>setImmediate(r));
+ const tick=async()=>{clock+=30000;exec('refreshVisiblePending()');await flush();await flush()};
+ // Opening Resource Monitor reads the shared metric snapshot and native
+ // saved source status once; neither is reread on 4 settled dashboard cycles.
+ await exec('refreshInfra()');await exec('relevantNative(true)');assert.deepEqual(reads,[['/api/cloudflare-stats','GET'],['/api/native-sync','GET']]);
+ for(let i=0;i<4;i++)await tick();assert.equal(reads.length,2);
+ // An explicit source request has one POST and no immediate GET burst.
+ await exec('sourceSync("cloudflare")');assert.deepEqual(reads.at(-1),['/api/native-sync','POST']);assert.equal(reads.length,3);
+ nativeStatus='pending';shown=new Set(['infra']);assert.equal(exec("consolePanelVisible('native')"),false);
+ for(let i=0;i<4;i++)await tick();assert.equal(reads.length,3,'offscreen pending native card generates zero checks');
+ shown=new Set(['native']);assert.equal(exec("consolePanelVisible('native')"),true);
+ await tick();assert.deepEqual(reads.at(-1),['/api/native-sync','GET']);assert.equal(reads.length,4);
+ nativeStatus='done';await tick();assert.deepEqual(reads.at(-1),['/api/native-sync','GET']);assert.equal(reads.length,5,'terminal native does not read offscreen metric cards');
+ for(let i=0;i<2;i++)await tick();assert.equal(reads.length,5);
+ shown=new Set(['infra']);await tick();assert.deepEqual(reads.at(-1),['/api/cloudflare-stats','GET']);assert.equal(reads.length,6,'first visible metric card reconciles terminal snapshot once');
+ for(let i=0;i<4;i++)await tick();assert.equal(reads.length,6);
+ visible=false;for(let i=0;i<4;i++)await tick();assert.equal(reads.length,6);
+ visible=true;c.tab='users';shown=new Set(['maintenance','rotations','portal']);await exec('relevantOwnerMaintenance(true)');exec("portalAccountFilter='all'");await exec('refreshPortalAccounts(null,true)');const openedUsers=reads.length;
+ for(let i=0;i<4;i++)await tick();assert.equal(reads.length,openedUsers,'all accounts and settled maintenance are static');
+ exec("portalAccountFilter='pending'");await exec('refreshPortalAccounts(null,true)');const pendingStart=reads.length;
+ shown=new Set(['maintenance']);for(let i=0;i<4;i++)await tick();assert.equal(reads.length,pendingStart,'offscreen pending approvals pause');
+ shown=new Set(['portal']);for(let i=0;i<4;i++)await tick();assert.equal(reads.length,pendingStart+4);assert(reads.slice(pendingStart).every(([path,method])=>path==='/api/workflow-portal/users?status=pending'&&method==='GET'));
+ shown=new Set(['maintenance']);exec("rotationStatus.jobs=[{status:'pending'}];portalAccountFilter='all'");
+ const rotationStart=reads.length;for(let i=0;i<2;i++)await tick();assert.equal(reads.length,rotationStart,'offscreen pending rotation stays paused even with session card visible');
+ shown=new Set(['rotations']);await tick();assert.deepEqual(reads.slice(-2),[['/api/reliability','GET'],['/api/drive-key/rotations','GET']]);assert.equal(reads.length,rotationStart+2);
+ // An explicit button request is never suppressed by the automatic gate.
+ await exec('refreshPortalAccounts(null,true)');assert.equal(reads.length,rotationStart+3);
+ visible=false;for(let i=0;i<4;i++)await tick();assert.equal(reads.length,rotationStart+3);
+ console.log('PASS: measured 2 opening monitor GETs, zero idle/offscreen pending native and approvals, visible pending checks/terminal metric read only on actual viewport intersection, offscreen rotation paused, explicit refresh immediate, hidden zero.');
 }

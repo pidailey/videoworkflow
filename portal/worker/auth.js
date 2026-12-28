@@ -88,9 +88,16 @@ export async function verify(req,env){
 export async function logout(req,env){if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);const token=readCookie(req);if(token)await env.WORKFLOW_DB.prepare('DELETE FROM portal_sessions WHERE id=?').bind(sessionHash(env,token)).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
 const effectiveAccess=a=>a?.status==='approved'&&['read_only','full'].includes(a.access)?a.access:'none';
 const currentGrant=(a,b)=>!!b&&b.id===a.id&&b.status==='approved'&&b.revision===a.revision&&effectiveAccess(b)===effectiveAccess(a);
+// Memory-only validators scoped to exact authenticated session, grant revision,
+// and response bytes. No shared/browser cache is authorized.
+function workspaceResponse(req,env,a,data){
+ const body=JSON.stringify(data),tag='"'+mac(env.WORKFLOW_AUTH_SECRET,'workspace-etag',JSON.stringify([sessionHash(env,readCookie(req)),a.revision,body]))+'"';
+ const h={...headers,etag:tag};
+ return req.headers.get('if-none-match')===tag?new Response(null,{status:304,headers:h}):new Response(body,{headers:h});
+}
 export async function workspace(req,env){
  const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- const access=effectiveAccess(a);if(access==='none')return json({status:a.status,email:a.email,access,runs:[]});
+ const access=effectiveAccess(a);if(access==='none')return workspaceResponse(req,env,a,{status:a.status,email:a.email,access,runs:[]});
  if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.listSharedRuns!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
  const runs=await env.CONSOLE_SHARED.listSharedRuns();
  const latest=await currentAccount(req,env);if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
@@ -101,7 +108,7 @@ export async function workspace(req,env){
  // Only public freshness scalars, never provider or GitHub identity data.
  const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
  const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
- return json({status:'approved',email:a.email,access,runs:safe,runFreshness});
+ return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,runs:safe,runFreshness});
 }
 // Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);

@@ -15,6 +15,22 @@ assert.equal((await call('/api/sync','POST',data)).status,403);
 assert.equal((await call('/api/sync','POST',data,null)).status,200);
 let personal=await (await call('/api/dashboard?profile=googledrive_a')).json(),production=await (await call('/api/dashboard?profile=googledrive_b')).json();
 assert.deepEqual(personal.drive.files,[{name:'personal only'}]);assert.equal(production.drive.files[0].name,'production only');assert.equal(personal.events.length,1);
+// Instrument a real dashboard read. The list query returns only metadata
+// for every account; the selected inventory is still loaded exactly once.
+const oldPayload=raw.prepare("SELECT payload FROM drive_profiles WHERE id='googledrive_b'").get().payload;
+const large=JSON.parse(oldPayload);large.files.push({name:'x'.repeat(100000)});
+raw.prepare("UPDATE drive_profiles SET payload=? WHERE id='googledrive_b'").run(JSON.stringify(large));
+const profileReads=[],freshnessReads=[];const originalPrepare=DB.prepare;
+DB.prepare=function(sql){const stmt=originalPrepare.call(this,sql);if(sql.includes('AS accessKeyRegistered')){
+ const all=stmt.all;stmt.all=async()=>{const x=await all();profileReads.push(Buffer.byteLength(JSON.stringify(x.results)));return x}
+ }if(sql.includes('github_observation')||sql.includes('sync_inbox'))freshnessReads.push(sql);return stmt};
+const optimized=await(await call('/api/dashboard?profile=googledrive_a')).json();
+DB.prepare=originalPrepare;
+assert.deepEqual(optimized.drive.files,personal.drive.files);assert.equal(optimized.profiles.length,2);assert.equal(freshnessReads.length,1);assert.equal(profileReads.length,1);
+const oldRows=raw.prepare("SELECT p.id,p.email,p.label,p.payload,p.updated,k.profile IS NOT NULL AS accessKeyRegistered FROM drive_profiles p LEFT JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) WHERE p.active=1 ORDER BY p.label,p.id").all();
+const oldBytes=Buffer.byteLength(JSON.stringify(oldRows));assert(profileReads[0]<oldBytes/100);
+console.log('PASS: dashboard native freshness 3 -> 1 SQL, all-profile metadata row bytes '+oldBytes+' -> '+profileReads[0]);
+raw.prepare("UPDATE drive_profiles SET payload=? WHERE id='googledrive_b'").run(oldPayload);
 assert.equal((await (await call('/api/dashboard?profile=other')).json()).account,'googledrive_a');
 let req={profile:'googledrive_a',run:'r',revision:1,kind:'render_backend',value:'better_colab_mcp',confirmed:true};
 assert.equal((await call('/api/request','POST',{...req,value:'colab'})).status,400);

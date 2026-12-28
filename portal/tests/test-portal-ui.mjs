@@ -177,11 +177,11 @@ function makeHarness(html,path,ready){
   else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
   else if(path==='/api/auth/logout'){result={status:401,json:{error:'Sign in required'}};r={status:200,json:{ok:true}}}
   else throw Error('Unexpected request '+path);
-  return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>r.json};
+  return {ok:r.status>=200&&r.status<300,status:r.status,headers:{get:key=>key==='etag'?r.etag||null:null},json:async()=>r.json};
  }
- let timerTick=null,context=createContext({document,location:loc,setInterval:(fn)=>{timerTick=fn;return 1},window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{timerTick?.();await flush()},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -469,7 +469,7 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
  poll.visibility('hidden');await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  poll.visibility('visible');await flush();
  await poll.open('nav-account');n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
- await poll.open('nav-overview');poll.setWorkspace({status:503,json:{error:'unavailable'}});await poll.workflowPoll(true);assert(area.textContent.includes('Workflow refresh unavailable'));assert(!area.textContent.includes('pending-manual-run'));assert(poll.workflowDue()>15000);
+ poll.setWorkspace({status:503,json:{error:'unavailable'}});await poll.open('nav-overview');await flush();await poll.workflowPoll(true);assert(area.textContent.includes('Workflow refresh unavailable'));assert(!area.textContent.includes('pending-manual-run'));assert(poll.workflowDue()>15000);
  poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);assert(area.textContent.includes('pending-manual-run'));
  poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.slice(n).filter(([p])=>p==='/api/workspace').length,1,'role change uses the already authorized response');assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  poll.setWorkspace({status:200,json:fresh});await poll.open('refresh');await flush();assert(area.textContent.includes('pending-manual-run'));
@@ -493,7 +493,7 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
  let count=live.requests.length;picker.value='Claude';picker.onchange();find(assignmentEditor(area),e=>e.textContent==='Cancel').onclick();assert(assignmentEditor(area).hidden);assert.equal(live.requests.length,count);picker=openAssignmentEditor(area);assert.equal(picker.value,'');
  await live.pollAssignments();assert.equal(live.requests.length,count);
  picker.value='Gemini';picker.onchange();let apply=button('Apply assignment');assert(!apply.disabled);assert.equal(live.requests.length,count);
- live.setManualWrite({status:200,json:proof('Gemini',12,'c')});await apply.onclick();await flush();
+ let finishPublish;live.setManualWrite(new Promise(r=>finishPublish=r));const publishing=apply.onclick();await flush();assert.equal(live.timerStats().poll,null,'saving suspends normal assignment-view timer');finishPublish({status:200,json:proof('Gemini',12,'c')});await publishing;await flush();assert(live.timerStats().poll!==null,'confirmed publication rearms normal visible workspace cadence');
  assert.deepEqual(live.requests.slice(count).map(([path,o])=>[path,o.method]),[['/api/manual-assignment?run=verified-live-run','POST']]);assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:'Gemini',expected_source_revision:11,expected_source_review:'b'.repeat(64),confirmed:true});
  assert.match(area.textContent,/Manual assignment published/);assert.match(area.textContent,/GitHub revision 12/);assert.equal((area.textContent.match(/GitHub revision 12/g)||[]).length,1);assert(!area.textContent.includes('Refresh the plan before applying another change'));assert.equal(assignmentAgent(area),'Gemini');assert.equal(find(assignmentRow(area),e=>e.tagName==='img').getAttribute('src'),'/agent-icons/gemini.png');assert.equal(find(assignmentRow(area),e=>e.tagName==='img').getAttribute('alt'),'');assert.match(area.textContent,/No automatic agent dispatch/);assert(!assignmentAction(area).disabled);assert(!assignmentEditor(area));
  count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);
@@ -529,3 +529,46 @@ console.log('PASS: canonical manual assign/remove one explicit POST each, exact 
  await ui.open('logout');assert(top.hidden);assert(menu.hidden);assert.equal(top.getAttribute('src'),null);assert.equal(menu.getAttribute('src'),null);
 }
 console.log('PASS: current visible resource cadence, idempotent avatar sources, lazy menu image, explicit refresh, complete logout privacy');
+
+// Event-driven due timer: one wake per visible lane's actual due time, no
+// one-second interval, no profile reload for same verified identity, and
+// Users pause completely offline/hidden then revalidate only scoped data.
+{
+ const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const snapshot={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
+ qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});qa.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:false}});qa.setResources({status:200,json:{status:'pending'}});
+ await qa.open('refresh');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
+ await qa.pollAssignments();assert.equal(qa.requests.length,before,'no due visible request before deadline');
+ qa.setWorkspace({status:304,etag:'"sample-current"'});await qa.workflowPoll(true);assert.equal(qa.requests.length,before+1);assert.equal(qa.requests.at(-1)[1].headers['if-none-match'],'"sample-current"');assert.match(qa.nodes['workspace-content'].textContent,/Workflow snapshot verified/);
+ // Static account panel has no normal timer or network reads.
+ await qa.open('nav-account');before=qa.requests.length;assert.equal(qa.timerStats().poll,null);await qa.pollAssignments();assert.equal(qa.requests.length,before);
+ // Return to overview and explicitly refresh same identity: one workspace and visible resources, no profile request.
+ qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});await qa.open('nav-overview');await flush();before=qa.requests.length;await qa.open('refresh');await flush();assert(!qa.requests.slice(before).some(([path])=>path==='/api/profile'));assert.equal(qa.requests.slice(before).filter(([path])=>path==='/api/workspace').length,1);
+ // One explicit refresh flight, even if clicked twice during a delayed response.
+ let release;qa.setWorkspace(new Promise(r=>release=r));before=qa.requests.length;const refreshA=qa.open('refresh'),refreshB=qa.open('refresh');await flush();assert.equal(qa.requests.slice(before).filter(([path])=>path==='/api/workspace').length,1);release({status:200,json:snapshot});await Promise.all([refreshA,refreshB]);await flush();
+ qa.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});await qa.open('nav-users');await flush();before=qa.requests.length;
+ qa.forceUsersDue();qa.online(false);await qa.pollAssignments();assert.equal(qa.requests.length,before);assert.equal(qa.timerStats().poll,null);
+ qa.online(true);await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=pending']);before=qa.requests.length;
+ qa.visibility('hidden');await qa.pollAssignments();assert.equal(qa.requests.length,before);assert.equal(qa.timerStats().poll,null);
+ qa.visibility('visible');await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=pending']);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
+ await qa.open('logout');assert.equal(qa.timerStats().poll,null);
+}
+console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, static account silence, one refresh flight, scoped online/visible Users recheck and logout cancellation');
+
+// A 304 is usable only if its exact echoed marker matches the request and
+// current private cache. A missing/wrong marker clears displayed run data;
+// one unconditional next read recovers, but a malformed untagged 304 backs off.
+{
+ const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const run={name:'private-current-run',format:'short',revision:4,steps:[{id:'01-research',state:'pending',agent:'Gemini'}]};
+ const snapshot={status:'approved',access:'read_only',email:'fixture@example.test',runs:[run],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
+ const tag='"'+ 'a'.repeat(64)+'"';qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.open('refresh');await flush();
+ const area=qa.nodes['workspace-content'];assert.match(area.textContent,/private-current-run/);
+ for(const echo of ['"'+ 'b'.repeat(64)+'"',null]){
+  qa.setWorkspace({status:304,etag:echo});await qa.workflowPoll(true);assert.equal(qa.requests.at(-1)[1].headers['if-none-match'],tag);assert(!area.textContent.includes('private-current-run'));assert.match(area.textContent,/Workflow refresh unavailable/);assert(qa.workflowDue()<=0);
+  const count=qa.requests.length;qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.pollAssignments();assert.equal(qa.requests.length,count+1);assert(!qa.requests.at(-1)[1].headers?.['if-none-match']);assert.match(area.textContent,/private-current-run/);
+ }
+ qa.setWorkspace({status:304,etag:null});await qa.workflowPoll(true);assert(!area.textContent.includes('private-current-run'));
+ qa.setWorkspace({status:304,etag:tag});await qa.pollAssignments();assert(!qa.requests.at(-1)[1].headers?.['if-none-match']);assert(!area.textContent.includes('private-current-run'));assert(qa.workflowDue()>30000);
+}
+console.log('PASS: mismatched/missing 304 echo fails closed, exactly one fresh untagged recovery, malformed untagged response backs off');

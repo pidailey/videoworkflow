@@ -1,6 +1,5 @@
 // B2 colorful hand-drawn animation kit: stickman, headings, captions, plate camera, FX, FFmpeg render + BGM/SFX mux.
 import fs from 'node:fs';
-import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';

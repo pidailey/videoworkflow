@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {prune} from '../worker/auth.js';
+const db=new DatabaseSync(':memory:');
+for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort()){
+ if(f.startsWith('0006'))break;
+ db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+}
+const t=Math.floor(Date.now()/1000);
+db.prepare("INSERT INTO portal_accounts(id,email,salt,password_hash,status,created,updated) VALUES(?,?,?,?,?,?,?)").run('fixture','user@example.invalid','salt','hash','approved',t,t);
+db.prepare("INSERT INTO portal_sessions(id,account_id,expires,created) VALUES(?,?,?,?)").run('active','fixture',t+3600,t);
+db.prepare("INSERT INTO portal_sessions(id,account_id,expires,created) VALUES(?,?,?,?)").run('expired','fixture',t-1,t);
+for(const [id,expires] of [['active',t+60],['expired',t-1]])db.prepare("INSERT INTO portal_challenges(id,account_id,email,purpose,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,?)").run(id,'fixture','user@example.invalid','login','fixture-hash','sent',expires,t);
+db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,?)').run('fixture-current',t,1);
+db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,?)').run('fixture-expired',t-172801,1);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM portal_oauth_states').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM portal_oauth_identities').get().n,0);
+const before=db.prepare('SELECT name FROM sqlite_master WHERE type=\'table\' ORDER BY name').all().map(r=>r.name);
+db.exec(readFileSync(new URL('../migrations/0006_retire_oauth.sql',import.meta.url),'utf8'));
+const after=db.prepare('SELECT name FROM sqlite_master WHERE type=\'table\' ORDER BY name').all().map(r=>r.name);
+assert.deepEqual(after,before.filter(t=>!['portal_oauth_states','portal_oauth_identities'].includes(t)));
+const binding={prepare(sql){return {bind(...a){return {run:()=>db.prepare(sql).run(...a)}}}},async batch(stmts){return stmts.map(s=>s.run())}};
+await prune({WORKFLOW_DB:binding});
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM portal_accounts').get().n,1);
+assert.deepEqual(db.prepare('SELECT id FROM portal_sessions').all().map(r=>r.id),['active']);
+assert.deepEqual(db.prepare('SELECT id FROM portal_challenges').all().map(r=>r.id),['active']);
+assert.deepEqual(db.prepare('SELECT bucket FROM portal_limits').all().map(r=>r.bucket),['fixture-current']);
+assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+db.close();
+console.log('Retired empty OAuth schema removed; bounded expired-record pruning preserved current accounts, sessions and limits.');

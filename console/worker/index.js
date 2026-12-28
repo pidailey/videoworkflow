@@ -1,7 +1,7 @@
 // Independent hosting: one private owner access key, no third-party login.
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
-import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot} from './studio.js';
+import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot,pushRetryProbe} from './studio.js';
 import {driveKeyApi} from './drive-key.js';
 import {agentIcon} from './agent-icons.js';
 import {driveLifecycleApi} from './drive-lifecycle.js';
@@ -9,7 +9,7 @@ import {recordSessionInfo,listSessionInfo,pruneSessionInfo} from './session-info
 import {MONITOR_MODES,monitorSession,monitorSnapshotRows,projectCloudflare,projectMonitorStatus,technicalGuard,technicalBindings,technicalAllowed,technicalLabel} from './monitor.js';
 import {plannerDraftApi} from './planner-drafts.js';
 import {projectRunCreative} from './creative-projection.js';
-import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive} from './discord-notifications.js';
+import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive,noticeWorkProbe} from './discord-notifications.js';
 export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
 import {portalAdminApi} from './workflow-portal.js';
@@ -241,6 +241,25 @@ async function auth(req,env,path,pages=false){
 }
 const RUN_PATH=/^runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(?:state|artifacts)\.json$/;
 function githubRuns(event){const names=new Set();for(const c of Array.isArray(event?.commits)?event.commits:[]){for(const file of [...(Array.isArray(c.added)?c.added:[]),...(Array.isArray(c.modified)?c.modified:[]),...(Array.isArray(c.removed)?c.removed:[])]){if(typeof file==='string'){const m=RUN_PATH.exec(file);if(m)names.add(m[1])}}}return [...names].slice(0,50)}
+function ordinarySignedUpdate(event,env){
+ // Only a complete authenticated ordinary update can be a duplicate of an
+ // already accepted signed publication. Deletions, force/branch changes,
+ // incomplete or ambiguous event lists always retain immediate native proof.
+ if(typeof env.GITHUB_SNAPSHOT_SECRET!=='string'||env.GITHUB_SNAPSHOT_SECRET.length<32||env.GITHUB_SNAPSHOT_SECRET===env.GITHUB_WEBHOOK_SECRET)return false;
+ if(event.forced!==false||event.deleted!==false||event.created!==false||!/^[a-f0-9]{40}$/.test(event.before||'')||/^0+$/.test(event.before)||!Array.isArray(event.commits)||!Number.isSafeInteger(event.size)||event.size<1||event.size!==event.commits.length||event.head_commit?.id!==event.after)return false;
+ return event.commits.some(c=>c?.id===event.after)&&event.commits.every(c=>c&&/^[a-f0-9]{40}$/.test(c.id||'')&&['added','modified','removed'].every(k=>Array.isArray(c[k])&&c[k].every(p=>typeof p==='string'))&&c.removed.length===0);
+}
+async function exactActionAlreadyObserved(db,head){
+ // One coherent read: a partially published action marker or an unrelated
+ // head/run set cannot satisfy a webhook. Do not refresh any observation's
+ // timestamp; this only identifies a duplicate of a recent accepted push.
+ try{
+  const rows=(await db.prepare("SELECT id,payload FROM workspace WHERE id IN ('github_action_observation','github_observation','workflow') AND length(payload)<=500000").all()).results;
+  const data=Object.fromEntries(rows.map(r=>[r.id,JSON.parse(r.payload)])),action=data.github_action_observation,obs=data.github_observation,w=data.workflow;
+  const when=Date.parse(obs?.observedAt||'');
+  return action?.head===head&&obs?.sha===head&&obs.source==='action'&&obs.creativeProjection===2&&action.observedAt===obs.observedAt&&Number.isSafeInteger(action.sequence)&&action.sequence>0&&Number.isFinite(when)&&when<=Date.now()+5000&&Date.now()-when<=300000&&Array.isArray(w?.runs)&&w.runs.length<=50&&Array.isArray(obs.runs)&&sameIDs(w.runs,obs.runs)&&w.runs.every(r=>Number.isSafeInteger(r.revision)&&r.revision>=1&&obs.runs.some(x=>x.run===r.run&&x.revision===r.revision))&&JSON.stringify(w.runs.map(projectRunCreative))===JSON.stringify(w.runs);
+ }catch{return false}
+}
 async function receiveGithub(req,env,ctx){
  if(req.method!=='POST'||typeof env.GITHUB_WEBHOOK_SECRET!=='string'||env.GITHUB_WEBHOOK_SECRET.length<32)return denied(403);
  if(Number(req.headers.get('content-length')||0)>500000)return denied(413);
@@ -256,7 +275,15 @@ async function receiveGithub(req,env,ctx){
  const delivery=req.headers.get('X-GitHub-Delivery')||'';
  if(req.headers.get('X-GitHub-Event')!=='push'||event.ref!=='refs/heads/main'||!/^([a-f0-9]{40})$/.test(event.after)||!(/^[a-f0-9-]{36}$/i.test(delivery)))return json({ok:true,ignored:true});
  const runs=githubRuns(event);if(!runs.length&&!event.forced&&!(Number.isInteger(event.size)&&event.size>event.commits?.length))return json({ok:true,ignored:true});
- const t=iso(),until=await providerCooldown(env.DB,'github');await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,next_attempt) VALUES(?,?,'pending',?,?,?)").bind('github:'+delivery,JSON.stringify({github:{sha:event.after,runs}}),t,t,until).run();
+ const t=iso(),ordinary=ordinarySignedUpdate(event,env);
+ if(ordinary&&await exactActionAlreadyObserved(env.DB,event.after)){
+  await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,result) VALUES(?,'{}','done',?,?,?)").bind('github:'+delivery,t,t,JSON.stringify({ok:true,source:'github',message:'Ordinary webhook already covered by exact signed current-main snapshot.'})).run();
+  return json({ok:true,queued:true},202);
+ }
+ // No grace or deliberate delay: ordinary webhook remains immediate unless
+ // an existing provider cooldown requires deferral.
+ const until=await providerCooldown(env.DB,'github');
+ await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,next_attempt) VALUES(?,?,'pending',?,?,?)").bind('github:'+delivery,JSON.stringify({github:{sha:event.after,runs,...(ordinary?{ordinaryUpdate:true}:{})}}),t,t,until).run();
  if(ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,queued:true},202);
 }
@@ -421,6 +448,20 @@ async function workflowIngest(db,data,env,source,actionMarker=null){
  result.push=await deliverPush(db,env);
  return result;
 }
+async function queueSignedRemoval(db,stamp){
+ // The signed assertion cannot authorize deletion. It may only request a
+ // bounded native current-main proof, even if its ordinary webhook was lost.
+ // A deferred queue entry respects (and never clears) the existing horizon.
+ const t=iso(),until=await providerCooldown(db,'github'),id='native:github:action-removal-'+stamp.sha;
+ await db.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,next_attempt) SELECT ?,?,'pending',?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_inbox WHERE id LIKE 'native:github:%' AND status IN ('pending','processing'))").bind(id,JSON.stringify({native:'github'}),t,t,until).run();
+}
+async function settleActionCoveredWebhooks(db,data){
+ // The successful signed publisher observed this exact head after these
+ // ordinary webhook deliveries were received. Only never-attempted
+ // matching duplicates can be settled; keep all native/deletion/forced work
+ // and transient backoff records intact. No provider access or new proof.
+ await db.prepare("UPDATE sync_inbox SET status='done',payload='{}',result=?,updated=?,next_attempt=NULL WHERE id LIKE 'github:%' AND status='pending' AND attempts=0 AND failure_kind IS NULL AND created<=? AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.github.ordinaryUpdate')=1 AND json_extract(payload,'$.github.sha')=? ELSE 0 END").bind(JSON.stringify({ok:true,source:'github',message:'Ordinary webhook covered by exact signed current-main snapshot.'}),iso(),data.observedAt,data.githubHead).run();
+}
 async function mergeCoordinator(env,queued,job,fetcher,pushed=false){
  const db=env.DB;
  validateSnapshot(queued);queued={...queued,runs:queued.runs.map(projectRunCreative)};
@@ -441,7 +482,10 @@ async function mergeCoordinator(env,queued,job,fetcher,pushed=false){
   // Never remove a verified existing run solely from a changed-head signed
   // publisher or coordinator assertion; exact native current-main tree
   // reconciliation is the authoritative deletion path.
-  if(verified&&stamp.sha!==verified.sha&&Array.isArray(verified.runs)&&verified.runs.some(r=>!queued.runs.some(n=>n.run===r.run)))throw Error('Stale or unverified run removal; native current-main reconciliation required');
+  if(verified&&stamp.sha!==verified.sha&&Array.isArray(verified.runs)&&verified.runs.some(r=>!queued.runs.some(n=>n.run===r.run))){
+   if(pushed)await queueSignedRemoval(db,stamp);
+   throw Error('Stale or unverified run removal; native current-main reconciliation required');
+  }
   if(pushed){
    const canonical=verified?.sha===stamp.sha&&old&&verified.creativeProjection===2?old.runs.map(projectRunCreative):queued.runs;
    return {...queued,runs:canonical,qa:verifiedRetainedQa(old,verified,canonical),githubHead:stamp.sha,observedAt:stamp.observedAt};
@@ -473,6 +517,19 @@ async function mergeCoordinator(env,queued,job,fetcher,pushed=false){
  const kept={...queued,runs:old.runs,qa:{...(old.qa||{}),...qaFor(queued,old.runs)}};
  delete kept.githubHead;delete kept.observedAt;return kept;
 }
+const inboxDue="(status='pending' AND (next_attempt IS NULL OR next_attempt<=?)) OR (status='processing' AND updated<?)";
+async function cronInboxWorkDue(env,ms=Date.now()){
+ // Only the periodic idle wake uses this probe. Push and manual dispatch
+ // paths still enter the lease immediately, and a DB/probe failure falls
+ // back to the original full processor rather than losing a retry.
+ try{
+  const work=[{sql:"EXISTS(SELECT 1 FROM sync_inbox WHERE "+inboxDue+")",args:[new Date(ms).toISOString(),new Date(ms-10*60000).toISOString()]}];
+  const push=pushRetryProbe(env,ms);if(push)work.push(push);
+  if(discordNotificationsReady(env))work.push(noticeWorkProbe(ms));
+  const result=await env.DB.prepare("SELECT ("+work.map(x=>x.sql).join(" OR ")+") AS cron_due").bind(...work.flatMap(x=>x.args)).first();
+  return result?.cron_due!==0;
+ }catch{return true}
+}
 async function processInbox(env,drain=false){
  const db=env.DB,holder=token(),exp=now()+120,started=Date.now();
  await db.prepare("INSERT OR IGNORE INTO sync_lock(id,holder,expires) VALUES(1,'',0)").run();
@@ -487,7 +544,7 @@ async function processOne(env){
  // eligible jobs behind the same horizon without consuming attempts or
  // blocking an unrelated source or an authoritative coordinator snapshot.
  for(let i=0;i<4;i++){
-  job=await db.prepare("SELECT id,payload,created,attempts FROM sync_inbox WHERE (status='pending' AND (next_attempt IS NULL OR next_attempt<=?)) OR (status='processing' AND updated<?) ORDER BY CASE WHEN id LIKE 'snapshot:%' THEN 0 WHEN id LIKE 'github:%' THEN 1 ELSE 2 END,created,id LIMIT 1").bind(t,stale).first();
+  job=await db.prepare("SELECT id,payload,created,attempts FROM sync_inbox WHERE "+inboxDue+" ORDER BY CASE WHEN id LIKE 'snapshot:%' THEN 0 WHEN id LIKE 'github:%' THEN 1 ELSE 2 END,created,id LIMIT 1").bind(t,stale).first();
   if(!job)break;
   const source=cleanSource(job.id),until=PROVIDER_SOURCES.includes(source)?await providerCooldown(db,source):null;
   if(!until)break;
@@ -538,6 +595,9 @@ async function processOne(env){
    const data=await mergeCoordinator(env,queued,job,fetcher,pushed);
    if(pushed&&!observation(queued,job))throw Error('Invalid signed GitHub observation');
    const result=await workflowIngest(db,data,env,pushed?'action':'coordinator',pushed?{sequence:queued.sequence,head:data.githubHead,observedAt:data.observedAt}:null);
+   // Duplicate settling is optional: never report an already verified
+   // publication as failed just because this queue optimization failed.
+   if(pushed)try{await settleActionCoveredWebhooks(db,data)}catch{}
    record={ok:true,source:'coordinator',revision:result.revision,updated:result.updated,push:result.push,message:data.syncNote};
   }
   await db.prepare("UPDATE sync_inbox SET status='done',payload='{}',result=?,updated=?,next_attempt=NULL,failure_kind=NULL WHERE id=? AND status='processing'").bind(JSON.stringify(record),iso(),job.id).run();
@@ -911,6 +971,13 @@ async function discordIdentityApi(req,env,actor){
  return json({ok:false,health},health==='not_configured'||health==='unavailable'?503:200);
 }
 const ownerReliabilityRoute=path=>['/api/reliability','/api/reliability/checkpoint','/api/reliability/retry','/api/security/revoke','/api/security/rotate-owner'].includes(path);
+// Canonical same-origin browser dashboard only; the caller revalidates the
+// exact current actor before invoking. A matching validator cannot grant access.
+async function conditionalDashboard(req,actor,data){
+ const body=JSON.stringify(data),etag='"'+await hash(JSON.stringify([actor.scope,actor.id,actor.role,body]))+'"',h={...headers,'content-type':'application/json;charset=utf-8',etag};
+ // Return no body only for the single exact opaque validator; don't accept wildcards.
+ return req.headers.get('if-none-match')===etag?new Response(null,{status:304,headers:h}):new Response(body,{headers:h});
+}
 async function activeDashboard(req,response){
  if(new URL(req.url).pathname!=='/api/dashboard'||req.method!=='GET'||!response.ok)return response;
  const d=await response.json();const runs=new Set((d.workspace?.runs||[]).map(r=>r.run));
@@ -1034,10 +1101,10 @@ export default {
      if(path==='/api/planner-drafts'&&(canChange(actor)||req.method==='GET'))return plannerDraftApi(req,env,path,scoped);
     }
     if(req.method==='GET'&&path==='/api/dashboard'){
-     if(!canonical||!canChange(actor)){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);if(!view||!await sameConsoleActor(env.DB,actor))return await driveRosterFresh(env.DB)?denied():rosterUnavailable();return json(view)}
+     if(!canonical||!canChange(actor)){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);if(!view||!await sameConsoleActor(env.DB,actor))return await driveRosterFresh(env.DB)?denied():rosterUnavailable();return canonical?conditionalDashboard(req,actor,view):json(view)}
      h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,actor));
      if(!response.ok)return response;
-     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);if(!await sameConsoleActor(env.DB,actor))return denied(403);return json({...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile});
+     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);if(!await sameConsoleActor(env.DB,actor))return denied(403);return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile});
     }
     if(req.method==='GET'&&(path==='/'||path==='/stats'||path==='/app.js')){h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await studio.fetch(new Request(req,{headers:h}),env);if(path!=='/app.js'&&response.ok)await noteSession(env.DB,req,'drive',ds.id);return response}
     if(canonical&&canChange(actor)&&['/api/request','/api/push/config','/api/push/subscribe','/api/push/unsubscribe','/api/push/test'].includes(path)){
@@ -1065,9 +1132,9 @@ export default {
    if(ownerReliabilityRoute(path)){if(req.method==='POST'&&!sameOrigin(req))return denied(403);return reliabilityApi(req,env,path,ctx,ownerActor)}
    if(path==='/unlock'&&req.method==='GET')return new Response(null,{status:302,headers:{location:'/',...headers}});
    h.set('oai-authenticated-user-id','cloudflare-owner');
-   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();return json({...view,role:'full',monitorAccess:'full',actorProfile:null})}return response;
+   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
   }catch{return json({error:'Studio temporarily unavailable'},503)}
  },
- async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}await processInbox(env,true)})())}
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};

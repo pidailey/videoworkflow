@@ -19,11 +19,25 @@ const stepStates=new Set(['pending','ready','claimed','done','completed','skippe
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 // Only a named service-binding RPC export. The public Console fetch handler
 // has no public/shared-runs route. Return deliberately limited run status.
-export function projectSharedRuns(payload){
- if(typeof payload!=='string'||payload.length>500000)return null;let data;try{data=JSON.parse(payload)}catch{return null}
+function projectRuns(data){
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
  const runs=[];for(const r of data.runs){if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',...(Number.isSafeInteger(r.version)&&r.version>=2&&r.version<=5?{version:r.version}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps})}
  return {runs};
+}
+export function projectSharedRuns(payload){
+ if(typeof payload!=='string'||payload.length>500000)return null;try{return projectRuns(JSON.parse(payload))}catch{return null}
+}
+// Only the proven safe projection and an exact SHA-256 of its source are memoized.
+// Always read the database first and check dynamic freshness; no time-based cache,
+// raw workspace retention, principal data, or cache-dependent authorization.
+let sharedProjection=null;
+async function sharedRunProjection(payload){
+ if(typeof payload!=='string'||payload.length>500000)return null;
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload))),b=>b.toString(16).padStart(2,'0')).join('');
+ if(sharedProjection?.digest===digest)return sharedProjection;
+ const data=JSON.parse(payload),safe=projectRuns(data);if(!safe)return null;
+ const revisions=data.runs.map(r=>({run:r?.run,revision:r?.revision}));
+ sharedProjection={digest,safe,revisions};return sharedProjection;
 }
 // Remove private resource-level details from the already validated monitor snapshot.
 export function projectSharedResources(row){
@@ -40,7 +54,7 @@ export function projectSharedResources(row){
  return out;
 }
 export class WorkflowSharedRuns extends WorkerEntrypoint {
- async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const safe=projectSharedRuns(row?.payload);if(!safe)return null;return {...safe,runFreshness:await runFreshness(this.env.DB,JSON.parse(row.payload).runs)}}catch{return null}}
+ async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const p=await sharedRunProjection(row?.payload);if(!p)return null;return {...structuredClone(p.safe),runFreshness:await runFreshness(this.env.DB,p.revisions)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
  // Combined private read avoids a separate readiness round-trip; only
  // a verified exact source is returned and no account status is cached.
