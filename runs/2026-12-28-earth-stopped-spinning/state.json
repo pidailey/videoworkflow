@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 22,
+ "revision": 23,
  "revision_log": [
   {
    "action": "init",
@@ -482,6 +482,13 @@
    "at": "2026-12-28T05:20:40+00:00",
    "state_sha256": "1385212e5edf4cd82c4bdd819aad79940170447cf621b9658fcb7f8dfd9a89d0",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 23,
+   "action": "claim",
+   "at": "2026-12-28T05:22:34+00:00",
+   "state_sha256": "49801ba556609ec22f6c485ed73b108dabfb4dc06ca5dc71a2e14f1efc6eeebd",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -536,7 +543,10 @@
    "report_sha256": "617ecb0baadca6de60358c78328149380a73e68d6430fc949bc78a729dbaad53"
   },
   "05-critic": {
-   "state": "pending"
+   "state": "claimed",
+   "agent": "Claude",
+   "claimed_at": "2026-12-28T05:22:34+00:00",
+   "updated": "2026-12-28T05:22:34+00:00"
   },
   "06-art": {
    "state": "pending"
