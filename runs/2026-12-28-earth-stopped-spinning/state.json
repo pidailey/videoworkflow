@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 23,
+ "revision": 24,
  "revision_log": [
   {
    "action": "init",
@@ -489,6 +489,13 @@
    "at": "2026-12-28T05:22:34+00:00",
    "state_sha256": "49801ba556609ec22f6c485ed73b108dabfb4dc06ca5dc71a2e14f1efc6eeebd",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 24,
+   "action": "block",
+   "at": "2026-12-28T05:22:38+00:00",
+   "state_sha256": "05381b5918701ae148b9df0e6c9a87834cd36dcd6e1c30117fe19f00e3c69e47",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -532,21 +539,13 @@
    "report_sha256": "86b6defede9c6f59aa92a74c6e8a3fa8c224d788b2f101db23ea85d71feba839"
   },
   "04-script": {
-   "state": "done",
-   "agent": "Gemini",
-   "claimed_at": "2026-12-28T05:20:33+00:00",
-   "updated": "2026-12-28T05:20:40+00:00",
-   "creative": {
-    "Voice": "Measured, intrigued storyteller—not panicked or shouty. Emphasize **stops / keep moving** (`B01`), **slam / surge** (`B04`), **barely registers** (`B0"
-   },
-   "note": "",
-   "report_sha256": "617ecb0baadca6de60358c78328149380a73e68d6430fc949bc78a729dbaad53"
+   "state": "pending",
+   "updated": "2026-12-28T05:22:38+00:00",
+   "note": "Critic fail: FIX 72/100: B09 ocean-model line and art are scientifically wrong; script about 200 words is too long for ~51 s. See 05-critic.md for exact line changes."
   },
   "05-critic": {
-   "state": "claimed",
-   "agent": "Claude",
-   "claimed_at": "2026-12-28T05:22:34+00:00",
-   "updated": "2026-12-28T05:22:34+00:00"
+   "state": "pending",
+   "updated": "2026-12-28T05:22:38+00:00"
   },
   "06-art": {
    "state": "pending"
