@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 20,
+ "revision": 22,
  "revision_log": [
   {
    "action": "init",
@@ -468,6 +468,20 @@
    "at": "2026-12-28T05:14:10+00:00",
    "state_sha256": "bd210824d95c4adb391c7b88dc253e26352a048948f8c495a5ef51a810fef40f",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 21,
+   "action": "claim",
+   "at": "2026-12-28T05:20:33+00:00",
+   "state_sha256": "ec4b4bcc65846a0fbaedea777dbf0c9a33a5c0949a17530b95f735c2825fd8e8",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 22,
+   "action": "complete",
+   "at": "2026-12-28T05:20:40+00:00",
+   "state_sha256": "1385212e5edf4cd82c4bdd819aad79940170447cf621b9658fcb7f8dfd9a89d0",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -511,7 +525,15 @@
    "report_sha256": "86b6defede9c6f59aa92a74c6e8a3fa8c224d788b2f101db23ea85d71feba839"
   },
   "04-script": {
-   "state": "pending"
+   "state": "done",
+   "agent": "Gemini",
+   "claimed_at": "2026-12-28T05:20:33+00:00",
+   "updated": "2026-12-28T05:20:40+00:00",
+   "creative": {
+    "Voice": "Measured, intrigued storyteller—not panicked or shouty. Emphasize **stops / keep moving** (`B01`), **slam / surge** (`B04`), **barely registers** (`B0"
+   },
+   "note": "",
+   "report_sha256": "617ecb0baadca6de60358c78328149380a73e68d6430fc949bc78a729dbaad53"
   },
   "05-critic": {
    "state": "pending"
