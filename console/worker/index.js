@@ -378,18 +378,21 @@ function verifiedRetainedQa(old,verified,canonical){
 function qaFor(data,canonical){
  return Object.fromEntries(Object.entries(data.qa||{}).filter(([id])=>canonical.some(r=>r.run===id&&data.runs.some(s=>s.run===id&&s.revision===r.revision))));
 }
-async function saveObservation(db,data,source){
- if(!data.githubHead||!isTime(data.observedAt))return;
- const t=iso(),payload={sha:data.githubHead,observedAt:data.observedAt,source,creativeProjection:2,runs:data.runs.map(r=>({run:r.run,revision:r.revision}))};
+async function prepareObservation(db,data,source){
+ if(!data.githubHead||!isTime(data.observedAt))return null;
+ const payload={sha:data.githubHead,observedAt:data.observedAt,source,creativeProjection:2,runs:data.runs.map(r=>({run:r.run,revision:r.revision}))};
  const prev=await githubObservation(db);
- if(prev&&Date.parse(prev.observedAt)>Date.parse(payload.observedAt))return;
+ // Native/webhook reconciliation reads actual current main under the sync
+ // lease. It may supersede a remote publisher whose accepted clock leads
+ // this local observation; never synthesize a timestamp or split the commit.
+ if(prev&&Date.parse(prev.observedAt)>Date.parse(payload.observedAt)&&source!=='native'&&source!=='webhook')throw Error('Stale GitHub observation');
  // Only the trusted native/webhook tree reader can create this marker.
  // A stamped coordinator observation of the same exact head may preserve it
  // but cannot inject a new marker or carry it across a changed run/revision.
  const evidence=(source==='native'||source==='webhook')?data.nativeEvidence:
   prev?.sha===payload.sha&&Array.isArray(prev.runs)&&sameIDs(prev.runs,payload.runs)&&payload.runs.every(r=>prev.runs.some(p=>p.run===r.run&&p.revision===r.revision))?prev.nativeEvidence:null;
  if(evidence?.schema===1&&evidence.creativeProjection===2&&typeof evidence.runsTree==='string'&&evidence.runsTree.length===40&&/^[a-f0-9]{40}$/.test(evidence.runsTree)&&typeof evidence.projectionSha256==='string'&&evidence.projectionSha256.length===64&&/^[a-f0-9]{64}$/.test(evidence.projectionSha256))payload.nativeEvidence={schema:1,creativeProjection:2,runsTree:evidence.runsTree,projectionSha256:evidence.projectionSha256,...(Array.isArray(evidence.runTrees)?{runTrees:evidence.runTrees}: {})};
- await db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(payload),t).run();
+ return payload;
 }
 async function saveCheckpoint(db){
  const w=await currentWorkflow(db);if(!w||!Array.isArray(w.runs))return;
@@ -413,24 +416,19 @@ async function eventGenerations(db,old,runs){
  const previous=new Set((old?.runs||[]).map(r=>r.run)),next=new Set(runs.map(r=>r.run)),ids=[...new Set([...previous,...next])];
  const existing=(await db.prepare('SELECT run,generation,active FROM run_lifecycle WHERE active=1'+(ids.length?' OR run IN ('+ids.map(()=>'?').join(',')+')':'')).bind(...ids).all()).results;
  const byRun=new Map(existing.map(r=>[r.run,r]));
- const epochs={},changes=[];
+ const epochs={},changes=[];let reactivated=false;
  for(const run of next){
   const prior=byRun.get(run),persisted=old?.eventEpochs?.[run];
   let generation=prior?.generation||1;
-  if(previous.has(run))generation=Math.max(generation+(prior?.active===0?1:0),Number.isInteger(persisted)?persisted:1);
-  else if(prior)generation=prior.generation+1;
-  else if(await db.prepare('SELECT id FROM handoffs WHERE run=? LIMIT 1').bind(run).first())generation=2;
+  if(previous.has(run)){generation=Math.max(generation+(prior?.active===0?1:0),Number.isInteger(persisted)?persisted:1);if(prior?.active===0)reactivated=true;}
+  else if(prior){generation=prior.generation+1;reactivated=true;}
+  else if(await db.prepare('SELECT id FROM handoffs WHERE run=? LIMIT 1').bind(run).first()){generation=2;reactivated=true;}
   epochs[run]=generation;
   if(!prior||prior.active!==1||prior.generation!==generation)changes.push({run,generation,active:1});
  }
  for(const row of existing)if(row.active===1&&!next.has(row.run))changes.push({run:row.run,generation:row.generation,active:0});
  for(const run of previous)if(!next.has(run)&&!byRun.has(run))changes.push({run,generation:old?.eventEpochs?.[run]||1,active:0});
- return {epochs,changes};
-}
-async function persistGenerations(db,changes){
- if(!changes.length)return;
- const t=iso();
- await db.batch(changes.map(x=>db.prepare('INSERT INTO run_lifecycle(run,generation,active,updated) VALUES(?,?,?,?) ON CONFLICT(run) DO UPDATE SET generation=excluded.generation,active=excluded.active,updated=excluded.updated').bind(x.run,x.generation,x.active,t)));
+ return {epochs,changes,reactivated};
 }
 async function workflowIngest(db,data,env,source,actionMarker=null){
  validateSnapshot(data);data={...data,runs:data.runs.map(projectRunCreative)};
@@ -438,13 +436,16 @@ async function workflowIngest(db,data,env,source,actionMarker=null){
  const old=await currentWorkflow(db);
  if(data.runs.some(r=>(old?.runs||[]).some(o=>o.run===r.run&&o.revision>r.revision)))throw Error('Stale revision');
  const generations=await eventGenerations(db,old,data.runs);
+ // The durable run lifecycle is independent of either publisher's clock.
+ // A previously deleted ID is eligible again only after genuine native
+ // current-main tree reconciliation; never-seen runs remain push eligible.
+ if(generations.reactivated&&source!=='native'&&source!=='webhook')throw Error('Stale or unverified run resurrection; native current-main reconciliation required');
+ const observationMarker=await prepareObservation(db,data,source);
  await saveCheckpoint(db); // keep last verified state if a replacement is interrupted
  // Ingest atomically commits the new workflow and handoffs. Defer push
  // deliveries until obsolete pending deliveries have been cancelled.
- const result=await ingest(db,{...data,eventEpochs:generations.epochs},{...env,VAPID_PRIVATE_JWK:undefined},actionMarker);
- await persistGenerations(db,generations.changes);
+ const result=await ingest(db,{...data,eventEpochs:generations.epochs},{...env,VAPID_PRIVATE_JWK:undefined},actionMarker,observationMarker,generations.changes);
  await discardObsoleteWork(db,data.runs);
- await saveObservation(db,data,source);
  await saveCheckpoint(db);
  result.push=await deliverPush(db,env);
  return result;

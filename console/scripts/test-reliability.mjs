@@ -229,7 +229,8 @@ try{
  env.GITHUB_SNAPSHOT_SECRET='fictitious-separate-snapshot-secret-for-ci';
  const snapshotKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.GITHUB_SNAPSHOT_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  async function signedSnapshot(value,bad=false){const body=JSON.stringify(value),signature=bad?'0'.repeat(64):Buffer.from(await crypto.subtle.sign('HMAC',snapshotKey,new TextEncoder().encode(body))).toString('hex');return worker.fetch(new Request(base+'/hooks/snapshot',{method:'POST',headers:{'content-type':'application/json','X-Pidailey-Snapshot-Signature':'sha256='+signature},body}),env)}
- const latestRun={...run,revision:2};
+ // A never-seen V6 ID remains eligible for signed source creation. Reuse of a deleted ID needs native proof.
+ const latestRun=currentRun({run:"fresh-example",topic:"Synthetic new run",revision:2,assigned:false});
  const pushedAt=new Date(Date.now()+1).toISOString();await new Promise(r=>setTimeout(r,3));
  const snap={schema:1,repository_id:1510420184,owner_id:316597086,ref:'refs/heads/main',head:'9'.repeat(40),observedAt:pushedAt,delivery:'ci-1',sequence:2,runs:[latestRun]};
  const apicool=new Date(Date.now()+3600000).toISOString();
@@ -246,9 +247,9 @@ try{
  assert.equal(workflow().runs[0].revision,2);assert.equal(observation().source,'action');assert.deepEqual(workflow().qa,{});
  // Add previously verified QA to this exact run, then retain only unchanged
  // same-revision data on a later source push. Revision advancement clears it.
- const saved=workflow();saved.qa={example:{verdict:'pass'},deleted:{verdict:'pass'}};raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(saved));
+ const saved=workflow();saved.qa={'fresh-example':{verdict:'pass'},deleted:{verdict:'pass'}};raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(saved));
  await new Promise(r=>setTimeout(r,2));const noChange={...snap,sequence:3,head:'8'.repeat(40),observedAt:new Date().toISOString(),delivery:'ci-same-revision'};
- assert.equal((await signedSnapshot(noChange)).status,202);await processInbox(env);assert.deepEqual(workflow().qa,{example:{verdict:'pass'}});
+ assert.equal((await signedSnapshot(noChange)).status,202);await processInbox(env);assert.deepEqual(workflow().qa,{'fresh-example':{verdict:'pass'}});
  await new Promise(r=>setTimeout(r,2));const newer={...snap,sequence:4,head:'7'.repeat(40),observedAt:new Date().toISOString(),delivery:'ci-revision-3',runs:[{...latestRun,revision:3}]};
  assert.equal((await signedSnapshot(newer)).status,202);await processInbox(env);assert.deepEqual(workflow().qa,{});assert.equal(workflow().runs[0].revision,3);
 
@@ -267,6 +268,46 @@ try{
  queue('coord-old-after-push',{runs:[],githubHead:shaB,observedAt:staleAt});await processInbox(env);
  assert.equal(status('coord-old-after-push').status,'failed');assert.equal(workflow().runs.length,1);
  assert.equal(providerCalls,beforePush);httpError=0;
+ // A legitimate remote clock lead does not establish ancestry. A durable
+ // tombstone requires native current-main proof, while new IDs stay eligible.
+ raw.prepare("UPDATE sync_inbox SET next_attempt='2020-01-01T00:00:00Z' WHERE id='native:github:api-cooldown'").run();
+ const leadAt=new Date(Date.now()+4000).toISOString();
+ const lead={...newer,sequence:5,observedAt:leadAt,delivery:'ci-future-clock'};
+ const delayed={...lead,delivery:'ci-delayed-after-delete'};
+ assert.equal((await signedSnapshot(lead)).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-future-clock').status,'done');assert.equal(observation().observedAt,leadAt);
+ const actionProof=()=>JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='github_action_observation'").get().payload);
+ assert.equal(actionProof().sequence,5);assert.equal(actionProof().observedAt,leadAt);
+ branch='6'.repeat(40);rootTree='a'.repeat(40);runsTree='b'.repeat(40);listing=[];
+ // A marker-write failure must roll back workflow and lifecycle. The trusted
+ // action marker must also remain the last successfully committed sequence.
+ const beforeMarker=observation(),beforeWorkflow=workflow(),beforeAction=actionProof();
+ raw.exec("CREATE TRIGGER reject_marker BEFORE UPDATE ON workspace WHEN NEW.id='github_observation' BEGIN SELECT RAISE(ABORT,'Synthetic marker failure'); END");
+ const failedSigned={...lead,sequence:6,delivery:'ci-atomic-sequence-fail',observedAt:new Date(Date.parse(leadAt)+1).toISOString()};
+ assert.equal((await signedSnapshot(failedSigned)).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-atomic-sequence-fail').status,'failed');assert.deepEqual(workflow(),beforeWorkflow);assert.deepEqual(observation(),beforeMarker);assert.deepEqual(actionProof(),beforeAction);
+ queue('native:github:atomic-fail',{native:'github'});await processInbox(env);
+ assert.equal(status('native:github:atomic-fail').status,'failed');assert.deepEqual(workflow(),beforeWorkflow);assert.deepEqual(observation(),beforeMarker);assert.deepEqual(actionProof(),beforeAction);
+ assert.equal(raw.prepare("SELECT active FROM run_lifecycle WHERE run=?").get(latestRun.run).active,1);
+ raw.exec('DROP TRIGGER reject_marker');
+ queue('native:github:clock-delete',{native:'github'});await processInbox(env);
+ assert.equal(status('native:github:clock-delete').status,'done');assert.equal(workflow().runs.length,0);
+ assert.equal(observation().sha,branch);assert.equal(observation().source,'native');assert.deepEqual(observation().runs,[]);assert.deepEqual(actionProof(),beforeAction);
+ assert(Date.parse(observation().observedAt)<Date.parse(leadAt)); // preserve local timestamp
+ assert.equal(raw.prepare("SELECT active FROM run_lifecycle WHERE run=?").get(latestRun.run).active,0);
+ const tombstoneCount=providerCalls;
+ assert.equal((await signedSnapshot(delayed)).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-delayed-after-delete').status,'failed');assert.equal(status('snapshot:ci-delayed-after-delete').failure_kind,'stale');
+ assert.equal(workflow().runs.length,0);assert.equal(observation().sha,branch);assert.equal(providerCalls,tombstoneCount);assert.deepEqual(actionProof(),beforeAction);
+ queue('coord-tombstone',{runs:[run],githubHead:shaA,observedAt:new Date(Date.now()+3000).toISOString()});
+ await processInbox(env);assert.equal(status('coord-tombstone').failure_kind,'stale');assert.equal(workflow().runs.length,0);
+ assert.equal(providerCalls,tombstoneCount);
+ // Native re-create of the original historical ID is permitted and retains
+ // its prior generations, never creating a stale signed handoff.
+ branch=shaC;rootTree='2'.repeat(40);runsTree='3'.repeat(40);listing=['example'];immutableState={...run,topic:'Native verified recreation'};
+ queue('native:github:tombstone-recreate',{native:'github'});await processInbox(env);
+ assert.equal(status('native:github:tombstone-recreate').status,'done');assert.equal(workflow().runs[0].run,'example');assert.equal(workflow().eventEpochs.example,3);
+ assert.equal(observation().sha,shaC);assert.equal(observation().runs[0].run,'example');
  // Independent dashboard read guard: a current cache must never expose
  // raw quotes, intake extras, notes or invalid assignment information.
  const oldCache=raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload;

@@ -86,7 +86,7 @@ function validateSnapshot(data){
  for(const r of data.runs)if(r.version!==6)throw Error("Unsupported workflow snapshot");
  if(data.roster!==undefined)validateRoster(data.roster,data.drives||[]);else if(data.drives?.length)throw Error("Drive snapshots require authoritative MCP roster");
 }
-async function ingest(db,data,env={},actionMarker=null){
+async function ingest(db,data,env={},actionMarker=null,observationMarker=null,generationChanges=[]){
  validateSnapshot(data);data={...data,runs:data.runs.map(projectRunCreative)};if(data.roster!==undefined)await applyRoster(db,{roster:data.roster,drives:data.drives||[]});const t=now(),old=await row(db),events=[],noticeCategories=new Map();let prev=new Map((old?.runs||[]).map(s=>[s.run,s]));
  const batch=[];
  const eventID=(s,suffix)=>s.run+((data.eventEpochs||{})[s.run]>1?':g'+data.eventEpochs[s.run]:'')+':'+s.revision+':'+suffix;
@@ -103,6 +103,11 @@ async function ingest(db,data,env={},actionMarker=null){
  // This private marker comes only from the verified HMAC source-push
  // processor, never browser/coordinator JSON. Commit it with run state.
  if(actionMarker)batch.push(db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_action_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(actionMarker),t));
+ // The private exact-source observation and lifecycle changes must share the
+ // same atomic batch as workflow and trusted signed sequence; never leave a
+ // new run set behind an older source marker if a later write fails.
+ if(observationMarker)batch.push(db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(observationMarker),t));
+ for(const x of generationChanges)batch.push(db.prepare('INSERT INTO run_lifecycle(run,generation,active,updated) VALUES(?,?,?,?) ON CONFLICT(run) DO UPDATE SET generation=excluded.generation,active=excluded.active,updated=excluded.updated').bind(x.run,x.generation,x.active,t));
 
  for(const e of events){const notice=eventNoticeStatement(db,e.id,noticeCategories.get(e.id),policyReady(env),Date.parse(t));if(notice)batch.push(notice);batch.push(db.prepare("INSERT OR IGNORE INTO handoffs(id,run,revision,title,detail,created) VALUES(?,?,?,?,?,?)").bind(e.id,e.run,e.revision,e.title,e.detail,e.created))}
  if(data.analytics?.status==="ok"&&Array.isArray(data.analytics.videos)&&data.analytics.videos.length)batch.push(db.prepare("INSERT OR IGNORE INTO analytics_history(id,payload,updated) VALUES(?,?,?)").bind(data.analytics.date||t.slice(0,10),JSON.stringify(data.analytics),t));
