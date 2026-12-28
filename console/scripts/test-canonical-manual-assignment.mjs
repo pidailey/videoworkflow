@@ -14,10 +14,10 @@ function database(){
  class Statement{constructor(text,params=[]){this.text=text;this.params=params}bind(...params){return new Statement(this.text,params)}result(){return {results:sql.prepare(this.text).all(...this.params),meta:{changes:sql.prepare('SELECT changes() n').get().n}}}async first(){return sql.prepare(this.text).get(...this.params)||null}async all(){return this.result()}}
  return {sql,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(x=>x.result());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}}
 }
-const db=database(),portal=database(),run='fixture-manual-run',head='a'.repeat(40),newHead='b'.repeat(40),ids=['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'];
+const v6=process.argv.includes('--v6'),db=database(),portal=database(),run='fixture-manual-run',head='a'.repeat(40),newHead='b'.repeat(40),ids=v6?['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']:['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'];
 db.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
 portal.sql.exec("CREATE TABLE portal_accounts(id TEXT,email TEXT,status TEXT,access TEXT,revision INTEGER);CREATE TABLE portal_sessions(id TEXT,account_id TEXT,expires INTEGER)");
-const initial={run,topic:'Synthetic fixture',format:'clip',version:5,revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
+const initial={run,topic:'Synthetic fixture',format:'clip',version:v6?6:5,...(v6?{intake:{version:2,topic_confirmed:true,direction_authorized:'Synthetic topic confirmed',source_kind:'topic'}}:{}),revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
 const python=spawnSync('python3',['-c',`import json,sys,hashlib
 s=json.load(sys.stdin);s["minutes"]=0.0
 a={"artifacts":[{"type":"thumbnail","verified":False,"duration":0.0}]}
@@ -29,7 +29,7 @@ const initialState=JSON.parse(stateText),display={...initialState,artifacts:JSON
 const stamp=new Date().toISOString();
 for(const [id,value] of [['workflow',{runs:[display],eventEpochs:{[run]:1}}],['github_observation',{sha:head,observedAt:stamp,source:'action',runs:[{run,revision:1}]}],['github_action_observation',{head,observedAt:stamp,sequence:1}]])db.sql.prepare('INSERT INTO workspace VALUES(?,?,?)').run(id,JSON.stringify(value),stamp);
 db.sql.prepare('INSERT INTO run_lifecycle VALUES(?,?,?,?)').run(run,1,1,stamp);
-const config=readFileSync(new URL('../../workflow.json',import.meta.url),'utf8');
+const config=readFileSync(new URL('../../workflow.json',import.meta.url),'utf8'),legacy=readFileSync(new URL('../../workflow-v5.json',import.meta.url),'utf8');
 const digestBlob=text=>createHash('sha1').update('blob '+Buffer.byteLength(text)+'\0').update(text).digest('hex');
 const blob=text=>({oid:digestBlob(text),text,byteSize:Buffer.byteLength(text),isBinary:false,isTruncated:false});
 const ent=(name,text)=>({name,mode:33188,type:'blob',object:{oid:digestBlob(text)}});
@@ -40,8 +40,8 @@ const fake=async(url,options)=>{
  const q=JSON.parse(options.body);operations.push(q.operationName);
  if(q.operationName==='ManualAssignmentReadiness')return Response.json({data:{repository:{...identity,viewerPermission:'WRITE'}}});
  if(q.operationName==='ManualAssignmentSource'){
-  assert.equal(q.variables.state,head+':runs/'+run+'/state.json');assert.equal(q.variables.arts,head+':runs/'+run+'/artifacts.json');assert.equal(q.variables.workflow,head+':workflow.json');
-  return Response.json({data:{repository:{...identity,...(wrongIdentity?{databaseId:0}:{}),ref:{target:{oid:wrongHead?newHead:head}},base:{oid:head,tree:{entries:[ent('workflow.json',config)]}},runTree:{entries:[ent('state.json',stateText),ent('artifacts.json',artsText)]},state:blob(stateText),arts:blob(artsText),workflow:blob(config),status:null}}})
+  assert.equal(q.variables.state,head+':runs/'+run+'/state.json');assert.equal(q.variables.arts,head+':runs/'+run+'/artifacts.json');assert.equal(q.variables.workflow,head+':workflow.json');assert.equal(q.variables.legacyWorkflow,head+':workflow-v5.json');
+  return Response.json({data:{repository:{...identity,...(wrongIdentity?{databaseId:0}:{}),ref:{target:{oid:wrongHead?newHead:head}},base:{oid:head,tree:{entries:[ent('workflow.json',config),ent('workflow-v5.json',legacy)]}},runTree:{entries:[ent('state.json',stateText),ent('artifacts.json',artsText)]},state:blob(stateText),arts:blob(artsText),workflow:blob(config),legacyWorkflow:blob(legacy),status:null}}})
  }
  if(q.operationName==='ManualAssignmentCommit'){
   const input=q.variables.input;
@@ -95,3 +95,5 @@ try{
  portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'ChatGPT');
 }finally{globalThis.fetch=oldFetch}
 console.log('PASS: exact manual canonical GitHub source+branch CAS+readback, Python journal float parity, no-op, source/role/credential/repo conflicts, no provider proof, actual Console/Portal gateway Full/Read-only/None');
+
+if(!v6){const child=spawnSync(process.execPath,['--import',new URL('./test-workers-runtime.mjs',import.meta.url).pathname,new URL(import.meta.url).pathname,'--v6'],{encoding:'utf8',timeout:30000});assert.equal(child.status,0,child.stderr);console.log('PASS: v6 canonical intake writer, exact graph version and journal');}

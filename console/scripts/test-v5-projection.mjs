@@ -35,3 +35,37 @@ for(const change of [r=>r.assignment_log[0].policy='manual-v5',r=>r.manual_assig
 }
 const v4={...base,version:4,creative:{mode:'reference'}};assert.deepEqual(projectRunCreative(v4).creative,{mode:'reference'});
 console.log('PASS v5 safe projection: all unassigned, private field redaction, exact manual authorization+style digest, alias, idempotence, malformed rejection, legacy v4');
+
+// v6 keeps receipt schema/policy strings but binds the new canonical intake ID.
+// Historical v5 projection above remains byte-for-byte compatible.
+const v6IDs=['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'];
+const clip6IDs=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+const v6Base=(format='short',source_kind='topic')=>{
+ const ids=format==='clip'?clip6IDs:v6IDs;
+ return {run:'synthetic-v6-'+format,topic:source_kind==='topic'?'Authorized synthetic topic':'',format,version:6,revision:2,
+ steps:Object.fromEntries(ids.map(x=>[x,{state:'pending'}])),manual_assignments:Object.fromEntries(ids.map(x=>[x,null])),
+ approvals:{topic:'pending',storyline:'pending',...(format!=='clip'?{render:'pending'}:{}),final:'pending'},
+ intake:{version:2,source_kind,topic_confirmed:source_kind==='topic',direction_authorized:privateQuote,...(source_kind==='topic'?{topic_quote:privateQuote}:{})},
+ ...(format==='clip'?{}:{creative:source_kind==='reference'?{mode:'reference'}:{...controls,mode:'default'}}),artifacts:[]};
+};
+for(const [format,source] of [['short','topic'],['video','reference'],['clip','topic'],['clip','clip_source']]){
+ const s=v6Base(format,source),p=projectRunCreative(s);
+ assert.equal(p.version,6);assert.equal(p.intake.version,2);assert.equal(p.intake.source_kind,source);assert.equal(p.steps['01-reference'].state,'pending');assert(!('05-reference' in p.steps));assert(!JSON.stringify(p).includes('PRIVATE'));assert.deepEqual(projectRunCreative(p),p);
+}
+const v6Ref=v6Base('video','reference'),v6Quote='Full Access confirmed manual handoff of 01-reference to Gemini at revision 1';
+v6Ref.manual_assignments['01-reference']={...external,owner_quote_sha256:sha(v6Quote)};
+v6Ref.assignment_log=[{...ext.assignment_log[0],step:'01-reference',quote:v6Quote}];
+v6Ref.steps['01-reference']={state:'done',agent:'Gemini',updated:stamp,report_sha256:report};
+v6Ref.creative={...controls,style_manifest:{...core,digest:sha(canonical(core))}};
+const v6RefProjected=projectRunCreative(v6Ref);
+assert.equal(v6RefProjected.creative.style_manifest.reference_report_sha256,report);assert.equal(manualReady(v6RefProjected,'01-reference',999999),true);assert.deepEqual(projectRunCreative(v6RefProjected),v6RefProjected);
+for(const change of [
+ r=>r.steps['01-reference'].state='skipped',r=>delete r.steps['03-hooks'],r=>r.steps['05-reference']={state:'pending'},r=>r.intake.version=1,r=>delete r.intake,
+ r=>r.intake.source_kind='clip_source',r=>delete r.creative.style_manifest,r=>r.steps['01-reference'].report_sha256='f'.repeat(64),
+ r=>r.assignment_log[0].step='05-reference',r=>r.manual_assignments['01-reference'].owner_quote_sha256=sha(extQuote),
+ r=>{r.steps['02-research']={state:'claimed',agent:'Gemini'};r.manual_assignments['02-research']={...rec,agent:'Gemini',owner_quote_sha256:sha(privateQuote)};r.assignment_log.push({...selected.assignment_log[0],step:'02-research',to:'Gemini'})}
+]){const v=structuredClone(v6Ref);change(v);assert.throws(()=>projectRunCreative(v),/Invalid creative run projection/)}
+const missingTopic=v6Base();missingTopic.topic='';missingTopic.intake.topic_confirmed=false;delete missingTopic.intake.topic_quote;
+missingTopic.manual_assignments['01-reference']=v6Ref.manual_assignments['01-reference'];missingTopic.assignment_log=v6Ref.assignment_log;missingTopic.steps['01-reference']=v6Ref.steps['01-reference'];
+assert.throws(()=>projectRunCreative(missingTopic),/Invalid creative run projection/);
+console.log('PASS v6 exact graph and required intake across topic/reference/clip, manifest bound to 01 and manual receipt bound to actual ID, old ID/missing stage/skip/malformed intake rejected');

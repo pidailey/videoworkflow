@@ -170,6 +170,61 @@ class ExactSnapshotTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
 
 
+    def test_v6_clip_intake_projection(self):
+        from exact_snapshot import project_run, project_creative_run, V6_CLIP_STEPS
+        state={"run":"demo", "topic":"Synthetic topic", "format":"clip","version":6,"revision":1,
+               "steps":{k:{"state":"pending"} for k in V6_CLIP_STEPS},
+               "manual_assignments":{k:None for k in V6_CLIP_STEPS},"approvals":{"topic":"pending"},
+               "reference":"https://example.test/private-reference",
+               "intake":{"version":2,"source_kind":"clip_source","topic_confirmed":True,"direction_authorized":"PRIVATE owner authorization"}}
+        candidate=project_run("demo",state,{"artifacts":[]})
+        self.assertEqual(candidate["intake"],{"version":2,"source_kind":"clip_source","topic_confirmed":True,"direction_authorized":True})
+        self.assertEqual(project_creative_run(candidate),candidate)
+        self.assertNotIn("PRIVATE",json.dumps(candidate))
+        self.assertNotIn("example.test",json.dumps(candidate))
+        state["steps"]["01-reference"]["state"]="skipped"
+        with self.assertRaises(SnapshotError):project_run("demo",state,{"artifacts":[]})
+
+    def test_v6_downstream_requires_topic_dependencies_and_gate(self):
+        import copy, hashlib
+        from exact_snapshot import project_run, V6_CLIP_STEPS, project_creative_run
+        stamp="2026-01-01T00:00:00+00:00"
+        state={"run":"demo","topic":"Approved topic","format":"clip","version":6,"revision":4,
+               "steps":{k:{"state":"pending"} for k in V6_CLIP_STEPS},
+               "manual_assignments":{k:None for k in V6_CLIP_STEPS},
+               "assignment_log":[],"approvals":{"topic":"approved"},
+               "intake":{"version":2,"source_kind":"clip_source","topic_confirmed":True,"direction_authorized":"owner reviewed"}}
+        def assign(s,sid,status):
+            quote=f"Full Access confirmed manual handoff of {sid} to Gemini at revision 1"
+            rec={"agent":"Gemini","mode":"manual_external","source_head":"a"*40,"source_revision":1,"selection_revision":1,
+                 "input_digest":"c"*64,"receipt_sha256":"e"*64,"owner_quote_sha256":hashlib.sha256(quote.encode()).hexdigest(),
+                 "iat":1,"exp":300,"at":stamp}
+            s["manual_assignments"][sid]=rec
+            s["assignment_log"].append({"step":sid,"policy":"manual-external-v5","to":"Gemini","source_revision":1,
+                                        "receipt_sha256":rec["receipt_sha256"],"at":stamp,"quote":quote})
+            s["steps"][sid]={"state":status,"agent":"Gemini",**({"report_sha256":"b"*64} if status=="done" else {})}
+        for sid,status in (("01-reference","done"),("02-research","done"),("04-script","claimed")):assign(state,sid,status)
+        p=project_run("demo",state,{"artifacts":[]})
+        self.assertEqual(project_creative_run(p),p)
+        # Each mutation independently violates one downstream gate.
+        for mutate in (lambda r:r.update(topic=""),
+                       lambda r:r["steps"]["01-reference"].update(state="pending"),
+                       lambda r:r["steps"]["02-research"].update(state="pending"),
+                       lambda r:r["approvals"].update(topic="pending")):
+            bad=copy.deepcopy(state);mutate(bad)
+            if not bad["topic"]:bad["intake"]["topic_confirmed"]=False
+            with self.assertRaises(SnapshotError):project_run("demo",bad,{"artifacts":[]})
+        # V5 historical projection is not subjected to the newly introduced
+        # v6 source kind / dependency rule or renumbering.
+        old=copy.deepcopy(state);old.update(version=5,topic="",intake={"version":1,"topic_confirmed":False,"direction_authorized":True})
+        old["steps"]={"01-research":{"state":"pending"},"03-script":{"state":"pending"}}
+        old["manual_assignments"]={k:None for k in old["steps"]};old["assignment_log"]=[]
+        old["approvals"]={"topic":"pending"};assign(old,"03-script","claimed")
+        legacy=project_run("demo",old,{"artifacts":[]})
+        self.assertEqual(legacy["steps"]["03-script"]["state"],"claimed")
+        self.assertNotIn("04-script",legacy["steps"])
+        self.assertEqual(project_creative_run(legacy),legacy)
+
     def test_v5_snapshot_redacts_and_preserves_explicit_manual_proof(self):
         import hashlib
         from exact_snapshot import project_creative_run

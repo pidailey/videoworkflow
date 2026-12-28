@@ -413,7 +413,7 @@ dctx.qa=()=>'<p>Read-only QA</p>';vm.runInContext(techFixture+toolsCode,dctx);
 assert(vm.runInContext('validGraph(graphDependencies(null))',dctx));
 assert(!vm.runInContext('validGraph({"01-research":["02-hooks"],"02-hooks":["01-research"]})',dctx));
 assert(!vm.runInContext('validGraph({"01-research":["unknown"]})',dctx));
-assert.equal(vm.runInContext('graphDependencies(null)["01-research"][0]',dctx),'05-reference');
+assert.equal(vm.runInContext('graphDependencies(null)["02-research"][0]',dctx),'01-reference');
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtu.be/abcdefghijk"}).reference',dctx),'https://youtu.be/abcdefghijk');
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"clip",brief:"B",reference:"https://youtu.be/abcdefghijk"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtube.com/"})',dctx),null);

@@ -26,7 +26,11 @@ def validate(config, draft):
     # Preserve the historical v4 base and lock both intake edges. Proposals
     # for other steps can be authored against either graph.
     overrides = config.get("creative_flow", {})
-    if overrides and proposed.get("01-research") == ["05-reference"]:
+    if config.get("version", 2) >= 6:
+        current = graph(config)
+        if proposed.get("01-reference") != [] or proposed.get("02-research") != current.get("02-research"):
+            raise ValueError("required intake order is fixed")
+    elif overrides and proposed.get("01-research") == ["05-reference"]:
         current = graph(config)
     if any(proposed.get(k) != current[k] for k in overrides):
         raise ValueError("reference intake order is fixed")
@@ -52,7 +56,7 @@ def validate(config, draft):
         if not deps<=after[node]:
             raise ValueError(f"proposal removes an existing prerequisite for {node}")
     # Old proposals cannot change the parallel graph. New ones keep intake first.
-    if not current.get("01-research") and "05-reference" in proposed and "03-script" in proposed and "reference" in [s.get("optional") for s in steps]:
+    if config.get("version",2) < 6 and not current.get("01-research") and "05-reference" in proposed and "03-script" in proposed and "reference" in [s.get("optional") for s in steps]:
         if "03-script" in after["05-reference"] or "05-reference" in after["03-script"]:
             raise ValueError("optional reference and script branches must remain parallel")
     result=copy.deepcopy(config)

@@ -94,12 +94,29 @@ def jload(p, default=None):
 
 def jdump(p, d): write(p, json.dumps(d, indent=1, ensure_ascii=False) + "\n")
 
+# Canonical identifiers are version-bound, never aliases accepted from an
+# owner or receipt. Map internal semantic checks only; external IDs must match
+# the selected graph. Historical journals and reports keep their exact names.
+V6_IDS = {"05-reference":"01-reference", "01-research":"02-research",
+          "02-hooks":"03-hooks", "03-script":"04-script", "04-critic":"05-critic"}
+
+def definition(root, version=None):
+    root=Path(root)
+    wf=jload(root/"workflow.json")
+    if version is None: return wf
+    if type(version) is not int or version < 2 or version > wf["version"]:
+        raise Err("unsupported recorded workflow version")
+    if wf["version"] >= 6 and version < 6:
+        wf=jload(root/"workflow-v5.json")
+        if wf.get("version") != 5: raise Err("historical workflow definition is not v5")
+    return wf
+
 class Run:
     def __init__(self, root, name):
         if not name or "/" in name or "\\" in name or name.startswith((".", "_")): raise Err("invalid run name")
         self.root, self.name = Path(root), name
         self.dir = self.root / "runs" / name
-        self.wf = jload(self.root / "workflow.json")
+        self.wf = definition(self.root)
         self.steps = {s["id"]: s for s in self.wf["steps"]}
     def use(self, fmt):
         if fmt not in self.wf["formats"]: raise Err(f"unknown format {fmt}")
@@ -135,13 +152,41 @@ class Run:
         if unknown: raise Err(f"unknown cover step: {', '.join(sorted(unknown))}")
         if manual and set(self.state["manual_assignments"]) != set(self.steps): raise Err("manual assignment map differs from workflow graph")
     def manual(self): return getattr(self, "state", {}).get("version", 0) >= manual_policy.VERSION
-    def intake(self): return self.state.get("intake", {}).get("version") == 1
+    def v6(self): return getattr(self, "state", {}).get("version", self.wf["version"]) >= 6
+    def sid(self, legacy_id): return V6_IDS.get(legacy_id, legacy_id) if self.v6() else legacy_id
+    def semantic_step(self, sid):
+        return next((old for old, new in V6_IDS.items() if new == sid), sid) if self.v6() else sid
+    def intake(self): return self.state.get("intake", {}).get("version") == (2 if self.v6() else 1)
+    def direct_intake(self): return self.v6() and self.intake() and not self.reference_intake()
+    def check_intake(self):
+        if not self.v6(): return
+        i=self.state.get("intake", {})
+        kind=i.get("source_kind")
+        ref=self.state.get("reference")
+        c=self.state.get("creative")
+        fmt=self.state.get("format")
+        if not (self.intake() and isinstance(i.get("direction_authorized"),str) and i["direction_authorized"].strip()
+                and type(i.get("topic_confirmed")) is bool and kind in ("topic","reference","clip_source")
+                and (i["topic_confirmed"] == bool(isinstance(self.state.get("topic"),str) and self.state["topic"].strip()))
+                and (not i["topic_confirmed"] or isinstance(i.get("topic_quote"),str) and i["topic_quote"].strip())):
+            raise Err("v6 intake choice or topic confirmation is invalid")
+        if kind=="topic" and ref or kind!="topic" and (not ref or public_reference(ref)!=ref):
+            raise Err("v6 intake reference/source choice is invalid")
+        if fmt=="clip":
+            if kind=="reference" or c is not None: raise Err("clip intake cannot authorize visual style extraction")
+        elif kind=="clip_source" or not isinstance(c,dict) or c.get("mode") not in ("reference","original","default","saved") or (c.get("mode")=="reference")!=(kind=="reference"):
+            raise Err("v6 intake and creative direction do not match")
+        if isinstance(c,dict) and kind!="reference" and "style_manifest" in c:
+            raise Err("non-reference intake cannot claim a reference publication manifest")
+        if self.st(self.sid("05-reference"))["state"]=="skipped":
+            raise Err("v6 intake is required and cannot be skipped")
+
     def reference_intake(self): return self.intake() and self.state.get("creative", {}).get("mode") == "reference"
     def pinned_style(self):
         if not self.reference_intake(): return None
         c=self.state["creative"]
-        report=self.dir / self.step("05")["report"]
-        if self.st("05-reference")["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st("05-reference").get("report_sha256"):
+        report=self.dir / self.step(self.sid("05-reference"))["report"]
+        if self.st(self.sid("05-reference"))["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st(self.sid("05-reference")).get("report_sha256"):
             raise Err("Verify the current reference style before research or production")
         try:
             proof=style_manifest.verify(self.root,c.get("style_manifest"),c.get("presets"),file_sha256(report))
@@ -153,9 +198,11 @@ class Run:
         return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
+        self.wf = definition(self.root, self.state.get("version", 2))
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
         if self.manual():
+            self.check_intake()
             logs=self.state.get("revision_log", [])
             entry=logs[-1] if logs else {}
             if (entry.get("revision")!=self.state["revision"] or entry.get("state_sha256")!=digest({k:v for k,v in self.state.items() if k!="revision_log"})
@@ -186,13 +233,13 @@ class Run:
         return state == "done" or (state == "skipped" and bool(self.steps[sid].get("optional")))
     def approval_reports(self, gate):
         reports = {
-            "topic": ["01-research"],
-            "storyline": ["03-script", "04-critic"],
-            "render": ["03-script", "04-critic", "06-art", "07-voice", "08-motion"],
-            "final": ["03-script", "04-critic", "09-render-qa", "10-package", "11-quality-check"],
+            "topic": [self.sid("01-research")],
+            "storyline": [self.sid("03-script"), self.sid("04-critic")],
+            "render": [self.sid("03-script"), self.sid("04-critic"), "06-art", "07-voice", "08-motion"],
+            "final": [self.sid("03-script"), self.sid("04-critic"), "09-render-qa", "10-package", "11-quality-check"],
         }[gate]
-        if self.state.get("creative") and self.st("05-reference")["state"] == "done":
-            reports = ["05-reference", *reports]
+        if (self.v6() or self.state.get("creative")) and self.st(self.sid("05-reference"))["state"] == "done":
+            reports = [self.sid("05-reference"), *reports]
         return [sid for sid in reports if sid in self.steps]
 
     def approval_scope(self, gate, backend=None):
@@ -267,11 +314,20 @@ class Run:
                 out.insert(0,"manual agent assignment required")
             elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.assignment_current(record):
                 out.insert(0,"fresh verified agent capability required")
-        if self.intake() and s["id"] != "05-reference":
+        if self.intake() and s["id"] != self.sid("05-reference"):
+            if self.v6():
+                first=self.sid("05-reference")
+                report=self.dir/self.steps[first]["report"]
+                if self.st(first)["state"]!="done": out.append("required intake not complete")
+                elif not report.is_file() or file_sha256(report)!=self.st(first).get("report_sha256"):
+                    out.append("required intake report changed; recover and review")
             if not self.state["intake"].get("topic_confirmed") or not self.state.get("topic"):
                 out.append("explicit topic confirmation required after direction/reference review")
-            if self.reference_intake() and self.st("05-reference")["state"]=="done":
+            if self.reference_intake() and self.st(self.sid("05-reference"))["state"]=="done":
                 try: self.pinned_style()
+                except Err as exc: out.append(str(exc))
+            elif self.direct_intake() and self.state.get("creative") and self.st(self.sid("05-reference"))["state"]=="done":
+                try: codevideo_pair(self)
                 except Err as exc: out.append(str(exc))
         if self.modern():
             for dep in s["deps"]:
@@ -280,7 +336,7 @@ class Run:
                 if expected and (not report.is_file() or file_sha256(report) != expected):
                     out.append(f"dependency {dep} report changed; recover and review")
             if (not out and s["id"] in ("06-art", "08-motion", "09-render-qa")
-                    and "05-reference" in self.steps and self.satisfied("05-reference")):
+                    and self.state.get("format")!="clip" and self.sid("05-reference") in self.steps and self.satisfied(self.sid("05-reference"))):
                 try: codevideo_pair(self, check_plan=s["id"] != "06-art")
                 except Err as exc: out.append(str(exc))
         if s["id"]=="09-render-qa" and self.state.get("render_backend")=="colab" and self.st(s["id"])["state"] not in ("done","skipped"):
@@ -352,14 +408,14 @@ class Run:
                         new=dict(earlier)
             self.state["steps"][sid]=new
         self.state["approvals"]["final"]="pending"; self.state.pop("publication",None)
-        sources={"topic":"01-research","storyline":"04-critic","render":"08-motion","final":"11-quality-check"}
+        sources={"topic":self.sid("01-research"),"storyline":self.sid("04-critic"),"render":"08-motion","final":"11-quality-check"}
         # Reach a consistent safe frontier, dropping any stale gate and
         # dependent done states. Never import/replay prior approval entries.
         while True:
             changed=False
             for gate,prior in sources.items():
                 if gate not in self.state["approvals"] or self.state["approvals"][gate]!="approved": continue
-                if prior not in self.steps: prior="03-script"
+                if prior not in self.steps: prior=self.sid("03-script")
                 spec=next(s for s in self.steps.values() if s["gate"]==gate)
                 if self.st(prior)["state"]!="done" or not self.gate_approved(spec):
                     self.state["approvals"][gate]="pending"; changed=True
@@ -372,10 +428,11 @@ class Run:
             remaining=[a for a in self.arts["artifacts"] if a["type"] in keep]
             if remaining!=self.arts["artifacts"]: self.arts["artifacts"]=remaining;changed=True
             if not changed: break
-        if self.state.get("creative") and not self.satisfied("05-reference"):
+        if self.state.get("creative") and not self.satisfied(self.sid("05-reference")) and (not self.v6() or self.reference_intake()):
             self.state["creative"] = {"mode": "reference"}
             if self.intake():
                 self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
+                if self.v6(): self.state["intake"].pop("topic_quote",None)
         self.state.setdefault("recovery_log",[]).append({"action":"restore","checkpoint_revision":older,
              "from_revision":self.state["revision"],"quote":quote,"reason":reason,"at":stamp})
         jdump(self.dir/"artifacts.json",self.arts);self.save()
@@ -394,12 +451,13 @@ class Run:
         for i in affected:
             if self.steps[i].get("optional") and self.st(i)["state"]=="skipped": continue
             self.state["steps"][i]={"state":"pending","updated":stamp}
-        if "05-reference" in affected and self.state.get("creative"):
+        if self.sid("05-reference") in affected and self.state.get("creative") and (not self.v6() or self.reference_intake()):
             self.state["creative"] = {"mode": "reference"}
             if self.intake():
                 self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
+                if self.v6(): self.state["intake"].pop("topic_quote",None)
         self.state["steps"][sid]["note"]="Owner recovery: "+reason
-        sources={"topic":{"01-research"},"storyline":{"03-script","04-critic"},
+        sources={"topic":{self.sid("01-research")},"storyline":{self.sid("03-script"),self.sid("04-critic")},
                  "render":{"06-art","07-voice","08-motion"},"final":{"09-render-qa","10-package","11-quality-check"}}
         for gate,inputs in sources.items():
             if gate in self.state["approvals"] and affected.intersection(inputs): self.state["approvals"][gate]="pending"
@@ -425,7 +483,7 @@ class Run:
         a = self.state["approvals"]
         rows = [f"| {s['id']} | {s['agent'] or 'Unassigned'} | {self.st(s['id'])['state']} | {self.st(s['id']).get('updated','')} | {self.st(s['id']).get('note','')} |" for s in self.steps.values()]
         return "\n".join([f"# STATUS — {self.name}", "", "<!-- generated from state.json; do not edit -->", "",
-            f"- Topic: {self.state.get('topic','')}", *([f"- Visual reference: {self.state.get('reference') or 'none (optional)'}"] if self.modern() else []), f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
+            f"- Topic: {self.state.get('topic','')}", *([f"- {'Source lead' if self.v6() and self.state.get('format')=='clip' else 'Visual reference'}: {self.state.get('reference') or ('none (topic intake)' if self.v6() else 'none (optional)')}"] if self.modern() else []), f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
             *(["- Direction: " + self.state["creative"]["mode"]] if self.state.get("creative") else []),
             "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.steps["09-render-qa"]["gate"] == "render"),
             f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.steps['09-render-qa']['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
@@ -602,6 +660,23 @@ def decisions(sid, report):
     return fields
 
 
+def intake_report(r, body):
+    """Require a real handoff for the first stage, including non-reference routes."""
+    handoff=section(body) or ""
+    bullets=re.findall(r"(?m)^- [A-Za-z][A-Za-z ]*: (\S.*)$",handoff)
+    if len(bullets)<2:
+        raise Err("Intake report requires at least two substantive labelled handoff bullets")
+    if r.state["intake"]["source_kind"]=="topic":
+        topic=r.state.get("topic","").strip()
+        if not r.state["intake"].get("topic_confirmed") or not topic or topic not in body:
+            raise Err("Intake report must contain the exact confirmed topic")
+    if r.state["format"]=="clip" and not re.search(r"(?mi)^- (?:Rights|Source limits): \S.+$",handoff):
+        raise Err("Clip intake report must identify source access and rights limits")
+    if r.state["intake"]["source_kind"]=="clip_source" and r.state.get("reference") not in body:
+        raise Err("Clip source intake report must contain the exact authorized source lead")
+    if r.reference_intake() and r.state.get("reference") not in body:
+        raise Err("Reference intake report must identify the exact reviewed reference URL")
+
 def creative_brief(r):
     c = r.state["creative"]
     choice = next((e.get("quote") for e in reversed(r.state.get("approval_log", []))
@@ -684,12 +759,12 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         catalog = jload(r.root / "codevideo/presets/index.json")
         if catalog["schema"] != "pidailey.catalog.v1":
             raise Err("Unknown Codevideo catalog version")
-        if r.st("05-reference")["state"] == "skipped":
+        if r.st(r.sid("05-reference"))["state"] == "skipped" or r.direct_intake():
             ids = r.state.get("creative", {}).get("presets", catalog["defaults"])
         else:
             if report is None:
-                report = r.dir / r.step("05")["report"]
-                if not report.is_file() or file_sha256(report) != r.st("05-reference").get("report_sha256"):
+                report = r.dir / r.step(r.sid("05-reference"))["report"]
+                if not report.is_file() or file_sha256(report) != r.st(r.sid("05-reference")).get("report_sha256"):
                     raise Err("Codevideo reference report missing or changed")
             handoff = section(report.read_text(encoding="utf-8")) or ""
             lines = [line.strip() for line in handoff.splitlines() if line.strip().startswith("- Codevideo ")]
@@ -701,7 +776,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         if not isinstance(ids, dict) or set(ids) != {"motion", "style"}:
             raise Err("Expected both Codevideo presets")
         c = r.state.get("creative")
-        if c and r.st("05-reference")["state"] in ("done","skipped") and c.get("presets") != ids:
+        if c and r.st(r.sid("05-reference"))["state"] in ("done","skipped") and c.get("presets") != ids:
             raise Err("Pinned direction differs from receipt")
         if c and "presets" in c:
             rebuilt = direction(r.root, "saved", plan_controls(c), pinned=True)
@@ -712,7 +787,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         else:
             for kind, key in ids.items():
                 preset(r.root, catalog, kind, key)
-        if r.reference_intake() and r.st("05-reference")["state"] == "done": r.pinned_style()
+        if r.reference_intake() and r.st(r.sid("05-reference"))["state"] == "done": r.pinned_style()
         if check_plan:
             plan = jload(r.dir / "art/plan.json")
             if c and (any(plan.get(k) != v for k, v in plan_controls(c).items()) or
@@ -751,16 +826,18 @@ def context_files(r, sid):
     evidence = set()
     if r.modern():
         deps = set(s["deps"])
-        if s["id"] == "05-reference": files["presets"] = "codevideo/presets/index.json"
-        if r.reference_intake() and s["id"] != "05-reference":
-            deps.add("05-reference")
+        if r.state.get("format")!="clip" and (s["id"] == r.sid("05-reference") or r.v6() and r.state.get("creative")): files["presets"] = "codevideo/presets/index.json"
+        if r.v6() and s["id"] != r.sid("05-reference"):
+            deps.add(r.sid("05-reference"))
+        if r.reference_intake() and s["id"] != r.sid("05-reference"):
+            deps.add(r.sid("05-reference"))
             files["presets"]="codevideo/presets/index.json"
         if s["gate"]:
             deps.update(r.approval_reports(s["gate"]))
         if s["gate"] in ("render", "final"):
             files["evidence_trees"] = [f"{run}/art/", f"{run}/motion/"]
-        if s["id"] in ("06-art", "08-motion", "09-render-qa") and "05-reference" in r.steps:
-            deps.add("05-reference")
+        if s["id"] in ("06-art", "08-motion", "09-render-qa") and r.state.get("format")!="clip" and r.sid("05-reference") in r.steps:
+            deps.add(r.sid("05-reference"))
             files["presets"] = "codevideo/presets/index.json"
             if s["id"] != "06-art":
                 evidence.add(f"{run}/art/plan.json")
@@ -827,16 +904,18 @@ def context(r, sid, known_policy=None):
         if s["id"] in ("10-package", "11-quality-check", "12-upload"):
             review = [a.get("qa", {}).get("style") for a in r.arts["artifacts"] if a["type"] == "final_video" and a.get("verified")]
             out.append("## Decoded style measurements\n" + json.dumps(review))
+    if r.v6() and s["id"]==r.sid("05-reference"):
+        out.append("## Intake choice\n"+json.dumps(r.state["intake"],ensure_ascii=False)+"\nSource: "+str(r.state.get("reference") or "topic")+".")
     if s.get("optional"):
         out.append(f"## Reference learning\nReference: {r.state.get('reference') or 'none; skip this branch'}.")
-    if (r.modern() and s["id"] in ("06-art", "08-motion", "09-render-qa") and "05-reference" in r.steps
-            and r.satisfied("05-reference")):
+    if (r.modern() and s["id"] in ("06-art", "08-motion", "09-render-qa") and r.sid("05-reference") in r.steps
+            and r.state.get("format")!="clip" and r.satisfied(r.sid("05-reference"))):
         try: out.append("## Required Codevideo presets for art/plan.json\n" + json.dumps(plan_controls(r.state["creative"]) if r.state.get("creative", {}).get("presets") else {"presets": codevideo_pair(r)}))
         except Err as exc: out.append(f"Codevideo blocked. {exc}")
-    if r.reference_intake() and s["id"]=="01-research" and r.satisfied("05-reference"):
+    if not r.v6() and r.reference_intake() and s["id"]==r.sid("01-research") and r.satisfied(r.sid("05-reference")):
         try:
             r.pinned_style()
-            out.append("## Verified Muse reference handoff\n"+(section((r.dir/r.step("05")["report"]).read_text(encoding="utf-8")) or ""))
+            out.append(("## Verified reference handoff\n" if r.v6() else "## Verified Muse reference handoff\n")+(section((r.dir/r.step(r.sid("05-reference"))["report"]).read_text(encoding="utf-8")) or ""))
         except Err as exc: out.append("Reference handoff blocked: "+str(exc))
     out.append((R / s["role_file"]).read_text(encoding="utf-8").strip())
     if r.st(s["id"]).get("note"): out.append("## Note\n" + r.st(s["id"])["note"])
@@ -915,12 +994,14 @@ def manual_handoff_blockers(r):
 
 
 def handoff(r):
-    if r.intake() and r.satisfied("05-reference") and not r.state["intake"].get("topic_confirmed"):
+    if r.direct_intake() and r.state["intake"]["source_kind"]=="topic" and not r.state["intake"]["topic_confirmed"]:
+        return "Blocked / approval needed: confirm the new original/manual topic before completing intake."
+    if r.intake() and r.satisfied(r.sid("05-reference")) and not r.state["intake"].get("topic_confirmed"):
         if r.reference_intake():
             try: r.pinned_style()
             except Err as exc: return "Blocked: "+str(exc)
         prompt = "Blocked / approval needed: ask for the explicit topic; confirm it after direction/reference review."
-        research = r.step("01-research")
+        research = r.step(r.sid("01-research"))
         if not research.get("agent"):
             return prompt + "\n" + owner_assignment_line(r, research)
         other = [b for b in r.blockers(research) if not b.startswith("explicit topic confirmation required")]
@@ -979,7 +1060,10 @@ def validate(root):
                 report=r.dir / r.steps[sid]["report"]
                 if not report.is_file(): errors.append(f"{r.name}: {sid} done without report")
                 elif r.modern() and v.get("report_sha256") != file_sha256(report): errors.append(f"{r.name}: {sid} report changed or digest missing")
-                if r.modern() and sid in ("05-reference", "06-art"):
+                if r.v6() and sid==r.sid("05-reference") and report.is_file():
+                    try: intake_report(r, report.read_text(encoding="utf-8"))
+                    except Err as exc: errors.append(f"{r.name}: {sid} {exc}")
+                if r.modern() and (sid=="06-art" or sid==r.sid("05-reference") and (not r.v6() or r.state.get("creative"))):
                     try: codevideo_pair(r, check_plan=sid=="06-art")
                     except Err as exc: errors.append(f"{r.name}: {sid} {exc}")
                 g = r.steps[sid]["gate"]
@@ -989,7 +1073,7 @@ def validate(root):
         if not (r.dir / "STATUS.md").exists() or (r.dir / "STATUS.md").read_text(encoding="utf-8") != r.status():
             warns.append(f"{r.name}: STATUS.md stale (run: workflow.py status --write)")
     for f in sorted(root.glob("runs/*/state.json")):  # agent lock: who started, who claimed
-        st = jload(f); fmt = wf["formats"].get(st.get("format", "short"), {})
+        st = jload(f); fmt = definition(root,st.get("version",2))["formats"].get(st.get("format", "short"), {})
         over = {**fmt.get("steps", {})}; name = f.parent.name
         owner = {sid: s["agent"] for sid, s in Run(root, name).load().steps.items()}
         if st.get("version",2)>=manual_policy.VERSION:
@@ -1072,7 +1156,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             if r.wf["version"]>=4 and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",r.name): raise Err("new run name must be a safe ASCII slug")
             if x.minutes is not None and (x.format != "video" or not 0 < x.minutes <= 20): raise Err("--minutes is for video only, up to 20")
             ref = public_reference(x.reference)
-            if ref and x.format == "clip": raise Err("optional visual research is not used in clip runs")
+            if ref and x.format == "clip" and not r.v6(): raise Err("optional visual research is not used in clip runs")
             r.use(x.format); first = next(iter(r.steps.values()))
             manual_init = r.wf["version"] >= manual_policy.VERSION
             if manual_init:
@@ -1091,16 +1175,26 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if bool(ref) != (mode == "reference") or (ref and x.selection):
                     raise Err("Supply --reference URL for reference mode only, without --selection")
                 r.state["creative"] = direction(r.root, mode, jload(x.selection) if x.selection else None)
-                if manual_init and r.wf.get("intake_policy",{}).get("version")==1:
+                if manual_init and r.wf.get("intake_policy",{}).get("version") in (1,2):
                     if mode=="reference" and x.topic.strip(): raise Err("Ask for the topic after verified reference style publication")
                     r.state["topic"]=x.topic.strip()
-                    r.state["intake"]={"version":1,"topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
+                    r.state["intake"]={"version":2 if r.v6() else 1,"topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
+                    if r.v6(): r.state["intake"]["source_kind"]="reference" if ref else "topic"
                     if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
                 r.use(x.format)
             elif manual_init: r.use(x.format)
             if ref: r.state["reference"] = ref
-            if r.modern() and "05-reference" in r.steps and not ref:
-                r.state["steps"]["05-reference"] = {"state":"skipped","updated":now().isoformat(),"note":"No reference link supplied"}
+            if r.v6() and x.format=="clip":
+                r.state["topic"]=x.topic.strip()
+                r.state["intake"]={"version":2,"source_kind":"clip_source" if ref else "topic",
+                    "topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
+                if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
+            if r.v6():
+                if not ref and not r.state["intake"]["topic_confirmed"]:
+                    raise Err("Confirm an original/manual topic before initializing an intake without a reference/source")
+                r.check_intake()
+            if not r.v6() and r.modern() and r.sid("05-reference") in r.steps and not ref:
+                r.state["steps"][r.sid("05-reference")] = {"state":"skipped","updated":now().isoformat(),"note":"No reference link supplied"}
             # Reserve only after every input/creative choice is validated.
             # The earlier existence check is advisory: another initializer may
             # have created this ID in the meantime. Never overwrite its state.
@@ -1129,7 +1223,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             if mutating: r.load()
             if rev is not None and rev != r.state["revision"]: raise Err(f"stale state: revision is {r.state['revision']}")
             if r.modern() and x.cmd in ("finish","reject","reassign","release") and rev is None: raise Err("v4+ owner action needs --expect-revision from fresh state")
-            if r.manual() and x.cmd == "claim" and rev is None: raise Err("v5 claim requires --expect-revision from fresh state")
+            if r.manual() and (x.cmd == "claim" or r.v6() and x.cmd=="complete") and rev is None: raise Err("v5 claim requires --expect-revision from fresh state")
             stamp = now().isoformat()
             if x.cmd == "status":
                 if x.write: write(r.dir / "STATUS.md", r.status())
@@ -1139,7 +1233,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd=="select-topic":
                 if not r.intake() or not x.owner_authorized or rev is None or not x.quote.strip() or not x.topic.strip():
                     raise Err("new intake topic requires exact owner authorization, topic and current revision")
-                if r.state["intake"].get("topic_confirmed") or r.st("01-research")["state"]!="pending" or not r.satisfied("05-reference"):
+                if r.state["intake"].get("topic_confirmed") or r.st(r.sid("01-research"))["state"]!="pending" or (not r.satisfied(r.sid("05-reference")) and not (r.direct_intake() and r.st(r.sid("05-reference"))["state"] in ("pending","claimed","blocked"))):
                     raise Err("Confirm topic once, only after direction/reference review and before research")
                 if r.reference_intake(): r.pinned_style()
                 r.state["topic"]=x.topic.strip(); r.state["intake"].update(topic_confirmed=True,topic_quote=x.quote.strip())
@@ -1155,8 +1249,8 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         raise Err("checkpoint needs valid bounded historical state/artifact files")
                     r.restore_checkpoint(jload(files[0]),jload(files[1]),stamp,x.quote.strip(),x.reason.strip())
                 else:
-                    if not r.modern() or "05-reference" not in r.steps: raise Err("reference branch is not applicable")
-                    if r.st("06-art")["state"] != "pending" or r.st("05-reference")["state"] not in ("pending","claimed","blocked"):
+                    if not r.modern() or r.sid("05-reference") not in r.steps or r.v6() and not r.reference_intake(): raise Err("reference branch is not applicable")
+                    if r.st("06-art")["state"] != "pending" or r.st(r.sid("05-reference"))["state"] not in ("pending","claimed","blocked"):
                         raise Err("cannot waive reference after art starts or reference finished")
                     if r.state.get("creative"):
                         if r.intake():
@@ -1166,7 +1260,10 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                             r.state["intake"]["topic_confirmed"]=False; r.state["topic"]=""
                         else: r.state["creative"] = direction(r.root, "default")
                         r.state.pop("reference", None)
-                    r.state["steps"]["05-reference"]={"state":"skipped","updated":stamp,"note":"Owner waived reference: "+x.reason.strip()}
+                    if r.v6():
+                        r.state["intake"]["source_kind"]="topic"
+                        r.state["intake"].pop("topic_quote",None)
+                    r.state["steps"][r.sid("05-reference")]={"state":"pending" if r.v6() else "skipped","updated":stamp,"note":"Owner waived reference: "+x.reason.strip()}
                     r.state.setdefault("reference_log",[]).append({"action":"skip","quote":x.quote.strip(),"revision":r.state["revision"],"at":stamp})
                     r.save()
                 print(handoff(r))
@@ -1188,9 +1285,12 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if r.modern() and s["id"] == "11-quality-check" and not qc_pass(src.read_text(encoding="utf-8")):
                     raise Err("QC completion requires Verdict: PASS; otherwise block and report genuine gaps")
                 creative = r.state.get("creative")
+                if r.v6() and s["id"]==r.sid("05-reference"):
+                    intake_report(r,src.read_text(encoding="utf-8"))
+                    if r.direct_intake() and creative: codevideo_pair(r)
                 if creative:
                     body = src.read_text(encoding="utf-8")
-                    v["creative"] = decisions(s["id"], body)
+                    v["creative"] = decisions(r.semantic_step(s["id"]), body)
                     if s["id"] == "06-art":
                         plan = jload(r.dir / "art/plan.json")
                         for k in ("Character", "Environment"):
@@ -1204,7 +1304,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         if not any(a.get("qa", {}).get("style") for a in r.arts["artifacts"]
                                    if a["type"] == "final_video" and a.get("verified")):
                             raise Err("Final video requires measured style evidence")
-                if r.modern() and s["id"] == "05-reference":
+                if r.modern() and s["id"] == r.sid("05-reference") and (not r.v6() or r.reference_intake()):
                     pair = codevideo_pair(r, src)
                     if creative:
                         selected=direction(r.root, "reference", learned=pair)
@@ -1222,9 +1322,9 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd == "block":
                 s = r.step(x.step); check_agent(s, x.agent)
                 if r.st(s["id"])["state"] in ("done","skipped"): raise Err("step already done or intentionally skipped")
-                if s["id"] == "04-critic" and not r.st("03-script").get("note", "").startswith("Critic fail"):  # one revision
+                if s["id"] == r.sid("04-critic") and not r.st(r.sid("03-script")).get("note", "").startswith("Critic fail"):  # one revision
                     if r.blockers(s): raise Err("; ".join(r.blockers(s)))
-                    r.state["steps"]["03-script"] = {"state": "pending", "updated": stamp, "note": "Critic fail: " + x.reason}
+                    r.state["steps"][r.sid("03-script")] = {"state": "pending", "updated": stamp, "note": "Critic fail: " + x.reason}
                     r.state["steps"][s["id"]] = {"state": "pending", "updated": stamp}
                     r.save(); print(handoff(r))
                 elif s["id"] == "11-quality-check":  # fail: send back to render
@@ -1250,23 +1350,23 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if x.delegated_full and x.gate != "render": raise Err("delegated Full Access approval is limited to the render backend")
                 if not x.quote.strip(): raise Err("approval needs --quote with the owner's exact words")
                 if r.modern() and rev is None: raise Err("v4 approval requires --expect-revision from the owner's reviewed state")
-                if x.reference and r.state.get("creative"): raise Err("Choose direction before research on new runs")
+                if x.reference and (r.v6() or r.state.get("creative")): raise Err("Choose direction before research on new runs")
                 if x.reference and x.gate != "topic": raise Err("--reference is only for topic approval")
                 if x.publish_at and x.gate != "final": raise Err("--publish-at is only for final approval")
                 if x.reference:
-                    if not r.modern() or "05-reference" not in r.steps: raise Err("reference branch is not applicable")
+                    if not r.modern() or r.sid("05-reference") not in r.steps: raise Err("reference branch is not applicable")
                     ref = public_reference(x.reference)
-                    if r.st("05-reference")["state"] not in ("pending","skipped") or r.st("06-art")["state"] != "pending":
+                    if r.st(r.sid("05-reference"))["state"] not in ("pending","skipped") or r.st("06-art")["state"] != "pending":
                         raise Err("reference must be selected before research/art starts")
                     r.state["reference"] = ref
-                    r.state["steps"]["05-reference"] = {"state":"pending","updated":stamp}
+                    r.state["steps"][r.sid("05-reference")] = {"state":"pending","updated":stamp}
                 if x.gate == "render":
                     if r.steps["09-render-qa"]["gate"] != "render": raise Err("clips always render internally; render gate not applicable")
                     if x.backend is None: raise Err("render approval requires --backend internal or better_colab_mcp")
                     if r.st("09-render-qa")["state"] not in ("pending", "blocked"): raise Err("select backend before claiming or rendering")
                 elif x.backend is not None: raise Err("--backend is only for --gate render")
-                prior = {"topic": "01-research", "storyline": "04-critic", "render": "08-motion", "final": "11-quality-check"}[x.gate]
-                if prior not in r.steps: prior = "03-script"
+                prior = {"topic": r.sid("01-research"), "storyline": r.sid("04-critic"), "render": "08-motion", "final": "11-quality-check"}[x.gate]
+                if prior not in r.steps: prior = r.sid("03-script")
                 if r.st(prior)["state"] != "done": raise Err(f"{prior} not done")
                 if r.modern():
                     reviewed = r.dir / r.steps[prior]["report"]

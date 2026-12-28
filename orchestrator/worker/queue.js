@@ -62,7 +62,7 @@ export function normalizeSnapshot(v,t){
 const ingestGuard="EXISTS(SELECT 1 FROM orch_runs r WHERE r.account_id=? AND r.run_id=? AND r.ingest_token=?)";
 const stepGenerationChanged="orch_steps.agent IS NOT excluded.agent OR orch_steps.canonical_agent IS NOT excluded.canonical_agent OR orch_steps.selection_revision IS NOT excluded.selection_revision OR orch_steps.selection_authorized<>excluded.selection_authorized OR orch_steps.state<>excluded.state OR orch_steps.ready<>excluded.ready OR orch_steps.input_digest<>excluded.input_digest OR orch_steps.gate_state<>excluded.gate_state OR orch_steps.evidence_verified<>excluded.evidence_verified OR orch_steps.agent_verified<>excluded.agent_verified OR orch_steps.layer_id<>excluded.layer_id OR orch_steps.deps_json<>excluded.deps_json";
 const selectionsGuard="NOT EXISTS(SELECT 1 FROM json_each(?) x WHERE NOT EXISTS(SELECT 1 FROM orch_plan_assignments pa WHERE pa.account_id=? AND pa.run_id=? AND pa.step_id=json_extract(x.value,'$.step_id') AND pa.planned_agent=json_extract(x.value,'$.agent') AND pa.selection_revision=json_extract(x.value,'$.selection_revision')))";
-export const isDraftRun=v=>typeof v==='string'&&/^draft-(short|video|clip)$/.test(v);
+export const isDraftRun=v=>typeof v==='string'&&/^draft-(?:v6-)?(short|video|clip)$/.test(v);
 export async function ingestSnapshot(db,actor,value,t,{blueprint=false}={}){
  const s=normalizeSnapshot(value,t);scope(actor,s.run_id,'coordinator');
  if(isDraftRun(s.run_id)!==blueprint)throw forbidden();

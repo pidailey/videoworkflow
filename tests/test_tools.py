@@ -58,7 +58,8 @@ class Repo(unittest.TestCase):
         entry = (ROOT / "skills/short/SKILL.md").read_text(encoding="utf-8")
         legacy = (ROOT / "skills/short/references/b2-colorful-handdrawn.md").read_text(encoding="utf-8")
         self.assertIn("both preset IDs", entry)
-        self.assertIn("learned in 05 before 01", entry)
+        self.assertIn("v6 completes 01 Intake before 02 Research", entry)
+        self.assertIn("historical skipped 05 keeps its pinned selection", entry)
         self.assertIn("Earlier runs keep their recorded graph and pins", entry)
         for key in ("presets", "captionPreset", "palette", "character", "environment"):
             self.assertIn(f"`{key}`", entry)
@@ -74,7 +75,8 @@ class Repo(unittest.TestCase):
         self.assertIn("Never publish, post, schedule, upload", entry)
         self.assertLess(len(entry), 6000)
         clip = (ROOT / "templates/clip/README.md").read_text(encoding="utf-8")
-        self.assertIn("no hooks, critic, reference study, art, motion or voiceover steps", clip)
+        self.assertIn("no hooks, critic, animation style reference study, art, motion or voiceover steps", clip)
+        self.assertIn("V6 has seven active steps", clip)
         self.assertNotIn("Claude's motion step", clip)
     def test_no_broken_references(self):
         files = [ROOT / "README.md", ROOT / "AGENTS.md", *ROOT.glob("docs/*.md"), *ROOT.glob("roles/*.md")]

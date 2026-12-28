@@ -503,6 +503,16 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-row .assignment-open{min-width:68px}
 #workflow-shell .assignment-row .assignment-close{background:#080808;color:var(--muted)}
 #workflow-shell .assignment-row .assignment-review-note{font-size:11px;line-height:1.4;color:var(--muted);margin:0;text-align:right;overflow-wrap:anywhere}
+/* Opening the canonical chooser reserves its complete geometry once. The
+   review changes only existing control state; no flex wrapping or picker jump. */
+#workflow-shell .assignment-tray:has(.manual-assignment-editor){display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+#workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-identity{min-height:42px}
+#workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-actions{display:block;min-width:0;width:100%}
+#workflow-shell .manual-assignment-editor .assignment-picker{display:grid;grid-template-columns:minmax(0,1fr) 76px 62px;gap:5px;align-items:center}
+#workflow-shell .manual-assignment-editor .assignment-picker select{width:100%;min-width:0;font-size:16px}
+#workflow-shell .manual-assignment-editor .assignment-picker button{width:100%;padding-inline:5px}
+#workflow-shell .manual-assignment-editor .assignment-review-note{min-height:2.8em;text-align:left}
+
 #workflow-shell .assignment-legacy{margin-top:7px;border-top:1px solid #242424;padding-top:5px;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details>summary{cursor:pointer;padding:4px 0;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details[open]>summary{color:var(--text)}

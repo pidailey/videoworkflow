@@ -11,6 +11,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [LICENSES.md](../LICENSES.md)
 - [VERSIONS.md](../VERSIONS.md)
 - [workflow.json](../workflow.json)
+- [workflow-v5.json](../workflow-v5.json) (historical graph)
 
 ## agents
 - [agents/chatgpt.md](../agents/chatgpt.md)
@@ -108,6 +109,11 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [roles/03-script.md](../roles/03-script.md)
 - [roles/04-critic.md](../roles/04-critic.md)
 - [roles/05-reference.md](../roles/05-reference.md)
+- [roles/v6/01-reference.md](../roles/v6/01-reference.md)
+- [roles/v6/02-researcher.md](../roles/v6/02-researcher.md)
+- [roles/v6/03-hook.md](../roles/v6/03-hook.md)
+- [roles/v6/04-script.md](../roles/v6/04-script.md)
+- [roles/v6/05-critic.md](../roles/v6/05-critic.md)
 - [roles/06-art.md](../roles/06-art.md)
 - [roles/07-voice.md](../roles/07-voice.md)
 - [roles/08-motion.md](../roles/08-motion.md)

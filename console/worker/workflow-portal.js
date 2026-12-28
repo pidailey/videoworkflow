@@ -2,6 +2,7 @@ import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
 import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
+import {projectRunCreative} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
@@ -21,7 +22,7 @@ const response=(body,status=200)=>new Response(JSON.stringify(body),{status,head
 // has no public/shared-runs route. Return deliberately limited run status.
 function projectRuns(data){
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
- const runs=[];for(const r of data.runs){if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',...(Number.isSafeInteger(r.version)&&r.version>=2&&r.version<=5?{version:r.version}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps})}
+ const runs=[];for(let r of data.runs){if(r?.version===6){try{r=projectRunCreative(r)}catch{return null}}if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',...(Number.isSafeInteger(r.version)&&r.version>=2&&r.version<=6?{version:r.version}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps})}
  return {runs};
 }
 export function projectSharedRuns(payload){

@@ -32,7 +32,7 @@ class IssuerTests(unittest.TestCase):
                      "scripts/assignment_policy.py"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, dest)
+            shutil.copyfile(ROOT / ("workflow-v5.json" if name=="workflow.json" else name), dest)
         self.assertEqual(self.controller("init", "--format", "clip", "--owner-authorized",
                                         "--quote", "Synthetic authorization for init"), 0)
         self.git("init", "-b", "main")

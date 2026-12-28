@@ -9,7 +9,7 @@ const validRev=v=>Number.isSafeInteger(v)&&v>=1;
 const known=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
 const states=new Set(['pending','claimed','blocked','done','skipped','failed','cancelled']);
 export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000)){
- if(!id(run)||/^draft-(short|video|clip)$/.test(run))return null;
+ if(!id(run)||/^draft-(?:v6-)?(short|video|clip)$/.test(run))return null;
  if(!db?.batch)return null; // legacy private orchestrator plan path
  // One atomic, scoped SQLite observation. Transfer only the compact complete
  // ID/revision set and the selected run, so unrelated QA/analytics never cross the
@@ -35,7 +35,7 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
    EXISTS(SELECT 1 FROM sync_inbox WHERE status='processing') AS processing`).bind(run,run,run,run).first();
  const raw=JSON.parse(row?.raw||'null');
  if(!raw)throw Error('Canonical run unavailable');
- if(raw.version!==5)return null;
+ if(raw.version!==5&&raw.version!==6)return null;
  const stamp=Date.parse(row.observedAt||''),runs=JSON.parse(row.workflowRuns||'null'),observed=JSON.parse(row.observedRuns||'null');
  // Exact full run/revision set, the signed action marker and active
  // lifecycle must agree. A concurrent sync cannot expose a mixed snapshot.
@@ -48,12 +48,12 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
   return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
  });
  // The actual v5 graph comes from the same statusFor used by the Console.
- return {run_id:run,source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};
+ return {run_id:run,workflow_version:r.version,source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};
 }
 export function sameLiveSource(a,b){
  // Ignore changes in observation time or expiry-derived effective display:
  // single run revision, generation, canonical content and exact head are fenced.
  if(!a||!b)return a===b;
- const fence=x=>({run_id:x.run_id,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
+ const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
  return JSON.stringify(fence(a))===JSON.stringify(fence(b));
 }

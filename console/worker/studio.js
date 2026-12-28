@@ -6,7 +6,7 @@ import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
 import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
 import {runFreshness} from './native-sync.js';
-import {projectRunCreative} from './creative-projection.js';
+import {projectRunCreative,v6Graph,v6StepIds} from './creative-projection.js';
 // MCP connection ID is the stable user key, never an email or a display alias.
 const validProfileId=id=>typeof id==="string"&&/^googledrive_[a-zA-Z0-9_-]{1,128}$/.test(id);
 const STEPS={
@@ -14,6 +14,9 @@ const STEPS={
  "05-reference":["Reference","Muse"],"06-art":["Art","Claude"],"07-voice":["Voice","Gemini"],"08-motion":["Motion","Muse"],"09-render-qa":["Render / QA","Muse"],
  "10-package":["Packaging","ChatGPT"],"11-quality-check":["Quality check","Muse"],"12-upload":["Upload","Claude"]
 };
+const stepsV6={...STEPS,"01-reference":["Reference","Muse"],"02-research":["Research","Gemini"],"03-hooks":["Hooks","ChatGPT"],"04-script":["Script","Gemini"],"05-critic":["Critic","ChatGPT"]};
+const stepTitle=(s,id)=>(s?.version===6?stepsV6:STEPS)[id]?.[0]||id;
+const validStep=(s,id)=>s?.version===6?v6StepIds(s.format).includes(id):Object.hasOwn(STEPS,id);
 const MAX=500000;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json;charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff"}});
 const now=()=>new Date().toISOString();
@@ -60,25 +63,26 @@ async function applyRoster(db,{roster,drives=[]}){
  await db.batch(batch);return {ok:true,checkedAt:t,profiles:await profiles(db)};
 }
 function statusFor(s){
- const ids=Object.keys(s?.steps||{}),modern=Number(s?.version)>=4||s?.steps?.["05-reference"]?.state==="skipped",clip=s?.format==="clip";
- const base=clip?["01-research","03-script","09-render-qa","10-package","11-quality-check","12-upload"]:Object.keys(STEPS);
+ const ids=Object.keys(s?.steps||{}),modern=Number(s?.version)>=4||s?.steps?.["05-reference"]?.state==="skipped",clip=s?.format==="clip",v6=s?.version===6,refId=v6?'01-reference':'05-reference';
+ const base=v6?v6StepIds(s.format):clip?["01-research","03-script","09-render-qa","10-package","11-quality-check","12-upload"]:Object.keys(STEPS);
  const deps=Object.fromEntries(base.map((x,i)=>[x,i?[base[i-1]]:[]]));
- if(!clip&&modern){deps["05-reference"]=["01-research"];deps["06-art"]=["04-critic","05-reference"]}
+ if(!v6&&!clip&&modern){deps["05-reference"]=["01-research"];deps["06-art"]=["04-critic","05-reference"]}
  const gates={"02-hooks":"topic","05-reference":modern?"topic":"storyline","07-voice":"storyline","09-render-qa":clip?null:"render","10-package":"storyline","12-upload":"final"};
- if(!clip&&s?.creative){deps["05-reference"]=[];deps["01-research"]=["05-reference"];gates["05-reference"]=null}
- if(modern)gates["06-art"]="storyline";if(clip)gates["03-script"]="topic";
- const resolved=x=>x==="done"||x==="skipped";
- const steps=Object.entries(s?.steps||{}).map(([id,v])=>{
-  const required=(deps[id]||[]).filter(x=>ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),legacyRender=gate==="render"&&s.render_backend==="colab"&&["pending","blocked"].includes(v.state),gateWaiting=gate&&(s.approvals?.[gate]!=="approved"||legacyRender);
-  const intakeWaiting=manualV5(s)&&s.intake?.version===1&&id!=='05-reference'&&(!s.intake.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['05-reference']?.state==='done'&&!s.creative?.style_manifest);
-  return {id,label:id==="05-reference"&&modern?"Optional visual brief":STEPS[id]?.[0]||id,agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
+ if(!v6&&!clip&&s?.creative){deps["05-reference"]=[];deps["01-research"]=["05-reference"];gates["05-reference"]=null}
+ if(v6){for(const node of v6Graph(s.format)){deps[node.id]=node.deps;gates[node.id]=node.gate}}
+ else{if(modern)gates["06-art"]="storyline";if(clip)gates["03-script"]="topic";}
+ const resolved=x=>x==="done"||!v6&&x==="skipped";
+ const steps=Object.entries(s?.steps||{}).filter(([id])=>!v6||validStep(s,id)).map(([id,v])=>{
+  const required=(deps[id]||[]).filter(x=>v6||ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),legacyRender=gate==="render"&&s.render_backend==="colab"&&["pending","blocked"].includes(v.state),gateWaiting=gate&&(s.approvals?.[gate]!=="approved"||legacyRender);
+  const intakeWaiting=manualV5(s)&&(v6||s.intake?.version===1)&&id!==refId&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.[refId]?.state==='done'&&!s.creative?.style_manifest);
+  return {id,label:!v6&&id==="05-reference"&&modern?"Optional visual brief":stepTitle(s,id),agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
  });
  // Native v5 display order follows the effective dependency graph, not
  // JSON key order or legacy step numbers. Keep canonical IDs and historical
  // v2-v4 presentation untouched; equal-depth parallel work remains stable.
  if(manualV5(s)){
   const byId=new Map(steps.map(x=>[x.id,x])),depth=new Map(),index=new Map(base.map((id,i)=>[id,i]));
-  const level=id=>{if(depth.has(id))return depth.get(id);const ds=byId.get(id).deps,n=ds.length?1+Math.max(...ds.map(level)):0;depth.set(id,n);return n};
+  const level=id=>{if(depth.has(id))return depth.get(id);const ds=byId.get(id)?.deps||[],n=ds.length?1+Math.max(...ds.map(level)):0;depth.set(id,n);return n};
   steps.sort((a,b)=>level(a.id)-level(b.id)||(index.get(a.id)??base.length)-(index.get(b.id)??base.length)||a.id.localeCompare(b.id));
  }
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||(manualV5(s)?steps.find(x=>x.state==="pending"&&!x.unmet.length):undefined)||steps.find(x=>x.state==="pending");
@@ -94,15 +98,15 @@ function projectDashboardRun(s){
  // fields. Invalid legacy data stays visible only minimally, unassigned.
  let value;try{value=projectRunCreative(s)}catch{
   const states=new Set(['pending','claimed','done','blocked','skipped']);
-  value={run:s.run,format:['short','video','clip'].includes(s.format)?s.format:'short',version:5,revision:Number.isSafeInteger(s.revision)?s.revision:0,topic:'',steps:Object.fromEntries(Object.entries(s.steps||{}).filter(([id,v])=>Object.hasOwn(STEPS,id)&&states.has(v?.state)).map(([id,v])=>[id,{state:v.state}]))};
+  value={run:s.run,format:['short','video','clip'].includes(s.format)?s.format:'short',version:s.version===6?6:5,revision:Number.isSafeInteger(s.revision)?s.revision:0,topic:'',steps:Object.fromEntries(Object.entries(s.version===6?{}:s.steps||{}).filter(([id,v])=>validStep(s,id)&&states.has(v?.state)).map(([id,v])=>[id,{state:v.state}]))};
  }
  const safe={},states=new Set(['pending','claimed','done','blocked','skipped']);
  for(const k of ['run','topic','format','version','minutes','revision','render_backend','creative','artifacts'])if(Object.hasOwn(value,k))safe[k]=value[k];
  if(value.approvals&&typeof value.approvals==='object')safe.approvals=Object.fromEntries(Object.entries(value.approvals).filter(([k,v])=>['topic','storyline','render','final'].includes(k)&&['pending','approved','rejected'].includes(v)));
- if(value.intake?.version===1&&typeof value.intake.topic_confirmed==='boolean')safe.intake={version:1,topic_confirmed:value.intake.topic_confirmed,direction_authorized:value.intake.direction_authorized===true};
+ if((value.intake?.version===1||value.version===6&&value.intake?.version===2)&&typeof value.intake.topic_confirmed==='boolean')safe.intake={version:value.intake.version,topic_confirmed:value.intake.topic_confirmed,direction_authorized:value.intake.direction_authorized===true,...(value.intake.version===2?{source_kind:value.intake.source_kind}:{})};
  // Never forward raw step note, text, quote or authorization fields even if
  // an older stored projection is encountered during schema transition.
- const steps=Object.fromEntries(Object.entries(value.steps||{}).filter(([id,v])=>Object.hasOwn(STEPS,id)&&states.has(v?.state)).map(([id,v])=>{
+ const steps=Object.fromEntries(Object.entries(value.steps||{}).filter(([id,v])=>validStep(value,id)&&states.has(v?.state)).map(([id,v])=>{
   const row={state:v.state,agent:manualAssignment(value,id)?.agent||null};
   for(const k of ['claimed_at','updated'])if(typeof v[k]==='string'&&v[k].length<=40&&Number.isFinite(Date.parse(v[k])))row[k]=v[k];
   if(typeof v.report_sha256==='string'&&/^[a-f0-9]{64}$/.test(v.report_sha256))row.report_sha256=v.report_sha256;
@@ -121,7 +125,7 @@ async function ingest(db,data,env={},actionMarker=null){
  for(const s of data.runs){
    const o=prev.get(s.run);if(o&&s.revision<o.revision)throw Error("Stale revision: "+s.run);
    if(o&&s.revision>o.revision){
-     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:(STEPS[id]?.[0]||id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||"Run complete"),created:t});noticeCategories.set(eid,id==="12-upload"&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
+     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:stepTitle(s,id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||"Run complete"),created:t});noticeCategories.set(eid,id==="12-upload"&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
      const n=statusFor(s).next,p=statusFor(o).next;
      if(n&&(n.id!==p?.id||n.state!==p?.state||s.approvals?.render!==o.approvals?.render)){const eid=eventID(s,"handoff"),waiting=statusFor(s).waiting;events.push({id:eid,run:s.run,revision:s.revision,title:n.label+" · "+n.state,detail:n.agent+(waiting?" · "+waiting:""),created:t});noticeCategories.set(eid,waiting?"approval_waiting":"handoff")}
    }else if(!o){const n=statusFor(s).next,eid=eventID(s,"first");events.push({id:eid,run:s.run,revision:s.revision,title:"Run connected",detail:n?n.agent+" · "+n.label:"No pending steps",created:t});noticeCategories.set(eid,"run_connected")}

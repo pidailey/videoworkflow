@@ -42,15 +42,18 @@ console.log('Exact legacy head and invalid-revision guards passed');
 // First-use draft UX does not manufacture run rows, and permits explicit Full create only.
 ctx.data.workspace.runs=[];
 exec("clearAssignmentPlan(); assignmentRunId='';");
+assert.equal(exec('assignmentModel().run.run'),'draft-v6-short');
+assert.equal(exec('assignmentModel().run.version'),6);
+exec("clearAssignmentPlan(); assignmentRunId='draft-short';");
 const draftFixture={...fixture,run_id:'draft-short',source_revision:0,layers:fixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,state:'pending',planned_agent:null,effective_agent:null}))}))};
 let creates=0,loads=0,mutations=0,hasDraft=false;
 ctx.fetch=async(path,opts)=>{if(path.includes('assignment-blueprint')){assert.equal(path,'/api/assignment-blueprint?format=short');assert.deepEqual(JSON.parse(opts.body),{confirmed:true});creates++;hasDraft=true;return {ok:true,json:async()=>draftFixture}}
  if(opts?.method==='POST'){mutations++;return {ok:true,json:async()=>({...draftFixture,plan_revision:draftFixture.plan_revision+1,layers:draftFixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,planned_agent:a.assignment_id===JSON.parse(opts.body).assignment_id?JSON.parse(opts.body).agent_id:null}))}))})}}
  loads++;assert.equal(path,'/api/assignment-plan?run=draft-short');return hasDraft?{ok:true,json:async()=>draftFixture}:{ok:false,status:404}};
-assert(exec('assignments()').includes('Private short draft'));assert(!exec('assignments()').includes('Create private draft'));
+assert(exec('assignments()').includes('Legacy short draft'));assert(!exec('assignments()').includes('Create private draft'));
 await exec('refreshAssignmentPlan()');assert.equal(loads,1);assert(exec('assignments()').includes('Create private draft'));
 write=false;assert(!exec('assignments()').includes('Create private draft'));await exec('createDraftPlan()');assert.equal(creates,0);
-write=true;await exec('createDraftPlan()');assert.equal(creates,1);html=exec('assignments()');const definitions=JSON.parse(fs.readFileSync(new URL('../../workflow.json',import.meta.url),'utf8'));for(const step of definitions.steps)assert.equal(exec('draftStepNames['+JSON.stringify(step.id)+']'),step.role);assert(rowHTML(html,'05-reference').includes('<strong>Reference</strong>'));identity(html,'01-research','Unassigned');assert(!/>Layer \d+</.test(html));assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
+write=true;await exec('createDraftPlan()');assert.equal(creates,1);html=exec('assignments()');const definitions=JSON.parse(fs.readFileSync(new URL('../../workflow-v5.json',import.meta.url),'utf8'));for(const step of definitions.steps)assert.equal(exec('draftStepNames['+JSON.stringify(step.id)+']'),step.role);assert(rowHTML(html,'05-reference').includes('<strong>Reference</strong>'));identity(html,'01-research','Unassigned');assert(!/>Layer \d+</.test(html));assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
 exec("changePlanChoice('01-research','Muse')");await exec("savePlanChoice('01-research')");assert.equal(mutations,1);
 read=false;assert(!exec('currentPlan(assignmentModel())'));write=false;await exec('createDraftPlan()');assert.equal(creates,1);
 console.log('Console draft UI: no implicit creation, explicit Full create, all Unassigned, no legacy reassign or mutation from Read only and None passed');
@@ -129,3 +132,66 @@ console.log('Long-idle exact saved review performs one explicit GitHub mutation;
 for(const [id,label] of Object.entries({'05-reference':'Reference','01-research':'Research','02-hooks':'Hooks','03-script':'Script','04-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render & QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload'}))assert.equal(exec('assignmentStepLabel('+JSON.stringify({id,label:'Optional visual brief'})+')'),label);
 assert.equal(exec("assignmentStepLabel({id:'custom-step',label:'Historical custom task'})"),'Historical custom task');
 console.log('Visible canonical step headings are concise while source IDs, roles and historical fallback labels remain intact.');
+
+// Delayed review must never replace a live native chooser or discard its
+// first input at the moment the exact source arrives. Before review the
+// staged intent is not authorized to write; a newer matching dashboard
+// revision while pending must not discard that review on delivery.
+const deferredCase=async({initial,desired,advance,stale=false,claimed=false})=>{
+  exec("clearAssignmentPlan(); assignmentRunId='sample'");
+  ctx.document=undefined;delete ctx.document;
+  const target=run.view.steps.find(r=>r.id==='01-research'),canonicalRow=canonical.layers[0].assignments.find(a=>a.step_id===target.id);
+  run.revision=canonical.source_revision;target.agent=initial??'Unassigned';target.state='pending';canonicalRow.canonical_agent=initial;canonicalRow.state='pending';
+  const review=structuredClone(canonical);review.source_revision+=advance?1:0;
+  if(advance){review.source_head='8'.repeat(40);review.source_review='9'.repeat(64)}
+  if(claimed)review.layers[0].assignments.find(a=>a.step_id===target.id).state='claimed';
+  let release,reads=0;
+  ctx.fetch=async(path,opts)=>{
+    if(opts?.method==='POST')throw Error('pre-review or invalid proof may not POST');
+    assert.equal(path,'/api/assignment-plan?run=sample');reads++;return await new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>review})});
+  };
+  const beforePosts=posts.length;
+  const pending=open();assert.equal(reads,1);
+  const early=rowHTML(exec('assignments()'),'01-research');
+  const earlySelect=early.slice(early.indexOf('<select'),early.indexOf('</select>'));
+  assert(!earlySelect.slice(0,earlySelect.indexOf('>')).includes('disabled'),'first choice is interactive while review waits');
+  assert(earlySelect.includes(initial===null?'value="" selected':'value="'+initial+'" selected'));
+  assert.match(early,/data-apply-manual="01-research"[^>]*disabled/);
+  const options=['',...names].map(value=>({value,disabled:false}));
+  const select={options,value:initial??'',disabled:false,dataset:{manualStamp:''}};
+  const applyButton={disabled:true,textContent:initial===null?'Assign':'Switch',dataset:{manualStamp:''},setAttribute(){}};
+  const note={textContent:'Reviewing GitHub… Select an agent.'},refreshButton={disabled:true};
+  const identity={querySelector:()=>({textContent:initial??'Unassigned'}),set outerHTML(_){throw Error('unchanged identity replaced')}};
+  const editor={dataset:{manualEditor:'01-research'},querySelector:s=>s==='select'?select:s==='[data-apply-manual]'?applyButton:s==='.assignment-review-note'?note:null,closest:()=>({querySelector:()=>identity})};
+  ctx.document={activeElement:select,querySelectorAll:s=>s==='#body [data-manual-editor]'?[editor]:[],querySelector:s=>s==='#refreshAssignmentPlan'?refreshButton:null};
+  const rendersBefore=rendered;
+  // First input commits a local native select value while network is held.
+  select.value=desired??'';choose(select.value,'');
+  assert.equal(select.value,desired??'');assert.equal(select.disabled,false);
+  assert.equal(applyButton.disabled,true);assert.equal(rendered,rendersBefore);
+  await apply('');assert.equal(posts.length,beforePosts);
+  if(advance)run.revision=review.source_revision+(stale?1:0);
+  release();await pending;
+  assert.equal(rendered,rendersBefore,'review updates the same DOM node, including focused select');
+  assert.equal(ctx.document.activeElement,select);
+  assert.equal(refreshButton.disabled,false);
+  if(stale||claimed){
+    assert.equal(select.disabled,true);
+    assert.equal(applyButton.disabled,true);
+    await apply(select.dataset.manualStamp);assert.equal(posts.length,beforePosts);
+  }else{
+    assert.equal(select.value,desired??'');
+    assert.equal(select.disabled,false);
+    assert.equal(applyButton.disabled,false);
+    assert.equal(select.dataset.manualStamp,stamp());
+    assert.equal(exec('manualSelection.agent'),desired);
+  }
+  assert.equal(reads,1);
+  delete ctx.document;exec('closeManualAssignment()');ctx.fetch=fetchLive;
+};
+await deferredCase({initial:null,desired:'Gemini',advance:true});
+await deferredCase({initial:'Gemini',desired:'Claude',advance:true});
+await deferredCase({initial:'Claude',desired:null,advance:true});
+await deferredCase({initial:'Gemini',desired:'Claude',advance:true,stale:true});
+await deferredCase({initial:'Gemini',desired:'Claude',advance:false,claimed:true});
+console.log('Delayed canonical review: immediate staged Assign/Switch/Remove, retained focused native control, exact dashboard revision fence, claimed/rejected proof locks, no pre-review or duplicate POST passed.');

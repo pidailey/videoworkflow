@@ -40,6 +40,7 @@ class ReadmeTests(unittest.TestCase):
             "agents/*.md",
             "docs/*.md",
             "roles/*.md",
+            "roles/v6/*.md",
             "references/*.md",
             "*/README.md",
             "templates/*/README.md",
@@ -62,7 +63,7 @@ class ReadmeTests(unittest.TestCase):
             if p.name != "README.md" or p.parent != ROOT
         }
         required.update(
-            {"workflow.json", "scripts/deps.json", "assets/Pidailey-logo.png.b64"}
+            {"workflow.json", "workflow-v5.json", "scripts/deps.json", "assets/Pidailey-logo.png.b64"}
         )
         index = json.loads((ROOT / "codevideo/presets/index.json").read_text())
         required.update(

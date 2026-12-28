@@ -86,7 +86,7 @@ This example deliberately enables no dispatch.
   "runs": ["example-run"],
   "backend": "internal",
   "budgets": {"02": 6000},
-  "steps": {"02-hooks": {"tools": ["scoring"], "units": 1, "min_bytes": 1048576}},
+  "steps": {"03-hooks": {"tools": ["scoring"], "units": 1, "min_bytes": 1048576}},
   "dispatch_steps": [],
   "adapters": {}
 }

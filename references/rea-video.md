@@ -1,7 +1,7 @@
 # rea-video — reference breakdown tool
 
 - Repo: https://github.com/JuneYaooo/rea-video
-- Pinned commit (owner's local install): `f5226aeb83968d03dc2f6a557e119accb34c44e9`
+- Reviewed upstream pin (install separately on the actual worker): `f5226aeb83968d03dc2f6a557e119accb34c44e9`
 - License: see upstream repo. Local, free; optional paid VLM/Capsule parts are NOT used without explicit owner approval.
 
 ## Install (isolated, per machine)
@@ -17,8 +17,8 @@ Review code before running (third-party). Keep in its own folder/venv.
 
 Every study uses [Codevideo learning](../codevideo/presets/README.md), including standalone analysis requests. Use the installed Rea Python environment for the shared command. Complete test renders, storage and GitHub verification before reporting success. The private numerical summary helps with frame review.
 
-For new Shorts/Videos, the assigned reference agent handles an owner-supplied public YouTube link before research, then hands off to the recorded 01-research agent (or reports owner assignment needed). Use both verified IDs in the [05 handoff](../codevideo/presets/README.md#production-handoff). Other explicitly chosen visual directions skip extraction and retain the pinned creative selection. Older runs retain their recorded graph.
+For new Shorts/Videos, the assigned reference agent handles an owner-supplied public YouTube link before research, then hands off to the recorded Research agent (02 in v6; 01 in v5) (or reports owner assignment needed). Use both verified IDs in the [reference handoff](../codevideo/presets/README.md#production-handoff). Topic-only v6 completes intake without extraction and retains the explicitly selected creative direction; verify actual tool availability and analysis output for every reference. Older runs retain their recorded graph.
 
 Obtain material only where permitted. Review shots manually, especially pacing, typography, camera, composition and audio. Describe the original assets needed. Record limitations of pixel-only analysis. Remove temporary downloads after verification unless the owner asks to retain them. Never publish source media or raw reports.
 
-For the new intake marker, ask topic only after the controller verifies the published reference manifest. Follow [Muse-first intake](../orchestrator/INTAKE.md) and the native [full style manifest verifier](../scripts/style_manifest.py). Reuse original visual control records only; no copyrighted source video, audio, artwork, raw analysis or private assets are published.
+For the new intake marker, ask topic only after the controller verifies the published reference manifest. Follow [Reference / intake](../orchestrator/INTAKE.md) and the native [full style manifest verifier](../scripts/style_manifest.py). Reuse original visual control records only; no copyrighted source video, audio, artwork, raw analysis or private assets are published.

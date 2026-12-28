@@ -1,6 +1,6 @@
 """Validate the metapackage wheel without importing or contacting the portal.
 
-Usage: python tests/verify_wheel.py path/to/pidailey-1.2.0-py3-none-any.whl
+Usage: python tests/verify_wheel.py path/to/pidailey-1.2.1-py3-none-any.whl
 """
 
 import configparser
@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 def verify(path):
     with zipfile.ZipFile(path) as wheel:
         names = wheel.namelist()
-        expected_root = "pidailey-1.2.0.dist-info"
+        expected_root = "pidailey-1.2.1.dist-info"
         if not names or any(
             len(PurePosixPath(name).parts) != 2
             or PurePosixPath(name).parts[0] != expected_root
@@ -21,10 +21,10 @@ def verify(path):
         ):
             raise AssertionError("Metapackage wheel contains non-metadata files.")
         metadata = email.message_from_bytes(wheel.read(f"{expected_root}/METADATA"))
-        if metadata["Name"] != "pidailey" or metadata["Version"] != "1.2.0":
+        if metadata["Name"] != "pidailey" or metadata["Version"] != "1.2.1":
             raise AssertionError("Unexpected distribution identity.")
         dependencies = [value.replace(" ", "") for value in metadata.get_all("Requires-Dist", [])]
-        if dependencies != ["pidailey-workflow==1.2.0"]:
+        if dependencies != ["pidailey-workflow==1.2.1"]:
             raise AssertionError("Metapackage must require exactly the implementation version.")
         if metadata["Requires-Python"].replace(" ", "") != ">=3.10":
             raise AssertionError("Unexpected Python version requirement.")

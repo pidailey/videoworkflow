@@ -58,7 +58,7 @@ async function refresh(conditional=false){if(loading||!canPoll()){updatePulse();
  if(r.status===503){const reason=fresh;if(studioLocked||!appOpen||!canPoll()||routeEpoch!==consoleRouteEpoch||profile!==requested)return;if(reason?.code==='drive_roster_stale'){discardDashboard('Drive connection verification is temporarily unavailable.');throw Error('Drive access paused until the next successful sync.')}}
  throw Error('Dashboard unavailable ('+r.status+')')
  }if(studioLocked||!appOpen||!canPoll()||routeEpoch!==consoleRouteEpoch||profile!==requested)return;if(!['full','read_only','none'].includes(fresh?.role)||fresh?.access==='drive'&&(typeof fresh.actorProfile!=='string'||fresh.role!=='full'&&fresh.account!==fresh.actorProfile)){discardDashboard('Console authorization is temporarily unavailable.');throw Error('Invalid capability projection')}const prevId=activeRun()?.run,changed=JSON.stringify(data)!==JSON.stringify(fresh);profile=fresh.account;expectedProfile=profile;localStorage.setItem('pidailey-profile',profile);let oldIDs=new Set(data?.account===requested?(data.events||[]).map(e=>e.id):[]),newEvents=data?.account===requested?(fresh.events||[]).filter(e=>!oldIDs.has(e.id)):[];const previousMonitor=monitorRole(),previousAccess=accessMode,previousActor=data?.actorProfile;data=fresh;accessMode=fresh.access==='drive'?'drive':'owner';const permissionChanged=previousAccess!==accessMode||previousMonitor!==monitorRole()||previousActor!==fresh.actorProfile;if(permissionChanged){clearPrivateDesk();runIndex=0;selectedNode=null;assignmentRunId='';draftRefreshPending=false}if(!viewAllowed(tab))tab='dashboard';lastPoll=Date.now();pollError=false;const found=(data.workspace?.runs||[]).findIndex(r=>r.run===prevId);if(!permissionChanged&&found>=0)runIndex=found;else if(runIndex>=(data.workspace?.runs||[]).length)runIndex=0;const etag=r.headers?.get('ETag');if(typeof etag==='string'&&/^"[A-Za-z0-9._:+/=-]{1,128}"$/.test(etag))dashboardETag=etag;
- if(changed||permissionChanged){if(!permissionChanged&&draftUserEditing())draftRefreshPending=true;else render(initial||permissionChanged)}if(typeof refreshVisiblePending==='function')refreshVisiblePending();if(!permissionChanged&&newEvents.length){toast(newEvents[0].title+' · '+newEvents[0].detail);}}catch(e){if(appOpen&&routeEpoch===consoleRouteEpoch&&canPoll()){dashboardETag=null;if(technicalRead()){clearPrivateDesk();data=null;runIndex=0;selectedNode=null;$('#profiles').textContent='';$('#runSelect').textContent='';$('#runSelect').classList.add('hidden');$('#body').innerHTML='<section class="card span12"><h2>Access check unavailable</h2><p class="meta">Privileged data is hidden until the next successful authorization check.</p></section>';document.querySelectorAll('[data-tab]').forEach(el=>el.hidden=!workflowTabs.includes(el.dataset.tab));if(typeof updateSectionGroups==='function')updateSectionGroups()}pollError=true;$('#sync').textContent='Refresh failed · '+e.message;toast(e.message)}}finally{loading=false;nextPoll=Date.now()+pollDelay();$('#refresh').disabled=false;updatePulse();if((profile!==expectedProfile||routeEpoch!==consoleRouteEpoch)&&canPoll())refresh()}}
+ if(changed||permissionChanged){const open=tab==='assignments'&&!!manualEditId,held=!permissionChanged&&syncManualEditor();if(held||!open&&!permissionChanged&&draftUserEditing())draftRefreshPending=true;else render(initial||permissionChanged)}if(typeof refreshVisiblePending==='function')refreshVisiblePending();if(!permissionChanged&&newEvents.length){toast(newEvents[0].title+' · '+newEvents[0].detail);}}catch(e){if(appOpen&&routeEpoch===consoleRouteEpoch&&canPoll()){dashboardETag=null;if(technicalRead()){clearPrivateDesk();data=null;runIndex=0;selectedNode=null;$('#profiles').textContent='';$('#runSelect').textContent='';$('#runSelect').classList.add('hidden');$('#body').innerHTML='<section class="card span12"><h2>Access check unavailable</h2><p class="meta">Privileged data is hidden until the next successful authorization check.</p></section>';document.querySelectorAll('[data-tab]').forEach(el=>el.hidden=!workflowTabs.includes(el.dataset.tab));if(typeof updateSectionGroups==='function')updateSectionGroups()}pollError=true;$('#sync').textContent='Refresh failed · '+e.message;toast(e.message)}}finally{loading=false;nextPoll=Date.now()+pollDelay();$('#refresh').disabled=false;updatePulse();if((profile!==expectedProfile||routeEpoch!==consoleRouteEpoch)&&canPoll())refresh()}}
 function switchProfile(id){if(!technicalWrite()||!data?.profiles?.some(p=>p.id===id)||id===profile)return;clearPrivateDesk();consoleRouteEpoch++;profile=id;localStorage.setItem('pidailey-profile',profile);data=null;$('#body').innerHTML='<section class="card span12"><h2>Switching Drive profile…</h2><p class="meta">Loading only the selected account.</p></section>';refresh()}
 
 function renderBackendLabel(value){return value==='better_colab_mcp'?'Better Colab MCP':value==='internal'?'Internal Hardware':value==='colab'?'Google Colab (legacy, retired)':'Backend choice not approved'}
@@ -90,19 +90,22 @@ const COVER={'06-art':['Claude','Muse'],'08-motion':['Claude','Muse'],'12-upload
 const canon=a=>String(a||'').toLowerCase().includes('muse')?'Muse':a;
 let assignmentSnapshot='',assignmentChoices=new Map(),assignmentBusy=false,assignmentStatus='all',assignmentSearch='';
 let planEpoch=0,planKey='',planData=null,planBusy=false,planReadFlight=null,planWriteFlight=null,planNotice='',planSelections=new Map(),draftMissing=false;
-let manualEditId='',manualSelection=null,manualResultScope='',manualResults=new Map();
-const draftFormats=['short','video','clip'],isDraftRun=id=>/^draft-(short|video|clip)$/.test(id||'');
+let manualEditId='',manualSelection=null,manualPendingChoice=null,manualResultScope='',manualResults=new Map();
+const draftFormats=['v6-short','v6-video','v6-clip','short','video','clip'],isDraftRun=id=>/^draft-(?:v6-)?(short|video|clip)$/.test(id||'');
+const draftFormatLabel=f=>f.startsWith('v6-')?'Private '+f.slice(3)+' draft':'Legacy '+f+' draft';
 function canPlanAssignments(){return technicalRead()&&tab==='assignments'}
 function liveManual(model){return !!model?.run&&!model.draft&&Number(model.run.version||0)>=5}
 function assignmentPanelVisible(){return typeof $!=='function'||typeof visiblePollPanel!=='function'||visiblePollPanel($('#body'))}
 function cancelPlanRead(){if(planReadFlight){planReadFlight.controller?.abort();planReadFlight=null}}
-function clearAssignmentPlan(){planEpoch++;cancelPlanRead();planKey='';planData=null;planBusy=false;planNotice='';draftMissing=false;planSelections.clear();manualEditId='';manualSelection=null}
-function planModelKey(model){return JSON.stringify([accessMode,data?.actorProfile,data?.account,technicalWrite(),model.run?.run,model.run?.revision])}
+function clearAssignmentPlan(){planEpoch++;cancelPlanRead();planKey='';planData=null;planBusy=false;planNotice='';draftMissing=false;planSelections.clear();manualEditId='';manualSelection=null;manualPendingChoice=null}
+// A live review is scoped to its actor, run and schema, not the async dashboard revision.
+// The exact fresh source revision remains checked by planMatches/manualCanApply and the server CAS.
+function planModelKey(model){return JSON.stringify([accessMode,data?.actorProfile,data?.account,technicalWrite(),model.run?.run,liveManual(model)&&!isDraftRun(model.run?.run)?'live-v'+model.run.version:model.run?.revision])}
 function planMatches(model,v){const rev=model.run?.revision,source=v?.source_revision;if(liveManual(model))return Number.isSafeInteger(rev)&&rev>0&&Number.isSafeInteger(source)&&source>=rev&&/^[a-f0-9]{40}$/.test(v?.source_head||'')&&/^[a-f0-9]{64}$/.test(v?.source_review||'');return Number.isSafeInteger(rev)&&rev>0?source===rev:model.draft===true&&rev==='draft'||typeof rev==='string'&&/^[a-f0-9]{40}$/.test(rev)&&v?.source_head===rev}
 function usablePlanReview(model,v){return v?.fresh===true||liveManual(model)&&v?.manual_available===true}
 function currentPlan(model){return canPlanAssignments()&&planKey===planModelKey(model)&&usablePlanReview(model,planData)&&planData.run_id===model.run?.run&&planMatches(model,planData)?planData:null}
 function validPlanResponse(v,run){if(!(v?.ok===true&&v.mode==='shadow'&&v.run_id===run&&typeof v.fresh==='boolean'&&(!Object.hasOwn(v,'manual_available')||typeof v.manual_available==='boolean')&&(!Object.hasOwn(v,'source_review')||/^[a-f0-9]{64}$/.test(v.source_review))&&Number.isSafeInteger(v.plan_revision)&&v.plan_revision>=0&&Number.isSafeInteger(v.source_revision)&&v.source_revision>=0&&Array.isArray(v.layers)&&v.layers.length<=64))return false;const seen=new Set();return v.layers.every(l=>Array.isArray(l.assignments)&&l.assignments.length<=64&&l.assignments.every(a=>typeof a.assignment_id==='string'&&!seen.has(a.assignment_id)&&seen.add(a.assignment_id)&&typeof a.step_id==='string'&&(a.planned_agent===null||typeof a.planned_agent==='string')&&Array.isArray(a.eligible_agents)&&['unassigned','planned','authorized','needs_review'].includes(a.selection_state)))&&seen.size<=128}
-function planRender(critical=false){if(typeof draftUserEditing==='function'&&draftUserEditing()){draftRefreshPending=true;if(critical)toast('Plan changed. Review the latest choices before saving.');return}if(typeof draftRefreshPending!=='undefined')draftRefreshPending=false;render()}
+function planRender(critical=false){const open=typeof document!=='undefined'&&!!manualEditId;if(syncManualEditor())return;if(open&&!manualEditId){render();return}if(typeof draftUserEditing==='function'&&draftUserEditing()){draftRefreshPending=true;if(critical)toast('Plan changed. Review the latest choices before saving.');return}if(typeof draftRefreshPending!=='undefined')draftRefreshPending=false;render()}
 // An explicit assignment review is independent of the 30s dashboard sync.
 // A cached live run never generates an idle per-assignment read, and a read
 // cannot overwrite a later mutation or create another POST.
@@ -124,17 +127,17 @@ async function refreshAssignmentPlan(force=false){
   if(!validPlanResponse(v,model.run.run))throw Error('Invalid plan');
   if(base&&v.plan_revision<base.plan_revision){planNotice='Plan refresh returned an older revision; refresh and review.';planData=null;planSelections.clear();manualSelection=null;critical=true;changed=true;return false}
   const revised=!!base&&(v.plan_revision!==base.plan_revision||v.source_revision!==base.source_revision||v.source_head!==base.source_head||v.source_review!==base.source_review);
-  const invalid=!usablePlanReview(model,v)||!planMatches(model,v);
+  const invalid=!usablePlanReview(model,v)||!planMatches(liveManual(model)?assignmentModel():model,v);
   if(revised||invalid){const wasEditing=planSelections.size>0||!!manualSelection;planSelections.clear();manualSelection=null;critical=true;if(wasEditing)toast('Plan changed. Review the latest choices before saving.')}
   planData=v;draftMissing=false;planNotice=invalid?'Plan source is not verified at the displayed revision; selections are locked.':revised?'Plan updated. Review the current selections.':(base&&planNotice==='Plan updated. Review the current selections.'?planNotice:'');
   ok=!invalid;changed=before()!==previous;return ok;
  }catch{if(owns()){critical=!!planData;planData=null;planSelections.clear();manualSelection=null;draftMissing=false;changed=planNotice!=='Assignment planning unavailable.'||critical;planNotice='Assignment planning unavailable.'}return false}
- finally{if(timer)clearTimeout(timer);if(planReadFlight===flight){const active=owns();planReadFlight=null;if(active){if(changed||!force)planRender(critical)}}}
+ finally{if(timer)clearTimeout(timer);if(planReadFlight===flight){const active=owns();planReadFlight=null;if(active){if(liveManual(model))settleManualChoice();if(changed||!force||liveManual(model))planRender(critical)}}}
 }
 function manualRefreshAssignmentPlan(){
  if(planReadFlight||planBusy){toast(planBusy?'Saving assignment…':'Reading assignment review…');return}
  const model=assignmentModel();if(!canPlanAssignments()||!canPoll()||!assignmentPanelVisible()||!model.run||liveManual(model)&&!manualEditId)return;
- if(liveManual(model)){const id=manualEditId,key=planModelKey(model);if(planKey!==key){clearAssignmentPlan();manualEditId=id;planKey=key}planData=null;manualSelection=null;planNotice='Reviewing current GitHub assignment…';render()}
+ if(liveManual(model)){const id=manualEditId,key=planModelKey(model);if(planKey!==key){clearAssignmentPlan();manualEditId=id;planKey=key}planData=null;manualSelection=null;manualPendingChoice=null;planNotice='Reviewing current GitHub assignment…';const pending=refreshAssignmentPlan(true);if(!syncManualEditor())render();return pending}
  return refreshAssignmentPlan(true);
 }
 async function postPrivatePlan(path,payload){
@@ -178,9 +181,9 @@ async function savePlanChoice(id,renderedStamp){
  catch{if(owns()){planData=null;planSelections.clear();planNotice='Selection not confirmed. Refresh before retrying.';toast(planNotice)}}finally{const active=owns();if(planWriteFlight===writeFlight)planWriteFlight=null;if(active){planBusy=false;render()}else if(canPlanAssignments()&&canPoll()){planBusy=false;planRender()}}
 }
 const manualAgents=['Gemini','ChatGPT','Claude','Muse/Subhajit'];
-const draftStepNames=Object.freeze({'01-research':'Researcher','02-hooks':'Hook Writer','03-script':'Scriptwriter','04-critic':'Critic','05-reference':'Reference learning','06-art':'Art Director','07-voice':'Voice Producer','08-motion':'Motion Designer','09-render-qa':'Render / QA','10-package':'Packager','11-quality-check':'Quality Check','12-upload':'Uploader'});
+const draftStepNames=Object.freeze({'01-reference':'Reference / Intake','02-research':'Researcher','03-hooks':'Hook Writer','04-script':'Scriptwriter','05-critic':'Critic','01-research':'Researcher','02-hooks':'Hook Writer','03-script':'Scriptwriter','04-critic':'Critic','05-reference':'Reference learning','06-art':'Art Director','07-voice':'Voice Producer','08-motion':'Motion Designer','09-render-qa':'Render / QA','10-package':'Packager','11-quality-check':'Quality Check','12-upload':'Uploader'});
 // Display labels only; the canonical IDs and actual step roles remain intact.
-const assignmentStepLabels=Object.freeze({'05-reference':'Reference','01-research':'Research','02-hooks':'Hooks','03-script':'Script','04-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render & QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload'});
+const assignmentStepLabels=Object.freeze({'01-reference':'Reference','02-research':'Research','03-hooks':'Hooks','04-script':'Script','05-critic':'Critic','05-reference':'Reference','01-research':'Research','02-hooks':'Hooks','03-script':'Script','04-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render & QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload'});
 function assignmentStepLabel(row){return assignmentStepLabels[row.id]||row.label||row.id}
 function assignmentIdentity(agent,note=''){
  const name=agent||'Unassigned',known=name==='Gemini'?'gemini':name==='ChatGPT'?'chatgpt':name==='Claude'?'claude':name==='Muse'||name==='Muse/Subhajit'?'muse':'unassigned';
@@ -204,20 +207,65 @@ function openManualAssignment(id){
  const model=assignmentModel(),row=model.layers.flatMap(l=>l.rows).find(r=>r.id===id);if(!manualCanOpen(model,row)){if(technicalWrite())toast('Manual assignment is locked. Review the current run.');return}
  clearAssignmentPlan();manualEditId=id;planKey=planModelKey(model);planNotice='Reviewing current GitHub assignment…';return manualRefreshAssignmentPlan();
 }
-function closeManualAssignment(){clearAssignmentPlan();render()}
+function closeManualAssignment(){clearAssignmentPlan();if(typeof draftRefreshPending!=='undefined')draftRefreshPending=false;render()}
+// The chooser is usable immediately while the explicit exact-source review
+// runs. Any pre-review choice is local UI intent only; never a mutation or
+// verified selection. Keep the same native select and option nodes when the
+// review arrives, so a first touch (including a native mobile picker) survives.
+function manualPickerState(model,row,recorded){
+ const plan=currentPlan(model),p=manualReviewRow(model,row),canApply=manualCanApply(model,row,p),pending=!!planReadFlight&&manualCanOpen(model,row)&&planKey===planModelKey(model);
+ const current=p?p.canonical_agent:manualAgents.includes(recorded)?recorded:null,stamp=planStamp(model,plan);
+ const staged=manualSelection?.id===row.id&&manualSelection.stamp===stamp;
+ const choice=pending&&manualPendingChoice?.id===row.id?manualPendingChoice.agent:staged?manualSelection.agent:current;
+ const candidates=pending?manualAgents:manualCandidates(p),canChoose=pending||canApply;
+ const valid=choice===null||candidates.includes(choice),canSave=canApply&&staged&&valid&&choice!==current;
+ const reason=planBusy?'Saving assignment…':pending?'Reviewing GitHub… Select an agent.':!p?planNotice||'Review the current GitHub assignment.':plan?.manual_available!==true?'Manual GitHub publication is not configured.':!canApply?'Assignment is locked until the current source is verified.':(plan.fresh?'Reviewed GitHub revision ':'Reviewed saved GitHub revision ')+plan.source_revision+'.';
+ return {current,choice,stamp,candidates,canChoose,canSave,reason,pending};
+}
 function manualSelector(model,row,recorded){
  if(!technicalWrite()||!['pending','ready'].includes(row.state)||!model.valid)return '';
  if(manualEditId!==row.id){const action=recorded==='Unassigned'?'Assign':'Switch';return '<button type="button" class="assignment-open" aria-label="'+esc(action+' agent for '+assignmentStepLabel(row))+'" data-open-manual="'+esc(row.id)+'" '+(!manualCanOpen(model,row)?'disabled':'')+'>'+action+'</button>'}
- const plan=currentPlan(model),p=manualReviewRow(model,row),canApply=manualCanApply(model,row,p),current=p?.canonical_agent??null,stamp=planStamp(model,plan),staged=canApply&&manualSelection?.id===row.id&&manualSelection.stamp===stamp,choice=staged?manualSelection.agent:current,valid=choice===null||manualCandidates(p).includes(choice);
- const reason=planReadFlight?'Reviewing GitHub assignment…':!p?planNotice||'Review the current GitHub assignment.':plan?.manual_available!==true?'Manual GitHub publication is not configured.':!canApply?'Assignment is locked until the current source is verified.':(plan.fresh?'Reviewed GitHub revision ':'Reviewed saved GitHub revision ')+plan.source_revision+'. Head checked on confirmation.';
- return '<div class="assignment-editor"><div class="assignment-picker"><select aria-label="Assigned agent for '+esc(assignmentStepLabel(row))+'" data-manual-agent="'+esc(row.id)+'" data-manual-stamp="'+esc(stamp)+'" '+(!canApply?'disabled':'')+'><option value="" '+(choice===null?'selected':'')+'>Unassigned</option>'+manualCandidates(p).map(a=>'<option value="'+esc(a)+'" '+(choice===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><button type="button" class="assignment-apply" aria-label="'+esc(assignmentAction(current,choice)+' assignment for '+assignmentStepLabel(row))+'" data-apply-manual="'+esc(row.id)+'" data-manual-stamp="'+esc(stamp)+'" '+(!canApply||!staged||!valid||choice===current?'disabled':'')+'>'+assignmentAction(current,choice)+'</button><button type="button" class="assignment-close" id="cancelManualAssignment" aria-label="Close assignment review">Close</button></div><p class="assignment-review-note" role="status">'+esc(reason)+'</p></div>';
+ const {current,choice,stamp,candidates,canChoose,canSave,reason,pending}=manualPickerState(model,row,recorded);
+ return '<div class="assignment-editor manual-assignment-editor" data-manual-editor="'+esc(row.id)+'"><div class="assignment-picker"><select aria-label="Assigned agent for '+esc(assignmentStepLabel(row))+'" data-manual-agent="'+esc(row.id)+'" data-manual-stamp="'+esc(stamp)+'" '+(!canChoose?'disabled':'')+'><option value="" '+(choice===null?'selected':'')+'>Unassigned</option>'+manualAgents.map(a=>'<option value="'+esc(a)+'" '+(choice===a?'selected ':'')+(!candidates.includes(a)?'disabled':'')+'>'+esc(a)+'</option>').join('')+'</select><button type="button" class="assignment-apply" aria-label="'+esc(assignmentAction(current,choice)+' assignment for '+assignmentStepLabel(row))+'" data-apply-manual="'+esc(row.id)+'" data-manual-stamp="'+esc(stamp)+'" '+(!canSave?'disabled':'')+'>'+assignmentAction(current,choice)+'</button><button type="button" class="assignment-close" id="cancelManualAssignment" aria-label="Close assignment review">Close</button></div><p class="assignment-review-note" role="status">'+esc(reason)+'</p></div>';
+}
+function settleManualChoice(){
+ const intent=manualPendingChoice;manualPendingChoice=null;
+ if(!intent)return;
+ const model=assignmentModel(),row=model.layers.flatMap(l=>l.rows).find(x=>x.id===intent.id),p=row&&manualReviewRow(model,row),stamp=planStamp(model);
+ if(row&&manualCanApply(model,row,p)&&intent.agent!==p.canonical_agent&&(intent.agent===null||manualCandidates(p).includes(intent.agent)))manualSelection={...intent,stamp};
+}
+function syncManualEditor(){
+ if(typeof document==='undefined'||!manualEditId||!canPlanAssignments()||!technicalWrite())return false;
+ const model=assignmentModel(),row=model.layers.flatMap(l=>l.rows).find(x=>x.id===manualEditId);
+ if(!liveManual(model)||planKey!==planModelKey(model)||!row||!['pending','ready'].includes(row.state)||!model.valid){clearAssignmentPlan();return false}
+ const editor=[...(document.querySelectorAll?.('#body [data-manual-editor]')||[])].find(x=>x.dataset.manualEditor===row.id);
+ if(!editor)return false;
+ const select=editor.querySelector('select'),apply=editor.querySelector('[data-apply-manual]'),note=editor.querySelector('.assignment-review-note');
+ if(!select||!apply||!note)return false;
+ const recorded=manualRecorded(model,row),{current,choice,stamp,candidates,canChoose,canSave,reason}=manualPickerState(model,row,recorded);
+ // Avoid replacing a native select, options, or focused control. Also avoid
+ // mutating its value/options at all if the review confirms the visible choice.
+ for(const o of select.options){const disabled=!!o.value&&!candidates.includes(o.value);if(o.disabled!==disabled)o.disabled=disabled}
+ if(select.value!==(choice??''))select.value=choice??'';
+ if(select.disabled===canChoose)select.disabled=!canChoose;
+ select.dataset.manualStamp=stamp;
+ apply.dataset.manualStamp=stamp;apply.disabled=!canSave;
+ const label=assignmentAction(current,choice);if(apply.textContent!==label)apply.textContent=label;
+ apply.setAttribute('aria-label',label+' assignment for '+assignmentStepLabel(row));
+ if(note.textContent!==reason)note.textContent=reason;
+ const identity=editor.closest('[data-assignment-row]')?.querySelector('.assignment-identity');
+ if(identity&&identity.querySelector('strong')?.textContent!==recorded){const receipt=confirmedManual(model,row),reviewed=manualReviewRow(model,row),confirmed=receipt&&(!reviewed||currentPlan(model).source_revision<receipt.source_revision)?receipt:null;identity.outerHTML=assignmentIdentity(recorded,confirmed?'GitHub confirmed · rev '+confirmed.source_revision:'')}
+ const refresh=document.querySelector('#refreshAssignmentPlan');if(refresh)refresh.disabled=!!(planBusy||planReadFlight);
+ return true;
 }
 function changeManualChoice(id,agent,renderedStamp){
  const model=assignmentModel(),row=model.layers.flatMap(l=>l.rows).find(x=>x.id===id),p=row&&manualReviewRow(model,row),stamp=planStamp(model),choice=agent===''?null:agent;
- if(!row||!manualCanApply(model,row,p)||renderedStamp!==stamp||choice!==null&&!manualCandidates(p).includes(choice)){if(technicalWrite()){toast('Review the current GitHub assignment before changing it.');render()}return}
+ if(row&&manualEditId===id&&planReadFlight&&manualCanOpen(model,row)&&planKey===planModelKey(model)&&(choice===null||manualAgents.includes(choice))){
+  manualPendingChoice={id,agent:choice};if(!syncManualEditor())render();return;
+ }
+ if(!row||!manualCanApply(model,row,p)||renderedStamp!==stamp||choice!==null&&!manualCandidates(p).includes(choice)){if(technicalWrite()){toast('Review the current GitHub assignment before changing it.');if(!syncManualEditor())render()}return}
  manualSelection=choice===p.canonical_agent?null:{id,agent:choice,stamp};
- const b=typeof document!=='undefined'?[...(document.querySelectorAll?.('#body [data-apply-manual]')||[])].find(x=>x.dataset.applyManual===id):null;
- if(b){b.disabled=!manualSelection;b.textContent=assignmentAction(p.canonical_agent,choice);b.setAttribute?.('aria-label',b.textContent+' assignment for '+assignmentStepLabel(row))}else render();
+ if(!syncManualEditor())render();
 }
 function validManualResult(v,step,agent,review){
  if(!v||v.ok!==true||!['committed','unchanged'].includes(v.publication)||v.assignment_id!==step||v.canonical_agent!==agent||v.execution_authorized!==false||!/^[a-f0-9]{40}$/.test(v.source_head||'')||!Number.isSafeInteger(v.source_revision))return false;
@@ -225,7 +273,7 @@ function validManualResult(v,step,agent,review){
 }
 async function applyManualChoice(id,renderedStamp){
  const model=assignmentModel(),row=model.layers.flatMap(l=>l.rows).find(x=>x.id===id),p=row&&manualReviewRow(model,row),review=currentPlan(model),stamp=planStamp(model,review),selection=manualSelection,agent=selection?.agent;
- if(!row||!manualCanApply(model,row,p)||!selection||selection.id!==id||selection.stamp!==stamp||renderedStamp!==stamp||agent!==null&&!manualCandidates(p).includes(agent)||agent===p.canonical_agent){if(technicalWrite()&&!planWriteFlight){toast('No current editable GitHub assignment change.');render()}return}
+ if(!row||!manualCanApply(model,row,p)||!selection||selection.id!==id||selection.stamp!==stamp||renderedStamp!==stamp||agent!==null&&!manualCandidates(p).includes(agent)||agent===p.canonical_agent){if(technicalWrite()&&!planWriteFlight){toast('No current editable GitHub assignment change.');if(!syncManualEditor())render()}return}
  const title=agent===null?'Remove the manual assignment for '+row.label:'Assign '+row.label+' to '+agent;
  if(!confirm(title+' in GitHub at revision '+review.source_revision+'? This records the manual handoff only. It does not claim, dispatch, or run an agent.'))return;
  const key=planKey,epoch=planEpoch,ownsScope=()=>epoch===planEpoch&&canPlanAssignments()&&technicalWrite()&&canPoll()&&planModelKey(assignmentModel())===key,owns=()=>ownsScope()&&manualEditId===id,writeFlight={key,epoch};cancelPlanRead();planWriteFlight=writeFlight;planBusy=true;render();
@@ -233,7 +281,7 @@ async function applyManualChoice(id,renderedStamp){
   if(r.status===409)throw Error('GitHub source changed. Refresh the review before trying again.');
   if(!r.ok||!validManualResult(v,p.assignment_id,agent,review))throw Error('GitHub assignment not confirmed. Refresh the review before trying again.');
   manualCache(model).set(id,{canonical_agent:v.canonical_agent,source_revision:v.source_revision,source_head:v.source_head,cached_revision:model.run.revision});
-  planData=null;manualSelection=null;planSelections.clear();manualEditId='';planNotice='';toast(agent===null?'GitHub manual assignment removed.':'GitHub manual assignment confirmed.');
+  planData=null;manualSelection=null;manualPendingChoice=null;planSelections.clear();manualEditId='';planNotice='';toast(agent===null?'GitHub manual assignment removed.':'GitHub manual assignment confirmed.');
  }catch(e){if(owns()){planData=null;manualSelection=null;planNotice=e.message;toast(planNotice)}}finally{const active=ownsScope();if(planWriteFlight===writeFlight)planWriteFlight=null;planBusy=false;if(active)render();else if(canPlanAssignments()&&canPoll())planRender()}
 }
 function assignmentLayers(run){
@@ -247,7 +295,7 @@ function assignmentLayers(run){
 }
 function assignmentModel(){
  const runs=(data?.workspace?.runs||[]).filter(r=>r.view&&!isDraftRun(r.run));
- if(isDraftRun(assignmentRunId)||!runs.length){const id=isDraftRun(assignmentRunId)?assignmentRunId:'draft-short';assignmentRunId=id;const run={run:id,revision:'draft',version:5};const plan=planKey===planModelKey({run})&&planData?.run_id===id&&planData.fresh===true?planData:null;const layers=(plan?.layers||[]).map((l,depth)=>({depth,rows:l.assignments.map(a=>({id:a.step_id,label:draftStepNames[a.step_id]||a.step_id,agent:a.effective_agent||'Unassigned',state:a.state,deps:a.deps}))}));return {runs,run,valid:true,layers,draft:true}}
+ if(isDraftRun(assignmentRunId)||!runs.length){const id=isDraftRun(assignmentRunId)?assignmentRunId:'draft-v6-short';assignmentRunId=id;const run={run:id,revision:'draft',version:id.startsWith('draft-v6-')?6:5};const plan=planKey===planModelKey({run})&&planData?.run_id===id&&planData.fresh===true?planData:null;const layers=(plan?.layers||[]).map((l,depth)=>({depth,rows:l.assignments.map(a=>({id:a.step_id,label:draftStepNames[a.step_id]||a.step_id,agent:a.effective_agent||'Unassigned',state:a.state,deps:a.deps}))}));return {runs,run,valid:true,layers,draft:true}}
  const run=runs.find(r=>r.run===assignmentRunId)||runs.find(r=>r.run===activeRun()?.run)||runs.find(r=>r.view.done<r.view.total)||runs[0]||null;
  assignmentRunId=run?.run||'';
  const {valid,layers}=assignmentLayers(run),snap=JSON.stringify([accessMode,data?.actorProfile,technicalWrite(),run?.run,run?.revision]);
@@ -268,7 +316,7 @@ function assignmentRow(model,row){
 function assignments(){
  const model=assignmentModel(),{runs,run,layers,valid}=model;
  const statuses=['all','pending','ready','claimed','blocked','done','skipped'];
- const controls='<div class="assignment-flow"><div class="field"><label for="assignRun">Run / draft</label><select id="assignRun">'+draftFormats.map(f=>'<option value="draft-'+f+'" '+(assignmentRunId==='draft-'+f?'selected':'')+'>Private '+f+' draft</option>').join('')+runs.map(r=>'<option value="'+esc(r.run)+'" '+(r.run===assignmentRunId?'selected':'')+'>'+esc(r.topic||r.run)+' · '+esc(r.view.done)+'/'+esc(r.view.total)+'</option>').join('')+'</select></div><div class="field"><label for="assignmentSearch">Search</label><input type="search" id="assignmentSearch" value="'+esc(assignmentSearch)+'" placeholder="Agent or task"></div><div class="field"><label for="assignmentStatus">Status</label><select id="assignmentStatus">'+statuses.map(s=>'<option value="'+s+'" '+(s===assignmentStatus?'selected':'')+'>'+esc(s==='all'?'All statuses':statusLabel({state:s}))+'</option>').join('')+'</select></div></div>';
+ const controls='<div class="assignment-flow"><div class="field"><label for="assignRun">Run / draft</label><select id="assignRun">'+draftFormats.map(f=>'<option value="draft-'+f+'" '+(assignmentRunId==='draft-'+f?'selected':'')+'>'+draftFormatLabel(f)+'</option>').join('')+runs.map(r=>'<option value="'+esc(r.run)+'" '+(r.run===assignmentRunId?'selected':'')+'>'+esc(r.topic||r.run)+' · '+esc(r.view.done)+'/'+esc(r.view.total)+'</option>').join('')+'</select></div><div class="field"><label for="assignmentSearch">Search</label><input type="search" id="assignmentSearch" value="'+esc(assignmentSearch)+'" placeholder="Agent or task"></div><div class="field"><label for="assignmentStatus">Status</label><select id="assignmentStatus">'+statuses.map(s=>'<option value="'+s+'" '+(s===assignmentStatus?'selected':'')+'>'+esc(s==='all'?'All statuses':statusLabel({state:s}))+'</option>').join('')+'</select></div></div>';
  const rows=layers.map(l=>'<div class="assignment-group" data-assignment-layer="'+esc(l.depth??'unknown')+'">'+l.rows.map(row=>assignmentRow(model,row)).join('')+'</div>').join('');
  return card('Assignments',controls+(canPlanAssignments()&&(!liveManual(model)||manualEditId)?'<button type="button" id="refreshAssignmentPlan" '+(planBusy||planReadFlight?'disabled':'')+'>'+(liveManual(model)?'Refresh GitHub review':'Refresh private plan')+'</button>':'')+(model.draft?'<p class="meta">Private draft · selections do not start a run.</p>'+(draftMissing&&technicalWrite()&&!planBusy?'<button class="primary" id="createAssignmentDraft" type="button">Create private draft</button>':''):run?'<p class="meta">Revision '+esc(run.revision||'unavailable')+(liveManual(model)?' · Manual handoff, not execution.':' · Recorded agents and private plan.')+'</p>':'')+(planNotice&&(!liveManual(model)||!manualEditId)?'<p class="notice" role="status">'+esc(planNotice)+'</p>':'')+(!valid?'<p class="notice">The dependency layout could not be verified; changes are disabled.</p>':'')+(rows||'<div class="empty">No assignments are currently available.</div>'),'span8')+card('Request queue',requests(),'span4')
 }
@@ -838,13 +886,16 @@ function users(){
 // never stored alongside keys or written to the production workflow without review.
 const STUDIO_NAMES={agents:'Agent control center',review:'Video review'};
 const GRAPH_IDS=['01-research','02-hooks','03-script','04-critic','05-reference','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'];
+const GRAPH_V6_IDS=['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'];
 const DEFAULT_FORMATS=['short','clip','video'];
 function graphDependencies(run){
- const ids=run?.view?.steps?.map(x=>x.id)||run?.steps?.map?.(x=>x.id)||(run?.format==='clip'?GRAPH_IDS.filter(x=>['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'].includes(x)):GRAPH_IDS);
+ const v6=!run||Number(run.version)===6,known=v6?GRAPH_V6_IDS:GRAPH_IDS,clip=v6?['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']:['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'];
+ const ids=run?.view?.steps?.map(x=>x.id)||run?.steps?.map?.(x=>x.id)||(run?.format==='clip'?known.filter(x=>clip.includes(x)):known);
  const explicit=run?.view?.steps?.every(x=>Array.isArray(x.deps));
  if(explicit)return Object.fromEntries(run.view.steps.map(x=>[x.id,x.deps.filter(y=>ids.includes(y))]));
  const isParallel=!run||Number(run.version)>=4||run.view?.steps?.some(x=>x.id==='05-reference'&&x.state==='skipped');
  const dep=Object.fromEntries(ids.map((x,i)=>[x,i?[ids[i-1]]:[]]));
+ if(v6){if(ids.includes('06-art'))dep['06-art']=['05-critic','01-reference'];return dep}
  if(isParallel&&ids.includes('05-reference')&&ids.includes('01-research'))dep['05-reference']=['01-research'];
  if(isParallel&&ids.includes('06-art')&&ids.includes('04-critic')&&ids.includes('05-reference'))dep['06-art']=['04-critic','05-reference'];
  if((!run||run.creative)&&ids.includes('05-reference')){dep['05-reference']=[];dep['01-research']=['05-reference']}
@@ -852,7 +903,7 @@ function graphDependencies(run){
 }
 function validGraph(graph){
  const ids=Object.keys(graph),seen=new Set(),stack=new Set();
- if(!ids.length||ids.length>24||!ids.every(x=>GRAPH_IDS.includes(x)&&Array.isArray(graph[x])))return false;
+ if(!ids.length||ids.length>24||!ids.every(x=>(GRAPH_IDS.includes(x)||GRAPH_V6_IDS.includes(x))&&Array.isArray(graph[x]))||ids.some(x=>GRAPH_IDS.includes(x)&&!GRAPH_V6_IDS.includes(x))&&ids.some(x=>GRAPH_V6_IDS.includes(x)&&!GRAPH_IDS.includes(x)))return false;
  function visit(id){if(stack.has(id))return false;if(seen.has(id))return true;stack.add(id);if(!graph[id].every(d=>d!==id&&ids.includes(d)&&visit(d)))return false;stack.delete(id);seen.add(id);return true}
  return ids.every(visit);
 }

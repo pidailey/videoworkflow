@@ -52,7 +52,7 @@ export async function assignmentPlanGateway(req,env,actor,body,recheck){
  const url=new URL(req.url),blueprint=url.pathname==='/api/assignment-blueprint',parameter=blueprint?'format':'run',input=url.searchParams.get(parameter),run=blueprint?'draft-'+input:input;
  if(!actor||!['owner','drive'].includes(actor.scope)||!['full','read_only'].includes(actor.role)||req.method==='POST'&&actor.role!=='full'||typeof recheck!=='function'||!await recheck())return err(403,'Access denied');
  if(!['GET','POST'].includes(req.method)||blueprint&&req.method!=='POST')return err(405,'Method not allowed');
- if((blueprint?!['short','video','clip'].includes(input):!scopeId(run))||url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(k=>k!==parameter))return err(400,'Invalid run');
+ if((blueprint?!['short','video','clip','v6-short','v6-video','v6-clip'].includes(input):!scopeId(run))||url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(k=>k!==parameter))return err(400,'Invalid run');
  if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||!body||typeof body!=='object'||Array.isArray(body)||body.confirmed!==true||(blueprint?Object.keys(body).join(',')!=='confirmed':!choiceKeys(body)||!assignmentId(body.assignment_id)||!(body.agent_id===null||agentId(body.agent_id))||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision))))return err(400,'Invalid selection request');
  const secret=env.ORCHESTRATION_AUTH_SECRET,service=env.ORCHESTRATION_SERVICE,configuredOrigin=env.ORCHESTRATION_ORIGIN;
  let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
@@ -61,7 +61,7 @@ export async function assignmentPlanGateway(req,env,actor,body,recheck){
   // After the initial role check, identity resolution and independent
   // read-only source observation can run together; the actor is rechecked
   // before the private service receives its scoped token.
-  const [identity,observation]=await Promise.allSettled([planPrincipal(env,actor),blueprint||/^draft-(short|video|clip)$/.test(run)?null:readLivePlanSource(env.DB,run)]);
+  const [identity,observation]=await Promise.allSettled([planPrincipal(env,actor),blueprint||/^draft-(?:v6-)?(short|video|clip)$/.test(run)?null:readLivePlanSource(env.DB,run)]);
   if(identity.status==='rejected')throw identity.reason;
   const principal=identity.value;if(!principal)return err(actor.scope==='drive'?403:503,'Assignment planning unavailable');
   if(observation.status==='rejected')throw observation.reason;

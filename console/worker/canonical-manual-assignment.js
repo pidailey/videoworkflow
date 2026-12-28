@@ -3,7 +3,7 @@
 import {readLivePlanSource,sameLiveSource} from './live-plan-source.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const ROSTER=['Gemini','ChatGPT','Claude','Muse/Subhajit'];
-const safeRun=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(v)&&!/^draft-(short|video|clip)$/.test(v);
+const safeRun=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(v)&&!/^draft-(?:v6-)?(short|video|clip)$/.test(v);
 const stepId=v=>typeof v==='string'&&/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/.test(v);
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v);
 const integer=v=>Number.isSafeInteger(v)&&v>=1;
@@ -53,7 +53,7 @@ export async function manualSourceReview(s){
  const digest=await hash(JSON.stringify([s.run_id,s.source_revision,s.generation,steps.map(({effective_agent,...x})=>x)]));
  return hash(JSON.stringify([s.source_head,s.generation,s.source_revision,digest]))
 }
-const SRC_QUERY=`query ManualAssignmentSource($head:String!,$state:String!,$arts:String!,$workflow:String!,$status:String!,$runTree:String!){repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} ref(qualifiedName:"refs/heads/main"){target{oid}} base:object(expression:$head){... on Commit{oid tree{entries{name mode type object{oid}}}}} runTree:object(expression:$runTree){... on Tree{oid entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} arts:object(expression:$arts){... on Blob{oid text byteSize isBinary isTruncated}} workflow:object(expression:$workflow){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}`;
+const SRC_QUERY=`query ManualAssignmentSource($head:String!,$state:String!,$arts:String!,$workflow:String!,$legacyWorkflow:String!,$status:String!,$runTree:String!){repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} ref(qualifiedName:"refs/heads/main"){target{oid}} base:object(expression:$head){... on Commit{oid tree{entries{name mode type object{oid}}}}} runTree:object(expression:$runTree){... on Tree{oid entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} arts:object(expression:$arts){... on Blob{oid text byteSize isBinary isTruncated}} workflow:object(expression:$workflow){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}} legacyWorkflow:object(expression:$legacyWorkflow){... on Blob{oid text byteSize isBinary isTruncated}}}}`;
 const COMMIT_QUERY=`mutation ManualAssignmentCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}`;
 const VERIFY_QUERY=`query ManualAssignmentVerify($head:String!,$state:String!,$status:String!){repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} commit:object(expression:$head){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}`;
 const repoOk=r=>r?.nameWithOwner==='pidailey/videoworkflow'&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
@@ -85,12 +85,26 @@ function bodyValid(b){return keys(b,['assignment_id','agent_id','expected_source
 async function prepare(env,source,body,account,repository){
  const {run_id:run,source_head:head,source_revision:rev}=source,sid=body.assignment_id,agent=body.agent_id;
  if(!repoOk(repository)||repository.ref?.target?.oid!==head||repository.base?.oid!==head)fail(409);
- const [stText,artText,wfText]=await Promise.all([verifiedBlob(repository.state),verifiedBlob(repository.arts),verifiedBlob(repository.workflow)]);
- modeEntry(repository.base.tree?.entries,'workflow.json',repository.workflow.oid);
+ const [stText,artText,currentWfText]=await Promise.all([verifiedBlob(repository.state),verifiedBlob(repository.arts),verifiedBlob(repository.workflow)]);
+ const rootEntries=repository.base.tree?.entries;
+ modeEntry(rootEntries,'workflow.json',repository.workflow.oid);
  modeEntry(repository.runTree?.entries,'state.json',repository.state.oid);modeEntry(repository.runTree?.entries,'artifacts.json',repository.arts.oid);
- const state=parseNative(stText),arts=parseNative(artText),wf=parseNative(wfText),s=normal(state),w=normal(wf),a=normal(arts);
+ const state=parseNative(stText),arts=parseNative(artText),s=normal(state),a=normal(arts),currentWf=parseNative(currentWfText);
+ const currentVersion=normal(currentWf).version;
+ let wf=currentWf;
+ if(s.version===5&&currentVersion===6){
+  const legacyText=await verifiedBlob(repository.legacyWorkflow);
+  modeEntry(rootEntries,'workflow-v5.json',repository.legacyWorkflow.oid);
+  wf=parseNative(legacyText);
+ }
+ const w=normal(wf);
+ if(![5,6].includes(s.version)||w.version!==s.version||(source.workflow_version!==undefined&&source.workflow_version!==s.version))fail(409);
  const last=s.revision_log?.at(-1);
- if(s.run!==run||s.version!==5||s.revision!==rev||!integer(rev+1)||!last||last.revision!==rev||last.state_sha256!==await hash(canonical(noLog(state)))||last.artifacts_sha256!==await hash(canonical(arts))||!Array.isArray(a.artifacts)||!Array.isArray(s.revision_log)||s.revision_log.length>100||!w.manual_assignment_policy||w.manual_assignment_policy.version!==1||w.manual_assignment_policy.require_signed_capability!==true||!Array.isArray(w.manual_assignment_policy.agents)||JSON.stringify([...w.manual_assignment_policy.agents].sort())!==JSON.stringify([...ROSTER].sort()))fail(409);
+ if(s.run!==run||s.revision!==rev||!integer(rev+1)||!last||last.revision!==rev||last.state_sha256!==await hash(canonical(noLog(state)))||last.artifacts_sha256!==await hash(canonical(arts))||!Array.isArray(a.artifacts)||!Array.isArray(s.revision_log)||s.revision_log.length>100||!w.manual_assignment_policy||w.manual_assignment_policy.version!==1||w.manual_assignment_policy.require_signed_capability!==true||!Array.isArray(w.manual_assignment_policy.agents)||JSON.stringify([...w.manual_assignment_policy.agents].sort())!==JSON.stringify([...ROSTER].sort()))fail(409);
+  const skipIds=w.formats?.[s.format]?.skip;
+ if(!Object.hasOwn(w.formats||{},s.format)||!Array.isArray(w.steps)||skipIds!==undefined&&!Array.isArray(skipIds))fail(409);
+ const expectedIds=w.steps.map(x=>x.id).filter(id=>!(skipIds||[]).includes(id));
+ if(new Set(expectedIds).size!==expectedIds.length||expectedIds.length!==Object.keys(s.steps||{}).length||!expectedIds.every(id=>Object.hasOwn(s.steps,id)))fail(409);
  const step=source.steps.find(x=>x.step_id===sid);
  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!Array.isArray(w.steps)||!w.steps.some(x=>x.id===sid)||Object.keys(s.steps).length!==Object.keys(s.manual_assignments).length||Object.keys(s.steps).length!==source.steps.length||!source.steps.every(x=>Object.hasOwn(s.steps,x.step_id)&&Object.hasOwn(s.manual_assignments,x.step_id)&&s.steps[x.step_id].state===x.state&&(s.manual_assignments[x.step_id]?.agent??null)===x.canonical_agent))fail(409);
  const old=s.manual_assignments[sid],before=old?.agent??null;
@@ -128,7 +142,7 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   if(!manualAssignmentAvailable(env))fail(503);
   const source=await readLivePlanSource(env.DB,run);
   if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!source.steps.some(x=>x.step_id===body.assignment_id&&x.state==='pending'))fail(409);
-  const head=source.source_head,prefix='runs/'+run+'/',vars={head,state:head+':'+prefix+'state.json',arts:head+':'+prefix+'artifacts.json',workflow:head+':workflow.json',status:head+':'+prefix+'STATUS.md',runTree:head+':runs/'+run};
+  const head=source.source_head,prefix='runs/'+run+'/',vars={head,state:head+':'+prefix+'state.json',arts:head+':'+prefix+'artifacts.json',workflow:head+':workflow.json',legacyWorkflow:head+':workflow-v5.json',status:head+':'+prefix+'STATUS.md',runTree:head+':runs/'+run};
   const sourceData=await graph(env,fetcher,'ManualAssignmentSource',SRC_QUERY,vars);
   const prepared=await prepare(env,source,body,auth.accountId,sourceData.repository);
   // Auth and exact observed local source again immediately before the sole

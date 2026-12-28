@@ -28,7 +28,7 @@ class ManualAssignmentTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.parent=Path(temp.name);self.root=self.parent/"repo";self.root.mkdir()
         for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
         self.receipt=self.parent/"private-receipt.txt"
 
     def invoke(self,command,*args):
@@ -392,7 +392,7 @@ class ManualAssignmentTests(unittest.TestCase):
 
     def test_clip_packet_format_note_does_not_override_v5_assignee(self):
         for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
         self.init();head=self.commit()
         intent,quote=self.manual_intent(head,"ChatGPT");self.sign_manual(intent)
         self.assertEqual(self.assign_manual(head,"ChatGPT",quote),0,self.error)
@@ -416,7 +416,7 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertNotIn("manual_assignments",r.state)
         self.assertEqual(r.steps["01-research"]["agent"],"Muse/Subhajit")
         for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
         self.assertEqual(self.invoke("context","--step","01"),0,self.error)
         self.assertIn("Muse owns everything up to packaging.",self.output)
         self.assertEqual(self.invoke("claim","--step","01","--agent","Muse"),0,self.error)

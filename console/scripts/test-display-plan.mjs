@@ -163,3 +163,27 @@ d=await cp(draftPath,dc);assert.equal(d.status,200);assert.equal(row(d.data,dr.a
 d=await cp(draftPath,{...dc,agent_id:null,expected_plan_revision:d.data.plan_revision});assert.equal(d.status,200);assert.equal(row(d.data,dr.assignment_id).planned_agent,null);assert.equal(d.data.source_review,undefined);
 assert.equal(get('orch_jobs'),0);
 console.log('PASS: actual Console and Portal assignment gateways, real-run virtual GET, one scoped mutation, D1 persistence, clear, CAS, read-only/none, account isolation, verified source mismatch, revision review, lifecycle fence, no canonical jobs/receipts/changes');
+
+// The new graph uses verified canonical v6 state, not a relabelled v5 plan.
+const v6ids=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+src={...src,version:6,revision:1,intake:{version:2,source_kind:'topic',topic_confirmed:true,direction_authorized:'Authorized test intake',topic_quote:'Authorized synthetic topic'},
+ steps:Object.fromEntries(v6ids.map(id=>[id,{state:'pending'}])),manual_assignments:Object.fromEntries(v6ids.map(id=>[id,null]))};
+update({generation:3,head:'e'.repeat(40),stamp:now+700});
+const s6=await readLivePlanSource(canonical,run);assert.equal(s6.workflow_version,6);assert.deepEqual(s6.steps.map(s=>s.step_id),v6ids);assert.deepEqual(s6.steps[1].deps,['01-reference']);
+const c6=await c(),u6=await u();assert.equal(c6.status,200,JSON.stringify(c6));assert.equal(u6.status,200,JSON.stringify(u6));
+assert.deepEqual(c6.data.layers.flatMap(l=>l.assignments).map(s=>s.step_id),v6ids);
+assert.deepEqual(u6.data.layers.flatMap(l=>l.assignments).map(s=>s.step_id),v6ids);
+const confirm6={assignment_id:'01-reference',agent_id:'Claude',expected_plan_revision:0,expected_source_revision:1,expected_source_review:c6.data.source_review,confirmed:true};
+const choice6=await c('POST',confirm6);assert.equal(choice6.status,200);assert.equal(row(choice6.data,'01-reference').planned_agent,'Claude');assert.equal(row(choice6.data,'01-reference').effective_agent,null);
+assert.equal((await c('POST',{...confirm6,assignment_id:'05-reference',expected_plan_revision:1})).status,409);
+const source6=structuredClone(src);src.steps['01-reference'].state='skipped';update({generation:3,head:'f'.repeat(40),stamp:now+800});
+await assert.rejects(readLivePlanSource(canonical,run),/Invalid creative run projection/);
+assert.equal((await c()).status,503);
+src=source6;update({generation:3,head:'e'.repeat(40),stamp:now+900});
+assert.equal((await cp('/api/assignment-blueprint?format=v6-short',{confirmed:true})).status,503,'missing trusted blueprint binding fails closed');
+wenv.BLUEPRINT_V6_SOURCE_HEAD='9'.repeat(40);
+const newDraft=await cp('/api/assignment-blueprint?format=v6-short',{confirmed:true});assert.equal(newDraft.status,200);assert.equal(newDraft.data.run_id,'draft-v6-short');assert.equal(newDraft.data.layers[0].assignments[0].step_id,'01-reference');
+const portalDraft=await portalHandler(req(portalOrigin,'POST',{confirmed:true},'/api/assignment-blueprint?format=v6-clip'),penv);assert.equal(portalDraft.status,200);const pd=await portalDraft.json();assert.equal(pd.run_id,'draft-v6-clip');assert.equal(pd.layers[0].assignments[0].step_id,'01-reference');
+assert.equal(get('orch_jobs'),0);
+assert.equal((await cp('/api/assignment-blueprint?format=short',{confirmed:true})).status,200,'legacy draft still usable');
+console.log('PASS v6 verified source + both real gateway paths, old IDs/replayed skip rejected, separate v6 private drafts with fail-closed deployment binding');

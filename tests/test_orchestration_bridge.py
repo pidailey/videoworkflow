@@ -22,7 +22,23 @@ class BridgeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "workflow.json").write_bytes((ROOT / "workflow.json").read_bytes())
+        (self.root / "workflow.json").write_bytes((ROOT / "workflow-v5.json").read_bytes())
+
+    def test_v6_reference_first_unassigned(self):
+        (self.root/"workflow-v5.json").write_bytes((ROOT/"workflow-v5.json").read_bytes())
+        (self.root/"workflow.json").write_bytes((ROOT/"workflow.json").read_bytes())
+        with contextlib.redirect_stdout(__import__("io").StringIO()):
+            self.assertEqual(wf.main(["--root",str(self.root),"init","--run","new-clip","--format","clip",
+                                      "--topic","fixture","--owner-authorized","--quote","fixture"]),0)
+        run=wf.Run(self.root,"new-clip").load()
+        run.head=HEAD;run.tree={}
+        snap=snapshot_from_run(run, expected_head=HEAD, expected_revision=1)
+        self.assertEqual(public_reference_intake(PUBLIC_URL,version=6)["step_id"],"01-reference")
+        # No provider-ready item before an explicit real assignment.
+        rows=snap["steps"]
+        self.assertEqual(rows[0]["step_id"],"01-reference")
+        self.assertEqual(rows[1]["deps"],["01-reference"])
+        self.assertFalse(any(r["ready"] for r in rows))
 
     def make(self, fmt="video", reference=True):
         run = wf.Run(self.root, "synthetic-run")

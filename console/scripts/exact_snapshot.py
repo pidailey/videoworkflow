@@ -218,6 +218,20 @@ def project_style_manifest(value, presets, step):
         creative_error()
     return {**core,"digest":value["digest"]}
 
+# Exact ordered v6 graph mirrors creative-projection.js; historical runs
+# retain their recorded graph and prior acceptance rules.
+V6_ORDER = ("01-reference","02-research","03-hooks","04-script","05-critic","06-art","07-voice","08-motion","09-render-qa","10-package","11-quality-check","12-upload")
+V6_CLIP_ORDER = ("01-reference","02-research","04-script","09-render-qa","10-package","11-quality-check","12-upload")
+V6_STEPS = set(V6_ORDER)
+V6_CLIP_STEPS = set(V6_CLIP_ORDER)
+
+def v6_graph(fmt):
+    clip=fmt=="clip"
+    ids=V6_CLIP_ORDER if clip else V6_ORDER
+    gates={"04-script":"topic","10-package":"storyline","12-upload":"final"} if clip else {
+        "03-hooks":"topic","06-art":"storyline","07-voice":"storyline","09-render-qa":"render","10-package":"storyline","12-upload":"final"}
+    return [(sid,("05-critic","01-reference") if sid=="06-art" else (ids[i-1],) if i else (),gates.get(sid)) for i,sid in enumerate(ids)]
+
 def project_v5(run):
     steps=run.get("steps"); assignments=run.get("manual_assignments"); logs=run.get("assignment_log",[])
     if (not isinstance(steps,dict) or not 1<=len(steps)<=12 or not exact_keys(assignments,steps)
@@ -227,6 +241,12 @@ def project_v5(run):
         or not isinstance(run.get("approvals"),dict) or not isinstance(run.get("artifacts"),list) or len(run["artifacts"])>250
         or not isinstance(logs,list) or len(logs)>1000 or not all(isinstance(x,dict) for x in logs)):
         creative_error()
+    v6=run.get("version")==6
+    ref_id="01-reference" if v6 else "05-reference"
+    if v6:
+        expected=V6_CLIP_STEPS if run["format"]=="clip" else V6_STEPS
+        if set(steps)!=expected or any(not isinstance(row,dict) for row in steps.values()) or steps[ref_id].get("state")=="skipped" or "intake" not in run:
+            creative_error()
     out={k:run[k] for k in ("run","topic","format","version")}
     if "minutes" in run:
         if run["minutes"] is not None and not bounded(run["minutes"],0,20): creative_error()
@@ -276,20 +296,40 @@ def project_v5(run):
         out["steps"][sid]=step
     if "intake" in run:
         i=run["intake"]
-        if (not isinstance(i,dict) or type(i.get("version")) is not int or i["version"]!=1 or type(i.get("topic_confirmed")) is not bool
+        if (not isinstance(i,dict) or type(i.get("version")) is not int or i["version"]!=(2 if v6 else 1) or type(i.get("topic_confirmed")) is not bool
             or i["topic_confirmed"]!=bool(run["topic"].strip()) or not (i.get("direction_authorized") is True or isinstance(i.get("direction_authorized"),str) and i["direction_authorized"].strip())
             or ("topic_quote" in i and (not isinstance(i["topic_quote"],str) or not i["topic_quote"].strip()))):
             creative_error()
-        out["intake"]={"version":1,"topic_confirmed":i["topic_confirmed"],"direction_authorized":True}
+        out["intake"]={"version":i["version"],"topic_confirmed":i["topic_confirmed"],"direction_authorized":True}
+        if v6:
+            kind=i.get("source_kind")
+            creative=run.get("creative",{})
+            if not isinstance(creative,dict): creative_error()
+            if kind not in ("topic","reference","clip_source") or (kind=="clip_source" and run["format"]!="clip") or (kind=="reference" and (run["format"]=="clip" or creative.get("mode")!="reference")):
+                creative_error()
+            if run["format"]!="clip" and (kind=="reference")!=(creative.get("mode")=="reference"):
+                creative_error()
+            out["intake"]["source_kind"]=kind
     if "creative" in run:
         if run["format"] not in ("short","video") or not isinstance(run["creative"],dict): creative_error()
-        c=project_creative({k:v for k,v in run["creative"].items() if k!="style_manifest"}); ref=out["steps"].get("05-reference",{})
+        c=project_creative({k:v for k,v in run["creative"].items() if k!="style_manifest"}); ref=out["steps"].get(ref_id,{})
         if len(c)==1 and ref.get("state") in ("done","skipped"): creative_error()
         if "style_manifest" in run["creative"]:
             if c["mode"]!="reference" or "presets" not in c or "intake" not in out: creative_error()
             c["style_manifest"]=project_style_manifest(run["creative"]["style_manifest"],c["presets"],ref)
         elif "intake" in out and c["mode"]=="reference" and ref.get("state")=="done": creative_error()
         out["creative"]=c
+    if v6:
+        intake=out["intake"]; reference=out["steps"][ref_id]
+        if run["format"]=="clip" and "creative" in out or run["format"]!="clip" and "creative" not in out:
+            creative_error()
+        if reference["state"]=="done" and (not reference.get("report_sha256") or intake["source_kind"]=="topic" and not intake["topic_confirmed"]):
+            creative_error()
+        for sid,deps,gate in v6_graph(run["format"]):
+            if sid!=ref_id and out["steps"][sid]["state"] in ("claimed","done") and (
+                not intake["topic_confirmed"] or any(out["steps"][dep]["state"]!="done" for dep in deps)
+                or gate and out["approvals"].get(gate)!="approved"):
+                creative_error()
     out["artifacts"]=[]
     for a in run["artifacts"]:
         if not isinstance(a,dict) or not matching(a.get("type"),r"[a-z][a-z0-9_]{0,63}"): creative_error()
@@ -306,7 +346,7 @@ def project_v5(run):
 
 
 def project_creative_run(run):
-    if run.get("version")==5:
+    if run.get("version") in (5,6):
         return project_v5(run)
     has = "creative" in run
     out = dict(run)
@@ -345,7 +385,7 @@ def project_run(run, state, registry):
         raise SnapshotError("Run format is invalid")
     if not isinstance(state.get("topic"), str) or len(state["topic"]) > 10000:
         raise SnapshotError("Run topic is missing or invalid")
-    if "version" in state and (type(state["version"]) is not int or state["version"] not in {2, 3, 4, 5}):
+    if "version" in state and (type(state["version"]) is not int or state["version"] not in {2, 3, 4, 5, 6}):
         raise SnapshotError("Run schema version is unsupported")
     for key in ("approvals", "agent_overrides"):
         if key in state and not isinstance(state[key], dict):
@@ -366,7 +406,7 @@ def project_run(run, state, registry):
     # Same projection consumed by the console, but this object is explicitly a
     # candidate, not a live coordinator observation. No approval inference.
     out = {k: state[k] for k in STATE_FIELDS if k in state}
-    if state.get("version")==5:
+    if state.get("version") in (5,6):
         out.update({k:state[k] for k in ("manual_assignments","assignment_log","intake") if k in state})
     out["artifacts"] = [{k: a[k] for k in ARTIFACT_FIELDS if k in a} for a in artifacts]
     return project_creative_run(out)

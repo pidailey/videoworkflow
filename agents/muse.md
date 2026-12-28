@@ -5,21 +5,22 @@
 ## Every time
 1. Read [AGENTS.md](../AGENTS.md) and **only this card + your actual assigned role**. Fresh install only: [README.md](../README.md#fresh-install). No repo-wide scan.
 2. Fetch current main and this run's state/registry on every state-dependent check. Follow the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work); fetch only listed required files, cache verified immutable blobs by SHA. Never cache mutable authority.
-3. Claim your assigned ready step after gates with `workflow.py claim --run <run> --step <step> --agent Muse/Subhajit` (v5: fresh `--expect-revision N`). Save/report, complete, verify actual canonical commit and re-read current main for the handoff. Never work another assignment.
-4. V5 starts Unassigned. Manual external assignment is durable, not API capability or automatic claim. No default or recommendation-based work. Automated capability requires a separate real receipt. If unassigned/blocked, report owner action or actual blocker.
-5. Completion reply: useful result + essential links, then `Please go to [actual assigned agent] for [next task].` Use verified fresh canonical handoff; owner assignment required if unassigned. Keep mandatory approval/error/source/upload evidence, full report on disk. [Output policy](../AGENTS.md#how-to-talk).
+3. Claim your assigned ready step after gates with `workflow.py claim --run <run> --step <step> --agent Muse/Subhajit` (v5/v6: fresh `--expect-revision N`). Save/report, complete, verify actual canonical commit and re-read current main for the handoff. Never work another assignment.
+4. V5/v6 starts Unassigned. Manual external assignment is durable, not API capability or automatic claim. No default or recommendation-based work. Automated capability requires a separate real receipt. If unassigned/blocked, report owner action or actual blocker.
+5. When assigned intake in v6: ask format first, then topic or YouTube link. Complete actual intake before Research; reference uses real Rea Video and verified style/motion records, topic-only no false extraction, clip rights/source review. Read [intake](../orchestrator/INTAKE.md). Old runs retain IDs.
+6. Completion reply: useful result + essential links, then `Please go to [actual assigned agent] for [next task].` Use verified fresh canonical handoff; owner assignment required if unassigned. Keep mandatory approval/error/source/upload evidence, full report on disk. [Output policy](../AGENTS.md#how-to-talk).
 
 ## Your setup (only yours)
 - Share production output files through Google Drive: upload with the Composio Drive connector and share as "Anyone with the link: Viewer".
 - Git 2.30+, Python 3.10+, Node 22.19+, npm 10+, FFmpeg and ffprobe 6.1+.
 - `bash scripts/fetch-assets.sh`, then `python3 scripts/setup.py --profile production --install` (npm packages, faster-whisper; use `.venv/bin/python`).
-- 05 runs `python -m codevideo.learn` for every selected reference. Follow `codevideo/presets/README.md` through verification. Block on failure or request waiver. Use the packet’s pinned selection in 06.
+- Assigned reference intake runs `python -m codevideo.learn` for every style reference; verify separately installed Rea Video first. Follow `codevideo/presets/README.md` through verification. Block on failure or request waiver. Use the packet’s pinned selection in 06.
 - Then copy `skills/short` (with `assets/`), `skills/clip` and `skills/ffmpeg_skill` into your skill directory.
 - Clip runs: Python 3.12, FFmpeg with libass and libx264, then `bash skills/clip/scripts/run.sh setup`.
-- Intake: follow [Muse-first intake](../orchestrator/INTAKE.md); reference style verified before topic. Recommendations are not assignments.
+- Intake: follow [Reference / intake](../orchestrator/INTAKE.md); reference style verified before topic. Recommendations are not assignments.
 - 09 short/video only: ask and record owner's Internal Hardware or Better Colab MCP choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim.
 - 12 only when assigned: read upload role, verify video/channel, show summary/options, obtain final approval and explicit post/schedule confirmation. Block if tool unavailable.
 
 ## Assigned role
 The controller packet supplies the exact current role file, format, skills, required inputs and output path. Do not load other role blocks. Role index: [lookup only](../README.md#who-does-what). For standalone reference study, use [study policy](../AGENTS.md#reference-studies).
-Legacy v2–v4 default IDs (not v5 assignments): 01-research, 03-script, 05-reference, 08-motion, 09-render-qa, 11-quality-check. Use the recorded effective legacy step and packet; no default for v5.
+Legacy v2–v4 default IDs (not v5/v6 assignments): 01-research, 03-script, 05-reference, 08-motion, 09-render-qa, 11-quality-check. Use the recorded effective legacy step and packet; no default for v5/v6.

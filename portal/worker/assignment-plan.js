@@ -36,10 +36,10 @@ function safeProjection(j,run){
  return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,...(reviewToken(j.source_review)?{source_review:j.source_review}:{}),fresh:j.fresh,layers}
 }
 
-const formats=new Set(['short','video','clip']),draftId=run=>/^draft-(short|video|clip)$/.test(run);
+const formats=new Set(['short','video','clip','v6-short','v6-video','v6-clip']),draftId=run=>/^draft-(?:v6-)?(short|video|clip)$/.test(run);
 function sameLiveSource(a,b){
  if(!a||!b)return a===b;
- const fence=x=>({run_id:x.run_id,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
+ const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
  return JSON.stringify(fence(a))===JSON.stringify(fence(b));
 }
 async function liveReview(env,run){

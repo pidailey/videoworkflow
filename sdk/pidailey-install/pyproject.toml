@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pidailey"
-version = "1.2.0"
+version = "1.2.1"
 description = "Official Pidailey Workflow installer and command alias"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["pidailey-workflow==1.2.0"]
+dependencies = ["pidailey-workflow==1.2.1"]
 authors = [{name = "Subhajit Maji"}]
 
 [project.scripts]

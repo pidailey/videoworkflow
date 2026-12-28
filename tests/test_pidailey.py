@@ -40,7 +40,7 @@ class Sandbox(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(p, dest)
         # Existing integration tests exercise historical v4 production semantics.
-        policy=wf.jload(self.root/"workflow.json");policy["version"]=4;wf.jdump(self.root/"workflow.json",policy)
+        policy=wf.jload(ROOT/"workflow-v5.json");policy["version"]=4;wf.jdump(self.root/"workflow.json",policy)
         for name in cards.AGENTS:
             (self.root / "agents" / (name + ".md")).write_text(cards.card(policy, name), encoding="utf-8")
         self.j = Journal(self.home / "data", "default")
@@ -78,6 +78,21 @@ class LiveTests(Sandbox):
         self.git("add", ".")
         self.git("commit", "-m", "sample")
         self.git("push", "origin", "main")
+
+    def test_frozen_workflow_snapshot_after_upgrade(self):
+        # Real Git fixture: a v4 run must retain its old IDs/role paths after
+        # current workflow is changed to v6. Its state and registry stay byte-identical.
+        state=(self.root/"runs/demo/state.json").read_bytes()
+        shutil.copyfile(ROOT/"workflow-v5.json",self.root/"workflow-v5.json")
+        shutil.copyfile(ROOT/"workflow.json",self.root/"workflow.json")
+        self.commit()
+        p=self.session.prepare("demo","01","Gemini")
+        self.assertEqual(p["step"],"01-research")
+        self.assertEqual((self.root/"runs/demo/state.json").read_bytes(),state)
+        with self.session.snapshot("demo","01") as run:
+            self.assertEqual(run.wf["version"],5)
+            self.assertNotIn("02-research",run.steps)
+            self.assertTrue((run.root/"workflow-v5.json").is_file())
 
     def test_atomic_and_fresh(self):
         p = self.session.prepare("demo", "01", "Gemini", budget=1)

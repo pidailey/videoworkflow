@@ -27,7 +27,7 @@ class IntakeStyleTests(unittest.TestCase):
         self.root=Path(tmp.name)/"repo"; self.root.mkdir()
         self.scratch=Path(tmp.name)
         for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
-            dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
+            dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dest)
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned"):
             shutil.copytree(ROOT/rel,self.root/rel)
         self.git("init","-b","main");self.git("config","user.name","Synthetic")

@@ -1,5 +1,5 @@
 {
- "version": 5,
+ "version": 6,
  "manual_assignment_policy": {
   "version": 1,
   "require_signed_capability": true,
@@ -19,107 +19,106 @@
  "stale_claim_hours": 6,
  "steps": [
   {
-   "id": "01-research",
-   "role": "Researcher",
-   "agent": "Gemini",
+   "id": "01-reference",
+   "role": "Reference / Intake",
+   "agent": "Muse/Subhajit",
    "deps": [],
    "gate": null,
    "inputs": [],
+   "skills": [],
+   "report": "01-reference.md",
+   "done": "Ask owner to select format (video, short, clip), then an original/manual topic or authorized public YouTube reference. Record explicit choice, confirmed topic or pending follow-up, direction, and a meaningful handoff. For a visual reference, use the existing Rea Video and Codevideo pipeline with actual authorized analysis, publish and verify both style/motion control records and manifest; no invented receipt, no protected media copied. If no reference, record confirmed topic and selected style direction; complete intake without skipping.",
+   "role_file": "roles/v6/01-reference.md"
+  },
+  {
+   "id": "02-research",
+   "role": "Researcher",
+   "agent": "Gemini",
+   "deps": [
+    "01-reference"
+   ],
+   "gate": null,
+   "inputs": [
+    "01-reference:full"
+   ],
    "skills": [
     "yt_viral",
     "vyral_youtube_shorts"
    ],
-   "report": "01-research.md",
+   "report": "02-research.md",
    "done": "≥5 ranked topics with primary-source evidence links, outlier ratio, risk note, recommended pick. Name the visible event that makes each topic worth animating.",
-   "role_file": "roles/01-researcher.md"
+   "role_file": "roles/v6/02-researcher.md"
   },
   {
-   "id": "02-hooks",
+   "id": "03-hooks",
    "role": "Hook Writer",
    "agent": "ChatGPT",
    "deps": [
-    "01-research"
+    "02-research"
    ],
    "gate": "topic",
    "inputs": [
-    "01-research:full"
+    "02-research:full"
    ],
    "skills": [
     "yt_script",
     "vyral_hooks"
    ],
-   "report": "02-hooks.md",
+   "report": "03-hooks.md",
    "done": "≥5 hooks of different archetypes, scores (heuristic), chosen hook, first-frame visual. Show the scored hooks and ask the owner to choose one (recommend one). After the choice, finish in the same turn: report, complete, verify. The owner's pick stands even below the score target. For each opening, give the moving subject and question it raises.",
-   "role_file": "roles/02-hook.md"
+   "role_file": "roles/v6/03-hook.md"
   },
   {
-   "id": "03-script",
+   "id": "04-script",
    "role": "Scriptwriter",
    "agent": "Gemini",
    "deps": [
-    "02-hooks"
+    "03-hooks"
    ],
    "gate": null,
    "inputs": [
-    "02-hooks:full",
-    "01-research"
+    "03-hooks:full",
+    "02-research"
    ],
    "skills": [
     "yt_script",
     "vyral_short_form"
    ],
-   "report": "03-script.md",
+   "report": "04-script.md",
    "done": "Spoken script + beat sheet, open curiosity gap, loop ending, comment trigger, on-screen text. Give stable beat IDs, exact spoken action words and visible consequences.",
-   "role_file": "roles/03-script.md"
+   "role_file": "roles/v6/04-script.md"
   },
   {
-   "id": "04-critic",
+   "id": "05-critic",
    "role": "Critic",
    "agent": "ChatGPT",
    "deps": [
-    "03-script"
+    "04-script"
    ],
    "gate": null,
    "inputs": [
-    "03-script:full"
+    "04-script:full"
    ],
    "skills": [
     "yt_retention",
     "yt_script"
    ],
-   "report": "04-critic.md",
+   "report": "05-critic.md",
    "done": "pass/fix verdict, ranked issues by beat, exact line changes, final approved script text. Score the script out of 100; pass is 80 or more. Below 80: `workflow.py block` with the reasons, which sends it back to the scriptwriter once. Carry corrected beats, opening promise and payoff into the final script handoff.",
-   "role_file": "roles/04-critic.md"
-  },
-  {
-   "id": "05-reference",
-   "role": "Reference learning",
-   "agent": "Muse/Subhajit",
-   "deps": [
-    "01-research"
-   ],
-   "gate": "topic",
-   "inputs": [
-    "01-research"
-   ],
-   "skills": [],
-   "report": "05-reference.md",
-   "done": "Given a supplied public reference, run Rea Video through python -m codevideo.learn on an authorized local video when live dependencies permit, before research on new runs. Follow codevideo/presets/README.md. Test, publish and verify both presets on main. Include the Codevideo receipt under ## Handoff, plus a visual brief, observed limits and original asset requirements. Review real frames. Never copy footage, artwork, music or wording. Block on failure or use the owner waiver. Without a reference the controller skips extraction.",
-   "role_file": "roles/05-reference.md",
-   "optional": "reference"
+   "role_file": "roles/v6/05-critic.md"
   },
   {
    "id": "06-art",
    "role": "Art Director",
    "agent": "Claude",
    "deps": [
-    "04-critic",
-    "05-reference"
+    "05-critic",
+    "01-reference"
    ],
    "gate": "storyline",
    "inputs": [
-    "04-critic:full",
-    "05-reference"
+    "05-critic:full",
+    "01-reference"
    ],
    "skills": [
     "short"
@@ -140,7 +139,7 @@
    ],
    "gate": "storyline",
    "inputs": [
-    "04-critic:full",
+    "05-critic:full",
     "06-art"
    ],
    "skills": [],
@@ -210,8 +209,8 @@
    ],
    "gate": "storyline",
    "inputs": [
-    "02-hooks",
-    "04-critic:full",
+    "03-hooks",
+    "05-critic:full",
     "06-art",
     "09-render-qa"
    ],
@@ -234,7 +233,7 @@
    "inputs": [
     "09-render-qa:full",
     "10-package:full",
-    "04-critic",
+    "05-critic",
     "08-motion"
    ],
    "skills": [],
@@ -257,8 +256,8 @@
     "09-render-qa:full",
     "10-package:full",
     "11-quality-check",
-    "02-hooks:full",
-    "04-critic:full"
+    "03-hooks:full",
+    "05-critic:full"
    ],
    "skills": [],
    "report": "12-upload.md",
@@ -268,37 +267,42 @@
  ],
  "formats": {
   "short": {
-   "note": "Short: vertical 9:16. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when 05 is skipped. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic."
+   "note": "Short: vertical 9:16. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when no reference is selected. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic."
   },
   "clip": {
-   "note": "Clip: cut existing footage, no voiceover. Muse owns everything up to packaging. Never guess time ranges; watch the footage.",
+   "note": "Clip: cut existing footage, no voiceover. Follow the canonical assignment for each step. Never guess time ranges; watch the footage.",
    "skip": [
-    "02-hooks",
-    "04-critic",
-    "05-reference",
+    "03-hooks",
+    "05-critic",
     "06-art",
     "08-motion",
     "07-voice"
    ],
    "steps": {
-    "01-research": {
+    "02-research": {
      "agent": "Muse/Subhajit",
      "skills": [
       "clip"
      ],
-     "done": "Any topic the owner asks for: ranked real clips with source links, dates, rights/footage limits, recommended pick."
+     "done": "Any topic the owner asks for: ranked real clips with source links, dates, rights/footage limits, recommended pick.",
+     "deps": [
+      "01-reference"
+     ],
+     "inputs": [
+      "01-reference:full"
+     ]
     },
-    "03-script": {
+    "04-script": {
      "agent": "Muse/Subhajit",
      "skills": [
       "clip"
      ],
      "deps": [
-      "01-research"
+      "02-research"
      ],
      "gate": "topic",
      "inputs": [
-      "01-research:full"
+      "02-research:full"
      ],
      "done": "Watch the footage. Clip plan: source, verified time ranges, hook overlay, context text, credit, self-check (context, accuracy, rights)."
     },
@@ -307,17 +311,17 @@
       "09-render-qa"
      ],
      "inputs": [
-      "03-script:full"
+      "04-script:full"
      ],
      "done": "≥5 titles, pick, thumbnail text, caption, pinned comment, lint results. No art step: thumbnail comes from the clip footage at render; mark it NOT CHECKED until then."
     },
     "09-render-qa": {
      "deps": [
-      "03-script"
+      "04-script"
      ],
      "needs": [],
      "inputs": [
-      "03-script:full"
+      "04-script:full"
      ],
      "skills": [
       "clip",
@@ -334,21 +338,24 @@
      "inputs": [
       "09-render-qa:full",
       "10-package:full",
-      "04-critic"
+      "05-critic"
      ]
+    },
+    "01-reference": {
+     "done": "Ask owner to select format and topic or authorized public YouTube source lead. Document the exact topic/lead, source access and rights restrictions (a public link is not authorization to copy), no style extraction or voiceover for clips. Complete intake with handoff to research."
     }
    }
   },
   "video": {
-   "note": "Video: landscape 16:9, 1920x1080, never vertical; overrides Shorts/vertical wording in skills and role files. Length: owner target if set, else research suggests minutes that fit the topic; never over 20. No padding. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when 05 is skipped. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic.",
+   "note": "Video: landscape 16:9, 1920x1080, never vertical; overrides Shorts/vertical wording in skills and role files. Length: owner target if set, else research suggests minutes that fit the topic; never over 20. No padding. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when no reference is selected. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic.",
    "steps": {
-    "01-research": {
+    "02-research": {
      "done": "≥5 ranked topics with primary-source evidence links, outlier ratio, risk note, recommended pick, and suggested minutes (≤20) with reason for each. Name the visible event that makes each topic worth animating."
     },
-    "02-hooks": {
+    "03-hooks": {
      "done": "≥5 opening hooks (first 15 s), scores (heuristic), chosen hook, first-frame visual. For each opening, give the moving subject and question it raises."
     },
-    "03-script": {
+    "04-script": {
      "done": "Long-form script in chapters + beat sheet at the target length, open loops between chapters, payoff, on-screen text. Give stable beat IDs, exact spoken action words and visible consequences."
     },
     "07-voice": {
@@ -360,28 +367,16 @@
    }
   }
  },
- "creative_flow": {
-  "01-research": {
-   "deps": [
-    "05-reference"
-   ]
-  },
-  "05-reference": {
-   "deps": [],
-   "inputs": [],
-   "gate": null
-  }
- },
  "intake_policy": {
-  "version": 1,
+  "version": 2,
   "host": "Muse/Subhajit",
   "recommended_agents": {
    "short": {
-    "01-research": "Gemini",
-    "02-hooks": "ChatGPT",
-    "03-script": "ChatGPT",
-    "04-critic": "Claude",
-    "05-reference": "Muse/Subhajit",
+    "02-research": "Gemini",
+    "03-hooks": "ChatGPT",
+    "04-script": "ChatGPT",
+    "05-critic": "Claude",
+    "01-reference": "Muse/Subhajit",
     "06-art": "Muse/Subhajit",
     "07-voice": "Gemini",
     "08-motion": "Muse/Subhajit",
@@ -391,11 +386,11 @@
     "12-upload": "Muse/Subhajit"
    },
    "video": {
-    "01-research": "Gemini",
-    "02-hooks": "ChatGPT",
-    "03-script": "ChatGPT",
-    "04-critic": "Claude",
-    "05-reference": "Muse/Subhajit",
+    "02-research": "Gemini",
+    "03-hooks": "ChatGPT",
+    "04-script": "ChatGPT",
+    "05-critic": "Claude",
+    "01-reference": "Muse/Subhajit",
     "06-art": "Muse/Subhajit",
     "07-voice": "Gemini",
     "08-motion": "Muse/Subhajit",
@@ -405,8 +400,9 @@
     "12-upload": "Muse/Subhajit"
    },
    "clip": {
-    "01-research": "Muse/Subhajit",
-    "03-script": "Muse/Subhajit",
+    "01-reference": "Muse/Subhajit",
+    "02-research": "Muse/Subhajit",
+    "04-script": "Muse/Subhajit",
     "09-render-qa": "Muse/Subhajit",
     "10-package": "ChatGPT",
     "11-quality-check": "Muse/Subhajit",
@@ -424,5 +420,17 @@
   "historical_read_only": [
    "colab"
   ]
+ },
+ "creative_flow": {
+  "02-research": {
+   "deps": [
+    "01-reference"
+   ]
+  },
+  "01-reference": {
+   "deps": [],
+   "inputs": [],
+   "gate": null
+  }
  }
 }

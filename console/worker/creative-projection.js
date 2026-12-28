@@ -38,16 +38,26 @@ function pinnedManifest(v,presets,step){
  const core={version:1,revision:v.revision,catalog_sha256:v.catalog_sha256,records,reference_report_sha256:v.reference_report_sha256};
  if(publicDigest(canon(core))!==v.digest)fail();return {...core,digest:v.digest};
 }
-function projectV5(run){
+// v6 moves the mandatory first intake to 01; never reinterpret a v5 journal.
+const v6Full=Object.freeze(['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload']);
+const v6Clip=Object.freeze(['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']);
+export function v6StepIds(format){return format==='clip'?v6Clip:(format==='short'||format==='video')?v6Full:[]}
+export function v6Graph(format){
+ const ids=v6StepIds(format),clip=format==='clip',gates=clip?{'04-script':'topic','10-package':'storyline','12-upload':'final'}:{'03-hooks':'topic','06-art':'storyline','07-voice':'storyline','09-render-qa':'render','10-package':'storyline','12-upload':'final'};
+ return ids.map((id,i)=>({id,deps:id==='06-art'?['05-critic','01-reference']:i?[ids[i-1]]:[],gate:gates[id]||null}));
+}
+function projectManual(run){
+ const v6=run.version===6,referenceId=v6?'01-reference':'05-reference';
  if(!plain(run.steps)||!plain(run.manual_assignments)||!exact(run.manual_assignments,Object.keys(run.steps))||!Object.keys(run.steps).length||Object.keys(run.steps).length>12||!integer(run.revision,1)||!['short','video','clip'].includes(run.format)||typeof run.run!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(run.run)||typeof run.topic!=='string'||[...run.topic].length>10000||!plain(run.approvals)||!Array.isArray(run.artifacts)||run.artifacts.length>250)fail();
+ if(v6&&(!exact(run.steps,v6StepIds(run.format))||run.steps[referenceId]?.state==='skipped'||!plain(run.intake)))fail();
  const logs=run.assignment_log===undefined?[]:run.assignment_log;if(!Array.isArray(logs)||logs.length>1000||logs.some(x=>!plain(x)))fail();
- const out={run:run.run,topic:run.topic,format:run.format,version:5};
+ const out={run:run.run,topic:run.topic,format:run.format,version:run.version};
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
  if(run.render_backend!==undefined){if(!['internal','colab','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
  for(const [id,s] of Object.entries(run.steps)){
-  if(!validID(id,v5Step)||!plain(s)||!v5States.has(s.state))fail();
+  if(!validID(id,v5Step)||!plain(s)||!v5States.has(s.state)||v6&&s.state==='skipped')fail();
   const a=run.manual_assignments[id],step={state:s.state};
   if(a!==null){
    const external=a?.mode==='manual_external',fields=external?manualRecFields:recFields,digests=['input_digest','receipt_sha256','owner_quote_sha256',...(external?[]:['capability_digest'])];
@@ -69,18 +79,25 @@ function projectV5(run){
  }
  if(run.intake!==undefined){
   const i=run.intake;
-  if(!plain(i)||i.version!==1||typeof i.topic_confirmed!=='boolean'||i.topic_confirmed!==!!run.topic.trim()||!(i.direction_authorized===true||typeof i.direction_authorized==='string'&&i.direction_authorized.trim()))fail();
+  if(!plain(i)||i.version!==(v6?2:1)||typeof i.topic_confirmed!=='boolean'||i.topic_confirmed!==!!run.topic.trim()||!(i.direction_authorized===true||typeof i.direction_authorized==='string'&&i.direction_authorized.trim()))fail();
   if(own(i,'topic_quote')&&(typeof i.topic_quote!=='string'||!i.topic_quote.trim()))fail();
-  out.intake={version:1,topic_confirmed:i.topic_confirmed,direction_authorized:true};
+  if(v6&&(!['topic','reference','clip_source'].includes(i.source_kind)||i.source_kind==='reference'&&run.format==='clip'||i.source_kind==='clip_source'&&run.format!=='clip'))fail();
+  out.intake={version:i.version,topic_confirmed:i.topic_confirmed,direction_authorized:true,...(v6?{source_kind:i.source_kind}:{})};
  }
  if(run.creative!==undefined){
   if(!['short','video'].includes(run.format)||!plain(run.creative))fail();
   const {style_manifest,...controls}=run.creative;
-  const c=projectCreative(controls),ref=out.steps['05-reference'];
+  const c=projectCreative(controls),ref=out.steps[referenceId];
   if(Object.keys(c).length===1&&['done','skipped'].includes(ref?.state))fail();
   if(style_manifest!==undefined){if(c.mode!=='reference'||!c.presets||!out.intake)fail();c.style_manifest=pinnedManifest(style_manifest,c.presets,ref)}
   else if(out.intake&&c.mode==='reference'&&ref?.state==='done')fail();
   out.creative=c;
+ }
+ if(v6){
+  const intake=out.intake,ref=out.steps[referenceId];
+  if(run.format==='clip'&&out.creative!==undefined||run.format!=='clip'&&(!out.creative||(intake.source_kind==='reference')!==(out.creative.mode==='reference')))fail();
+  if(ref.state==='done'&&(!ref.report_sha256||intake.source_kind==='topic'&&!intake.topic_confirmed))fail();
+  for(const node of v6Graph(run.format))if(node.id!==referenceId&&['claimed','done'].includes(out.steps[node.id].state)&&(!intake.topic_confirmed||node.deps.some(d=>out.steps[d].state!=='done')||node.gate&&out.approvals[node.gate]!=='approved'))fail();
  }
  out.artifacts=run.artifacts.map(a=>{
   if(!plain(a)||typeof a.type!=='string'||!/^[a-z][a-z0-9_]{0,63}$/.test(a.type))fail();
@@ -126,7 +143,8 @@ function projectHandoff(value,step){
  return out;
 }
 export function projectRunCreative(run){
- if(run.version===5)return projectV5(run);
+ if(run.version===5||run.version===6)return projectManual(run);
+ if(Number(run.version)>6)fail();
  const has=own(run,'creative')&&run.creative!==undefined;
  const creative=has?projectCreative(run.creative):undefined;
  if(has&&(run.version!==4||!['short','video'].includes(run.format)))fail();

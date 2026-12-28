@@ -31,7 +31,7 @@ class CodeVideo(unittest.TestCase):
                 summarize(data)
 
     def test_style_and_routing(self):
-        spec = json.loads((ROOT / "workflow.json").read_text())
+        spec = json.loads((ROOT / "workflow-v5.json").read_text())
         style = json.loads((ROOT / "codevideo/styles/ink.json").read_text())
         self.assertEqual(style["fps"], 30)
         for fmt in style["design"]:

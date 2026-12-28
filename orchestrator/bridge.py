@@ -123,7 +123,7 @@ class TrustedSelectionVerifier:
         return result
 
 
-def public_reference_intake(value):
+def public_reference_intake(value, *, version=5):
     """Validate and canonicalize public YouTube reference; never fetch media.
 
     This describes intake only, not a claim or evidence of the video's contents.
@@ -135,7 +135,7 @@ def public_reference_intake(value):
         raise BridgeError("Only a public HTTPS YouTube video URL is accepted") from None
     if reference is None:
         raise BridgeError("A YouTube reference is required for reference intake")
-    return {"reference": reference, "step_id": "05-reference",
+    return {"reference": reference, "step_id": "01-reference" if version >= 6 else "05-reference",
             "agent": None, "intake_only": True}
 
 
@@ -303,8 +303,13 @@ def _validate(run, expected_head, expected_revision):
         normalized = public_reference_intake(ref)["reference"]
         if run.modern() and normalized != ref:
             raise BridgeError("Stored reference URL is not canonical")
-    if state.get("creative", {}).get("mode") == "reference":
-        if not ref or "05-reference" not in run.steps or run.steps["05-reference"]["deps"] or "05-reference" not in run.steps["01-research"]["deps"]:
+    if state.get("creative", {}).get("mode") == "reference" or state.get("version", 2) >= 6:
+        version = state.get("version", 2)
+        intake_id = "01-reference" if version >= 6 else "05-reference"
+        research_id = "02-research" if version >= 6 else "01-research"
+        if ((state.get("creative", {}).get("mode") == "reference" and not ref)
+                or intake_id not in run.steps or research_id not in run.steps
+                or run.steps[intake_id]["deps"] or intake_id not in run.steps[research_id]["deps"]):
             raise BridgeError("Canonical reference-first intake graph missing")
     return revision
 
@@ -363,7 +368,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
                 "policy": _policy(run, spec), "assignment_policy": run.wf.get("manual_assignment_policy") if getattr(run,"manual",lambda:False)() else None, "gate_policy": run.wf.get("gates", {}).get(spec.get("gate")), "creative": run.state.get("creative"),
                 "context": {k: run.state.get(k) for k in ("format","topic","brief","minutes")},
                 **({"intake":run.state.get("intake")} if getattr(run,"intake",lambda:False)() else {}),
-                "reference": run.state.get("reference") if sid == "05-reference" else None,
+                "reference": run.state.get("reference") if sid == ("01-reference" if run.state.get("version",2)>=6 else "05-reference") else None,
                 "controller_blocked": bool(other_blockers)})
             external = getattr(run,"manual",lambda:False)() and wf.manual_policy.external_step(run,sid)
             # A manual external handoff may be ready for the human/agent chat,

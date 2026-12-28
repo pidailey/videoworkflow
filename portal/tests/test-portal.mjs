@@ -57,6 +57,13 @@ try{
  env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'native-v5',format:'short',version:5,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external',receipt:'SECRET'},{id:'02-hooks',state:'pending',agent:'Unassigned',assignment_mode:'manual_external'},{id:'03-script',state:'pending',agent:'Claude',assignment_mode:'fake'}]},{name:'legacy',format:'clip',version:4,revision:'9',steps:[{id:'01-research',state:'pending',agent:'Muse',assignment_mode:'manual_external'}]}]})};
  const safeManual=await(await call('/api/workspace','GET',undefined,session)).json();
  assert.deepEqual(safeManual.runs,[{name:'native-v5',format:'short',version:5,revision:9,steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external'},{id:'02-hooks',state:'pending',agent:'Unassigned'},{id:'03-script',state:'pending',agent:'Claude'}]},{name:'legacy',format:'clip',version:4,steps:[{id:'01-research',state:'pending',agent:'Muse'}]}]);assert(!JSON.stringify(safeManual).includes('SECRET')&&!JSON.stringify(safeManual).includes('DO_NOT_COPY'));env.CONSOLE_SHARED=shared;
+ const clipV6=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'],runV6={name:'native-v6',format:'clip',version:6,revision:2,steps:clipV6.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external',receipt:'PRIVATE_V6'}:{})}))};
+ env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[runV6]})};
+ const v6Workspace=await call('/api/workspace','GET',undefined,session);assert.equal(v6Workspace.status,200);const v6View=await v6Workspace.json();
+ assert.equal(v6View.runs[0].version,6);assert.deepEqual(v6View.runs[0].steps.map(x=>x.id),clipV6);assert.equal(v6View.runs[0].steps[0].assignment_mode,'manual_external');assert(!JSON.stringify(v6View).includes('PRIVATE_V6'));
+ runV6.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required v6 intake cannot be skipped');
+ runV6.steps[0].state='pending';runV6.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing v6 stage fails closed');
+ env.CONSOLE_SHARED=shared;
  assert.equal((await admin(undefined,'POST',{id:a.id,action:'revoke',revision:a.revision,confirmed:true})).status,409);
  assert.equal((await call('/api/resources')).status,401);
  const change=(revision,access)=>admin(undefined,'POST',{id:a.id,action:'access',revision,confirmed:true,access});

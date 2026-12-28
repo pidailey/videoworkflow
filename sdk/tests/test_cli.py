@@ -405,6 +405,9 @@ class CLITests(unittest.TestCase):
         account = "A" * 22
         for args, method in (
             (["draft", "short"], "create_assignment_draft"),
+            (["draft", "v6-short"], "create_assignment_draft"),
+            (["assign", "draft-v6-short", "01-reference", "Gemini", "0", "0"], "assign_agent"),
+            (["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64], "assign_live_agent"),
             (["assign", "draft-short", "01-research", "Gemini", "0", "0"], "assign_agent"),
             (["assign-live", "demo", "01-research", "Gemini", "4", "b"*64], "assign_live_agent"),
             (["approve-user", account, "2", "full"], "update_user"),

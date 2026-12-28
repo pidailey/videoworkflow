@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from blueprint import validate
 class BlueprintTest(unittest.TestCase):
     def setUp(self):
-        self.cfg=json.loads((Path(__file__).resolve().parents[1]/"workflow.json").read_text())
+        self.cfg=json.loads((Path(__file__).resolve().parents[1]/"workflow-v5.json").read_text())
         self.draft={"type":"pidailey-studio-draft","version":1,"drafts":{"blueprint":{s["id"]:s.get("deps",[])[:] for s in self.cfg["steps"]}}}
     def test_identity_and_new_safe_edge(self):
         result=validate(self.cfg,self.draft)
@@ -25,3 +25,14 @@ class BlueprintTest(unittest.TestCase):
         if any(s.get("optional")=="reference" for s in self.cfg["steps"]):
             self.draft["drafts"]["blueprint"]["03-script"].append("05-reference")
             with self.assertRaises(ValueError):validate(self.cfg,self.draft)
+
+    def test_v6_intake_edges_fixed(self):
+        cfg=json.loads((Path(__file__).resolve().parents[1]/"workflow.json").read_text())
+        from blueprint import graph
+        proposed=graph(cfg)
+        self.assertEqual(proposed["01-reference"],[])
+        self.assertIn("01-reference",proposed["02-research"])
+        draft={"type":"pidailey-studio-draft","version":1,"drafts":{"blueprint":proposed}}
+        self.assertEqual(validate(cfg,draft)["candidate"],cfg)
+        bad=copy.deepcopy(draft);bad["drafts"]["blueprint"]["02-research"]=[]
+        with self.assertRaises(ValueError):validate(cfg,bad)

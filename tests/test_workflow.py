@@ -6,7 +6,7 @@ import workflow as W
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t)
-        for f in ("workflow.json", "AGENTS.md"): shutil.copy(ROOT / f, self.t / f)
+        for f in ("workflow.json", "AGENTS.md"): shutil.copy(ROOT / ("workflow-v5.json" if f=="workflow.json" else f), self.t / f)
         for d in ("roles", "skills"): shutil.copytree(ROOT / d, self.t / d, ignore=lambda p, n: [x for x in n if x == "assets"])
         # Preserve the original suite as backward-compatibility tests. v4 uses
         # a different optional graph and strict review revision binding.
@@ -289,7 +289,7 @@ class ModernWorkflowTests(unittest.TestCase):
     finish=WorkflowTests.finish
     def setUp(self):
         self.t=Path(tempfile.mkdtemp());self.addCleanup(shutil.rmtree,self.t)
-        for f in ("workflow.json","AGENTS.md"):shutil.copy(ROOT/f,self.t/f)
+        for f in ("workflow.json","AGENTS.md"):shutil.copy(ROOT/("workflow-v5.json" if f=="workflow.json" else f),self.t/f)
         for d in ("roles","skills"):shutil.copytree(ROOT/d,self.t/d,ignore=lambda p,n:[x for x in n if x=="assets"])
         for f in [ROOT/"codevideo/presets/index.json", *(ROOT/"codevideo").glob("*/learned/*.json")]:
             dest = self.t / f.relative_to(ROOT)
@@ -303,7 +303,7 @@ class ModernWorkflowTests(unittest.TestCase):
         cfg.pop("creative_flow")
         W.jdump(path, cfg)
         self.assertEqual(self.run_("init","--agent","Gemini"),0,self.err)
-        shutil.copy(ROOT/"workflow.json", path)
+        shutil.copy(ROOT/"workflow-v5.json", path)
     def state(self):return W.Run(self.t,"r1").load()
     def approve(self,gate,*extra,expected=None):
         rev=self.state().state["revision"] if expected is None else expected
@@ -620,7 +620,7 @@ class InitializationSafetyTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        cfg = W.jload(ROOT / "workflow.json")
+        cfg = W.jload(ROOT / "workflow-v5.json")
         cfg["version"] = self.version
         W.jdump(self.root / "workflow.json", cfg)
 

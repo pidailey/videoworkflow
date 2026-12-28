@@ -85,6 +85,7 @@ class Git:
             "roles",
             "skills",
             "workflow.json",
+            "workflow-v5.json",
             "memory/retention-lessons.md",
             "scripts",
             "pidailey",
@@ -290,6 +291,11 @@ class Session:
                         os.replace(temp.name, self.cache / oid)
 
             sync(["workflow.json", prefix + "state.json", prefix + "artifacts.json"])
+            version = wf.jload(root / (prefix + "state.json")).get("version", 2)
+            # Legacy IDs and evidence must follow the frozen graph, not today's
+            # renamed current workflow. Fetch only when that graph is needed.
+            if version < 6 and wf.jload(root / "workflow.json").get("version", 2) >= 6:
+                sync(["workflow-v5.json"])
             run = wf.Run(root, name).load()
             if run.state.get("run") != name:
                 raise ValueError("run identity mismatch")
@@ -324,16 +330,17 @@ class Session:
                         required.add(prefix + "music.txt")
                 sync(p for p in required if p in tree)
             if not step or all_reports or plan.get("presets"):
-                if "05-reference" in run.steps and run.modern():
+                ref_id = run.sid("05-reference") if hasattr(run,"sid") else "05-reference"
+                if ref_id in run.steps and run.modern() and run.state.get("format") != "clip":
                     index = "codevideo/presets/index.json"
                     sync([index])
                     catalog = wf.jload(root / index)
-                    report = run.dir / run.step("05")["report"]
+                    report = run.dir / run.step(ref_id)["report"]
                     c = run.state.get("creative", {})
                     keys = set(c.get("presets", catalog["defaults"]).values())
                     if c.get("captionPreset") not in (None, "brand"):
                         keys.add(c["captionPreset"])
-                    if incoming and step and run.step(step)["id"] == "05-reference":
+                    if incoming and step and run.step(step)["id"] == ref_id:
                         text = wf.section(Path(incoming).read_text()) or ""
                         keys.update(re.findall(r"(?:motion|style)-[a-f0-9]{16}", text))
                     if report.is_file():

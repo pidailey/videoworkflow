@@ -41,3 +41,33 @@ await assert.rejects(claimJob(db,scope('account-a','agent','Gemini'),{run_id:sho
 await assert.rejects(claimJob(db,scope('account-b','agent','Gemini'),{run_id:short.run_id},t));
 assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);
 console.log('PASS pinned v4 blueprint: exact format DAGs, deterministic digests, no default agent/evidence/provider availability, separate account draft plans, no queue jobs');
+
+// New graph lives in its own account-partitioned namespace and never resets legacy drafts.
+const {BLUEPRINT_V6_GRAPH_BLOB,v6BlueprintGraph}=await import('../worker/blueprint.js');
+const fs=await import('node:fs'),cryptoNode=await import('node:crypto');
+const graphBytes=fs.readFileSync(new URL('../../workflow.json',import.meta.url));
+const graphConfig=JSON.parse(graphBytes.toString());
+assert.equal(graphConfig.version,6);
+assert.equal(cryptoNode.createHash('sha1').update('blob '+graphBytes.length+'\0').update(graphBytes).digest('hex'),BLUEPRINT_V6_GRAPH_BLOB);
+const fixtureHead='b'.repeat(40); // synthetic trusted deployment binding in this test only
+for(const format of ['short','video','clip']){
+ const f=graphConfig.formats[format],skip=f.skip||[];
+ const expected=graphConfig.steps.filter(s=>!skip.includes(s.id)).map(s=>{
+  const row={...s,...f.steps?.[s.id],...(format==='clip'?{}:graphConfig.creative_flow?.[s.id])};
+  return {step_id:s.id,deps:row.deps.filter(d=>!skip.includes(d)),gate:row.gate};
+ });
+ assert.deepEqual(v6BlueprintGraph(format),expected);
+ const b=await buildBlueprint('v6-'+format,fixtureHead,t,{v6SourceHead:fixtureHead});
+ assert.equal(b.run_id,'draft-v6-'+format);assert.equal(b.head,fixtureHead);assert.deepEqual(b.steps.map(s=>s.step_id),expected.map(s=>s.step_id));assert.deepEqual(b.steps[0].deps,[]);
+ assert(b.steps.every(s=>s.agent===null&&s.canonical_agent===null&&!s.ready&&!s.selection_authorized&&s.state==='pending'));
+ assert.equal((await buildBlueprint('v6-'+format,fixtureHead,t+1,{v6SourceHead:fixtureHead})).state_digest,b.state_digest);
+ await ingestSnapshot(db,{account_id:'account-a',run_id:b.run_id,role:'coordinator'},b,t,{blueprint:true});
+ const plan=await getPlan(db,{account_id:'account-a',run_id:b.run_id,role:'owner'},b.run_id,t);
+ assert.equal(plan.layers[0].assignments[0].step_id,'01-reference');
+ await assert.rejects(claimJob(db,{account_id:'account-a',run_id:b.run_id,role:'agent',agent:'Gemini'},{run_id:b.run_id},t));
+}
+await assert.rejects(buildBlueprint('v6-short',fixtureHead,t),/invalid/);
+await assert.rejects(buildBlueprint('v6-short',BLUEPRINT_SOURCE_HEAD,t,{v6SourceHead:BLUEPRINT_SOURCE_HEAD}),/invalid/);
+assert.equal((await getPlan(db,scope('account-a','owner'),short.run_id,t)).plan_revision,1,'legacy private selection preserved');
+assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);
+console.log('PASS pinned v6 blueprint graph matches exact workflow.json blob, separate draft scopes, prior draft unchanged, no dispatch');

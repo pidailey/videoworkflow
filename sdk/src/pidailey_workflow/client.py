@@ -347,7 +347,7 @@ class WorkflowClient:
                     or not isinstance(steps, list) or len(steps) > 30):
                 raise ProtocolError("Invalid run summary.")
             version, revision = row.get("version"), row.get("revision")
-            if ("version" in row and (type(version) is not int or version not in (2, 3, 4, 5))
+            if ("version" in row and (type(version) is not int or version not in (2, 3, 4, 5, 6))
                     or "revision" in row and not integer(revision, 1)):
                 raise ProtocolError("Invalid run schema or revision.")
             projected = []
@@ -362,7 +362,7 @@ class WorkflowClient:
                 agent = step.get("agent")
                 if isinstance(agent, str) and agent in _AGENTS:
                     item["agent"] = agent
-                    if version == 5 and agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
+                    if version in (5, 6) and agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
                         item["assignment_mode"] = "manual_external"
                 projected.append(item)
             safe.append({"name": name, "format": fmt, "steps": projected,
@@ -448,7 +448,7 @@ class WorkflowClient:
 
     def assign_live_agent(self, run, assignment_id, agent_id, *, expected_source_revision,
                           expected_source_review, confirmed=False):
-        """Record or explicitly clear a pending v5 canonical manual handoff.
+        """Record or explicitly clear a pending v5 or v6 canonical manual handoff.
 
         Re-use only the exact source revision and review returned by a reviewed
         assignment_plan. None explicitly clears; never dispatches or authorizes
@@ -461,8 +461,8 @@ class WorkflowClient:
             raise ValueError("Invalid live assignment or missing exact source review/confirmation")
         workspace = self._plan_workspace(run, full=True)
         item = next(r for r in workspace["runs"] if r["name"] == run)
-        if item.get("version") != 5:
-            raise ValueError("Canonical manual handoff requires a version-five shared run")
+        if item.get("version") not in (5, 6):
+            raise ValueError("Canonical manual handoff requires a supported v5 or v6 shared run")
         if item.get("revision", 0) > expected_source_revision:
             raise HTTPStatusError(409)
         body = {"assignment_id": assignment_id, "agent_id": agent_id, "confirmed": True,

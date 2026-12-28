@@ -62,3 +62,26 @@ assert.deepEqual(legacy.steps.find(x=>x.id==='05-reference').deps,['04-critic'])
 assert.equal(legacy.steps.find(x=>x.id==='05-reference').gate,'storyline');
 console.log('PASS: native v5 reference-first and skip-aware dependency order, actual unassigned next frontier, historical parallel branch and six-step clip unchanged');
 console.log('Native v5 projection: no legacy defaults, verified manual record and log, expired readiness blocked, legacy v4 unchanged, portal audit data redacted');
+
+// Real v6 stage numbering is independent of JSON enumeration order.
+const full6=['01-reference','02-research','03-hooks','04-script','05-critic',...fullIDs.slice(5)],clip6=['01-reference','02-research','04-script',...clipIDs.slice(2)];
+for(const fmt of ['short','video','clip']){
+ const ids=fmt==='clip'?clip6:full6;
+ const native={...baseFor(fmt,[...ids].reverse()),version:6,topic:'Authorized topic',intake:{version:2,topic_confirmed:true,direction_authorized:true,source_kind:'topic'}};
+ let v=statusFor(native);
+ assert.deepEqual(v.steps.map(x=>x.id),ids);assert.equal(v.next.id,'01-reference');assert.equal(v.next.label,'Reference');assert.equal(v.next.ready,false);assert.equal(v.next.state,'pending');assert.deepEqual(v.steps[1].deps,['01-reference']);
+ assert.equal(v.steps[1].ready,false);assert.equal(v.steps[1].label,'Research');
+ if(fmt!=='clip')assert.deepEqual(v.steps.find(x=>x.id==='06-art').deps,['05-critic','01-reference']);
+ const record={...m.manual_assignments['01-research']};delete record.capability_digest;
+ native.revision=3;
+ for(const id of ['01-reference','02-research']){
+  const quote='Full Access confirmed manual handoff of '+id+' to '+record.agent+' at revision 1';
+  native.manual_assignments[id]={...record,owner_quote_sha256:createHash('sha256').update(quote).digest('hex')};
+  native.assignment_log.push({...m.assignment_log[0],step:id,quote});
+ }
+ v=statusFor(native);assert.equal(v.steps[0].ready,true);assert.equal(v.steps[1].ready,false);
+ native.steps['01-reference'].state='done';assert.equal(statusFor(native).steps[1].ready,true);
+ native.intake.topic_confirmed=false;assert.equal(statusFor(native).steps[1].ready,false);
+ native.steps['01-reference'].state='skipped';native.intake.topic_confirmed=true;assert.equal(statusFor(native).steps[1].ready,false,'v6 skip never satisfies intake dependency');
+}
+console.log('PASS v6 real dependency order and no readiness before assigned 01 completes/topic confirmed');

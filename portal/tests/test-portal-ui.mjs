@@ -572,3 +572,41 @@ console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, 
  qa.setWorkspace({status:304,etag:tag});await qa.pollAssignments();assert(!qa.requests.at(-1)[1].headers?.['if-none-match']);assert(!area.textContent.includes('private-current-run'));assert(qa.workflowDue()>30000);
 }
 console.log('PASS: mismatched/missing 304 echo fails closed, exactly one fresh untagged recovery, malformed untagged response backs off');
+
+// An explicit delayed canonical review must never expose a fake actionable
+// Unassigned picker, collapse the list, or let ordinary snapshot freshness
+// replace a picker between its first open and selection. Newer revisions and
+// role changes still invalidate the choice immediately.
+for(const initial of [null,'Gemini']){
+ const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const run={name:'tap-stable-run',format:'short',revision:11,steps:[{id:'05-reference',state:'pending',agent:initial||'Unassigned'},{id:'01-research',state:'pending',agent:'Unassigned'}]};
+ const snapshot={status:'approved',access:'full',email:'owner@example.test',runs:[run]};
+ const plan=(agent,revision=11,available=true)=>{const p={...planFixture(run.name,null,0,revision),fresh:false,manual_available:available,source_review:'b'.repeat(64),source_head:'a'.repeat(40)};p.layers[0].assignments[0].canonical_agent=agent;return p};
+ qa.setWorkspace({status:200,json:snapshot});qa.setAssignment({status:200,json:plan(initial,11,false)});
+ await qa.open('refresh');await qa.open('nav-assignments');await flush();
+ const area=qa.nodes['workspace-content'];const action=assignmentAction(area);assert.equal(action.textContent,initial?'Switch':'Assign');
+ let resolveReview;qa.setAssignment(new Promise(r=>resolveReview=r));const start=qa.requests.length,review=action.onclick();await flush();
+ const reviewingRow=assignmentRow(area),reviewingEditor=assignmentEditor(area);
+ assert(reviewingRow&&reviewingEditor&&!reviewingEditor.hidden,'stable row remains during explicit review');
+ assert(reviewingEditor.getAttribute('aria-busy')==='true');assert(!assignmentPicker(area),'no false disabled Unassigned control presented');
+ assert(assignmentRow(area,'research'),'unrelated rows remain visible');
+ assert(assignmentAction(area).disabled);assert.match(reviewingEditor.textContent,/Reviewing assignment/);
+ qa.setWorkspace({status:200,json:{...snapshot,runFreshness:{observedAt:new Date().toISOString(),stale:false}}});
+ await qa.workflowPoll(true);assert.equal(assignmentRow(area),reviewingRow,'unrelated snapshot does not replace the reviewing row');
+ resolveReview({status:200,json:plan(initial)});await review;await flush();
+ assert.equal(assignmentAction(area).getAttribute('aria-expanded'),'true');
+ let picker=assignmentPicker(area);assert(picker&&!picker.disabled);assert.equal(picker.value,initial||'');
+ assert.deepEqual(qa.requests.slice(start).map(([p,o])=>[p,o.method]),[['/api/assignment-plan?run=tap-stable-run','GET'],['/api/workspace','GET']]);
+ // No selected choice yet: exactly the same picker must survive freshness-only repaint.
+ qa.setWorkspace({status:200,json:{...snapshot,runFreshness:{observedAt:new Date(Date.now()+1000).toISOString(),stale:false}}});
+ await qa.workflowPoll(true);assert.equal(assignmentPicker(area),picker,'first interaction target survives background refresh');
+ picker.value='Claude';picker.onchange();const apply=find(assignmentEditor(area),e=>e.tagName==='button'&&e.textContent==='Apply assignment');assert(!apply.disabled);
+ // A newer canonical revision is different: clear the staged choice and prevent its old event handler from writing.
+ qa.setWorkspace({status:200,json:{...snapshot,runs:[{...run,revision:12,steps:run.steps.map(s=>({...s,agent:s.id==='05-reference'?'ChatGPT':s.agent}))}]}});
+ await qa.workflowPoll(true);assert.equal(assignmentAgent(area),'ChatGPT');assert(!assignmentPicker(area));let before=qa.requests.length;await apply.onclick();assert.equal(qa.requests.length,before,'detached stale control cannot POST');
+ // Canceling another in-flight review must not reopen it on late delivery.
+ let late;qa.setAssignment(new Promise(r=>late=r));const pending=assignmentAction(area).onclick();await flush();
+ const cancel=find(assignmentEditor(area),e=>e.tagName==='button'&&e.textContent==='Cancel');assert(cancel&&!cancel.disabled);cancel.onclick();
+ late({status:200,json:plan('ChatGPT',12)});await pending;await flush();assert(!assignmentPicker(area),'cancelled review cannot resurrect picker');
+}
+console.log('PASS: delayed Assign and Switch retain row, no fake dropdown, first picker survives freshness-only poll, newer revision and cancelled review fail closed');
