@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 54,
+ "revision": 55,
  "revision_log": [
   {
    "action": "init",
@@ -706,6 +706,13 @@
    "at": "2026-12-28T10:49:25+00:00",
    "state_sha256": "fe68cf3c1f2578ce4ebbfe55ddc575b2baad4ae72dc2ea9a75513111de043409",
    "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
+  },
+  {
+   "revision": 55,
+   "action": "claim",
+   "at": "2026-12-28T22:48:04+00:00",
+   "state_sha256": "e8ee450d7d9fe3dd2eaaab975168c48611024ecb07106093c95c4123d8c50568",
+   "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -810,8 +817,10 @@
    "report_sha256": "ac0fb6648cc4eb481c3cd7a294ee1937b89c2a9d90e65dfcd6892b428145c1e4"
   },
   "10-package": {
-   "state": "pending",
-   "updated": "2026-12-28T10:49:12+00:00"
+   "state": "claimed",
+   "agent": "ChatGPT",
+   "claimed_at": "2026-12-28T22:48:04+00:00",
+   "updated": "2026-12-28T22:48:04+00:00"
   },
   "11-quality-check": {
    "state": "pending",
