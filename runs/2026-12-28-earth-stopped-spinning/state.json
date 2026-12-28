@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 33,
+ "revision": 37,
  "revision_log": [
   {
    "action": "init",
@@ -559,6 +559,34 @@
    "at": "2026-12-28T05:30:33+00:00",
    "state_sha256": "6cb7f455a47d183967f34f7b210a7ea320b93f3d53539428fc912f0b5669888b",
    "artifacts_sha256": "0a3dd514fdd4d29904a3c20b0b2bda185a9cec59fb659d051e38aceddb2f3675"
+  },
+  {
+   "revision": 34,
+   "action": "claim",
+   "at": "2026-12-28T05:36:49+00:00",
+   "state_sha256": "9739f90875f829bf8b0d344049cb3ddd8f7c3b2f52ef9a14c3d9cddd53a40e93",
+   "artifacts_sha256": "0a3dd514fdd4d29904a3c20b0b2bda185a9cec59fb659d051e38aceddb2f3675"
+  },
+  {
+   "revision": 35,
+   "action": "artifact",
+   "at": "2026-12-28T05:38:52+00:00",
+   "state_sha256": "81bb47e534ef1c2df0cc41fb548829208268460b4faf9b9c05bf1b8ba1a50082",
+   "artifacts_sha256": "8d1893ff08e0a0a3ff69a79570e103a481bb4db16079f7e18becdbb03dcd3ac7"
+  },
+  {
+   "revision": 36,
+   "action": "artifact",
+   "at": "2026-12-28T05:41:05+00:00",
+   "state_sha256": "cf93d0410e8d30e7ec4d7e0eb150ca035f3e2eb8a8188eac1dd09026198e95aa",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 37,
+   "action": "complete",
+   "at": "2026-12-28T05:41:05+00:00",
+   "state_sha256": "6d1f361c49a0d8dfde3f3ef6df54dabdafdf99d7d747292dec9fc46f821f708d",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -634,7 +662,15 @@
    "report_sha256": "897395a0136a0275968dedd91ac6f1c3d81ad8aa7a13c444e21a88d4f68efa38"
   },
   "07-voice": {
-   "state": "pending"
+   "state": "done",
+   "agent": "Gemini",
+   "claimed_at": "2026-12-28T05:36:49+00:00",
+   "updated": "2026-12-28T05:41:05+00:00",
+   "creative": {
+    "Voice": "Charon (`en-US`, `65.80 s`, `114.9 wpm` natural pace with deliberate dramatic pauses; WAV verified on Google Drive at [earth_stopped_spinning_charon.w"
+   },
+   "note": "",
+   "report_sha256": "4c46de5db60458bb3343fcd966317ff7b080459ab31256133f8eddfe186ab07a"
   },
   "08-motion": {
    "state": "pending"
