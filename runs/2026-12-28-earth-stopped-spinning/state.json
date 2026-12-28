@@ -1,0 +1,120 @@
+{
+ "started_by": "Owner",
+ "format": "short",
+ "minutes": null,
+ "version": 6,
+ "run": "2026-12-28-earth-stopped-spinning",
+ "topic": "What if Earth stopped spinning?",
+ "brief": "Science what-if Short, original/manual topic, default pidailey-ink style. Hook: Earth stops. The air doesn't. Facts: loose objects, air and oceans keep moving east up to ~1,670 km/h at the equator; global winds and tsunamis; day and night ~six months each; oceans migrate poleward over time.",
+ "revision": 1,
+ "approvals": {
+  "topic": "pending",
+  "storyline": "pending",
+  "render": "pending",
+  "final": "pending"
+ },
+ "steps": {
+  "01-reference": {
+   "state": "pending"
+  },
+  "02-research": {
+   "state": "pending"
+  },
+  "03-hooks": {
+   "state": "pending"
+  },
+  "04-script": {
+   "state": "pending"
+  },
+  "05-critic": {
+   "state": "pending"
+  },
+  "06-art": {
+   "state": "pending"
+  },
+  "07-voice": {
+   "state": "pending"
+  },
+  "08-motion": {
+   "state": "pending"
+  },
+  "09-render-qa": {
+   "state": "pending"
+  },
+  "10-package": {
+   "state": "pending"
+  },
+  "11-quality-check": {
+   "state": "pending"
+  },
+  "12-upload": {
+   "state": "pending"
+  }
+ },
+ "manual_assignments": {
+  "01-reference": null,
+  "02-research": null,
+  "03-hooks": null,
+  "04-script": null,
+  "05-critic": null,
+  "06-art": null,
+  "07-voice": null,
+  "08-motion": null,
+  "09-render-qa": null,
+  "10-package": null,
+  "11-quality-check": null,
+  "12-upload": null
+ },
+ "start_authorization": {
+  "quote": "Yes, run the init and push it",
+  "at": "2026-12-28T04:33:42+00:00"
+ },
+ "creative": {
+  "mode": "default",
+  "presets": {
+   "motion": "motion-0708975ed38fb9b0",
+   "style": "style-8eac53b09642abad"
+  },
+  "captionPreset": "style-8eac53b09642abad",
+  "palette": [
+   "#101010",
+   "#501030",
+   "#901030",
+   "#705050",
+   "#B09070",
+   "#F0F0F0"
+  ],
+  "caption": {
+   "baseline": 0.766,
+   "letterHeight": 0.025
+  },
+  "beatSeconds": 1.967,
+  "zoom": 0.0655,
+  "pan": [
+   -0.0361,
+   -0.0297
+  ],
+  "transitions": {
+   "cut": 20,
+   "flash": 2,
+   "jump": 4
+  },
+  "composition": {}
+ },
+ "intake": {
+  "version": 2,
+  "source_kind": "topic",
+  "topic_confirmed": true,
+  "direction_authorized": "Yes, run the init and push it",
+  "topic_quote": "Yes, run the init and push it"
+ },
+ "revision_log": [
+  {
+   "revision": 1,
+   "action": "init",
+   "at": "2026-12-28T04:33:42+00:00",
+   "state_sha256": "d1e3d0eb6d1ed5f59609c28e8a2e12b7950ddab3563105d03ca1d6c0b786fd35",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  }
+ ]
+}
