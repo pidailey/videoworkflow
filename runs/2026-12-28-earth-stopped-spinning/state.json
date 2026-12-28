@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 55,
+ "revision": 56,
  "revision_log": [
   {
    "action": "init",
@@ -713,6 +713,13 @@
    "at": "2026-12-28T22:48:04+00:00",
    "state_sha256": "e8ee450d7d9fe3dd2eaaab975168c48611024ecb07106093c95c4123d8c50568",
    "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
+  },
+  {
+   "revision": 56,
+   "action": "complete",
+   "at": "2026-12-28T22:48:53+00:00",
+   "state_sha256": "0567f9139b5f515580ce79f6902e7e12bcdc63a5b39c1a27761a19d6e24bab30",
+   "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -817,10 +824,15 @@
    "report_sha256": "ac0fb6648cc4eb481c3cd7a294ee1937b89c2a9d90e65dfcd6892b428145c1e4"
   },
   "10-package": {
-   "state": "claimed",
+   "state": "done",
    "agent": "ChatGPT",
    "claimed_at": "2026-12-28T22:48:04+00:00",
-   "updated": "2026-12-28T22:48:04+00:00"
+   "updated": "2026-12-28T22:48:53+00:00",
+   "creative": {
+    "Promise": "Show why you keep moving east when the ground suddenly stops and why gradual braking changes the length of daylight instead."
+   },
+   "note": "",
+   "report_sha256": "70edf8bd430a54f10043e2bdaebaf895178730e9ee0fc01341bcbce9764c7435"
   },
   "11-quality-check": {
    "state": "pending",
