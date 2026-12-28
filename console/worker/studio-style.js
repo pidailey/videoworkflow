@@ -474,8 +474,9 @@ body{background:var(--bg);color:var(--text)}
 
 /* Canonical assignment steps remain in dependency order. Each step has
    one identity, an explicit action and a scoped picker only when editing. */
-#workflow-shell .assignment-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:8px 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px}
-#workflow-shell .assignment-flow .field{min-width:0}
+#workflow-shell .assignment-flow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,.7fr);gap:7px;padding:3px 0 9px;border-bottom:1px solid var(--line);margin-bottom:7px}
+#workflow-shell .assignment-flow .field{min-width:0;margin:0}
+#workflow-shell .assignment-flow label{display:block;font-size:11px;line-height:1.3;margin:0 0 4px;color:var(--muted);font-weight:550}
 #workflow-shell .assignment-flow :is(input,select){width:100%;min-width:0;background:var(--bg);border-color:var(--line-hi);border-radius:9px;font-size:14px;min-height:38px}
 #workflow-shell .assignment-group[data-assignment-layer]{display:grid;gap:7px;margin-top:7px;min-width:0}
 #workflow-shell .assignment-row.task{background:#000;border:1px solid #303030;border-radius:12px;padding:10px 12px;margin:0;min-width:0}
@@ -505,10 +506,15 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-legacy{margin-top:7px;border-top:1px solid #242424;padding-top:5px;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details>summary{cursor:pointer;padding:4px 0;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details[open]>summary{color:var(--text)}
-@media(max-width:760px){#workflow-shell .assignment-flow{grid-template-columns:repeat(2,minmax(0,1fr))}#workflow-shell .assignment-flow>.field:nth-child(2){grid-column:1/-1;grid-row:1}}
+@media(max-width:760px){
+ #workflow-shell .assignment-flow{grid-template-columns:minmax(0,1fr) minmax(88px,.7fr);gap:6px 8px;padding:2px 0 8px}
+ #workflow-shell .assignment-flow>.field:first-child{grid-column:1/-1}
+ #workflow-shell .assignment-flow :is(input,select){font-size:16px;min-height:38px;padding:6px 8px}
+}
 @media(max-width:480px){
- #workflow-shell .assignment-flow{grid-template-columns:1fr}
- #workflow-shell .assignment-flow>.field:nth-child(2){grid-column:auto;grid-row:auto}
+ #workflow-shell .assignment-heading{margin-bottom:7px;gap:6px}
+ #workflow-shell .assignment-step{gap:4px}
+ #workflow-shell .assignment-id{font-size:10px}
  #workflow-shell .assignment-row.task{padding:10px}
  #workflow-shell .assignment-tray:has(.assignment-editor){flex-wrap:wrap}
  #workflow-shell .assignment-tray:has(.assignment-editor) .assignment-actions{flex:1 1 100%}
