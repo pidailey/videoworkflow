@@ -1,7 +1,7 @@
 # Private canonical assignment receipt issuer
 
 `orchestrator/issuer.py` is a server-side integration helper, not a service,
-CLI, API endpoint or provider connection. The native v5 controller is the
+CLI, API endpoint or provider connection. The native controller is the
 canonical authority. This helper is exclusively for the separate automated
 capability mode; manual external handoffs use the trusted publisher described
 in [native assignment](NATIVE_ASSIGNMENT.md), never this provider proof.
@@ -43,7 +43,7 @@ review is missing, expired or changed. No raw user-controlled callback or
 synthetic provider result in a production resolver.
 
 `issue_controller_receipt(...)` requires clean exact reviewed native checkout,
-current pending v5 step, exact head/revision and quote, and reads the private
+current pending step, exact head/revision and quote, and reads the private
 authority twice around the selected worker's existing metadata `probe`.
 The trusted probe must obtain actual provider-side account authorization,
 connected status, eligible exact model, supported step and tools, level,

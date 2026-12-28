@@ -17,7 +17,7 @@ Review code before running (third-party). Keep in its own folder/venv.
 
 Every study uses [Codevideo learning](../codevideo/presets/README.md), including standalone analysis requests. Use the installed Rea Python environment for the shared command. Complete test renders, storage and GitHub verification before reporting success. The private numerical summary helps with frame review.
 
-For new Shorts/Videos, the assigned reference agent handles an owner-supplied public YouTube link before research, then hands off to the recorded Research agent (02 in v6; 01 in v5) (or reports owner assignment needed). Use both verified IDs in the [reference handoff](../codevideo/presets/README.md#production-handoff). Topic-only v6 completes intake without extraction and retains the explicitly selected creative direction; verify actual tool availability and analysis output for every reference. Older runs retain their recorded graph.
+For new Shorts/Videos, the assigned reference agent handles an owner-supplied public YouTube link before research, then hands off to the recorded Research agent (02) (or reports owner assignment needed). Use both verified IDs in the [reference handoff](../codevideo/presets/README.md#production-handoff). Topic-only completes intake without extraction and retains the explicitly selected creative direction; verify actual tool availability and analysis output for every reference.
 
 Obtain material only where permitted. Review shots manually, especially pacing, typography, camera, composition and audio. Describe the original assets needed. Record limitations of pixel-only analysis. Remove temporary downloads after verification unless the owner asks to retain them. Never publish source media or raw reports.
 

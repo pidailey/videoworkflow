@@ -1,28 +1,20 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
-import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
+import {manualAssignment} from './manual-assignment.js';
 import {projectRunCreative} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
-const agents=new Set(['Gemini','ChatGPT','Muse','Claude','Unassigned']);
-// Canonical workflow step assignments, matching studio.statusFor (including clip-specific assignments).
-const defaultAgents=Object.freeze({'01-research':'Gemini','02-hooks':'ChatGPT','03-script':'Gemini','04-critic':'ChatGPT','05-reference':'Muse','06-art':'Claude','07-voice':'Gemini','08-motion':'Muse','09-render-qa':'Muse','10-package':'ChatGPT','11-quality-check':'Muse','12-upload':'Claude'});
-function assignedAgent(r,id,s){
- if(manualV5(r)){const a=manualAssignment(r,id);return {agent:a?.agent||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}};
- const v=s.agent||r.agent_overrides?.[id]||(r.format==='clip'&&['01-research','03-script'].includes(id)?'Muse':Object.hasOwn(defaultAgents,id)?defaultAgents[id]:'Unassigned');
- return agents.has(v)?{agent:v}:{};
-}
-const stepStates=new Set(['pending','ready','claimed','done','completed','skipped','blocked','approved','cancelled','failed']);
+function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:a?.agent||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 // Only a named service-binding RPC export. The public Console fetch handler
 // has no public/shared-runs route. Return deliberately limited run status.
 function projectRuns(data){
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
- const runs=[];for(let r of data.runs){if(r?.version===6){try{r=projectRunCreative(r)}catch{return null}}if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',...(Number.isSafeInteger(r.version)&&r.version>=2&&r.version<=6?{version:r.version}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps})}
+ const runs=[];for(let r of data.runs){try{r=projectRunCreative(r)}catch{return null}if(!safeName(r.run))return null;const steps=Object.entries(r.steps).map(([id,s])=>({id,state:s.state,...assignedAgent(r,id)}));runs.push({name:r.run,format:r.format,version:r.version,revision:r.revision,steps})}
  return {runs};
 }
 export function projectSharedRuns(payload){

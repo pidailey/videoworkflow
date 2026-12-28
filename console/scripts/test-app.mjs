@@ -1,3 +1,4 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync,readdirSync } from 'node:fs';
@@ -6,10 +7,10 @@ const raw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../mi
 const DB={prepare(sql){const prep=raw.prepare(sql);const bind=(...a)=>({first:async()=>prep.get(...a),all:async()=>({results:prep.all(...a)}),run:async()=>({meta:prep.run(...a)})});return {bind,...bind()}},batch:async items=>{raw.exec('BEGIN');try{for(const i of items)await i.run();raw.exec('COMMIT')}catch(e){raw.exec('ROLLBACK');throw e}}};
 const base='https://pidailey-studio.test';
 const call=async(path,method='GET',payload,actor='owner',origin=base)=>{let headers={};if(actor)headers['oai-authenticated-user-id']=actor;if(method==='POST')headers.origin=origin;return worker.fetch(new Request(base+path,{method,headers,body:payload===undefined?undefined:JSON.stringify(payload)}),{DB})};
-const s={run:'r',revision:1,topic:'Example',format:'short',steps:{'08-motion':{state:'done'},'09-render-qa':{state:'pending'},'10-package':{state:'pending'}},approvals:{render:'pending'}};
+const s=currentRun({run:'r',topic:'Example',doneThrough:'08-motion'});
 const roster=[{id:'googledrive_a',email:'first@example.com',label:'First'},{id:'googledrive_b',email:'second@example.com',label:'Second'}]; const data={runs:[s],roster,drives:[{...roster[0],files:[{name:'personal only'},{name:'key.txt'},{name:'key.subhajitkey'},{name:'auth.subhajitkey'},{name:'AUTH (1).SUBHAJITKEY'}]},{...roster[1],files:[{name:'production only'}]}],qa:{r:{checks:[]}},analytics:{status:'quota_exceeded',videos:[]}};
 assert.equal(statusFor(s).waiting,'Choose rendering backend');
-const old={...s,render_backend:'colab',approvals:{render:'approved'}};assert.equal(statusFor(old).waiting,'Choose rendering backend');assert.equal(statusFor(old).steps.find(x=>x.id==='09-render-qa').ready,false);const oldBlocked={...old,steps:{...old.steps,'09-render-qa':{state:'blocked'}}};assert.equal(statusFor(oldBlocked).waiting,'Choose rendering backend');const oldDone={...old,steps:{...old.steps,'09-render-qa':{state:'done'}}};assert.equal(statusFor(oldDone).steps.find(x=>x.id==='09-render-qa').state,'done');assert.notEqual(statusFor(oldDone).waiting,'Choose rendering backend');assert.throws(()=>validateSnapshot({...data,drives:[{id:'evil',email:'x',files:[]}]}));
+assert.throws(()=>validateSnapshot({...data,drives:[{id:'evil',email:'x',files:[]}]}));
 assert.equal((await call('/api/dashboard?profile=googledrive_a','GET',undefined,null)).status,401);
 assert.equal((await call('/api/sync','POST',data)).status,403);
 assert.equal((await call('/api/sync','POST',data,null)).status,200);
@@ -43,18 +44,31 @@ assert.equal((await (await call('/api/dashboard?profile=googledrive_b')).json())
 assert.equal((await (await call('/api/dashboard?profile=googledrive_a','GET',undefined,'other')).json()).requests.length,0);
 let pending=await (await call('/api/service/status','GET',undefined,null)).json();assert.equal(pending.requests.length,1);
 assert.equal((await call('/api/service/resolve','POST',{id:pending.requests[0].id,status:'applied',result:'Recorded'},null)).status,200);
-let next={...s,revision:2,steps:{...s.steps,'09-render-qa':{state:'done'}},approvals:{render:'approved'},render_backend:'better_colab_mcp'};
+let next=currentRun({run:'r',topic:'Example',revision:2,doneThrough:'09-render-qa',render_backend:'better_colab_mcp'});
 assert.equal((await call('/api/sync','POST',{...data,runs:[next]},null)).status,200);
 assert.equal((await call('/api/sync','POST',{...data,runs:[next]},null)).status,200);
 let synced=await (await call('/api/dashboard?profile=googledrive_a')).json();assert.equal(synced.events.length,3);assert.equal(synced.requests[0].status,'applied');
 assert.equal((await call('/api/sync','POST',data,null)).status,400);
-// Recorded legacy backend is not silently migrated. A fresh exact-revision request is allowed only before render starts.
-const legacy={...old,run:'old-render',revision:10};assert.equal((await call('/api/sync','POST',{...data,runs:[next,legacy]},null)).status,200);
-const legacyReq={...req,run:legacy.run,revision:10};assert.equal((await call('/api/request','POST',{...legacyReq,value:'colab'})).status,400);assert.equal((await call('/api/request','POST',{...legacyReq,revision:9})).status,409);assert.equal((await call('/api/request','POST',legacyReq)).status,200);
-const legacyBlocked={...legacy,revision:11,steps:{...legacy.steps,'09-render-qa':{state:'blocked'}}};assert.equal((await call('/api/sync','POST',{...data,runs:[next,legacyBlocked]},null)).status,200);assert.equal((await call('/api/request','POST',{...legacyReq,value:'internal',revision:11})).status,200);
-const legacyStarted={...legacy,revision:12,steps:{...legacy.steps,'09-render-qa':{state:'claimed'}}};assert.equal((await call('/api/sync','POST',{...data,runs:[next,legacyStarted]},null)).status,200);assert.equal((await call('/api/request','POST',{...legacyReq,revision:12})).status,409);
-const legacyDone={...legacy,revision:13,steps:{...legacy.steps,'09-render-qa':{state:'done'}}};assert.equal((await call('/api/sync','POST',{...data,runs:[next,legacyDone]},null)).status,200);assert.equal((await call('/api/request','POST',{...legacyReq,revision:13})).status,409);
-assert.equal((await (await call('/api/dashboard?profile=googledrive_a')).json()).workspace.runs.find(x=>x.run===legacy.run).render_backend,'colab');
+// Retired backend and old snapshots are rejected, not rendered as a fallback.
+for (const invalid of [{...s,version:5},{...s,render_backend:'colab'}]) {
+ assert.equal((await call('/api/sync','POST',{...data,runs:[next,invalid]},null)).status,400);
+}
+const reviewed=currentRun({run:'reviewed-render',revision:10,doneThrough:'08-motion'});
+assert.equal((await call('/api/sync','POST',{...data,runs:[next,reviewed]},null)).status,200);
+const reviewReq={...req,run:reviewed.run,revision:10};
+assert.equal((await call('/api/request','POST',{...reviewReq,value:'colab'})).status,400);
+assert.equal((await call('/api/request','POST',{...reviewReq,revision:9})).status,409);
+assert.equal((await call('/api/request','POST',reviewReq)).status,200);
+const blocked=currentRun({run:reviewed.run,revision:11,doneThrough:'08-motion',states:{'09-render-qa':'blocked'}});
+assert.equal((await call('/api/sync','POST',{...data,runs:[next,blocked]},null)).status,200);
+assert.equal((await call('/api/request','POST',{...reviewReq,value:'internal',revision:11})).status,409);
+const started=currentRun({run:reviewed.run,revision:12,doneThrough:'08-motion',states:{'09-render-qa':'claimed'},render_backend:'internal'});
+assert.equal((await call('/api/sync','POST',{...data,runs:[next,started]},null)).status,200);
+assert.equal((await call('/api/request','POST',{...reviewReq,revision:12})).status,409);
+const done=currentRun({run:reviewed.run,revision:13,doneThrough:'09-render-qa',render_backend:'internal'});
+assert.equal((await call('/api/sync','POST',{...data,runs:[next,done]},null)).status,200);
+assert.equal((await call('/api/request','POST',{...reviewReq,revision:13})).status,409);
+assert.equal((await (await call('/api/dashboard?profile=googledrive_a')).json()).workspace.runs.find(x=>x.run===reviewed.run).render_backend,'internal');
 // Dynamic roster: add a third account, rename the second, disconnect the first, and never mix data.
 const third={id:'googledrive_c',email:'third@example.com',label:'Third'};
 const nextRoster=[{...roster[1],label:'Renamed second'},third];

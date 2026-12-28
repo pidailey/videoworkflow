@@ -36,9 +36,9 @@ _EXAMPLES = """Examples:
   pidailey-workflow assignments
   pidailey-workflow assignments example-run
   pidailey-workflow resources
-  pidailey-workflow plan draft-v6-short
-  pidailey-workflow draft v6-short
-  pidailey-workflow assign draft-v6-short 01-reference Gemini 0 0
+  pidailey-workflow plan draft-current-short
+  pidailey-workflow draft short
+  pidailey-workflow assign draft-current-short 01-reference Gemini 0 0
   pidailey-workflow assign-live example-run 01-reference Gemini SOURCE_REV SOURCE_REVIEW
   pidailey-workflow users pending
   pidailey-workflow approve-user ACCOUNT_ID REVISION read_only
@@ -79,7 +79,7 @@ def _parser():
     plan = sub.add_parser("plan", help="Read your plan and live-source review (Read only or Full).")
     plan.add_argument("run", metavar="RUN")
     draft = sub.add_parser("draft", help="Create or refresh an unassigned account draft (Full; confirm).")
-    draft.add_argument("format", choices=("short", "video", "clip", "v6-short", "v6-video", "v6-clip"))
+    draft.add_argument("format", choices=("short", "video", "clip"))
     assign = sub.add_parser("assign", help="Save a reviewed shadow plan choice (Full; confirm, no dispatch).")
     assign.add_argument("run", metavar="RUN")
     assign.add_argument("step", metavar="STEP")

@@ -27,7 +27,7 @@ class IntakeStyleTests(unittest.TestCase):
         self.root=Path(tmp.name)/"repo"; self.root.mkdir()
         self.scratch=Path(tmp.name)
         for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
-            dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dest)
+            dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned"):
             shutil.copytree(ROOT/rel,self.root/rel)
         self.git("init","-b","main");self.git("config","user.name","Synthetic")
@@ -71,8 +71,8 @@ class IntakeStyleTests(unittest.TestCase):
         return {p:self.git("show",revision+":"+p) for p in paths}
     def reference_complete(self,verifier=None):
         ids=wf.jload(self.root/"codevideo/presets/index.json")["defaults"]
-        self.report.write_text("# Synthetic reference fixture only\n## Handoff\n- Look: synthetic measured frame descriptors\n- Gap: test fixture, no actual analysis\n- Codevideo "+self.head+" "+ids["motion"]+" "+ids["style"]+"\n")
-        return self.cmd("complete","--step","05-reference","--agent","Muse","--expect-revision",str(self.run_obj().state["revision"]),"--report",str(self.report),verifier=verifier)
+        self.report.write_text("# Synthetic reference fixture only https://www.youtube.com/watch?v=abcdefghijk\n## Handoff\n- Look: synthetic measured frame descriptors\n- Gap: test fixture, no actual analysis\n- Codevideo "+self.head+" "+ids["motion"]+" "+ids["style"]+"\n")
+        return self.cmd("complete","--step","01-reference","--agent","Muse","--expect-revision",str(self.run_obj().state["revision"]),"--report",str(self.report),verifier=verifier)
     def test_reference_before_topic_and_exact_style_handoff(self):
         self.assertEqual(self.init_reference("--topic",TOPIC),2)
         self.assertFalse((self.root/"runs/fixture").exists())
@@ -81,10 +81,10 @@ class IntakeStyleTests(unittest.TestCase):
         self.assertTrue(r.intake())
         self.assertTrue(all(v is None for v in r.state["manual_assignments"].values()))
         self.assertEqual(self.topic(),2)
-        self.assign("05-reference","Muse/Subhajit")
-        self.assertEqual(self.claim("05-reference","Muse"),0,self.error)
+        self.assign("01-reference","Muse/Subhajit")
+        self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.reference_complete(lambda revision, paths: {}),2,self.error)
-        self.assertEqual(self.run_obj().st("05-reference")["state"],"claimed")
+        self.assertEqual(self.run_obj().st("01-reference")["state"],"claimed")
         self.assertEqual(self.reference_complete(self.published),0,self.error)
         self.assertIn("ask for the explicit topic",self.output)
         r=self.run_obj()
@@ -98,14 +98,14 @@ class IntakeStyleTests(unittest.TestCase):
         style.write_bytes(old)
         self.assertEqual(self.topic(),0,self.error)
         self.assertEqual(self.topic(),2)
-        self.assertIsNone(self.run_obj().steps["01-research"]["agent"])
-        self.assign("01-research","Gemini")
+        self.assertIsNone(self.run_obj().steps["02-research"]["agent"])
+        self.assign("02-research","Gemini")
         r=self.run_obj()
-        files=wf.context_files(r,"01-research")
+        files=wf.context_files(r,"02-research")
         self.assertEqual(files["presets"],"codevideo/presets/index.json")
-        self.assertIn("runs/fixture/05-reference.md",files["verify_only"])
+        self.assertIn("runs/fixture/01-reference.md",files["inputs"])
         with patch("time.time",return_value=STAMP):
-            self.assertEqual(self.claim("01-research","Gemini"),0,self.error)
+            self.assertEqual(self.claim("02-research","Gemini"),0,self.error)
         self.assertEqual(r.state["creative"]["style_manifest"],manifest)
 
         # Synthetic controlled downstream fixture: no real assets or analysis.
@@ -151,10 +151,10 @@ class IntakeStyleTests(unittest.TestCase):
         self.assertEqual(self.cmd("init","--format","short","--direction","original","--topic",TOPIC,"--owner-authorized","--quote",QUOTE),0,self.error)
         r=self.run_obj()
         self.assertTrue(r.state["intake"]["topic_confirmed"])
-        self.assertEqual(r.st("05-reference")["state"],"skipped")
+        self.assertEqual(r.st("01-reference")["state"],"pending")
         rows=r.inspect()["steps"]
         for row in rows: self.assertIsNone(row["agent"])
-        self.assertEqual([v["step"] for v in rows if v["recommended_agent"]=="Claude"],["04-critic","11-quality-check"])
+        self.assertEqual([v["step"] for v in rows if v["recommended_agent"]=="Claude"],["05-critic","11-quality-check"])
         self.assertEqual(self.topic(),2)
         self.assertNotIn("style_manifest",r.state["creative"])
 

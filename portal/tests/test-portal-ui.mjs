@@ -344,9 +344,9 @@ assert.equal(staleProfile.nodes['top-avatar'].getAttribute('src'),null);
 assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'));
 
 
-const basePlanFixture=(run,agent=null,revision=0,source=11)=>({ok:true,mode:'shadow',run_id:run,plan_revision:revision,source_revision:source,source_head:null,fresh:true,layers:[{layer_id:'Layer 1',assignments:[{assignment_id:'reference-analysis',step_id:'05-reference',effective_agent:null,canonical_agent:null,planned_agent:agent,state:'pending',shadow_state:null,deps:[],selection_revision:agent?revision:null,selection_state:agent?'planned':'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'Gemini',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Claude',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Unverified',availability:'unknown',capability_status:'unknown',selectable:false}]}]}]});
+const basePlanFixture=(run,agent=null,revision=0,source=11)=>({ok:true,mode:'shadow',run_id:run,plan_revision:revision,source_revision:source,source_head:null,fresh:true,layers:[{layer_id:'Layer 1',assignments:[{assignment_id:'reference-analysis',step_id:'01-reference',effective_agent:null,canonical_agent:null,planned_agent:agent,state:'pending',shadow_state:null,deps:[],selection_revision:agent?revision:null,selection_state:agent?'planned':'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'Gemini',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Claude',availability:'verified',capability_status:'verified',selectable:true},{agent_id:'Unverified',availability:'unknown',capability_status:'unknown',selectable:false}]}]}]});
 
-const planFixture=(...args)=>{const p=basePlanFixture(...args);p.layers.push({layer_id:'Layer 2',assignments:[{assignment_id:'research',step_id:'01-research',effective_agent:null,canonical_agent:null,planned_agent:null,state:'pending',shadow_state:null,deps:['05-reference'],selection_revision:null,selection_state:'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'ChatGPT',availability:'verified',capability_status:'verified',selectable:true}]}]});return p};
+const planFixture=(...args)=>{const p=basePlanFixture(...args);p.layers.push({layer_id:'Layer 2',assignments:[{assignment_id:'research',step_id:'02-research',effective_agent:null,canonical_agent:null,planned_agent:null,state:'pending',shadow_state:null,deps:['01-reference'],selection_revision:null,selection_state:'unassigned',requires_canonical_review:true,eligible_agents:[{agent_id:'ChatGPT',availability:'verified',capability_status:'verified',selectable:true}]}]});return p};
 
 const assignmentRow=(area,id='reference-analysis')=>find(area,e=>e.dataset.assignment===id);
 const assignmentAction=(area,id='reference-analysis')=>find(assignmentRow(area,id),e=>e.classList.contains('assignment-action'));
@@ -361,9 +361,17 @@ const draftArea=draftHarness.nodes['workspace-content'];
 assert.match(draftArea.textContent,/New plan/);assert(!draftHarness.requests.some(([p])=>p.startsWith('/api/assignment-')),'no automatic draft requests');
 const fmt=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='New plan format');
 const createDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Create draft');
-assert(createDraft.disabled);fmt.value='short';fmt.onchange();assert(!createDraft.disabled);
-draftHarness.setBlueprint({status:200,json:planFixture('draft-short')});await createDraft.onclick();await flush();
-const blueprintReq=draftHarness.requests.find(([p])=>p==='/api/assignment-blueprint?format=short');
+const formatOptions=fmt.children.map(e=>[e.value,e.textContent]);assert.deepEqual(formatOptions,[['','Select format'],['current-short','Short'],['current-video','Video'],['current-clip','Clip']]);
+const savedDraftPicker=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');assert.deepEqual(savedDraftPicker.children.map(e=>[e.value,e.textContent]),[['','Select a saved plan'],['draft-current-short','Short draft'],['draft-current-video','Video draft'],['draft-current-clip','Clip draft']]);
+for(const retired of ['short','v6-short','default-short']){
+ const before=draftHarness.requests.length;fmt.value=retired;fmt.onchange();assert(createDraft.disabled);await createDraft.onclick();assert.equal(draftHarness.requests.length,before,'retired draft creation rejected by UI');
+ savedDraftPicker.value='draft-'+retired;await savedDraftPicker.onchange();assert.equal(draftHarness.requests.length,before,'retired draft read rejected by UI');
+}
+assert.doesNotMatch(draftArea.textContent,/legacy|v6|edition/i);
+
+assert(createDraft.disabled);fmt.value='current-short';fmt.onchange();assert(!createDraft.disabled);
+draftHarness.setBlueprint({status:200,json:planFixture('draft-current-short')});await createDraft.onclick();await flush();
+const blueprintReq=draftHarness.requests.find(([p])=>p==='/api/assignment-blueprint?format=current-short');
 assert(blueprintReq);assert.deepEqual(JSON.parse(blueprintReq[1].body),{confirmed:true});
 assert.match(draftArea.textContent,/Reference/);assert.match(draftArea.textContent,/Unassigned/);assert(!draftArea.textContent.includes('Layer 1'));
 assert(assignmentEditor(draftArea).hidden);const agentPicker=openAssignmentEditor(draftArea);
@@ -371,22 +379,22 @@ const applyDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Apply 
 assert(agentPicker.children.find(o=>o.value==='Unverified').disabled);
 assert(!draftHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-plan')&&o.method==='POST'));
 agentPicker.value='Gemini';agentPicker.onchange();assert(!applyDraft.disabled);
-draftHarness.setAssignmentWrite({status:200,json:planFixture('draft-short','Gemini',1)});
+draftHarness.setAssignmentWrite({status:200,json:planFixture('draft-current-short','Gemini',1)});
 await applyDraft.onclick();await flush();
-const assignReq=draftHarness.requests.find(([p,o])=>p==='/api/assignment-plan?run=draft-short'&&o.method==='POST');
+const assignReq=draftHarness.requests.find(([p,o])=>p==='/api/assignment-plan?run=draft-current-short'&&o.method==='POST');
 assert.deepEqual(JSON.parse(assignReq[1].body),{assignment_id:'reference-analysis',agent_id:'Gemini',expected_plan_revision:0,expected_source_revision:11,confirmed:true});
 assert.equal(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Gemini');
 assert.equal(assignmentAction(draftArea).textContent,'Switch');const conflictPicker=openAssignmentEditor(draftArea),conflictButton=find(draftArea,e=>e.textContent==='Apply assignment'&&e.tagName==='button');
 conflictPicker.value='Claude';conflictPicker.onchange();
-draftHarness.setAssignmentWrite({status:409,json:{error:'stale'}});draftHarness.setAssignment({status:200,json:planFixture('draft-short','Gemini',2)});
+draftHarness.setAssignmentWrite({status:409,json:{error:'stale'}});draftHarness.setAssignment({status:200,json:planFixture('draft-current-short','Gemini',2)});
 await conflictButton.onclick();await flush();
 assert.match(draftArea.textContent,/Assignment plan changed/);assert.equal(find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Gemini','conflict leaves refreshed saved selection');
 
-const lockedRetry=planFixture('draft-short','Gemini',3);lockedRetry.layers[0].assignments[0].shadow_state='retry_wait';
+const lockedRetry=planFixture('draft-current-short','Gemini',3);lockedRetry.layers[0].assignments[0].shadow_state='retry_wait';
 draftHarness.setAssignment({status:200,json:lockedRetry});
 await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
 assert(assignmentAction(draftArea).disabled,'retry-wait assignment is locked');assert(!assignmentEditor(draftArea));
-const blockedDraft=planFixture('draft-short',null,4);blockedDraft.layers[0].assignments[0].state='blocked';
+const blockedDraft=planFixture('draft-current-short',null,4);blockedDraft.layers[0].assignments[0].state='blocked';
 draftHarness.setAssignment({status:200,json:blockedDraft});
 await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
 assert(assignmentAction(draftArea).disabled,'non-pending assignment is locked');assert(!assignmentEditor(draftArea));
@@ -394,13 +402,13 @@ assert(assignmentAction(draftArea).disabled,'non-pending assignment is locked');
 const readHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
 readHarness.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');await readHarness.open('nav-assignments');await flush();
 const readArea=readHarness.nodes['workspace-content'];assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Create draft'));
-readHarness.setAssignment({status:200,json:planFixture('draft-short')});const readRun=find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');readRun.value='draft-short';readRun.onchange();await flush();
+readHarness.setAssignment({status:200,json:planFixture('draft-current-short')});const readRun=find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');readRun.value='draft-current-short';readRun.onchange();await flush();
 assert(!assignmentAction(readArea));assert(!assignmentEditor(readArea));assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment'));
 assert(!readHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-')&&o.method==='POST'));
 readHarness.setWorkspace({status:200,json:{status:'approved',access:'none',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');const priorCount=readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length;await readHarness.open('nav-assignments');await flush();assert.equal(readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length,priorCount);
 assert(!readArea.textContent.includes('Layer 1'));
 const planRace=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();planRace.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await planRace.open('refresh');await planRace.open('nav-assignments');
-let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-short';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-short','Gemini',3)});await flush();
+let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-current-short';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-current-short','Gemini',3)});await flush();
 assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-content'].textContent.includes('Gemini'),'late plan response cannot rehydrate signed-out view');
 
 console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, removed social login routes and controls, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');
@@ -481,7 +489,7 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
 // Live manual publication is one explicit canonical POST; private drafts remain separate.
 {
  const live=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
- const run={name:'verified-live-run',format:'short',revision:11,steps:[{id:'05-reference',state:'pending',agent:'Unassigned'},{id:'01-research',state:'pending',agent:'Unassigned'}]};
+ const run={name:'verified-live-run',format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:'Unassigned'},{id:'02-research',state:'pending',agent:'Unassigned'}]};
  live.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',runs:[run]}});
  const plan=(agent,source=11,head='a')=>{let p={...planFixture(run.name,null,0,source),source_review:'b'.repeat(64),source_head:head.repeat(40),manual_available:true};p.layers[0].assignments[0].canonical_agent=agent;return p};
  const proof=(agent,source,head)=>({ok:true,publication:'committed',assignment_id:'reference-analysis',canonical_agent:agent,source_head:head.repeat(40),source_revision:source,execution_authorized:false});
@@ -560,7 +568,7 @@ console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, 
 // one unconditional next read recovers, but a malformed untagged 304 backs off.
 {
  const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
- const run={name:'private-current-run',format:'short',revision:4,steps:[{id:'01-research',state:'pending',agent:'Gemini'}]};
+ const run={name:'private-current-run',format:'short',revision:4,steps:[{id:'02-research',state:'pending',agent:'Gemini'}]};
  const snapshot={status:'approved',access:'read_only',email:'fixture@example.test',runs:[run],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  const tag='"'+ 'a'.repeat(64)+'"';qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.open('refresh');await flush();
  const area=qa.nodes['workspace-content'];assert.match(area.textContent,/private-current-run/);
@@ -579,7 +587,7 @@ console.log('PASS: mismatched/missing 304 echo fails closed, exactly one fresh u
 // role changes still invalidate the choice immediately.
 for(const initial of [null,'Gemini']){
  const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
- const run={name:'tap-stable-run',format:'short',revision:11,steps:[{id:'05-reference',state:'pending',agent:initial||'Unassigned'},{id:'01-research',state:'pending',agent:'Unassigned'}]};
+ const run={name:'tap-stable-run',format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:initial||'Unassigned'},{id:'02-research',state:'pending',agent:'Unassigned'}]};
  const snapshot={status:'approved',access:'full',email:'owner@example.test',runs:[run]};
  const plan=(agent,revision=11,available=true)=>{const p={...planFixture(run.name,null,0,revision),fresh:false,manual_available:available,source_review:'b'.repeat(64),source_head:'a'.repeat(40)};p.layers[0].assignments[0].canonical_agent=agent;return p};
  qa.setWorkspace({status:200,json:snapshot});qa.setAssignment({status:200,json:plan(initial,11,false)});
@@ -602,7 +610,7 @@ for(const initial of [null,'Gemini']){
  await qa.workflowPoll(true);assert.equal(assignmentPicker(area),picker,'first interaction target survives background refresh');
  picker.value='Claude';picker.onchange();const apply=find(assignmentEditor(area),e=>e.tagName==='button'&&e.textContent==='Apply assignment');assert(!apply.disabled);
  // A newer canonical revision is different: clear the staged choice and prevent its old event handler from writing.
- qa.setWorkspace({status:200,json:{...snapshot,runs:[{...run,revision:12,steps:run.steps.map(s=>({...s,agent:s.id==='05-reference'?'ChatGPT':s.agent}))}]}});
+ qa.setWorkspace({status:200,json:{...snapshot,runs:[{...run,revision:12,steps:run.steps.map(s=>({...s,agent:s.id==='01-reference'?'ChatGPT':s.agent}))}]}});
  await qa.workflowPoll(true);assert.equal(assignmentAgent(area),'ChatGPT');assert(!assignmentPicker(area));let before=qa.requests.length;await apply.onclick();assert.equal(qa.requests.length,before,'detached stale control cannot POST');
  // Canceling another in-flight review must not reopen it on late delivery.
  let late;qa.setAssignment(new Promise(r=>late=r));const pending=assignmentAction(area).onclick();await flush();

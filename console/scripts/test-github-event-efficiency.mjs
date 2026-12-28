@@ -1,9 +1,10 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
 import worker,{processInbox} from '../worker/index.js';
 const host='https://console.example.test',sha=n=>n.repeat(40),hookSecret='synthetic-webhook-fixture-credential',snapshotSecret='synthetic-snapshot-fixture-credential';
-const run={run:'example',topic:'Synthetic fixture',format:'short',version:4,revision:2,steps:{'01-research':{state:'pending'},'09-render-qa':{state:'pending'}},approvals:{render:'pending'},artifacts:[]};
+const run=currentRun({revision:2,assigned:false});
 function fixture(action=true){
  const raw=new DatabaseSync(':memory:');
  for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(n=>n.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));

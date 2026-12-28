@@ -1,6 +1,6 @@
 # 05-critic Critic (assigned agent)
 
-**New intake recommendation:** Claude is suggested for script/storyline critique and optionally 11 QA only, to keep workload low. No automatic assignment; actual capability and explicit per-layer selection remain required.
+Actual capability and explicit assignment are required; never infer an agent is selected.
 
 Deliverable: your step's `done` in workflow.json (in the task packet).
 

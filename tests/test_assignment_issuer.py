@@ -29,11 +29,11 @@ class IssuerTests(unittest.TestCase):
         self.root = Path(tmp.name) / "repo"
         self.root.mkdir()
         for name in ("workflow.json", "AGENTS.md", "scripts/workflow.py",
-                     "scripts/assignment_policy.py"):
+                     "scripts/assignment_policy.py", "scripts/style_manifest.py"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / ("workflow-v5.json" if name=="workflow.json" else name), dest)
-        self.assertEqual(self.controller("init", "--format", "clip", "--owner-authorized",
+            shutil.copyfile(ROOT / name, dest)
+        self.assertEqual(self.controller("init", "--format", "clip", "--topic", "Synthetic topic", "--owner-authorized",
                                         "--quote", "Synthetic authorization for init"), 0)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Synthetic")
@@ -47,7 +47,7 @@ class IssuerTests(unittest.TestCase):
                             "worker.ChatGPT": ["/synthetic/approved-worker"]},
                         "issuer_models": {"ChatGPT": ["fixture-model"]}}
         self.probe = {"agent": "ChatGPT", "model": "fixture-model", "level": "reasoning",
-                      "steps": ["01-research"], "tools": [], "at": datetime.fromtimestamp(
+                      "steps": ["01-reference"], "tools": [], "at": datetime.fromtimestamp(
                           STAMP - 10, timezone.utc).isoformat(), "connected": True,
                       "authorized": True, "remaining": 2, "cost_usd": 0}
         self.approvals = []
@@ -68,7 +68,7 @@ class IssuerTests(unittest.TestCase):
                 "account_revision": 2, "selection_revision": 1, "authorized_until": STAMP + 120}
 
     def issue(self, authority=None, **overrides):
-        args = dict(root=self.root, run_name="fixture", step_id="01-research",
+        args = dict(root=self.root, run_name="fixture", step_id="01-reference",
                     agent_id="ChatGPT", expected_head=self.head, expected_revision=1,
                     quote=QUOTE, profile=self.profile, read_authorization=authority or self.authority)
         args.update(overrides)
@@ -90,12 +90,12 @@ class IssuerTests(unittest.TestCase):
             self.assertEqual(claim["aud"], policy.AUDIENCE)
             self.assertEqual(claim["exp"], STAMP + 120)
             self.receipt.write_text(token)
-            code = self.controller("assign", "--step", "01-research", "--agent", "ChatGPT",
+            code = self.controller("assign", "--step", "01-reference", "--agent", "ChatGPT",
                                    "--expect-head", self.head, "--expect-revision", "1",
                                    "--owner-authorized", "--quote", QUOTE,
                                    "--receipt-file", str(self.receipt))
             self.assertEqual(code, 0)
-            self.assertEqual(wf.Run(self.root, "fixture").load().steps["01-research"]["agent"], "ChatGPT")
+            self.assertEqual(wf.Run(self.root, "fixture").load().steps["01-reference"]["agent"], "ChatGPT")
             state = (self.root / "runs/fixture/state.json").read_text()
             for marker in (token, SECRET, ACCOUNT):
                 self.assertNotIn(marker, state)
@@ -138,13 +138,13 @@ class IssuerTests(unittest.TestCase):
                    {"remaining": True}, {"remaining": 0}, {"remaining": 0.5},
                    {"remaining": float("nan")}, {"connected": False},
                    {"authorized": False}, {"at": "1970-01-01T00:00:00+00:00"},
-                   {"at": "invalid"}, {"steps": ["01-research", "fake"]})
+                   {"at": "invalid"}, {"steps": ["01-reference", "fake"]})
             for edits in bad:
                 with self.subTest(edits=edits), \
                      patch("pidailey.operations.adapter", return_value={**self.probe, **edits}), \
                      self.assertRaises(issuer.IssuerDenied):
                     self.issue()
-            self.profile["steps"] = {"01-research": {"tools": ["research"]}}
+            self.profile["steps"] = {"01-reference": {"tools": ["research"]}}
             with patch("pidailey.operations.adapter", return_value=self.probe), \
                  self.assertRaises(issuer.IssuerDenied):
                 self.issue()

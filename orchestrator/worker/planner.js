@@ -1,9 +1,9 @@
-import {MODE,MAX_SNAPSHOT_AGE,QueueError,isDraftRun} from './queue.js';
+import {MODE,MAX_SNAPSHOT_AGE,QueueError,isDraftRun,retiredDraft} from './queue.js';
 import {safeRun,safeAccount,safeAgent,signSelectionReceipt} from './auth.js';
 const bad=()=>new QueueError(400,'invalid_request'),forbidden=()=>new QueueError(403,'forbidden'),stale=()=>new QueueError(409,'stale_plan_or_source'),missing=()=>new QueueError(404,'not_found');
 const safeStep=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(v);
 const int=v=>Number.isSafeInteger(v)&&v>=0;
-function planScope(actor,run,roles){if(!safeRun(run)||!safeAccount(actor?.account_id)||actor.run_id!==run||!roles.includes(actor.role))throw forbidden()}
+function planScope(actor,run,roles){if(!safeRun(run)||retiredDraft(run)||!safeAccount(actor?.account_id)||actor.run_id!==run||!roles.includes(actor.role))throw forbidden()}
 function p(db,sql,...args){return db.prepare(sql).bind(...args)}
 const rows=r=>r?.results||[];
 const cap=(a,id)=>Array.isArray(a?.capabilities)?a.capabilities.includes(id)?'verified':'incompatible':'unknown';

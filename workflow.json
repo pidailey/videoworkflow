@@ -28,7 +28,7 @@
    "skills": [],
    "report": "01-reference.md",
    "done": "Ask owner to select format (video, short, clip), then an original/manual topic or authorized public YouTube reference. Record explicit choice, confirmed topic or pending follow-up, direction, and a meaningful handoff. For a visual reference, use the existing Rea Video and Codevideo pipeline with actual authorized analysis, publish and verify both style/motion control records and manifest; no invented receipt, no protected media copied. If no reference, record confirmed topic and selected style direction; complete intake without skipping.",
-   "role_file": "roles/v6/01-reference.md"
+   "role_file": "roles/01-reference.md"
   },
   {
    "id": "02-research",
@@ -47,7 +47,7 @@
    ],
    "report": "02-research.md",
    "done": "≥5 ranked topics with primary-source evidence links, outlier ratio, risk note, recommended pick. Name the visible event that makes each topic worth animating.",
-   "role_file": "roles/v6/02-researcher.md"
+   "role_file": "roles/02-researcher.md"
   },
   {
    "id": "03-hooks",
@@ -66,7 +66,7 @@
    ],
    "report": "03-hooks.md",
    "done": "≥5 hooks of different archetypes, scores (heuristic), chosen hook, first-frame visual. Show the scored hooks and ask the owner to choose one (recommend one). After the choice, finish in the same turn: report, complete, verify. The owner's pick stands even below the score target. For each opening, give the moving subject and question it raises.",
-   "role_file": "roles/v6/03-hook.md"
+   "role_file": "roles/03-hook.md"
   },
   {
    "id": "04-script",
@@ -86,7 +86,7 @@
    ],
    "report": "04-script.md",
    "done": "Spoken script + beat sheet, open curiosity gap, loop ending, comment trigger, on-screen text. Give stable beat IDs, exact spoken action words and visible consequences.",
-   "role_file": "roles/v6/04-script.md"
+   "role_file": "roles/04-script.md"
   },
   {
    "id": "05-critic",
@@ -105,7 +105,7 @@
    ],
    "report": "05-critic.md",
    "done": "pass/fix verdict, ranked issues by beat, exact line changes, final approved script text. Score the script out of 100; pass is 80 or more. Below 80: `workflow.py block` with the reasons, which sends it back to the scriptwriter once. Carry corrected beats, opening promise and payoff into the final script handoff.",
-   "role_file": "roles/v6/05-critic.md"
+   "role_file": "roles/05-critic.md"
   },
   {
    "id": "06-art",
@@ -189,7 +189,7 @@
     "short"
    ],
    "report": "09-render-qa.md",
-   "done": "Ask the owner to choose Internal Hardware (Muse sandbox) or Better Colab MCP before showing the render status card, claiming, or rendering; wait for explicit choice and record with workflow.py approve --gate render --backend internal|better_colab_mcp --owner-authorized --quote \"<exact words>\". Verify the recorded choice, then present references/render-status-card.html configured for that backend (before claim/render). Render only on the selected backend. Then: Final MP4 + thumbnail + upload kit (with the music credit), ffprobe specs, loudness, QA list, honest gaps. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts. Render the committed art and motion code, register timestamps, and commit a text evidence file (checksum, specs, loudness, transcript, seam check) plus a small frame sheet and thumbnail JPEG under runs/<run>/preview/. Report the selected backend. v4 artifact verification automatically checks media streams, dimensions, FPS, duration and measured loudness; resolve failing checks before completion. In the handoff give actual first-frame and thumbnail evidence, style and sync exceptions.",
+   "done": "Ask the owner to choose Internal Hardware (Muse sandbox) or Better Colab MCP before showing the render status card, claiming, or rendering; wait for explicit choice and record with workflow.py approve --gate render --backend internal|better_colab_mcp --owner-authorized --quote \"<exact words>\". Verify the recorded choice, then present references/render-status-card.html configured for that backend (before claim/render). Render only on the selected backend. Then: Final MP4 + thumbnail + upload kit (with the music credit), ffprobe specs, loudness, QA list, honest gaps. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts. Render the committed art and motion code, register timestamps, and commit a text evidence file (checksum, specs, loudness, transcript, seam check) plus a small frame sheet and thumbnail JPEG under runs/<run>/preview/. Report the selected backend. Artifact verification automatically checks media streams, dimensions, FPS, duration and measured loudness; resolve failing checks before completion. In the handoff give actual first-frame and thumbnail evidence, style and sync exceptions.",
    "needs": [
     "narration",
     "thumbnail"

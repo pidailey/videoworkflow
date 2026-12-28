@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from exact_snapshot import build, main, SnapshotError
+from exact_snapshot import build, main, SnapshotError, CLIP_STEPS, WORKFLOW_STEPS
 
 
 class ExactSnapshotTests(unittest.TestCase):
@@ -33,9 +33,12 @@ class ExactSnapshotTests(unittest.TestCase):
     def run_dir(self):
         d = self.root / "runs/example"
         d.mkdir(exist_ok=True)
-        state = {"run": "example", "topic": "Sample", "format": "short", "version": 4,
-                 "revision": 1, "steps": {"05-reference": {"state": "skipped"}},
-                 "approvals": {"topic": "approved"}, "artifacts": [{"type": "fake"}]}
+        state = {"run":"example","topic":"Sample","format":"clip","version":6,"revision":1,
+                 "steps":{k:{"state":"pending"} for k in sorted(CLIP_STEPS)},
+                 "manual_assignments":{k:None for k in sorted(CLIP_STEPS)},
+                 "approvals":{"topic":"pending"},
+                 "intake":{"version":2,"source_kind":"topic","topic_confirmed":True,"direction_authorized":"reviewed"},
+                 "artifacts":[{"type":"fake"}]}
         (d/"state.json").write_text(json.dumps(state))
         (d/"artifacts.json").write_text(json.dumps({"artifacts": [{"type":"final_video","file":"sample.mp4","location":"https://example.test/private-link","verified":False}]}))
         return d
@@ -63,7 +66,7 @@ class ExactSnapshotTests(unittest.TestCase):
         self.assertEqual(build(self.root, commit)[0], original)
         run = original["snapshot"]["runs"][0]
         self.assertEqual(run["artifacts"][0]["type"], "final_video")
-        self.assertEqual(run["steps"]["05-reference"]["state"], "skipped")
+        self.assertEqual(run["steps"]["01-reference"]["state"], "pending")
         self.assertRegex(original["evidence"][0]["stateBlob"], r"^[0-9a-f]{40}$")
 
     def test_incomplete_or_symlink_metadata_is_not_empty(self):
@@ -91,7 +94,7 @@ class ExactSnapshotTests(unittest.TestCase):
     def test_malformed_step_and_artifact_types_fail_closed(self):
         d = self.run_dir()
         obj = json.loads((d/"state.json").read_text())
-        obj["steps"]["05-reference"]["state"] = []
+        obj["steps"]["01-reference"]["state"] = []
         (d/"state.json").write_text(json.dumps(obj))
         with self.assertRaises(SnapshotError):
             build(self.root, self.commit())
@@ -113,23 +116,23 @@ class ExactSnapshotTests(unittest.TestCase):
         with self.assertRaises(SnapshotError):
             build(self.root, self.commit())
 
-    def test_creative_projection_and_legacy(self):
+    def test_creative_projection_allowlist(self):
         d = self.run_dir()
-        old = build(self.root, self.commit())[0]["snapshot"]["runs"][0]
-        self.assertNotIn("creative", old)
+        initial = build(self.root, self.commit())[0]["snapshot"]["runs"][0]
+        self.assertNotIn("creative", initial)
         obj = json.loads((d/"state.json").read_text())
         creative = {"mode": "saved", "presets": {"motion": "motion-0708975ed38fb9b0", "style": "style-8eac53b09642abad"},
                     "captionPreset": "brand", "palette": ["#101010", "#F0F0F0"], "caption": None,
                     "beatSeconds": 1.967, "zoom": .0655, "pan": [-.0361, -.0297],
                     "transitions": {"jump": 4, "cut": 20}, "composition": {"edgeY": .5, "edgeX": .4, "edgeDensity": .03,
                     "saturation": .2, "contrast": .4, "luma": .5}}
-        obj["creative"] = creative
-        obj["steps"]["01-research"] = {"state": "done", "creative": {"Gap": "Synthetic gap", "Audience": "Synthetic audience"}}
+        obj.update(format="short",creative=creative,steps={k:{"state":"pending"} for k in sorted(WORKFLOW_STEPS)},manual_assignments={k:None for k in sorted(WORKFLOW_STEPS)})
+        obj["steps"]["02-research"]["creative"] = {"Private": "synthetic"}
         (d/"state.json").write_text(json.dumps(obj))
         run = build(self.root, self.commit())[0]["snapshot"]["runs"][0]
         self.assertEqual(run["creative"], creative)
         self.assertEqual(list(run["creative"]["transitions"]), ["cut", "jump"])
-        self.assertEqual(list(run["steps"]["01-research"]["creative"]), ["Audience", "Gap"])
+        self.assertNotIn("creative",run["steps"]["02-research"])
         obj["creative"] = dict(reversed(list(creative.items())))
         (d/"state.json").write_text(json.dumps(obj))
         self.assertEqual(build(self.root, self.commit())[0]["snapshot"]["runs"][0], run)
@@ -144,13 +147,9 @@ class ExactSnapshotTests(unittest.TestCase):
             (d/"state.json").write_text(json.dumps(obj))
             with self.assertRaisesRegex(SnapshotError, "Invalid creative"):
                 build(self.root, self.commit())
-        obj["creative"] = creative
-        obj["steps"]["01-research"]["creative"] = {"Private": "synthetic"}
-        (d/"state.json").write_text(json.dumps(obj))
-        with self.assertRaisesRegex(SnapshotError, "Invalid creative"):
-            build(self.root, self.commit())
-        obj["creative"] = {"mode": "reference"}
-        obj["steps"] = {"05-reference": {"state": "pending"}}
+        obj["creative"] = {"mode":"reference"}
+        obj["topic"]=""
+        obj["intake"].update(source_kind="reference",topic_confirmed=False)
         (d/"state.json").write_text(json.dumps(obj))
         self.assertEqual(build(self.root, self.commit())[0]["snapshot"]["runs"][0]["creative"], {"mode": "reference"})
 
@@ -170,11 +169,11 @@ class ExactSnapshotTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
 
 
-    def test_v6_clip_intake_projection(self):
-        from exact_snapshot import project_run, project_creative_run, V6_CLIP_STEPS
+    def test_clip_intake_projection(self):
+        from exact_snapshot import project_run, project_creative_run, CLIP_STEPS
         state={"run":"demo", "topic":"Synthetic topic", "format":"clip","version":6,"revision":1,
-               "steps":{k:{"state":"pending"} for k in V6_CLIP_STEPS},
-               "manual_assignments":{k:None for k in V6_CLIP_STEPS},"approvals":{"topic":"pending"},
+               "steps":{k:{"state":"pending"} for k in CLIP_STEPS},
+               "manual_assignments":{k:None for k in CLIP_STEPS},"approvals":{"topic":"pending"},
                "reference":"https://example.test/private-reference",
                "intake":{"version":2,"source_kind":"clip_source","topic_confirmed":True,"direction_authorized":"PRIVATE owner authorization"}}
         candidate=project_run("demo",state,{"artifacts":[]})
@@ -185,13 +184,13 @@ class ExactSnapshotTests(unittest.TestCase):
         state["steps"]["01-reference"]["state"]="skipped"
         with self.assertRaises(SnapshotError):project_run("demo",state,{"artifacts":[]})
 
-    def test_v6_downstream_requires_topic_dependencies_and_gate(self):
+    def test_downstream_requires_topic_dependencies_and_gate(self):
         import copy, hashlib
-        from exact_snapshot import project_run, V6_CLIP_STEPS, project_creative_run
+        from exact_snapshot import project_run, CLIP_STEPS, project_creative_run
         stamp="2026-01-01T00:00:00+00:00"
         state={"run":"demo","topic":"Approved topic","format":"clip","version":6,"revision":4,
-               "steps":{k:{"state":"pending"} for k in V6_CLIP_STEPS},
-               "manual_assignments":{k:None for k in V6_CLIP_STEPS},
+               "steps":{k:{"state":"pending"} for k in CLIP_STEPS},
+               "manual_assignments":{k:None for k in CLIP_STEPS},
                "assignment_log":[],"approvals":{"topic":"approved"},
                "intake":{"version":2,"source_kind":"clip_source","topic_confirmed":True,"direction_authorized":"owner reviewed"}}
         def assign(s,sid,status):
@@ -214,18 +213,11 @@ class ExactSnapshotTests(unittest.TestCase):
             bad=copy.deepcopy(state);mutate(bad)
             if not bad["topic"]:bad["intake"]["topic_confirmed"]=False
             with self.assertRaises(SnapshotError):project_run("demo",bad,{"artifacts":[]})
-        # V5 historical projection is not subjected to the newly introduced
-        # v6 source kind / dependency rule or renumbering.
-        old=copy.deepcopy(state);old.update(version=5,topic="",intake={"version":1,"topic_confirmed":False,"direction_authorized":True})
-        old["steps"]={"01-research":{"state":"pending"},"03-script":{"state":"pending"}}
-        old["manual_assignments"]={k:None for k in old["steps"]};old["assignment_log"]=[]
-        old["approvals"]={"topic":"pending"};assign(old,"03-script","claimed")
-        legacy=project_run("demo",old,{"artifacts":[]})
-        self.assertEqual(legacy["steps"]["03-script"]["state"],"claimed")
-        self.assertNotIn("04-script",legacy["steps"])
-        self.assertEqual(project_creative_run(legacy),legacy)
+        # Retired schema cannot be republished by the current snapshot publisher.
+        old=copy.deepcopy(state);old["version"]=5
+        with self.assertRaises(SnapshotError):project_run("demo",old,{"artifacts":[]})
 
-    def test_v5_snapshot_redacts_and_preserves_explicit_manual_proof(self):
+    def test_snapshot_redacts_and_preserves_explicit_manual_proof(self):
         import hashlib
         from exact_snapshot import project_creative_run
         d=self.run_dir()
@@ -234,32 +226,32 @@ class ExactSnapshotTests(unittest.TestCase):
         rec={"agent":"Muse/Subhajit","source_head":"a"*40,"source_revision":1,"selection_revision":1,
              "input_digest":"c"*64,"capability_digest":"d"*64,"receipt_sha256":"e"*64,
              "owner_quote_sha256":hashlib.sha256(quote.encode()).hexdigest(),"iat":1,"exp":300,"at":stamp}
-        state={"run":"example","topic":"","format":"short","version":5,"revision":2,
-               "steps":{"05-reference":{"state":"pending","note":"PRIVATE note"},"01-research":{"state":"pending"}},
-               "approvals":{"topic":"pending"},"manual_assignments":{"05-reference":rec,"01-research":None},
-               "assignment_log":[{"step":"05-reference","policy":"manual-v5","to":rec["agent"],"source_revision":1,
+        state={"run":"example","topic":"","format":"short","version":6,"revision":2,
+               "steps":{**{k:{"state":"pending"} for k in sorted(WORKFLOW_STEPS)},"01-reference":{"state":"pending","note":"PRIVATE note"}},
+               "approvals":{"topic":"pending"},"manual_assignments":{**{k:None for k in sorted(WORKFLOW_STEPS)},"01-reference":rec},
+               "assignment_log":[{"step":"01-reference","policy":"manual-v5","to":rec["agent"],"source_revision":1,
                                   "receipt_sha256":rec["receipt_sha256"],"at":stamp,"quote":quote}],
-               "intake":{"version":1,"topic_confirmed":False,"direction_authorized":quote},
+               "intake":{"version":2,"source_kind":"reference","topic_confirmed":False,"direction_authorized":quote},
                "reference":"https://example.test/private-reference","creative":{"mode":"reference"}}
         (d/"state.json").write_text(json.dumps(state))
         out,encoded=build(self.root,self.commit());p=out["snapshot"]["runs"][0]
-        self.assertEqual(p["manual_assignments"]["01-research"],None)
-        self.assertEqual(p["manual_assignments"]["05-reference"]["agent"],"Muse/Subhajit")
-        self.assertEqual(p["intake"],{"version":1,"topic_confirmed":False,"direction_authorized":True})
+        self.assertEqual(p["manual_assignments"]["02-research"],None)
+        self.assertEqual(p["manual_assignments"]["01-reference"]["agent"],"Muse/Subhajit")
+        self.assertEqual(p["intake"],{"version":2,"source_kind":"reference","topic_confirmed":False,"direction_authorized":True})
         self.assertNotIn(b"PRIVATE",encoded);self.assertNotIn(b"example.test",encoded)
         self.assertEqual(project_creative_run(p),p)
         # Manual external is durable and distinctly projected without
         # exposing the structured confirmation or pretending capability.
-        ext_quote = "Full Access confirmed manual handoff of 05-reference to Gemini at revision 1"
+        ext_quote = "Full Access confirmed manual handoff of 01-reference to Gemini at revision 1"
         del rec["capability_digest"]
         rec.update(mode="manual_external", agent="Gemini",
                    owner_quote_sha256=hashlib.sha256(ext_quote.encode()).hexdigest())
         state["assignment_log"][0].update(policy="manual-external-v5", to="Gemini", quote=ext_quote)
         (d/"state.json").write_text(json.dumps(state))
         out,encoded=build(self.root,self.commit());m=out["snapshot"]["runs"][0]
-        self.assertEqual(m["manual_assignments"]["05-reference"]["mode"],"manual_external")
-        self.assertNotIn("capability_digest",m["manual_assignments"]["05-reference"])
-        self.assertEqual(m["steps"]["05-reference"]["state"],"pending")
+        self.assertEqual(m["manual_assignments"]["01-reference"]["mode"],"manual_external")
+        self.assertNotIn("capability_digest",m["manual_assignments"]["01-reference"])
+        self.assertEqual(m["steps"]["01-reference"]["state"],"pending")
         self.assertNotIn(ext_quote.encode(),encoded)
         self.assertEqual(project_creative_run(m),m)
         state["assignment_log"][0]["policy"]="manual-v5"

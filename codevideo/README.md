@@ -6,20 +6,20 @@ Start with the live packet, your card and [agent policy](../AGENTS.md). Read you
 
 ## Save or reuse a reference
 
-Every video study follows [one procedure](presets/README.md) through verified storage. Any agent may handle a standalone study. The assigned reference intake agent handles production references (01 in v6; 05 in v5). The [catalog](presets/index.json) supplies reusable controls and the benchmark pair. All new Shorts and Videos carry both controls.
+Every video study follows [one procedure](presets/README.md) through verified storage. Any agent may handle a standalone study. The assigned reference intake agent handles production references (01). The [catalog](presets/index.json) supplies reusable controls and the benchmark pair. All new Shorts and Videos carry both controls.
 
 ## Handoffs
 
-Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, alignment, motion and QA. Use the existing reports and their final `## Handoff` sections. Do not create extra approval steps. The [workflow graph](../workflow.json) fixes roles and dependencies. V5/v6 agent selection is owner-confirmed; below labels never confer assignments. Recorded legacy covers apply to v2–v4 only.
+Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, alignment, motion and QA. Use the existing reports and their final `## Handoff` sections. Do not create extra approval steps. The [workflow graph](../workflow.json) fixes roles and dependencies. Agent selection is owner-confirmed; below labels never confer assignments.
 
 | Step | Assignment | Produce for the next agent |
 |---|---|---|
-| 01 reference / intake | Owner-selected | Required for v6, topic or link; complete before 02 Research. For a style reference, use [visual research](#visual-research), verify both controls, then confirm topic. Preserve historical 05 gates. |
+| 01 reference / intake | Owner-selected | Required, topic or link; complete before 02 Research. For a style reference, use [visual research](#visual-research), verify both controls, then confirm topic. |
 | 02 research | Owner-selected | For each sourced topic name the visible cause, consequence and what would require a hypothetical label. Hand the owner the topic choices. |
-| 03 hooks | Owner-selected | For each candidate give the moving object in frame one, what changes, and a question the ending can answer. Pass the owner's selected opening to Script (04 in v6). |
+| 03 hooks | Owner-selected | For each candidate give the moving object in frame one, what changes, and a question the ending can answer. Pass the owner's selected opening to Script (04). |
 | 04 script | Owner-selected | Per beat give the ID, exact line, action word, visible change and reaction. Anticipate camera distance. Leave seconds unset until narration exists. |
 | 05 critic | Owner-selected | Verify that the first action earns the payoff. Check for repeated poses, unfilmable claims and ambiguous pronouns. Carry corrected beat IDs and exact words next to the final script for storyline approval. |
-| 06 art | Owner-selected | After approved storyline and completed intake (historical completed/skipped 05), author new SVG layers, thumbnail and `art/plan.json`. Record composition, silhouettes, pivots, protected caption area and thumbnail path. Give 07 the speaking beats. |
+| 06 art | Owner-selected | After approved storyline and completed intake, author new SVG layers, thumbnail and `art/plan.json`. Record composition, silhouettes, pivots, protected caption area and thumbnail path. Give 07 the speaking beats. |
 | 07 voice | Owner-selected | Follow [voice instructions](../roles/07-voice.md). Preserve approved words. Deliver verified narration and exact transcript, natural pauses and any deviations by ID. Never stretch audio to fit drawings. |
 | 08 motion | Owner-selected | Bind approved layers to measured words, check the plan, write the run's `motion/motion.mjs`, and hand off cue times, contact frames, paths and gaps. Leave unseen frames marked NOT CHECKED. |
 | 09 render and QA | Owner-selected | Obtain and verify backend choice, show its card, claim, then preview and render per [09](../roles/09-render-qa.md). Return the opening frame, thumbnail, sync evidence, exact export and technical checks. |
@@ -27,7 +27,7 @@ Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, al
 | 11 quality | Owner-selected | Use 08’s sync table plus 09 and 10. Watch with sound, inspect contacts and seams, record timestamped defects. Apply the existing block or verdict procedure. |
 | 12 upload | Owner-selected | Use the approved artifact and packaging only. Follow [the uploader procedure](../roles/12-upload.md) including the owner's final authorization. |
 
-Ask once at intake; only the recorded assigned agent may act in production. V5/v6 agents are explicitly selected, never defaults. A topic-only v6 intake or historical skipped 05 uses the packet’s pinned direction. Keep the palette, caption donor, motion, character and world consistent through the actual final review.
+Ask once at intake; only the recorded assigned agent may act in production. Agents are explicitly selected, never defaults. A topic-only intake uses the packet’s pinned direction. Keep the palette, caption donor, motion, character and world consistent through the actual final review.
 
 ## Setup
 
@@ -56,7 +56,7 @@ Put the [verified receipt](presets/README.md#production-handoff) under `## Hando
 
 ## Building a new episode
 
-**06** starts from the structure of [plan.json](examples/plan.json). Use the pair from the packet in `presets` for topic-only intake and historical skipped 05. Create fresh SVGs in `runs/<run>/art/`. Asset paths are relative to that folder. Use only trusted, self-contained art. Give each layer a normalized pivot, with [0,0] top left and [0.5,1] bottom center. Planes are far, subject, prop, near and fx. List all required layers per beat. Add the composition, action and reaction. Keep filenames simple. Export the thumbnail separately under existing rules. [Worlds](examples/worlds.mjs) shows how to draw new layers with [SVG helpers](assets/layers.mjs).
+**06** starts from the structure of [plan.json](examples/plan.json). Use the pair from the packet in `presets` for topic-only intake. Create fresh SVGs in `runs/<run>/art/`. Asset paths are relative to that folder. Use only trusted, self-contained art. Give each layer a normalized pivot, with [0,0] top left and [0.5,1] bottom center. Planes are far, subject, prop, near and fx. List all required layers per beat. Add the composition, action and reaction. Keep filenames simple. Export the thumbnail separately under existing rules. [Worlds](examples/worlds.mjs) shows how to draw new layers with [SVG helpers](assets/layers.mjs).
 
 **08** builds a local [alignment](examples/alignment.json) from actual timestamps. Times are seconds. `lead` is the recording offset in the film, applied once. `duration` includes any gentle ending. Supply first and action words exactly. For repeats set a zero-based `occurrence` in the full take. For each caption phrase use one beat. Multiple beats may share a shot and continuous animation. The first picture begins at zero, the first caption at speech onset.
 

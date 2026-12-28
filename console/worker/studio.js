@@ -4,19 +4,13 @@ import {eventNoticeStatement,policyReady} from './discord-notifications.js';
 import {icon,assetBytes,iconPng,logoPng,icon512} from './studio-assets.js';
 import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
-import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
+import {currentWorkflow,manualAssignment,manualReady} from './manual-assignment.js';
 import {runFreshness} from './native-sync.js';
-import {projectRunCreative,v6Graph,v6StepIds} from './creative-projection.js';
+import {projectRunCreative,workflowGraph} from './creative-projection.js';
 // MCP connection ID is the stable user key, never an email or a display alias.
 const validProfileId=id=>typeof id==="string"&&/^googledrive_[a-zA-Z0-9_-]{1,128}$/.test(id);
-const STEPS={
- "01-research":["Research","Gemini"],"02-hooks":["Hooks","ChatGPT"],"03-script":["Script","Gemini"],"04-critic":["Critic","ChatGPT"],
- "05-reference":["Reference","Muse"],"06-art":["Art","Claude"],"07-voice":["Voice","Gemini"],"08-motion":["Motion","Muse"],"09-render-qa":["Render / QA","Muse"],
- "10-package":["Packaging","ChatGPT"],"11-quality-check":["Quality check","Muse"],"12-upload":["Upload","Claude"]
-};
-const stepsV6={...STEPS,"01-reference":["Reference","Muse"],"02-research":["Research","Gemini"],"03-hooks":["Hooks","ChatGPT"],"04-script":["Script","Gemini"],"05-critic":["Critic","ChatGPT"]};
-const stepTitle=(s,id)=>(s?.version===6?stepsV6:STEPS)[id]?.[0]||id;
-const validStep=(s,id)=>s?.version===6?v6StepIds(s.format).includes(id):Object.hasOwn(STEPS,id);
+const stepTitles={"01-reference":"Reference","02-research":"Research","03-hooks":"Hooks","04-script":"Script","05-critic":"Critic","06-art":"Art","07-voice":"Voice","08-motion":"Motion","09-render-qa":"Render / QA","10-package":"Packaging","11-quality-check":"Quality check","12-upload":"Upload"};
+const stepTitle=(_s,id)=>stepTitles[id]||id;
 const MAX=500000;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json;charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff"}});
 const now=()=>new Date().toISOString();
@@ -63,63 +57,37 @@ async function applyRoster(db,{roster,drives=[]}){
  await db.batch(batch);return {ok:true,checkedAt:t,profiles:await profiles(db)};
 }
 function statusFor(s){
- const ids=Object.keys(s?.steps||{}),modern=Number(s?.version)>=4||s?.steps?.["05-reference"]?.state==="skipped",clip=s?.format==="clip",v6=s?.version===6,refId=v6?'01-reference':'05-reference';
- const base=v6?v6StepIds(s.format):clip?["01-research","03-script","09-render-qa","10-package","11-quality-check","12-upload"]:Object.keys(STEPS);
- const deps=Object.fromEntries(base.map((x,i)=>[x,i?[base[i-1]]:[]]));
- if(!v6&&!clip&&modern){deps["05-reference"]=["01-research"];deps["06-art"]=["04-critic","05-reference"]}
- const gates={"02-hooks":"topic","05-reference":modern?"topic":"storyline","07-voice":"storyline","09-render-qa":clip?null:"render","10-package":"storyline","12-upload":"final"};
- if(!v6&&!clip&&s?.creative){deps["05-reference"]=[];deps["01-research"]=["05-reference"];gates["05-reference"]=null}
- if(v6){for(const node of v6Graph(s.format)){deps[node.id]=node.deps;gates[node.id]=node.gate}}
- else{if(modern)gates["06-art"]="storyline";if(clip)gates["03-script"]="topic";}
- const resolved=x=>x==="done"||!v6&&x==="skipped";
- const steps=Object.entries(s?.steps||{}).filter(([id])=>!v6||validStep(s,id)).map(([id,v])=>{
-  const required=(deps[id]||[]).filter(x=>v6||ids.includes(x)),gate=gates[id]||null,unmet=required.filter(x=>!resolved(s.steps[x]?.state)),legacyRender=gate==="render"&&s.render_backend==="colab"&&["pending","blocked"].includes(v.state),gateWaiting=gate&&(s.approvals?.[gate]!=="approved"||legacyRender);
-  const intakeWaiting=manualV5(s)&&(v6||s.intake?.version===1)&&id!==refId&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.[refId]?.state==='done'&&!s.creative?.style_manifest);
-  return {id,label:!v6&&id==="05-reference"&&modern?"Optional visual brief":stepTitle(s,id),agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
+ const base=s?.version===6?workflowGraph(s.format):[],steps=base.flatMap(({id,deps,gate})=>{
+  const v=s.steps?.[id];if(!v)return [];
+  const unmet=deps.filter(d=>s.steps?.[d]?.state!=="done"),gateWaiting=!!gate&&s.approvals?.[gate]!=="approved",intakeWaiting=id!=='01-reference'&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['01-reference']?.state==='done'&&!s.creative?.style_manifest);
+  return [{id,label:stepTitle(s,id),agent:manualAssignment(s,id)?.agent||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
  });
- // Native v5 display order follows the effective dependency graph, not
- // JSON key order or legacy step numbers. Keep canonical IDs and historical
- // v2-v4 presentation untouched; equal-depth parallel work remains stable.
- if(manualV5(s)){
-  const byId=new Map(steps.map(x=>[x.id,x])),depth=new Map(),index=new Map(base.map((id,i)=>[id,i]));
-  const level=id=>{if(depth.has(id))return depth.get(id);const ds=byId.get(id)?.deps||[],n=ds.length?1+Math.max(...ds.map(level)):0;depth.set(id,n);return n};
-  steps.sort((a,b)=>level(a.id)-level(b.id)||(index.get(a.id)??base.length)-(index.get(b.id)??base.length)||a.id.localeCompare(b.id));
- }
- const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||(manualV5(s)?steps.find(x=>x.state==="pending"&&!x.unmet.length):undefined)||steps.find(x=>x.state==="pending");
+ const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending"&&!x.unmet.length)||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
- const waiting=(next?.state==="pending"||next?.state==="blocked"&&next.gate==="render"&&s.render_backend==="colab")&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
- const completed=steps.filter(x=>x.state==="done").length,skipped=steps.filter(x=>x.state==="skipped").length,done=completed+skipped;
- return {steps,next,stale,waiting,done,completed,skipped,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
+ const waiting=s?.steps?.['01-reference']?.state==="done"&&!s.intake?.topic_confirmed?"Confirm topic after intake":next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
+ const done=steps.filter(x=>x.state==="done").length;
+ return {steps,next,stale,waiting,done,completed:done,skipped:0,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
 }
 function projectDashboardRun(s){
- if(!manualV5(s))return {...s,view:statusFor(s)};
- // Older cached coordinator records predate the v5 projection. Revalidate
- // before rendering, never spread raw authorization, quote, intake or log
- // fields. Invalid legacy data stays visible only minimally, unassigned.
- let value;try{value=projectRunCreative(s)}catch{
-  const states=new Set(['pending','claimed','done','blocked','skipped']);
-  value={run:s.run,format:['short','video','clip'].includes(s.format)?s.format:'short',version:s.version===6?6:5,revision:Number.isSafeInteger(s.revision)?s.revision:0,topic:'',steps:Object.fromEntries(Object.entries(s.version===6?{}:s.steps||{}).filter(([id,v])=>validStep(s,id)&&states.has(v?.state)).map(([id,v])=>[id,{state:v.state}]))};
- }
- const safe={},states=new Set(['pending','claimed','done','blocked','skipped']);
- for(const k of ['run','topic','format','version','minutes','revision','render_backend','creative','artifacts'])if(Object.hasOwn(value,k))safe[k]=value[k];
- if(value.approvals&&typeof value.approvals==='object')safe.approvals=Object.fromEntries(Object.entries(value.approvals).filter(([k,v])=>['topic','storyline','render','final'].includes(k)&&['pending','approved','rejected'].includes(v)));
- if((value.intake?.version===1||value.version===6&&value.intake?.version===2)&&typeof value.intake.topic_confirmed==='boolean')safe.intake={version:value.intake.version,topic_confirmed:value.intake.topic_confirmed,direction_authorized:value.intake.direction_authorized===true,...(value.intake.version===2?{source_kind:value.intake.source_kind}:{})};
- // Never forward raw step note, text, quote or authorization fields even if
- // an older stored projection is encountered during schema transition.
- const steps=Object.fromEntries(Object.entries(value.steps||{}).filter(([id,v])=>validStep(value,id)&&states.has(v?.state)).map(([id,v])=>{
+ // Only strict current graph may expose canonical data. Unsupported stored
+ // snapshots fail closed until the signed publisher reconciles them.
+ const value=projectRunCreative(s),safe={};
+ for(const k of ['run','topic','format','version','minutes','revision','render_backend','creative','artifacts','approvals','intake'])if(Object.hasOwn(value,k))safe[k]=value[k];
+ const steps=Object.fromEntries(Object.entries(value.steps).map(([id,v])=>{
   const row={state:v.state,agent:manualAssignment(value,id)?.agent||null};
   for(const k of ['claimed_at','updated'])if(typeof v[k]==='string'&&v[k].length<=40&&Number.isFinite(Date.parse(v[k])))row[k]=v[k];
   if(typeof v.report_sha256==='string'&&/^[a-f0-9]{64}$/.test(v.report_sha256))row.report_sha256=v.report_sha256;
   return [id,row];
  }));
- const view=statusFor({...value,...safe,steps});return {...safe,steps,view};
+ return {...safe,steps,view:statusFor({...value,...safe,steps})};
 }
 function validateSnapshot(data){
  if(!data||!Array.isArray(data.runs)||data.runs.length>50||!data.runs.every(r=>r&&/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(r.run)&&Number.isInteger(r.revision)&&r.steps&&Object.keys(r.steps).length<=12))throw Error("Invalid run snapshot");
+ for(const r of data.runs)if(r.version!==6)throw Error("Unsupported workflow snapshot");
  if(data.roster!==undefined)validateRoster(data.roster,data.drives||[]);else if(data.drives?.length)throw Error("Drive snapshots require authoritative MCP roster");
 }
 async function ingest(db,data,env={},actionMarker=null){
- validateSnapshot(data);if(data.roster!==undefined)await applyRoster(db,{roster:data.roster,drives:data.drives||[]});const t=now(),old=await row(db),events=[],noticeCategories=new Map();let prev=new Map((old?.runs||[]).map(s=>[s.run,s]));
+ validateSnapshot(data);data={...data,runs:data.runs.map(projectRunCreative)};if(data.roster!==undefined)await applyRoster(db,{roster:data.roster,drives:data.drives||[]});const t=now(),old=await row(db),events=[],noticeCategories=new Map();let prev=new Map((old?.runs||[]).map(s=>[s.run,s]));
  const batch=[];
  const eventID=(s,suffix)=>s.run+((data.eventEpochs||{})[s.run]>1?':g'+data.eventEpochs[s.run]:'')+':'+s.revision+':'+suffix;
  for(const s of data.runs){
@@ -163,10 +131,9 @@ async function enqueue(db,req,actor,cap=null){
  const w=delegated?(snap?parse(snap.payload,{}):null):await row(db),s=w?.runs?.find(x=>x.run===d.run);
  const target=delegated&&profile!=='workspace'?await db.prepare("SELECT k.email,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(profile).first():null;
  if(delegated&&profile!=='workspace'&&!target)return json({error:"Target account changed"},409);
- if(kind!=="refresh"&&(!s||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
- if(kind==="render_backend"){const legacy=s.render_backend==="colab",state=s.steps["09-render-qa"]?.state;if(s.format==="clip"||(!legacy&&state!=="pending")||(legacy&&!["pending","blocked"].includes(state))||(!legacy&&s.approvals?.render==="approved"))return json({error:"Render choice is not pending"},409)}
- if(kind==="reassign"&&manualV5(s))return json({error:"Use the manual assignment plan for this workflow version"},409);
- if(kind==="reassign"&&s.steps[value.split(":")[0]]?.state!=="pending")return json({error:"Only pending steps can be reassigned"},409);
+ if(kind!=="refresh"&&(!currentWorkflow(s)||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
+ if(kind==="render_backend"){const state=s.steps["09-render-qa"]?.state;if(s.format==="clip"||state!=="pending"||s.approvals?.render==="approved")return json({error:"Render choice is not pending"},409)}
+ if(kind==="reassign")return json({error:"Use the manual assignment plan"},409);
  const run=s?.run||"",revision=s?.revision||0,id=[actor,profile,run,revision,...((w?.eventEpochs?.[run]||1)>1?["g"+w.eventEpochs[run]]:[]),kind,value].join("|"),t=now();
  let head=null;
  if(delegated&&run){

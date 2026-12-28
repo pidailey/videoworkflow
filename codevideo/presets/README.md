@@ -4,7 +4,7 @@
 
 ## Agent procedure
 
-1. Any of the four agents handles a standalone study without starting a production run. If this is a production reference, the assigned intake agent (v6 01) completes before research (v6 02); historical v5 uses 05 before 01. Preserve the existing run gates.
+1. Any of the four agents handles a standalone study without starting a production run. If this is a production reference, the assigned intake agent (01) completes before research (02). Preserve the existing run gates.
 2. Use an up-to-date `pidailey/videoworkflow` checkout from main and an authorized local video. Obtain supplied links only where permitted. If access fails, report the blocker. Never reconstruct motion from thumbnails. Keep footage, audio, raw reports, OCR, names and source metadata in private scratch outside the checkout. Clean up temporary files under the reference policy.
 3. Run the command below. It tests motion and style together by default. A narrower standalone request can use `--kind motion` or `--kind style` through the same process. Production reference learning always requires both. Review the real frames and summarize limitations using the [visual research guide](../README.md#visual-research).
 4. Return the IDs and verified GitHub revision. If a tool, render, catalog or publication check fails, report exactly what is missing. Do not label a pending bundle or unverified write as saved. In production follow the existing blocker or owner waiver procedure.
@@ -74,7 +74,7 @@ Keep the plan's base `style` set to `pidailey-ink-v1`. The [checker](../check.mj
 
 ## Style library
 
-Ask format, then topic or link at intake; the explicitly assigned reference intake agent handles the style reference. Historical IDs remain unchanged. For a public link use `--reference URL`. The assigned reference agent needs an authorized local copy for the procedure above. For other choices use `--direction saved --selection selection.json`, `--direction original` or `--direction default`. Original starts with a distinct palette and brand captions. Supply an optional selection to customize it. Preserve the graph on earlier runs.
+Ask format, then topic or link at intake; the explicitly assigned reference intake agent handles the style reference. For a public link use `--reference URL`. The assigned reference agent needs an authorized local copy for the procedure above. For other choices use `--direction saved --selection selection.json`, `--direction original` or `--direction default`. Original starts with a distinct palette and brand captions. Supply an optional selection to customize it.
 
 - **Add** by studying an authorized source with the command above. This extracts reusable parameters without fine-tuning model weights. New studies also estimate median brightness, contrast, saturation, edge density and edge center. Inspect real frames for subject identity, composition and type. Never infer those from edge measurements alone.
 - **Mix** under Video review in the owner console or Styles in the private desk. Pick visual and motion records separately, choose brand captions or another style’s estimated geometry, then check the original animated preview. The preview approximates camera and type. Production applies brand safety limits. For newer catalog entries load the JSON output of `python3 -m codevideo.library list` from an updated checkout.

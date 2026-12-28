@@ -24,8 +24,8 @@ canonical.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,upda
 for(const name of ['0001_orchestration.sql','0004_display_plans.sql'])planner.sql.exec(readFileSync(new URL('../../orchestrator/migrations/'+name,import.meta.url),'utf8'));
 // Additive migration idempotence, no existing tables or live account is touched.
 planner.sql.exec(readFileSync(new URL('../../orchestrator/migrations/0004_display_plans.sql',import.meta.url),'utf8'));
-const run='fixture-real-v5',ids=['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'],now=Date.now();
-let src={run,topic:'Synthetic fixture',format:'clip',version:5,revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],artifacts:[]};
+const run='fixture-current',ids=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'],now=Date.now();
+let src={run,topic:'Synthetic fixture',format:'clip',version:6,revision:1,intake:{version:2,source_kind:'topic',topic_confirmed:true,direction_authorized:'Synthetic approval',topic_quote:'Synthetic topic'},steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],artifacts:[]};
 function update({generation=1,head='a'.repeat(40),stamp=Date.now(),observedRevision=src.revision,active=1}={}){
  const at=new Date(stamp).toISOString();
  const w={runs:[src],eventEpochs:{[run]:generation}},o={sha:head,observedAt:at,source:'action',runs:[{run,revision:observedRevision}]};
@@ -152,10 +152,11 @@ update({generation:2,head:'d'.repeat(40),stamp:now-71*60000});
 p=await c('GET',null,newerOwner);assert.equal(p.status,200);assert.equal(p.data.fresh,false);assert(row(p.data).eligible_agents.every(a=>!a.selectable));
 assert.equal((await c('POST',choose('Gemini',0,1,p.data.source_review),newerOwner)).status,409);
 update({generation:2,head:'d'.repeat(40),stamp:now+600});
-// Existing draft contract remains unchanged except explicit null clear.
-const draftPath='/api/assignment-plan?run=draft-short';
+// Current draft contract preserves explicit null clear, no retired namespace.
+const draftPath='/api/assignment-plan?run=draft-current-short';
 const cp=async(path,body)=>{let r=await assignmentPlanGateway(req(consoleOrigin,'POST',body,path),cenv,actor,body,async()=>true);return {status:r.status,data:await r.json()}};
-let d=await cp('/api/assignment-blueprint?format=short',{confirmed:true});assert.equal(d.status,200);
+wenv.BLUEPRINT_SOURCE_HEAD='9'.repeat(40);
+let d=await cp('/api/assignment-blueprint?format=current-short',{confirmed:true});assert.equal(d.status,200);
 assert.equal(d.data.source_review,undefined);
 const dr=d.data.layers.flatMap(l=>l.assignments).find(a=>a.eligible_agents.some(x=>x.selectable));
 const dc={assignment_id:dr.assignment_id,agent_id:dr.eligible_agents[0].agent_id,expected_plan_revision:d.data.plan_revision,expected_source_revision:d.data.source_revision,confirmed:true};
@@ -180,10 +181,10 @@ const source6=structuredClone(src);src.steps['01-reference'].state='skipped';upd
 await assert.rejects(readLivePlanSource(canonical,run),/Invalid creative run projection/);
 assert.equal((await c()).status,503);
 src=source6;update({generation:3,head:'e'.repeat(40),stamp:now+900});
-assert.equal((await cp('/api/assignment-blueprint?format=v6-short',{confirmed:true})).status,503,'missing trusted blueprint binding fails closed');
-wenv.BLUEPRINT_V6_SOURCE_HEAD='9'.repeat(40);
-const newDraft=await cp('/api/assignment-blueprint?format=v6-short',{confirmed:true});assert.equal(newDraft.status,200);assert.equal(newDraft.data.run_id,'draft-v6-short');assert.equal(newDraft.data.layers[0].assignments[0].step_id,'01-reference');
-const portalDraft=await portalHandler(req(portalOrigin,'POST',{confirmed:true},'/api/assignment-blueprint?format=v6-clip'),penv);assert.equal(portalDraft.status,200);const pd=await portalDraft.json();assert.equal(pd.run_id,'draft-v6-clip');assert.equal(pd.layers[0].assignments[0].step_id,'01-reference');
+delete wenv.BLUEPRINT_SOURCE_HEAD;assert.equal((await cp('/api/assignment-blueprint?format=current-short',{confirmed:true})).status,503,'missing trusted blueprint binding fails closed');
+wenv.BLUEPRINT_SOURCE_HEAD='9'.repeat(40);
+const newDraft=await cp('/api/assignment-blueprint?format=current-short',{confirmed:true});assert.equal(newDraft.status,200);assert.equal(newDraft.data.run_id,'draft-current-short');assert.equal(newDraft.data.layers[0].assignments[0].step_id,'01-reference');
+const portalDraft=await portalHandler(req(portalOrigin,'POST',{confirmed:true},'/api/assignment-blueprint?format=current-clip'),penv);assert.equal(portalDraft.status,200);const pd=await portalDraft.json();assert.equal(pd.run_id,'draft-current-clip');assert.equal(pd.layers[0].assignments[0].step_id,'01-reference');
 assert.equal(get('orch_jobs'),0);
-assert.equal((await cp('/api/assignment-blueprint?format=short',{confirmed:true})).status,200,'legacy draft still usable');
-console.log('PASS v6 verified source + both real gateway paths, old IDs/replayed skip rejected, separate v6 private drafts with fail-closed deployment binding');
+for(const oldFormat of ['short','v6-short'])assert.equal((await cp('/api/assignment-blueprint?format='+oldFormat,{confirmed:true})).status,400);for(const oldRun of ['draft-short','draft-v6-short'])assert.equal((await cp('/api/assignment-plan?run='+oldRun,dc)).status,404);
+console.log('PASS current verified source + both real gateway paths, retired IDs/replayed skip rejected, private drafts with fail-closed deployment binding');

@@ -15,7 +15,7 @@ Shorts follow the `short` skill: Node canvas animation · Whisper (word timestam
 Gemini TTS **Charon**. Direction format, quota, checks and trim: `roles/07-voice.md`. No heavy denoise; clean sentence ends. The voice step does not mux or burn captions; use the verified assigned agent with authorized Charon capability.
 
 ## Reference learning
-For each new Short or Video with an owner-supplied public YouTube reference, the assigned reference intake agent (01 in v6) completes [reference learning](../codevideo/presets/README.md) before research starts. Art waits for the approved storyline and completed intake (historical completed/skipped 05). Otherwise use the pinned creative brief. Follow live dependencies for earlier runs. Only original assets belong in the new work.
+For each new Short or Video with an owner-supplied public YouTube reference, the assigned reference intake agent (01) completes [reference learning](../codevideo/presets/README.md) before research starts. Art waits for the approved storyline and completed intake. Otherwise use the pinned creative brief. Only original assets belong in the new work.
 
 ## Motion and art
 Purposeful animation; no still pose held over narration; no morph/region-move passed off as character animation; no code shapes over painted plates.

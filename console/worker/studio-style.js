@@ -513,7 +513,6 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .manual-assignment-editor .assignment-picker button{width:100%;padding-inline:5px}
 #workflow-shell .manual-assignment-editor .assignment-review-note{min-height:2.8em;text-align:left}
 
-#workflow-shell .assignment-legacy{margin-top:7px;border-top:1px solid #242424;padding-top:5px;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details>summary{cursor:pointer;padding:4px 0;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details[open]>summary{color:var(--text)}
 @media(max-width:760px){

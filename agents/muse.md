@@ -5,9 +5,9 @@
 ## Every time
 1. Read [AGENTS.md](../AGENTS.md) and **only this card + your actual assigned role**. Fresh install only: [README.md](../README.md#fresh-install). No repo-wide scan.
 2. Fetch current main and this run's state/registry on every state-dependent check. Follow the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work); fetch only listed required files, cache verified immutable blobs by SHA. Never cache mutable authority.
-3. Claim your assigned ready step after gates with `workflow.py claim --run <run> --step <step> --agent Muse/Subhajit` (v5/v6: fresh `--expect-revision N`). Save/report, complete, verify actual canonical commit and re-read current main for the handoff. Never work another assignment.
-4. V5/v6 starts Unassigned. Manual external assignment is durable, not API capability or automatic claim. No default or recommendation-based work. Automated capability requires a separate real receipt. If unassigned/blocked, report owner action or actual blocker.
-5. When assigned intake in v6: ask format first, then topic or YouTube link. Complete actual intake before Research; reference uses real Rea Video and verified style/motion records, topic-only no false extraction, clip rights/source review. Read [intake](../orchestrator/INTAKE.md). Old runs retain IDs.
+3. Claim your assigned ready step after gates with `workflow.py claim --run <run> --step <step> --agent Muse/Subhajit` (fresh `--expect-revision N`). Save/report, complete, verify actual canonical commit and re-read current main for the handoff. Never work another assignment.
+4. All active steps start Unassigned. Manual external assignment is durable, not API capability or automatic claim. No default or recommendation-based work. Automated capability requires a separate real receipt. If unassigned/blocked, report owner action or actual blocker.
+5. When assigned intake: ask format first, then topic or YouTube link. Complete actual intake before Research; reference uses real Rea Video and verified style/motion records, topic-only no false extraction, clip rights/source review. Read [intake](../orchestrator/INTAKE.md).
 6. Completion reply: useful result + essential links, then `Please go to [actual assigned agent] for [next task].` Use verified fresh canonical handoff; owner assignment required if unassigned. Keep mandatory approval/error/source/upload evidence, full report on disk. [Output policy](../AGENTS.md#how-to-talk).
 
 ## Your setup (only yours)
@@ -23,4 +23,3 @@
 
 ## Assigned role
 The controller packet supplies the exact current role file, format, skills, required inputs and output path. Do not load other role blocks. Role index: [lookup only](../README.md#who-does-what). For standalone reference study, use [study policy](../AGENTS.md#reference-studies).
-Legacy v2–v4 default IDs (not v5/v6 assignments): 01-research, 03-script, 05-reference, 08-motion, 09-render-qa, 11-quality-check. Use the recorded effective legacy step and packet; no default for v5/v6.

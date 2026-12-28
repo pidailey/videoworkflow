@@ -4,33 +4,38 @@ import json
 import unittest
 
 from pidailey_workflow import AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, WorkflowClient
-from test_client import MockOpener, Response, failure, DEFAULT_ORIGIN, SESSION, COOKIE
+from test_client import MockOpener, Response, failure, DEFAULT_ORIGIN, SESSION, COOKIE, current_shared
+from pidailey_workflow.account_tools import graph
 
 ACCOUNT = "A" * 22
 NEXT = "B" * 22
 PENDING = {"status": "pending", "access": "none", "email": "user@example.invalid", "runs": []}
 FULL = {"status": "approved", "access": "full", "email": "user@example.invalid",
-        "runs": [{"name": "demo-run", "format": "short", "steps": []}]}
+        "runs": [current_shared("demo-run")]}
 READ = dict(FULL, access="read_only")
 NONE = dict(PENDING, status="approved")
 USER = {"id": ACCOUNT, "email": "user@example.invalid", "status": "pending", "access": "none",
         "revision": 2, "created": 1760000000, "updated": 1760000001, "raw_secret": "DO_NOT_EXPOSE"}
 
 
-def plan(run="draft-short", full=True):
-    return {
+def plan(run="draft-current-short", full=True):
+    fmt = run.removeprefix("draft-current-") if run.startswith("draft-current-") else "short"
+    core = {
         "ok": True, "mode": "shadow", "run_id": run, "plan_revision": 0,
         "source_revision": 0, "source_head": "a" * 40, "fresh": True, "secret": "DO_NOT_EXPOSE",
-        "layers": [{"layer_id": "layer-00", "private": "DO_NOT_EXPOSE", "assignments": [{
-            "assignment_id": "01-research", "step_id": "01-research", "effective_agent": None,
+        "layers": [],
+    }
+    for i, (sid, deps) in enumerate(graph(fmt).items()):
+        core["layers"].append({"layer_id": f"layer-{i:02d}", "private": "DO_NOT_EXPOSE", "assignments": [{
+            "assignment_id": sid, "step_id": sid, "effective_agent": None,
             "canonical_agent": None, "planned_agent": None, "state": "pending", "shadow_state": None,
-            "deps": [], "selection_revision": None, "selection_state": "unassigned",
+            "deps": list(deps), "selection_revision": None, "selection_state": "unassigned",
             "requires_canonical_review": False, "receipt": "DO_NOT_EXPOSE",
             "eligible_agents": [{"agent_id": "Gemini", "availability": "unknown",
                                  "capability_status": "unknown", "selectable": full,
                                  "private": "DO_NOT_EXPOSE"}],
-        }]}],
-    }
+        }]})
+    return core
 
 
 class AccountToolsTests(unittest.TestCase):
@@ -58,7 +63,7 @@ class AccountToolsTests(unittest.TestCase):
     def test_read_only_plan_cannot_claim_selectable_controls(self):
         client, _ = self.client(Response(READ), Response(plan(full=True)))
         with self.assertRaises(ProtocolError):
-            client.assignment_plan("draft-short")
+            client.assignment_plan("draft-current-short")
 
     def test_full_draft_and_selection_exact_requests(self):
         selected = plan()
@@ -67,30 +72,27 @@ class AccountToolsTests(unittest.TestCase):
         step.update(planned_agent="Gemini", selection_revision=1, selection_state="planned",
                     requires_canonical_review=True)
         client, opener = self.client(Response(FULL), Response(plan()), Response(FULL), Response(selected))
-        self.assertEqual(client.create_assignment_draft("short", confirmed=True)["run_id"], "draft-short")
-        created = client.assign_agent("draft-short", "01-research", "Gemini", expected_plan_revision=0,
+        self.assertEqual(client.create_assignment_draft("short", confirmed=True)["run_id"], "draft-current-short")
+        created = client.assign_agent("draft-current-short", "01-reference", "Gemini", expected_plan_revision=0,
                                      expected_source_revision=0, confirmed=True)
         self.assertEqual(created["plan_revision"], 1)
         self.assertTrue(created["layers"][0]["assignments"][0]["requires_canonical_review"])
         draft, assign = opener.calls[1][0], opener.calls[3][0]
-        self.assertEqual(draft.full_url, DEFAULT_ORIGIN + "/api/assignment-blueprint?format=short")
+        self.assertEqual(draft.full_url, DEFAULT_ORIGIN + "/api/assignment-blueprint?format=current-short")
         self.assertEqual(json.loads(draft.data), {"confirmed": True})
-        self.assertEqual(assign.full_url, DEFAULT_ORIGIN + "/api/assignment-plan?run=draft-short")
-        self.assertEqual(json.loads(assign.data), {"assignment_id": "01-research", "agent_id": "Gemini",
+        self.assertEqual(assign.full_url, DEFAULT_ORIGIN + "/api/assignment-plan?run=draft-current-short")
+        self.assertEqual(json.loads(assign.data), {"assignment_id": "01-reference", "agent_id": "Gemini",
                          "expected_plan_revision": 0, "expected_source_revision": 0, "confirmed": True})
         for req in (draft, assign):
             self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
             self.assertEqual(req.get_header("Cookie"), f"{COOKIE}={SESSION}")
 
-    def test_versioned_draft_has_separate_account_scope(self):
-        for fmt in ("v6-short", "v6-video", "v6-clip"):
+    def test_current_draft_formats_only_no_retired_aliases(self):
+        for fmt in ("short", "video", "clip"):
             with self.subTest(fmt=fmt):
-                draft_id = "draft-" + fmt
+                draft_id = "draft-current-" + fmt
                 stub = plan(draft_id)
-                row = stub["layers"][0]["assignments"][0]
-                row.update(assignment_id="01-reference", step_id="01-reference")
-                selected = json.loads(json.dumps(stub))
-                selected.update(plan_revision=1)
+                selected = json.loads(json.dumps(stub)); selected.update(plan_revision=1)
                 selected["layers"][0]["assignments"][0].update(
                     planned_agent="Gemini", selection_revision=1, selection_state="planned",
                     requires_canonical_review=True)
@@ -99,34 +101,38 @@ class AccountToolsTests(unittest.TestCase):
                 result = client.assign_agent(draft_id, "01-reference", "Gemini",
                                              expected_plan_revision=0, expected_source_revision=0, confirmed=True)
                 self.assertEqual(result["layers"][0]["assignments"][0]["planned_agent"], "Gemini")
-                self.assertEqual(opener.calls[1][0].full_url, DEFAULT_ORIGIN + "/api/assignment-blueprint?format=" + fmt)
+                self.assertEqual(opener.calls[1][0].full_url, DEFAULT_ORIGIN + "/api/assignment-blueprint?format=current-" + fmt)
                 self.assertEqual(opener.calls[3][0].full_url, DEFAULT_ORIGIN + "/api/assignment-plan?run=" + draft_id)
                 with self.assertRaises(ValueError):
                     client.assign_live_agent(draft_id, "01-reference", "Gemini", expected_source_revision=1,
                                              expected_source_review="b" * 64, confirmed=True)
                 self.assertEqual(len(opener.calls), 4)
-        wrong = plan("draft-short")
+        client, opener = self.client()
+        for fmt in ("v6-short", "current-short", "legacy"):
+            with self.assertRaises(ValueError):
+                client.create_assignment_draft(fmt, confirmed=True)
+        for run in ("draft-short", "draft-v6-short"):
+            with self.assertRaises(ValueError):
+                client.assignment_plan(run)
+            with self.assertRaises(ValueError):
+                client.assign_agent(run, "01-reference", "Gemini", expected_plan_revision=0,
+                                    expected_source_revision=0, confirmed=True)
+        self.assertEqual(opener.calls, [])
+        wrong = plan()
+        wrong["run_id"] = "draft-short"
         client, opener = self.client(Response(FULL), Response(wrong))
         with self.assertRaises(ProtocolError):
-            client.create_assignment_draft("v6-short", confirmed=True)
+            client.create_assignment_draft("short", confirmed=True)
         self.assertEqual(len(opener.calls), 2)
 
-    def test_v6_reference_first_workspace_and_live_manual_assignment(self):
-        state = self.live_workspace(version=6)
-        state["runs"][0]["steps"][0]["id"] = "01-reference"
-        state["runs"][0]["steps"] += [
-            {"id": "02-research", "state": "pending", "agent": "Unassigned"},
-            {"id": "03-hooks", "state": "pending", "agent": "ChatGPT", "assignment_mode": "manual_external"}]
-        legacy = self.live_workspace()["runs"][0]
-        legacy["name"] = "legacy-run"
-        state["runs"].append(legacy)
-        result = dict(self.outcome("Gemini"), assignment_id="01-reference")
+    def test_current_reference_first_workspace_private_schema_and_live_assignment(self):
+        state = self.live_workspace()
+        result = self.outcome("Gemini")
         client, opener = self.client(Response(state), Response(state), Response(result))
         runs = client.workspace()["runs"]
-        self.assertEqual([r["version"] for r in runs], [6, 5])
-        self.assertEqual([s["id"] for s in runs[0]["steps"]], ["01-reference", "02-research", "03-hooks"])
+        self.assertNotIn("version", runs[0])
+        self.assertEqual([s["id"] for s in runs[0]["steps"]], list(graph("short")))
         self.assertEqual(runs[0]["steps"][0]["assignment_mode"], "manual_external")
-        self.assertEqual(runs[1]["steps"][0]["id"], "01-research")
         self.assertNotIn("DO_NOT_EXPOSE", json.dumps(runs))
         live = client.assign_live_agent("demo-run", "01-reference", "Gemini", expected_source_revision=4,
                                         expected_source_review="b" * 64, confirmed=True)
@@ -138,12 +144,36 @@ class AccountToolsTests(unittest.TestCase):
         self.assertEqual(json.loads(req.data), {"assignment_id": "01-reference", "agent_id": "Gemini",
                                               "expected_source_revision": 4, "expected_source_review": "b" * 64,
                                               "confirmed": True})
-        for version in (7, 999, True, "6"):
+        for version in (1, 2, 3, 4, 5, 7, 999, True, "6", None):
             client, opener = self.client(Response(self.live_workspace(version=version)))
             with self.assertRaises(ProtocolError):
                 client.assign_live_agent("demo-run", "01-reference", None, expected_source_revision=4,
                                          expected_source_review="b" * 64, confirmed=True)
             self.assertEqual(len(opener.calls), 1)
+        for mutate in (
+            lambda r: r["steps"].pop(),
+            lambda r: r["steps"][0].update(id="01-research"),
+            lambda r: r["steps"][0].update(state="skipped"),
+            lambda r: r["steps"][0].update(id="02-research"),
+            lambda r: r.pop("version"),
+        ):
+            bad = self.live_workspace(); mutate(bad["runs"][0])
+            client, opener = self.client(Response(bad))
+            with self.assertRaises(ProtocolError):
+                client.workspace()
+
+    def test_plan_rejects_retired_step_ids_missing_nodes_and_wrong_dependencies(self):
+        for mutate in (
+            lambda p: p["layers"].pop(),
+            lambda p: p["layers"][0]["assignments"][0].update(assignment_id="01-research", step_id="01-research"),
+            lambda p: p["layers"][1]["assignments"][0].update(deps=[]),
+            lambda p: p["layers"][0]["assignments"][0].update(state="skipped"),
+        ):
+            bad = plan(); mutate(bad)
+            client, opener = self.client(Response(FULL), Response(bad))
+            with self.assertRaises(ProtocolError):
+                client.assignment_plan("draft-current-short")
+            self.assertEqual(len(opener.calls), 2)
 
     def test_live_plan_preserves_review_and_manual_availability(self):
         live = plan("demo-run")
@@ -154,7 +184,7 @@ class AccountToolsTests(unittest.TestCase):
         self.assertIs(result["manual_available"], True)
         self.assertEqual(len(opener.calls), 2)
         for bad in (dict(live, source_review="bad"), dict(live, manual_available="yes"),
-                    dict(live, run_id="draft-short"), dict(live, source_head=None, fresh=False),
+                    dict(live, run_id="draft-current-short"), dict(live, source_head=None, fresh=False),
                     dict(live, source_revision=0)):
             client, _ = self.client(Response(FULL), Response(bad))
             with self.assertRaises(ProtocolError):
@@ -169,7 +199,7 @@ class AccountToolsTests(unittest.TestCase):
         live = plan("demo-run")
         live.update(source_revision=4, source_review="b" * 64, manual_available=False)
         client, opener = self.client(Response(FULL), Response(live))
-        result = client.assign_agent("demo-run", "01-research", "Gemini", expected_plan_revision=0,
+        result = client.assign_agent("demo-run", "01-reference", "Gemini", expected_plan_revision=0,
                                      expected_source_revision=4, expected_source_review="b" * 64, confirmed=True)
         self.assertEqual(result["source_review"], "b" * 64)
         req = opener.calls[1][0]
@@ -177,15 +207,16 @@ class AccountToolsTests(unittest.TestCase):
         self.assertEqual(json.loads(req.data)["expected_source_review"], "b" * 64)
 
     @staticmethod
-    def live_workspace(access="full", revision=4, version=5):
-        return dict(FULL, access=access, runs=[{"name": "demo-run", "format": "short",
-                    "version": version, "revision": revision, "steps": [
-                        {"id": "01-research", "state": "pending", "agent": "Muse/Subhajit",
-                         "assignment_mode": "manual_external", "secret": "DO_NOT_EXPOSE"}]}])
+    def live_workspace(access="full", revision=4, version=6):
+        row = current_shared("demo-run", revision=revision, steps=[
+            {"id": "01-reference", "state": "pending", "agent": "Muse/Subhajit",
+             "assignment_mode": "manual_external", "secret": "DO_NOT_EXPOSE"}])
+        row["version"] = version
+        return dict(FULL, access=access, runs=[row])
 
     @staticmethod
     def outcome(agent, publication="committed"):
-        return {"ok": True, "publication": publication, "assignment_id": "01-research",
+        return {"ok": True, "publication": publication, "assignment_id": "01-reference",
                 "canonical_agent": agent, "source_head": "c" * 40,
                 "source_revision": 5 if publication == "committed" else 4,
                 "execution_authorized": False, "secret": "DO_NOT_EXPOSE"}
@@ -194,11 +225,11 @@ class AccountToolsTests(unittest.TestCase):
         state = self.live_workspace()
         client, opener = self.client(Response(state), Response(state))
         row = client.workspace()["runs"][0]
-        self.assertEqual(row["version"], 5)
+        self.assertNotIn("version", row)
         self.assertEqual(row["revision"], 4)
         self.assertEqual(row["steps"][0]["agent"], "Muse/Subhajit")
         result = client.assignments("demo-run")
-        self.assertEqual(result, [{"run": "demo-run", "step": "01-research", "state": "pending",
+        self.assertEqual(result, [{"run": "demo-run", "step": "01-reference", "state": "pending",
                                    "agent": "Muse/Subhajit", "assignment_mode": "manual_external"}])
         self.assertNotIn("DO_NOT_EXPOSE", json.dumps((row, result)))
         self.assertEqual(len(opener.calls), 2)
@@ -209,7 +240,7 @@ class AccountToolsTests(unittest.TestCase):
                                    (None, "committed"), (None, "unchanged")):
             with self.subTest(agent=agent, publication=publication):
                 client, opener = self.client(Response(self.live_workspace()), Response(self.outcome(agent, publication)))
-                result = client.assign_live_agent("demo-run", "01-research", agent, expected_source_revision=4,
+                result = client.assign_live_agent("demo-run", "01-reference", agent, expected_source_revision=4,
                                                   expected_source_review="b" * 64, confirmed=True)
                 self.assertEqual(result["canonical_agent"], agent)
                 self.assertEqual(result["publication"], publication)
@@ -221,17 +252,17 @@ class AccountToolsTests(unittest.TestCase):
                 self.assertEqual(req.get_method(), "POST")
                 self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
                 self.assertEqual(req.get_header("Cookie"), f"{COOKIE}={SESSION}")
-                self.assertEqual(json.loads(req.data), {"assignment_id": "01-research", "agent_id": agent,
+                self.assertEqual(json.loads(req.data), {"assignment_id": "01-reference", "agent_id": agent,
                     "expected_source_revision": 4, "expected_source_review": "b" * 64, "confirmed": True})
 
-    def test_live_mutation_requires_confirmed_full_v5_shared_run_and_review(self):
+    def test_live_mutation_requires_confirmed_full_shared_run_and_review(self):
         for run, sid, agent, opts in (
-            ("draft-short", "01-research", "Gemini", {}), ("../unsafe", "01-research", "Gemini", {}),
-            ("demo-run", "../step", "Gemini", {}), ("demo-run", "01-research", "Unknown", {}),
-            ("demo-run", "01-research", "Gemini", {"confirmed": False}),
-            ("demo-run", "01-research", "Gemini", {"expected_source_revision": 0}),
-            ("demo-run", "01-research", "Gemini", {"expected_source_revision": True}),
-            ("demo-run", "01-research", "Gemini", {"expected_source_review": "not-a-review"}),
+            ("draft-current-short", "01-reference", "Gemini", {}), ("../unsafe", "01-reference", "Gemini", {}),
+            ("demo-run", "../step", "Gemini", {}), ("demo-run", "01-reference", "Unknown", {}),
+            ("demo-run", "01-reference", "Gemini", {"confirmed": False}),
+            ("demo-run", "01-reference", "Gemini", {"expected_source_revision": 0}),
+            ("demo-run", "01-reference", "Gemini", {"expected_source_revision": True}),
+            ("demo-run", "01-reference", "Gemini", {"expected_source_review": "not-a-review"}),
         ):
             with self.subTest(run=run, agent=agent, opts=opts):
                 client, opener = self.client()
@@ -241,11 +272,11 @@ class AccountToolsTests(unittest.TestCase):
                     client.assign_live_agent(run, sid, agent, **args)
                 self.assertEqual(opener.calls, [])
         for state, error in ((READ, AccessDeniedError), (NONE, AccessDeniedError), (PENDING, AccessDeniedError),
-                             (self.live_workspace(version=4), ValueError), (dict(FULL, runs=[]), ValueError),
+                             (self.live_workspace(version=4), ProtocolError), (dict(FULL, runs=[]), ValueError),
                              (self.live_workspace(revision=5), HTTPStatusError)):
             client, opener = self.client(Response(state))
             with self.assertRaises(error):
-                client.assign_live_agent("demo-run", "01-research", "Gemini", expected_source_revision=4,
+                client.assign_live_agent("demo-run", "01-reference", "Gemini", expected_source_revision=4,
                                          expected_source_review="b" * 64, confirmed=True)
             self.assertEqual(len(opener.calls), 1)
 
@@ -259,14 +290,14 @@ class AccountToolsTests(unittest.TestCase):
                                 (Response(dict(self.outcome("Gemini"), publication="queued")), ProtocolError)):
             client, opener = self.client(Response(self.live_workspace()), response)
             with self.assertRaises(error):
-                client.assign_live_agent("demo-run", "01-research", "Gemini", expected_source_revision=4,
+                client.assign_live_agent("demo-run", "01-reference", "Gemini", expected_source_revision=4,
                                          expected_source_review="b" * 64, confirmed=True)
             self.assertEqual(len(opener.calls), 2)
         raw = self.outcome(None)
         del raw["canonical_agent"]
         client, opener = self.client(Response(self.live_workspace()), Response(raw))
         with self.assertRaises(ProtocolError):
-            client.assign_live_agent("demo-run", "01-research", None, expected_source_revision=4,
+            client.assign_live_agent("demo-run", "01-reference", None, expected_source_revision=4,
                                      expected_source_review="b" * 64, confirmed=True)
         self.assertEqual(len(opener.calls), 2)
 
@@ -275,9 +306,9 @@ class AccountToolsTests(unittest.TestCase):
         for call in (
             lambda: client.create_assignment_draft("video"),
             lambda: client.create_assignment_draft("wrong", confirmed=True),
-            lambda: client.assign_agent("draft-short", "../step", "Gemini", expected_plan_revision=0,
+            lambda: client.assign_agent("draft-current-short", "../step", "Gemini", expected_plan_revision=0,
                                         expected_source_revision=0, confirmed=True),
-            lambda: client.assign_agent("draft-short", "01-research", "Gemini", expected_plan_revision=True,
+            lambda: client.assign_agent("draft-current-short", "01-reference", "Gemini", expected_plan_revision=True,
                                         expected_source_revision=0, confirmed=True),
             lambda: client.update_user(ACCOUNT, revision=2, action="approve", access="full"),
             lambda: client.update_user(ACCOUNT, revision=2, action="approve", confirmed=True),
@@ -293,7 +324,7 @@ class AccountToolsTests(unittest.TestCase):
         for workspace in (READ, NONE, PENDING):
             for call in (
                 lambda c: c.create_assignment_draft("short", confirmed=True),
-                lambda c: c.assign_agent("draft-short", "01-research", "Gemini",
+                lambda c: c.assign_agent("draft-current-short", "01-reference", "Gemini",
                                          expected_plan_revision=0, expected_source_revision=0, confirmed=True),
                 lambda c: c.list_users("all"),
                 lambda c: c.update_user(ACCOUNT, revision=2, action="approve", access="full", confirmed=True),
@@ -305,7 +336,7 @@ class AccountToolsTests(unittest.TestCase):
         for workspace in (NONE, PENDING):
             client, opener = self.client(Response(workspace))
             with self.assertRaises(AccessDeniedError):
-                client.assignment_plan("draft-short")
+                client.assignment_plan("draft-current-short")
             self.assertEqual(len(opener.calls), 1)
 
     def test_full_paginated_users_and_projection(self):
@@ -338,7 +369,7 @@ class AccountToolsTests(unittest.TestCase):
     def test_stale_admin_and_plan_operations_never_retry(self):
         for call in (
             lambda c: c.update_user(ACCOUNT, revision=2, action="approve", access="full", confirmed=True),
-            lambda c: c.assign_agent("draft-short", "01-research", "Gemini",
+            lambda c: c.assign_agent("draft-current-short", "01-reference", "Gemini",
                                      expected_plan_revision=0, expected_source_revision=0, confirmed=True),
         ):
             client, opener = self.client(Response(FULL), failure(409))
@@ -367,7 +398,7 @@ class AccountToolsTests(unittest.TestCase):
         bad["layers"][0]["assignments"][0]["eligible_agents"][0]["capability_status"] = "incompatible"
         client, _ = self.client(Response(FULL), Response(bad))
         with self.assertRaises(ProtocolError):
-            client.assignment_plan("draft-short")
+            client.assignment_plan("draft-current-short")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import {currentRun,fixtureCreative} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -9,7 +10,7 @@ import {projectCloudflare} from '../worker/monitor.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const DB={prepare(sql){const p=raw.prepare(sql);const bind=(...a)=>({first:async()=>p.get(...a),all:async()=>({results:p.all(...a)}),run:async()=>({meta:p.run(...a)})});return{bind,...bind()}},batch:async items=>{raw.exec('BEGIN');try{for(const i of items)await i.run();raw.exec('COMMIT')}catch(e){raw.exec('ROLLBACK');throw e}}};
-const env={DB},data={run:'example',topic:'Test',format:'short',revision:1,steps:{'01-research':{state:'done'}},approvals:{topic:'approved'},artifacts:[]};
+const env={DB},data=currentRun({run:'example',topic:'Test',format:'clip',doneThrough:'02-research',approvals:{topic:'approved'}});
 const profile={id:'googledrive_test',email:'one@example.test',label:'Test'};
 await ingest(DB,{runs:[data],qa:{example:{verdict:'pass'}},roster:[profile],drives:[{...profile,files:[{id:'old',name:'Old inventory'}]}]},env);
 const fake=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
@@ -32,14 +33,16 @@ const snap=await githubReconcile(DB,githubSnapshot,gh);assert.equal(snap.runs[0]
 assert.equal(snap.nativeEvidence.schema,1);assert.equal(snap.nativeEvidence.runsTree,runsTree);assert.match(snap.nativeEvidence.projectionSha256,/^[a-f0-9]{64}$/);
 assert.equal(snap.nativeEvidence.creativeProjection,2);
 assert(!Object.hasOwn(snap.runs[0],'creative'));
-const creative={mode:'saved',presets:{motion:'motion-0708975ed38fb9b0',style:'style-8eac53b09642abad'},captionPreset:'brand',palette:['#101010','#F0F0F0'],caption:null,beatSeconds:1.967,zoom:.0655,pan:[-.0361,-.0297],transitions:{jump:4,cut:20},composition:{edgeY:.5,edgeX:.4,edgeDensity:.03,saturation:.2,contrast:.4,luma:.5}};
-const creativeState={...data,version:4,revision:2,creative,steps:{'05-reference':{state:'skipped'},'01-research':{state:'done',creative:{Gap:'Synthetic gap',Audience:'Synthetic audience'}}}};
+const creative=fixtureCreative;
+const creativeState=currentRun({run:'example',topic:'Test',format:'short',revision:2,doneThrough:'02-research',creative});
 const projected=projectRunCreative(creativeState);
 assert.deepEqual(projected.creative.presets,{style:creative.presets.style,motion:creative.presets.motion});
 assert.deepEqual(Object.keys(projected.creative.transitions),['cut','jump']);
-assert.deepEqual(Object.keys(projected.steps['01-research'].creative),['Audience','Gap']);
+// Private report fields are now stripped, never published or exposed.
+const withPrivate={...creativeState,steps:{...creativeState.steps,'02-research':{...creativeState.steps['02-research'],creative:{Gap:'Synthetic gap',Audience:'Synthetic audience',Voice:'Wrong owner',Private:'synthetic'}}}};
+assert(!Object.hasOwn(projectRunCreative(withPrivate).steps['02-research'],'creative'));
 assert.deepEqual(projectRunCreative(projected),projected);
-assert.deepEqual(projectRunCreative({...data,version:4,creative:{mode:'reference'},steps:{'05-reference':{state:'pending'}}}).creative,{mode:'reference'});
+assert.deepEqual(projectRunCreative(currentRun({run:'example',format:'short',topic:'',creative:{mode:'reference'}})).creative,{mode:'reference'});
 const withState=state=>async(url,opts)=>url.endsWith('/state.json')?fake(state):gh(url,opts);
 const authoritative=await githubReconcile(DB,githubSnapshot,withState(creativeState));
 assert.deepEqual(authoritative.runs[0].creative,projected.creative);
@@ -54,7 +57,11 @@ for(const invalid of [
  {...creativeState,creative:{...creative,transitions:{cut:true}}},
  {...creativeState,creative:{mode:'reference'}},
  {...creativeState,format:'clip'},
- {...creativeState,steps:{'01-research':{state:'done',creative:{Private:'synthetic'}}}},
+ {...creativeState,version:5},
+ {...creativeState,manual_assignments:{...creativeState.manual_assignments,'01-reference':null}},
+ {...creativeState,intake:{...creativeState.intake,source_kind:'reference'}},
+ {...creativeState,steps:{...creativeState.steps,'01-reference':{state:'pending'}}},
+ {...creativeState,steps:{...creativeState.steps,'01-reference':{state:'skipped'}}},
  {...creativeState,steps:{'01-research':{state:'done',creative:{Voice:'Wrong owner'}}}}
 ])await assert.rejects(githubReconcile(DB,githubSnapshot,withState(invalid)),/Invalid creative run projection/);
 

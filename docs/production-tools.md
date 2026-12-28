@@ -1,6 +1,6 @@
 # Pidailey agent quick guide
 
-Follow [agent policy](../AGENTS.md#choose-the-task-first) and your card. V5/v6 work requires a canonical explicit assignment. A durable manual external handoff lets the selected chat claim after fresh state/registry, verified evidence and gates; the separate automated mode requires a current genuine capability receipt. No default agent, shadow completion or stale evidence grants a claim. See [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md).
+Follow [agent policy](../AGENTS.md#choose-the-task-first) and your card. Production work requires a canonical explicit assignment. A durable manual external handoff lets the selected chat claim after fresh state/registry, verified evidence and gates; the separate automated mode requires a current genuine capability receipt. No default agent, shadow completion or stale evidence grants a claim. See [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 ## Live work
 

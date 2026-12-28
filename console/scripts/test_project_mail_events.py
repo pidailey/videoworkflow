@@ -22,14 +22,14 @@ class UpdateTests(unittest.TestCase):
         result=plan_updates(events,runs,stages,approved)
         self.assertEqual([x["kind"] for x in result],["owner_review","run_update"])
         self.assertEqual(result[1]["context"]["status"],"Completed")
-    def test_v6_significant_stage_labels(self):
+    def test_significant_stage_labels(self):
         now=dt.datetime.now(dt.timezone.utc)
-        runs=[{"run":"one","topic":"Fixture","revision":4,"version":6,"generation":1,"active":1}]
+        runs=[{"run":"one","topic":"Fixture","revision":4,"generation":1,"active":1}]
         stage={"run":"one","step":"04-script","state":"done"}
         event={"id":"one:4:04-script","run":"one","revision":4,"title":"Script completed","detail":"Gemini","created":now.isoformat()}
         approved=(now-dt.timedelta(minutes=2)).isoformat()
         self.assertEqual(plan_updates([event],runs,[stage],approved)[0]["context"]["stage"],"Script")
-        runs[0]["version"]=5;stage["step"]="04-critic";event["id"]="one:4:04-critic"
+        stage["step"]="05-critic";event["id"]="one:4:05-critic"
         self.assertEqual(plan_updates([event],runs,[stage],approved)[0]["context"]["stage"],"Script review")
 
     def test_completed_after_reset_and_preapproval_not_mailed(self):

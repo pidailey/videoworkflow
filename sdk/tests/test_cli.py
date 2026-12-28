@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from pidailey_workflow import cli, WorkflowClient
-from test_client import MockOpener, Response, DEFAULT_ORIGIN, SET_COOKIE
+from test_client import MockOpener, Response, DEFAULT_ORIGIN, SET_COOKIE, current_shared
 from test_account_tools import plan
 from pidailey_workflow.errors import (
     AuthenticationError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
@@ -17,9 +17,11 @@ EMAIL = "person@example.invalid"
 PASSWORD = "synthetic password"
 OTP = "012345"
 CHALLENGE = "A" * 43
-RUN = {"name": "demo", "format": "short", "steps": [{"id": "01-research", "state": "done", "agent": "Gemini"}]}
+RUN = {"name": "demo", "format": "short", "steps": [{"id": "01-reference", "state": "done", "agent": "Gemini"}]}
 APPROVED = {"status": "approved", "access": "read_only", "email": EMAIL, "runs": [RUN]}
 FULL = dict(APPROVED, access="full")
+WIRE_APPROVED = dict(APPROVED, runs=[current_shared("demo", steps=RUN["steps"])])
+WIRE_FULL = dict(WIRE_APPROVED, access="full")
 NONE = {"status": "approved", "access": "none", "email": EMAIL, "runs": []}
 PENDING = {"status": "pending", "access": "none", "email": EMAIL, "runs": []}
 
@@ -48,6 +50,7 @@ class CLITests(unittest.TestCase):
         for command in ("login", "readiness", "workspace", "list-runs", "status example-run", "run example-run", "assignments", "resources", "logout"):
             self.assertIn("pidailey-workflow " + command, out)
         self.assertIn("owner approval", out)
+        self.assertNotRegex(out, r"\bv[1-6]\b|legacy|draft-v")
         factory.assert_not_called()
         prompt.assert_not_called()
 
@@ -128,8 +131,8 @@ class CLITests(unittest.TestCase):
 
     def test_interactive_full_to_read_only_denies_resources(self):
         opener = MockOpener(Response({"ok": True, "challenge": CHALLENGE}, 202),
-                            Response({"ok": True}, cookie=SET_COOKIE), Response(FULL),
-                            Response(APPROVED), Response(APPROVED), Response({"ok": True}))
+                            Response({"ok": True}, cookie=SET_COOKIE), Response(WIRE_FULL),
+                            Response(WIRE_APPROVED), Response(WIRE_APPROVED), Response({"ok": True}))
         client = WorkflowClient(_opener=opener)
         rc, out, err, *_ = self.invoke(
             ["login"], client, [EMAIL, "resources", "assignments", "logout"], [PASSWORD, OTP]
@@ -143,10 +146,10 @@ class CLITests(unittest.TestCase):
 
     def test_interactive_scoped_reads_avoid_duplicate_workspace_fetches(self):
         opener = MockOpener(Response({"ok": True, "challenge": CHALLENGE}, 202),
-                            Response({"ok": True}, cookie=SET_COOKIE), Response(FULL),
-                            Response(FULL), Response({"status": "pending"}),
-                            Response(FULL), Response(plan("demo")),
-                            Response(FULL), Response({"accounts": [], "next": None, "pendingCount": 0}),
+                            Response({"ok": True}, cookie=SET_COOKIE), Response(WIRE_FULL),
+                            Response(WIRE_FULL), Response({"status": "pending"}),
+                            Response(WIRE_FULL), Response(plan("demo")),
+                            Response(WIRE_FULL), Response({"accounts": [], "next": None, "pendingCount": 0}),
                             Response({"ok": True}))
         client = WorkflowClient(_opener=opener)
         rc, _, err, *_ = self.invoke(["login"], client,
@@ -163,14 +166,14 @@ class CLITests(unittest.TestCase):
             client.begin_login.return_value = CHALLENGE
             client.workspace.return_value = FULL
             client.assign_live_agent.return_value = {"ok": True, "execution_authorized": False}
-            args = ["assign-live", "demo", "01-research", text, "4", "b" * 64]
+            args = ["assign-live", "demo", "01-reference", text, "4", "b" * 64]
             rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertIn("Cancelled without changes.", out)
             client.assign_live_agent.assert_not_called()
             rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
             self.assertEqual((rc, err), (0, ""))
-            client.assign_live_agent.assert_called_once_with("demo", "01-research", selected,
+            client.assign_live_agent.assert_called_once_with("demo", "01-reference", selected,
                 expected_source_revision=4, expected_source_review="b" * 64, confirmed=True)
             self.assertIn("No agent is dispatched.", out)
             client.assign_agent.assert_not_called()
@@ -182,7 +185,7 @@ class CLITests(unittest.TestCase):
             client.begin_login.return_value = CHALLENGE
             client.workspace.return_value = FULL
             client.assign_live_agent.side_effect = error
-            rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-research", "Gemini", "4", "b"*64],
+            rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64],
                                           client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertIn("outcome unconfirmed. Review a fresh plan", err)
@@ -395,21 +398,18 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
         client.assignment_plan.return_value = {"mode": "shadow"}
-        rc, out, err, _, prompt = self.invoke(["plan", "draft-short"], client, [EMAIL], [PASSWORD, OTP])
+        rc, out, err, _, prompt = self.invoke(["plan", "draft-current-short"], client, [EMAIL], [PASSWORD, OTP])
         self.assertEqual(rc, 0)
         self.assertEqual(prompt.call_count, 3)
-        client.assignment_plan.assert_called_once_with("draft-short")
+        client.assignment_plan.assert_called_once_with("draft-current-short")
         self.assertIn('"mode": "shadow"', out)
 
     def test_full_admin_and_planner_require_explicit_confirmation(self):
         account = "A" * 22
         for args, method in (
             (["draft", "short"], "create_assignment_draft"),
-            (["draft", "v6-short"], "create_assignment_draft"),
-            (["assign", "draft-v6-short", "01-reference", "Gemini", "0", "0"], "assign_agent"),
+            (["assign", "draft-current-short", "01-reference", "Gemini", "0", "0"], "assign_agent"),
             (["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64], "assign_live_agent"),
-            (["assign", "draft-short", "01-research", "Gemini", "0", "0"], "assign_agent"),
-            (["assign-live", "demo", "01-research", "Gemini", "4", "b"*64], "assign_live_agent"),
             (["approve-user", account, "2", "full"], "update_user"),
             (["set-user-access", account, "2", "read_only"], "update_user"),
             (["revoke-user", account, "2"], "update_user"),
@@ -434,7 +434,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
         for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"],
-                     ["assign-live", "demo", "01-research", "Gemini", "4", "b"*64]):
+                     ["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64]):
             rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertEqual(prompt.call_count, 3)

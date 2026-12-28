@@ -85,7 +85,6 @@ class Git:
             "roles",
             "skills",
             "workflow.json",
-            "workflow-v5.json",
             "memory/retention-lessons.md",
             "scripts",
             "pidailey",
@@ -291,11 +290,6 @@ class Session:
                         os.replace(temp.name, self.cache / oid)
 
             sync(["workflow.json", prefix + "state.json", prefix + "artifacts.json"])
-            version = wf.jload(root / (prefix + "state.json")).get("version", 2)
-            # Legacy IDs and evidence must follow the frozen graph, not today's
-            # renamed current workflow. Fetch only when that graph is needed.
-            if version < 6 and wf.jload(root / "workflow.json").get("version", 2) >= 6:
-                sync(["workflow-v5.json"])
             run = wf.Run(root, name).load()
             if run.state.get("run") != name:
                 raise ValueError("run identity mismatch")
@@ -324,14 +318,14 @@ class Session:
                     # Include only registry-selected run-local paths.
                     required.update(a["location"] for a in run.arts["artifacts"]
                                     if isinstance(a.get("location"),str) and a["location"].startswith(prefix))
-                    # Better Colab bundle refuses a committed legacy Drive
+                    # Better Colab bundle refuses an unsupported Drive
                     # music link; absence must not be a materialization gap.
                     if run.state.get("render_backend") == "better_colab_mcp":
                         required.add(prefix + "music.txt")
                 sync(p for p in required if p in tree)
             if not step or all_reports or plan.get("presets"):
-                ref_id = run.sid("05-reference") if hasattr(run,"sid") else "05-reference"
-                if ref_id in run.steps and run.modern() and run.state.get("format") != "clip":
+                ref_id = "01-reference"
+                if ref_id in run.steps and run.state.get("format") != "clip":
                     index = "codevideo/presets/index.json"
                     sync([index])
                     catalog = wf.jload(root / index)
@@ -352,14 +346,12 @@ class Session:
             controller = "scripts/workflow.py"
             if controller in tree and wf.git_blob(Path(wf.__file__)) != tree[controller]:
                 raise ValueError("local controller differs from main, refresh the runner")
-            if run.manual():
-                assignment = "scripts/assignment_policy.py"
-                if assignment not in tree or wf.git_blob(Path(wf.manual_policy.__file__)) != tree[assignment]:
-                    raise ValueError("local manual assignment policy differs from main")
-            if run.intake():
-                manifest_helper="scripts/style_manifest.py"
-                if manifest_helper not in tree or wf.git_blob(Path(wf.style_manifest.__file__)) != tree[manifest_helper]:
-                    raise ValueError("local style manifest policy differs from main")
+            assignment = "scripts/assignment_policy.py"
+            if assignment not in tree or wf.git_blob(Path(wf.manual_policy.__file__)) != tree[assignment]:
+                raise ValueError("local manual assignment policy differs from main")
+            manifest_helper="scripts/style_manifest.py"
+            if manifest_helper not in tree or wf.git_blob(Path(wf.style_manifest.__file__)) != tree[manifest_helper]:
+                raise ValueError("local style manifest policy differs from main")
             if run.state.get("render_backend")=="better_colab_mcp":
                 verifier="scripts/render_provenance.py"
                 if verifier not in tree or wf.git_blob(Path(wf.render_provenance.__file__))!=tree[verifier]:
@@ -378,8 +370,7 @@ class Session:
                 key = dep.split(":")[0]
                 report = run.dir / run.steps[key]["report"]
                 if (
-                    run.modern()
-                    and run.st(key)["state"] == "done"
+                    run.st(key)["state"] == "done"
                     and (
                         not report.is_file()
                         or wf.file_sha256(report) != run.st(key).get("report_sha256")
@@ -420,8 +411,6 @@ class Session:
                 raise ValueError("stale transaction")
             s = run.step(step)
             wf.check_agent(s, agent)
-            if not run.modern():
-                raise ValueError("legacy run: follow legacy procedure")
             for sid, spec in run.steps.items():
                 if run.st(sid)["state"] == "done":
                     path = run.dir / spec["report"]

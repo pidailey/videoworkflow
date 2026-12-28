@@ -58,16 +58,15 @@ class Repo(unittest.TestCase):
         entry = (ROOT / "skills/short/SKILL.md").read_text(encoding="utf-8")
         legacy = (ROOT / "skills/short/references/b2-colorful-handdrawn.md").read_text(encoding="utf-8")
         self.assertIn("both preset IDs", entry)
-        self.assertIn("v6 completes 01 Intake before 02 Research", entry)
-        self.assertIn("historical skipped 05 keeps its pinned selection", entry)
-        self.assertIn("Earlier runs keep their recorded graph and pins", entry)
+        self.assertIn("workflow completes 01 Intake before 02 Research", entry)
+        self.assertIn("do not ask the owner again or substitute defaults", entry)
         for key in ("presets", "captionPreset", "palette", "character", "environment"):
             self.assertIn(f"`{key}`", entry)
         for fmt in ("short", "video"):
             template = (ROOT / f"templates/{fmt}/README.md").read_text(encoding="utf-8")
             for key in ("captionPreset", "palette", "character", "environment"):
                 self.assertIn(f"`{key}`", template)
-            self.assertIn("skipped 05 keeps the pinned selection", template)
+            self.assertIn("requires completed 01 Intake before 02 Research", template)
         self.assertIn("previously approved B2 storyboard", entry)
         self.assertNotIn("## B2 watercolor recipe", entry)
         self.assertIn("## B2 watercolor recipe", legacy)
@@ -76,7 +75,7 @@ class Repo(unittest.TestCase):
         self.assertLess(len(entry), 6000)
         clip = (ROOT / "templates/clip/README.md").read_text(encoding="utf-8")
         self.assertIn("no hooks, critic, animation style reference study, art, motion or voiceover steps", clip)
-        self.assertIn("V6 has seven active steps", clip)
+        self.assertIn("Seven active steps", clip)
         self.assertNotIn("Claude's motion step", clip)
     def test_no_broken_references(self):
         files = [ROOT / "README.md", ROOT / "AGENTS.md", *ROOT.glob("docs/*.md"), *ROOT.glob("roles/*.md")]

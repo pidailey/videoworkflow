@@ -9,8 +9,8 @@ const validRev=v=>Number.isSafeInteger(v)&&v>=1;
 const known=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
 const states=new Set(['pending','claimed','blocked','done','skipped','failed','cancelled']);
 export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000)){
- if(!id(run)||/^draft-(?:v6-)?(short|video|clip)$/.test(run))return null;
- if(!db?.batch)return null; // legacy private orchestrator plan path
+ if(!id(run)||run.startsWith('draft-'))return null;
+ if(!db?.batch)throw Error('Canonical source unavailable');
  // One atomic, scoped SQLite observation. Transfer only the compact complete
  // ID/revision set and the selected run, so unrelated QA/analytics never cross the
  // database binding just to review one assignment. No auth/source caching.
@@ -35,7 +35,7 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
    EXISTS(SELECT 1 FROM sync_inbox WHERE status='processing') AS processing`).bind(run,run,run,run).first();
  const raw=JSON.parse(row?.raw||'null');
  if(!raw)throw Error('Canonical run unavailable');
- if(raw.version!==5&&raw.version!==6)return null;
+ if(raw.version!==6)throw Error('Unsupported canonical run');
  const stamp=Date.parse(row.observedAt||''),runs=JSON.parse(row.workflowRuns||'null'),observed=JSON.parse(row.observedRuns||'null');
  // Exact full run/revision set, the signed action marker and active
  // lifecycle must agree. A concurrent sync cannot expose a mixed snapshot.
@@ -47,7 +47,7 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
   // A record is informational. A display plan never issues or refreshes proof.
   return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
  });
- // The actual v5 graph comes from the same statusFor used by the Console.
+ // The canonical graph comes from the same statusFor used by the Console.
  return {run_id:run,workflow_version:r.version,source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};
 }
 export function sameLiveSource(a,b){

@@ -1,3 +1,4 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -30,7 +31,7 @@ assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,b)).status,403);
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,master)).status,503,'portal DB not configured in existing fixture');
 const dashboard=async(who,profile)=>{const r=await call('/api/dashboard'+(profile?'?profile='+profile:''),'GET',undefined,who);assert.equal(r.status,200);return r.json()};
-const run={run:'fixture-run',revision:1,format:'short',steps:{'09-render-qa':{state:'pending'}},approvals:{render:'pending'}};
+const run=currentRun({run:'fixture-run',doneThrough:'08-motion'});
 await ingest(DB,{runs:[run]},env);
 const head='c'.repeat(40);raw.prepare("INSERT INTO workspace VALUES('github_observation',?,?)").run(JSON.stringify({sha:head,observedAt:new Date().toISOString(),runs:[{run:run.run,revision:1}]}),new Date().toISOString());
 raw.prepare("INSERT INTO run_lifecycle VALUES(?,1,1,?)").run(run.run,new Date().toISOString());

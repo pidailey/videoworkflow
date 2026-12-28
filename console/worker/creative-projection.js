@@ -21,9 +21,9 @@ const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const nonzero=(v,n)=>hex(v,n)&&!/^0+$/.test(v);
 const integer=(n,min=0)=>Number.isSafeInteger(n)&&n>=min;
 const timestamp=s=>typeof s==='string'&&s.length<=40&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s));
-const v5Agents=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
-const v5States=new Set(['pending','claimed','done','blocked','skipped']);
-const v5Step=/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/;
+const agents=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
+const states=new Set(['pending','claimed','done','blocked']);
+const stepPattern=/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/;
 const recFields=['agent','source_head','source_revision','selection_revision','input_digest','capability_digest','receipt_sha256','owner_quote_sha256','iat','exp','at'];
 const manualRecFields=[...recFields.filter(k=>k!=='capability_digest'),'mode'];
 const logFields=['step','policy','to','source_revision','receipt_sha256','at'];
@@ -38,30 +38,30 @@ function pinnedManifest(v,presets,step){
  const core={version:1,revision:v.revision,catalog_sha256:v.catalog_sha256,records,reference_report_sha256:v.reference_report_sha256};
  if(publicDigest(canon(core))!==v.digest)fail();return {...core,digest:v.digest};
 }
-// v6 moves the mandatory first intake to 01; never reinterpret a v5 journal.
-const v6Full=Object.freeze(['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload']);
-const v6Clip=Object.freeze(['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']);
-export function v6StepIds(format){return format==='clip'?v6Clip:(format==='short'||format==='video')?v6Full:[]}
-export function v6Graph(format){
- const ids=v6StepIds(format),clip=format==='clip',gates=clip?{'04-script':'topic','10-package':'storyline','12-upload':'final'}:{'03-hooks':'topic','06-art':'storyline','07-voice':'storyline','09-render-qa':'render','10-package':'storyline','12-upload':'final'};
+// Single canonical workflow; mandatory intake precedes all production.
+const fullSteps=Object.freeze(['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload']);
+const clipSteps=Object.freeze(['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']);
+export function workflowStepIds(format){return format==='clip'?clipSteps:(format==='short'||format==='video')?fullSteps:[]}
+export function workflowGraph(format){
+ const ids=workflowStepIds(format),clip=format==='clip',gates=clip?{'04-script':'topic','10-package':'storyline','12-upload':'final'}:{'03-hooks':'topic','06-art':'storyline','07-voice':'storyline','09-render-qa':'render','10-package':'storyline','12-upload':'final'};
  return ids.map((id,i)=>({id,deps:id==='06-art'?['05-critic','01-reference']:i?[ids[i-1]]:[],gate:gates[id]||null}));
 }
 function projectManual(run){
- const v6=run.version===6,referenceId=v6?'01-reference':'05-reference';
+ const referenceId='01-reference';
  if(!plain(run.steps)||!plain(run.manual_assignments)||!exact(run.manual_assignments,Object.keys(run.steps))||!Object.keys(run.steps).length||Object.keys(run.steps).length>12||!integer(run.revision,1)||!['short','video','clip'].includes(run.format)||typeof run.run!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(run.run)||typeof run.topic!=='string'||[...run.topic].length>10000||!plain(run.approvals)||!Array.isArray(run.artifacts)||run.artifacts.length>250)fail();
- if(v6&&(!exact(run.steps,v6StepIds(run.format))||run.steps[referenceId]?.state==='skipped'||!plain(run.intake)))fail();
+ if(!exact(run.steps,workflowStepIds(run.format))||!plain(run.intake))fail();
  const logs=run.assignment_log===undefined?[]:run.assignment_log;if(!Array.isArray(logs)||logs.length>1000||logs.some(x=>!plain(x)))fail();
  const out={run:run.run,topic:run.topic,format:run.format,version:run.version};
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
- if(run.render_backend!==undefined){if(!['internal','colab','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
+ if(run.render_backend!==undefined){if(!['internal','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
  for(const [id,s] of Object.entries(run.steps)){
-  if(!validID(id,v5Step)||!plain(s)||!v5States.has(s.state)||v6&&s.state==='skipped')fail();
+  if(!validID(id,stepPattern)||!plain(s)||!states.has(s.state))fail();
   const a=run.manual_assignments[id],step={state:s.state};
   if(a!==null){
    const external=a?.mode==='manual_external',fields=external?manualRecFields:recFields,digests=['input_digest','receipt_sha256','owner_quote_sha256',...(external?[]:['capability_digest'])];
-   if(!exact(a,fields)||!v5Agents.has(a.agent)||!hex(a.source_head,40)||!digests.every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
+   if(!exact(a,fields)||!agents.has(a.agent)||!hex(a.source_head,40)||!digests.every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
    const confirmation='Full Access confirmed manual handoff of '+id+' to '+a.agent+' at revision '+a.source_revision;
    if(external&&(a.source_revision>=run.revision||publicDigest(confirmation)!==a.owner_quote_sha256))fail();
    const log=logs.findLast(x=>x.step===id);
@@ -79,25 +79,25 @@ function projectManual(run){
  }
  if(run.intake!==undefined){
   const i=run.intake;
-  if(!plain(i)||i.version!==(v6?2:1)||typeof i.topic_confirmed!=='boolean'||i.topic_confirmed!==!!run.topic.trim()||!(i.direction_authorized===true||typeof i.direction_authorized==='string'&&i.direction_authorized.trim()))fail();
+  if(!plain(i)||i.version!==2||typeof i.topic_confirmed!=='boolean'||i.topic_confirmed!==!!run.topic.trim()||!(i.direction_authorized===true||typeof i.direction_authorized==='string'&&i.direction_authorized.trim()))fail();
   if(own(i,'topic_quote')&&(typeof i.topic_quote!=='string'||!i.topic_quote.trim()))fail();
-  if(v6&&(!['topic','reference','clip_source'].includes(i.source_kind)||i.source_kind==='reference'&&run.format==='clip'||i.source_kind==='clip_source'&&run.format!=='clip'))fail();
-  out.intake={version:i.version,topic_confirmed:i.topic_confirmed,direction_authorized:true,...(v6?{source_kind:i.source_kind}:{})};
+  if(!['topic','reference','clip_source'].includes(i.source_kind)||i.source_kind==='reference'&&run.format==='clip'||i.source_kind==='clip_source'&&run.format!=='clip')fail();
+  out.intake={version:i.version,topic_confirmed:i.topic_confirmed,direction_authorized:true,source_kind:i.source_kind};
  }
  if(run.creative!==undefined){
   if(!['short','video'].includes(run.format)||!plain(run.creative))fail();
   const {style_manifest,...controls}=run.creative;
   const c=projectCreative(controls),ref=out.steps[referenceId];
-  if(Object.keys(c).length===1&&['done','skipped'].includes(ref?.state))fail();
+  if(Object.keys(c).length===1&&ref?.state==='done')fail();
   if(style_manifest!==undefined){if(c.mode!=='reference'||!c.presets||!out.intake)fail();c.style_manifest=pinnedManifest(style_manifest,c.presets,ref)}
   else if(out.intake&&c.mode==='reference'&&ref?.state==='done')fail();
   out.creative=c;
  }
- if(v6){
+ {
   const intake=out.intake,ref=out.steps[referenceId];
   if(run.format==='clip'&&out.creative!==undefined||run.format!=='clip'&&(!out.creative||(intake.source_kind==='reference')!==(out.creative.mode==='reference')))fail();
   if(ref.state==='done'&&(!ref.report_sha256||intake.source_kind==='topic'&&!intake.topic_confirmed))fail();
-  for(const node of v6Graph(run.format))if(node.id!==referenceId&&['claimed','done'].includes(out.steps[node.id].state)&&(!intake.topic_confirmed||node.deps.some(d=>out.steps[d].state!=='done')||node.gate&&out.approvals[node.gate]!=='approved'))fail();
+  for(const node of workflowGraph(run.format))if(node.id!==referenceId&&['claimed','done'].includes(out.steps[node.id].state)&&(!intake.topic_confirmed||node.deps.some(d=>out.steps[d].state!=='done')||node.gate&&out.approvals[node.gate]!=='approved'))fail();
  }
  out.artifacts=run.artifacts.map(a=>{
   if(!plain(a)||typeof a.type!=='string'||!/^[a-z][a-z0-9_]{0,63}$/.test(a.type))fail();
@@ -120,7 +120,6 @@ const modes=['default','saved','original','reference'];
 const full=['mode','presets','captionPreset','palette','caption','beatSeconds','zoom','pan','transitions','composition'];
 const transitionKeys=['cut','jump','flash','fade','dissolve','wipe','other'];
 const compositionKeys=['luma','contrast','saturation','edgeDensity','edgeX','edgeY'];
-const handoffOwners={Audience:['01','02'],Hook:['02'],Emotion:['02'],Voice:['03','07'],Look:['05'],Character:['06'],Environment:['06'],Promise:['10'],Decision:null,Gap:null};
 const validID=(v,re)=>typeof v==='string'&&re.exec(v)?.[0]===v;
 function projectCreative(v){
  if(!plain(v)||!modes.includes(v.mode))fail();
@@ -134,29 +133,7 @@ function projectCreative(v){
  if(!plain(v.composition)||!(Object.keys(v.composition).length===0||exact(v.composition,compositionKeys)&&compositionKeys.every(k=>range(v.composition[k],0,1))))fail();
  return {mode:v.mode,presets:{style:v.presets.style,motion:v.presets.motion},captionPreset:v.captionPreset,palette:[...v.palette],caption:v.caption===null?null:{baseline:v.caption.baseline,letterHeight:v.caption.letterHeight},beatSeconds:v.beatSeconds,zoom:v.zoom,pan:[...v.pan],transitions:Object.fromEntries(transitionKeys.filter(k=>own(v.transitions,k)).map(k=>[k,v.transitions[k]])),composition:Object.fromEntries(compositionKeys.filter(k=>own(v.composition,k)).map(k=>[k,v.composition[k]]))};
 }
-function projectHandoff(value,step){
- if(!plain(value))fail();
- const out={};for(const [k,v] of Object.entries(value)){
-  if(!own(handoffOwners,k)||!(handoffOwners[k]===null||handoffOwners[k].includes(step.slice(0,2)))||typeof v!=='string'||!v.trim()||[...v].length>150)fail();
- }
- for(const k of Object.keys(handoffOwners))if(own(value,k))out[k]=value[k];
- return out;
-}
 export function projectRunCreative(run){
- if(run.version===5||run.version===6)return projectManual(run);
- if(Number(run.version)>6)fail();
- const has=own(run,'creative')&&run.creative!==undefined;
- const creative=has?projectCreative(run.creative):undefined;
- if(has&&(run.version!==4||!['short','video'].includes(run.format)))fail();
- if(has&&Object.keys(creative).length===1&&['done','skipped'].includes(run.steps?.['05-reference']?.state))fail();
- const out={...run};
- if(has)out.creative=creative;else delete out.creative;
- let steps=run.steps;
- if(plain(steps))for(const [id,step] of Object.entries(steps))if(plain(step)&&own(step,'creative')){
-  if(!has)fail();
-  if(steps===run.steps)steps={...steps};
-  steps[id]={...step,creative:projectHandoff(step.creative,id)};
- }
- if(steps!==run.steps)out.steps=steps;
- return out;
+ if(run?.version!==6)fail();
+ return projectManual(run);
 }

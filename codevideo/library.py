@@ -21,7 +21,7 @@ def listing(root=ROOT):
 def uses(root, key):
     # Include historical plans and receipts retained for resumption and audit.
     for pattern in ("runs/*/state.json", "runs/*/art/plan.json",
-                    "runs/*/05-reference.md", "runs/*/01-reference.md", "codevideo/examples/**/*.json"):
+                    "runs/*/01-reference.md", "codevideo/examples/**/*.json"):
         for path in root.glob(pattern):
             if key in path.read_text(encoding="utf-8"):
                 yield path.relative_to(root).as_posix()

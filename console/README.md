@@ -61,7 +61,7 @@ private key file, updates the one-way verifier only after file integrity
 verification, and revokes prior sessions. Intermediate recovery journals store
 only hashes, never raw keys. Do not retrieve or display key material.
 
-The Console never auto-publishes or confers native approval. Private drafts save proposals for review. For a pending shared v5 run, an explicit verified Full-account manual handoff commits the exact reviewed revision using the dedicated trusted publisher. A role alone does not authorize a write; automatic provider execution still requires its separate capability verification.
+The Console never auto-publishes or confers native approval. Private drafts save proposals for review. For a pending shared run, an explicit verified Full-account manual handoff commits the exact reviewed revision using the dedicated trusted publisher. A role alone does not authorize a write; automatic provider execution still requires its separate capability verification.
 Provider-dependent operations require already configured authorized sources.
 The free-tier reference and observed quota counters are not a billing plan
 verification. Unapproved costs must not be incurred.
@@ -75,7 +75,7 @@ toolkit is not proof of live API health, remaining quota or provider cost.
 
 ## Console access policy
 
-Console master-key/Drive authentication and its three existing roles differ from the public Workflow email/password/OTP portal. The [portal access policy](../portal/README.md) and per-account draft planner are separate. Shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native v5 assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
+Console master-key/Drive authentication and its three existing roles differ from the public Workflow email/password/OTP portal. The [portal access policy](../portal/README.md) and per-account draft planner are separate. Shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,
@@ -106,7 +106,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | POST /api/workflow-portal/users | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
 | POST /api/assignment-plan | Own private draft/plan only, confirmed | No | No |
-| POST /api/manual-assignment | Explicit pending live v5 handoff or clear, exact source review/revision | No | No |
+| POST /api/manual-assignment | Explicit pending live handoff or clear, exact source review/revision | No | No |
 | GET /api/manual-assignment/readiness | Explicit authenticated credential metadata check; never proves write | No | No |
 | POST /api/assignment-blueprint?format=short\|video\|clip | Create/open own unassigned pre-run plan, `{confirmed:true}` | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
@@ -432,7 +432,7 @@ Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
-Console Assignments supports durable canonical manual handoffs for verified live v5 runs and separate Full-only pre-run draft creation (`POST /api/assignment-blueprint?format=short|video|clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual Full account read-only credential verification has passed; a live canonical write requires the owner-confirmed assignment action.
+Console Assignments supports durable canonical manual handoffs for verified live runs and separate Full-only pre-run draft creation (`POST /api/assignment-blueprint?format=current-short|current-video|current-clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-current-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual Full account read-only credential verification has passed; a live canonical write requires the owner-confirmed assignment action.
 
 ### Canonical manual handoff setup
 

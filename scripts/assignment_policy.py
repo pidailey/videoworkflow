@@ -1,4 +1,4 @@
-"""Version-five manual assignments; pure checks, no provider calls or writes.
+"""Current manual assignments; pure checks, no provider calls or writes.
 
 Only trusted server-held configuration can verify the distinct controller
 assignment receipt audience. The public controller persists a digest, never
@@ -15,11 +15,11 @@ import re
 import subprocess
 import time
 
-VERSION = 5
+VERSION = 6  # private controller integrity schema
 MANUAL_EXTERNAL = "manual_external"
 CAPABILITY = "capability"
 MANUAL_AUDIENCE = "pidailey-controller-manual-handoff-v1"
-MANUAL_LOG_POLICY = "manual-external-v5"
+MANUAL_LOG_POLICY = "manual-external-v5"  # stable receipt-log wire identifier
 AUDIENCE = "pidailey-controller-assignment-v1"
 FIELDS = {"aud","account_id","run_id","assignment_id","agent_id","selection_revision",
           "source_head","source_revision","input_digest","capability_verified",
@@ -37,7 +37,7 @@ def external(record):
 
 
 def external_step(run, sid):
-    return run.manual() and external(run.state["manual_assignments"][sid])
+    return external(run.state["manual_assignments"][sid])
 
 
 def manual_confirmation(sid, agent, revision):
@@ -125,17 +125,16 @@ def checkout_head(root, expected_head, run_name):
         raise ValueError("source head changed; review current commit again")
     tracked=["AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",f"runs/{run_name}/state.json",f"runs/{run_name}/artifacts.json"]
     state=json.loads((root/"runs"/run_name/"state.json").read_text())
-    intake=state.get("intake",{}).get("version") in (1,2)
-    frozen=["workflow-v5.json"] if (root/"workflow-v5.json").exists() else []
-    tracked.extend(frozen)
-    if intake: tracked.append("scripts/style_manifest.py")
+    if state.get("version") != VERSION or state.get("intake",{}).get("version") != 2:
+        raise ValueError("unsupported run integrity schema")
+    tracked.append("scripts/style_manifest.py")
     git("ls-files","--error-unmatch","--",*tracked)
-    for name in ("workflow.py","assignment_policy.py") + (("style_manifest.py",) if intake else ()):
+    for name in ("workflow.py","assignment_policy.py","style_manifest.py"):
         if (root/"scripts"/name).read_bytes()!=Path(__file__).with_name(name).read_bytes():
             raise ValueError("local controller code differs from reviewed source")
     dirty=git("status","--porcelain=v1","-z","--untracked-files=all","--",
-              "AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",*frozen,
-              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,*(["scripts/style_manifest.py"] if intake else []))
+              "AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",
+              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,"scripts/style_manifest.py")
     lock=("?? runs/"+run_name+"/.lock").encode()
     if any(item and item!=lock for item in dirty.split(b"\0")):
         raise ValueError("source inputs changed; commit/review before assignment")
@@ -143,8 +142,8 @@ def checkout_head(root, expected_head, run_name):
 
 
 def intent(run, sid, agent, head, quote, mode=CAPABILITY):
-    if not run.manual() or run.st(sid)["state"]!="pending":
-        raise ValueError("only a pending v5 layer may be manually assigned")
+    if run.st(sid)["state"]!="pending":
+        raise ValueError("only a pending layer may be manually assigned")
     if mode not in (CAPABILITY, MANUAL_EXTERNAL):
         raise ValueError("invalid assignment mode")
     roster = configured(run.wf)

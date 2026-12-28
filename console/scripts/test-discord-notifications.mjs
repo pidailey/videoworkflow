@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {currentRun} from './current-run-fixture.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup,processInbox} from '../worker/index.js';
@@ -45,21 +46,22 @@ let r=await call('/test','POST',{confirmed:true,expectedGeneration:c.generation}
 assert.equal((await call('/test','POST',{confirmed:true,expectedGeneration:c.generation})).status,409);
 await processInbox(env);assert.equal(calls.length,1);assert.equal(calls[0].category,'test');assert.equal(calls[0].channelId,channel);
 assert.equal((await status()).config.last30Days.accepted,1);
-const run={run:'fixture-private-run',revision:1,format:'short',topic:'private fixture topic',steps:{'01-research':{state:'pending'},'02-hooks':{state:'pending'}},approvals:{topic:'approved'}};
+const run=currentRun({run:'fixture-private-run',revision:1,topic:'private fixture topic',doneThrough:'01-reference',approvals:{topic:'approved'}});
+const progressed=currentRun({run:run.run,revision:2,topic:run.topic,doneThrough:'02-research',approvals:{topic:'approved'}});
 await ingest(DB,{runs:[run]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE category='run_connected'").get().n,0); // disabled
 r=await update(c.generation,true,['run_connected','stage_completed','handoff','approval_waiting','workflow_complete']);assert.equal(r.status,200);c=(await r.json()).config;
 assert.equal((await update(c.generation-1,true,['run_connected'])).status,409);
-await ingest(DB,{runs:[{...run,revision:2,steps:{'01-research':{state:'done'},'02-hooks':{state:'pending'}}}]},env);
+await ingest(DB,{runs:[progressed]},env);
 let pending=raw.prepare("SELECT category,status FROM discord_notice_outbox WHERE status='pending' ORDER BY category").all();
 assert.deepEqual(pending.map(x=>x.category),['handoff','stage_completed']);
-await ingest(DB,{runs:[{...run,revision:2,steps:{'01-research':{state:'done'},'02-hooks':{state:'pending'}}}]},env);
+await ingest(DB,{runs:[progressed]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status='pending'").get().n,2);
 await processInbox(env);assert.equal(calls.length,2);assert.deepEqual(Object.keys(calls[1]).sort(),['category','channelId','guildId','nonce']);assert(!JSON.stringify(calls[1]).includes(run.run));assert(!JSON.stringify(calls[1]).includes(run.topic));
 await processInbox(env);assert.equal(calls.length,3);
-const complete={run:'fixture-complete',revision:1,format:'short',steps:{'12-upload':{state:'pending'}},approvals:{final:'approved'}};
-await ingest(DB,{runs:[{...run,revision:2,steps:{'01-research':{state:'done'},'02-hooks':{state:'pending'}}},complete]},env);
-await ingest(DB,{runs:[{...run,revision:2,steps:{'01-research':{state:'done'},'02-hooks':{state:'pending'}}},{...complete,revision:2,steps:{'12-upload':{state:'done'}}}]},env);
+const complete=currentRun({run:'fixture-complete',revision:1,doneThrough:'11-quality-check',approvals:{final:'approved'}});
+await ingest(DB,{runs:[progressed,complete]},env);
+await ingest(DB,{runs:[progressed,currentRun({run:complete.run,revision:2,doneThrough:'12-upload'})]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE category='workflow_complete'").get().n,1);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status='pending'").get().n,2);
 code=await issue();args=await signed(code.code,other);assert.equal(await setup.accept(...args),'bound');

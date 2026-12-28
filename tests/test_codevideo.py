@@ -31,15 +31,16 @@ class CodeVideo(unittest.TestCase):
                 summarize(data)
 
     def test_style_and_routing(self):
-        spec = json.loads((ROOT / "workflow-v5.json").read_text())
+        spec = json.loads((ROOT / "workflow.json").read_text())
         style = json.loads((ROOT / "codevideo/styles/ink.json").read_text())
         self.assertEqual(style["fps"], 30)
         for fmt in style["design"]:
             self.assertIn(style["id"], spec["formats"][fmt]["note"])
         self.assertNotIn(style["id"], spec["formats"]["clip"]["note"])
         steps = {s["id"]: s for s in spec["steps"]}
-        self.assertEqual(steps["05-reference"]["optional"], "reference")
-        self.assertIn("05-reference", steps["06-art"]["inputs"])
+        self.assertNotIn("optional",steps["01-reference"])
+        self.assertEqual(steps["02-research"]["deps"],["01-reference"])
+        self.assertIn("01-reference", steps["06-art"]["inputs"])
         self.assertIn("06-art:full", steps["08-motion"]["inputs"])
         self.assertIn("09-render-qa", steps["10-package"]["inputs"])
         self.assertIn("08-motion", steps["11-quality-check"]["inputs"])

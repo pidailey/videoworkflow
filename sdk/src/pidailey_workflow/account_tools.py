@@ -12,9 +12,27 @@ REVIEW = re.compile(r"[a-f0-9]{64}")
 MANUAL_AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse/Subhajit")
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 ROLES = ("full", "read_only", "none")
-FORMATS = ("short", "video", "clip", "v6-short", "v6-video", "v6-clip")
-DRAFTS = tuple("draft-" + fmt for fmt in FORMATS)
-_STATES = ("pending", "claimed", "done", "skipped", "blocked", "failed", "cancelled")
+FORMATS = ("short", "video", "clip")
+DRAFTS = tuple("draft-current-" + fmt for fmt in FORMATS)
+# Current graph only. This is a validation boundary, not a migration or label.
+RUN_SCHEMA = 6
+FULL_STEPS = ("01-reference", "02-research", "03-hooks", "04-script", "05-critic",
+              "06-art", "07-voice", "08-motion", "09-render-qa", "10-package",
+              "11-quality-check", "12-upload")
+CLIP_STEPS = ("01-reference", "02-research", "04-script", "09-render-qa",
+              "10-package", "11-quality-check", "12-upload")
+_STATES = ("pending", "claimed", "done", "blocked")
+
+
+def graph(fmt):
+    ids = CLIP_STEPS if fmt == "clip" else FULL_STEPS if fmt in ("short", "video") else ()
+    return {sid: (("05-critic", "01-reference") if sid == "06-art"
+                  else (ids[i - 1],) if i else ()) for i, sid in enumerate(ids)}
+
+
+def draft_format(run):
+    return run.removeprefix("draft-current-") if run in DRAFTS else None
+
 _SHADOW = ("queued", "leased", "retry_wait", "shadow_done", "dead", "superseded")
 _SELECTION_STATES = ("unassigned", "planned", "authorized", "needs_review")
 _AVAILABILITY = ("verified", "unknown", "unavailable")
@@ -40,7 +58,7 @@ def _agent(value):
     return value
 
 
-def plan_projection(payload, run, *, full):
+def plan_projection(payload, run, *, full, format):
     """Project only the documented account-scoped shadow planner fields."""
     _check(isinstance(payload, dict) and payload.get("ok") is True and
            payload.get("mode") == "shadow" and payload.get("run_id") == run and
@@ -48,6 +66,8 @@ def plan_projection(payload, run, *, full):
            type(payload.get("fresh")) is bool and
            (matches(HEAD, payload.get("source_head")) or
             (not payload["fresh"] and payload.get("source_head") is None)))
+    expected = graph(format)
+    _check(bool(expected) and (run not in DRAFTS or draft_format(run) == format))
     review = payload.get("source_review")
     if "source_review" in payload:
         _check(run not in DRAFTS and matches(REVIEW, review) and
@@ -72,12 +92,12 @@ def plan_projection(payload, run, *, full):
             deps, agents = row.get("deps"), row.get("eligible_agents")
             rev, shadow, state = row.get("selection_revision"), row.get("shadow_state"), row.get("state")
             selection = row.get("selection_state")
-            _check(matches(STEP, aid) and matches(STEP, step) and aid not in seen_steps and
+            _check(matches(STEP, aid) and aid == step and step in expected and aid not in seen_steps and
                    state in _STATES and (shadow is None or shadow in _SHADOW) and
                    (rev is None or integer(rev)) and selection in _SELECTION_STATES and
                    type(row.get("requires_canonical_review")) is bool and
                    isinstance(deps, list) and len(deps) <= 64 and all(matches(STEP, d) and d != step for d in deps) and
-                   len(set(deps)) == len(deps) and isinstance(agents, list) and len(agents) <= 32)
+                   len(set(deps)) == len(deps) and set(deps) == set(expected[step]) and isinstance(agents, list) and len(agents) <= 32)
             seen_steps.add(aid)
             eligible, seen_agents = [], set()
             for candidate in agents:
@@ -101,6 +121,7 @@ def plan_projection(payload, run, *, full):
                 "eligible_agents": eligible,
             })
         projected.append({"layer_id": lid, "assignments": assignments})
+    _check(seen_steps == set(expected))
     return {"ok": True, "mode": "shadow", "run_id": run, "plan_revision": payload["plan_revision"],
             "source_revision": payload["source_revision"], "source_head": payload.get("source_head"),
             "fresh": payload["fresh"], "layers": projected,

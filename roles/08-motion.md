@@ -10,7 +10,7 @@ For new original animation use the [codevideo guide](../codevideo/README.md) and
 
 Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).
 
-For v4–v6, retain the storyboard and original asset requirements from 06-art. A verified reference intake brief informs style, not literal reproduction; topic-only or historical skips retain the explicitly selected direction. At 08 check the timeline and source. At 09, after backend selection, status card and claim, render and inspect a representative preview before the full job. Preserve the original approval revision and artifact checks.
+Retain the storyboard and original asset requirements from 06-art. A verified reference intake brief informs style, not literal reproduction; topic-only intake retain the explicitly selected direction. At 08 check the timeline and source. At 09, after backend selection, status card and claim, render and inspect a representative preview before the full job. Preserve the original approval revision and artifact checks.
 
 Match both [preset IDs](../codevideo/presets/README.md#reuse) in the plan to the packet. Use the shared scene loader and camera helper for every tracked layer. Time contacts to the narration and check the inferred easing against the actual action.
 

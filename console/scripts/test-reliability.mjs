@@ -1,3 +1,4 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
@@ -13,7 +14,7 @@ raw.prepare('INSERT INTO owner_key(id,salt,verifier) VALUES(1,?,?)').run('fixtur
 const req=(p,m='GET',d=null,h={},ctx)=>worker.fetch(new Request(base+p,{method:m,headers:{origin,...h,...(m==='POST'?{'content-type':'application/json'}:{})},body:d?JSON.stringify(d):undefined}),env,ctx);
 let ownerToken=(await(await req('/auth/unlock','POST',{proof})).json()).token;
 const ownerHeaders=()=>({authorization:'Bearer '+ownerToken});
-const run={run:'example',topic:'Original idea',format:'short',version:4,revision:1,steps:{'01-research':{state:'pending'},'09-render-qa':{state:'pending'}},approvals:{render:'pending'},artifacts:[]};
+const run=currentRun({run:'example',topic:'Original idea',assigned:false});
 const profile={id:'googledrive_fixture',email:'account@example.test',label:'Drive'};
 const queue=(id,payload,at=new Date().toISOString())=>raw.prepare("INSERT INTO sync_inbox(id,payload,status,created,updated) VALUES(?,?,'pending',?,?)").run(id,JSON.stringify(payload),at,at);
 const status=id=>raw.prepare('SELECT status,attempts,next_attempt,payload,failure_kind,result FROM sync_inbox WHERE id=?').get(id);
@@ -266,14 +267,19 @@ try{
  queue('coord-old-after-push',{runs:[],githubHead:shaB,observedAt:staleAt});await processInbox(env);
  assert.equal(status('coord-old-after-push').status,'failed');assert.equal(workflow().runs.length,1);
  assert.equal(providerCalls,beforePush);httpError=0;
- // Independent dashboard read guard: an old v5 cache must never expose
+ // Independent dashboard read guard: a current cache must never expose
  // raw quotes, intake extras, notes or invalid assignment information.
  const oldCache=raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload;
  const badCache=JSON.parse(oldCache);
- badCache.runs=[{...latestRun,version:5,intake:{version:1,topic_confirmed:true,direction_authorized:'INTERNAL_INTAKE_QUOTE',private:'INTERNAL_PRIVATE'},assignment_log:[{quote:'INTERNAL_ASSIGNMENT_QUOTE'}],steps:{'01-research':{state:'pending',note:'INTERNAL_STEP_NOTE',agent:'UnknownPrivateAgent'}},manual_assignments:{'01-research':null}}];
+ badCache.runs=[{...latestRun,intake:{...latestRun.intake,direction_authorized:'INTERNAL_INTAKE_QUOTE',private:'INTERNAL_PRIVATE'},assignment_log:[{quote:'INTERNAL_ASSIGNMENT_QUOTE'}],steps:{...latestRun.steps,'01-reference':{state:'pending',note:'INTERNAL_STEP_NOTE',agent:'UnknownPrivateAgent'}}}];
  raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(badCache));
  const guardDash=await(await req('/api/dashboard','GET',null,ownerHeaders())).json();
  assert(!JSON.stringify(guardDash).includes('INTERNAL_'));assert(!JSON.stringify(guardDash).includes('UnknownPrivateAgent'));assert.equal(guardDash.workspace.runs[0].view.steps[0].ready,false);
+ // Unsupported stored snapshots fail closed, without returning their contents.
+ const unsupported={...badCache,runs:[{...badCache.runs[0],version:5}]};
+ raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(unsupported));
+ const retiredDash=await req('/api/dashboard','GET',null,ownerHeaders());
+ assert(!retiredDash.ok);assert(!((await retiredDash.text()).includes('INTERNAL_')));
  raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(oldCache);
  // Owner rotation needs current proof plus explicit confirmation. No
  // presented proof or owner verifier is returned by owner status API.

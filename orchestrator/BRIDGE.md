@@ -106,15 +106,15 @@ does not fetch the endpoint, sign receipts, or execute providers automatically.
 ```python
 from orchestrator.bridge import public_reference_intake
 
-intake = public_reference_intake("https://youtu.be/abcdefghijk", version=6)
+intake = public_reference_intake("https://youtu.be/abcdefghijk")
 print(intake)
 ```
 
 Only a valid HTTPS YouTube video link is accepted and normalized by the existing
 controller parser. Output describes the proposed unassigned intake for the
-canonical `01-reference` step (historical default version 5 uses `05-reference`), **not** analysis, a claim, or permission to reuse
+canonical `01-reference` step, **not** analysis, a claim, or permission to reuse
 footage/music. It performs no download, external AI call, or workflow creation.
-New v6 runs always require 01 Intake before 02 Research, including topic-only and clip. Historical v5 and earlier graphs are not rewritten. The normal owner-reviewed controller
+Runs require 01 Intake before 02 Research, including topic-only and clip. The normal owner-reviewed controller
 intake/approval process remains authoritative.
 
 ## Synthetic checks

@@ -1,6 +1,6 @@
 # 11-quality-check Quality Check (assigned agent)
 
-**New intake recommendation:** Claude may be selected for optional QA only with genuine audiovisual review capability; never infer a model can watch/listen. Confirm the current reference style manifest digest and actual artifact provenance, evaluate measured style and actual output, and report genuine gaps.
+Require genuine audiovisual review capability; never infer a model can watch/listen. Confirm the current reference style manifest digest and actual artifact provenance, evaluate measured style and actual output, and report genuine gaps.
 
 Watch the whole final video with sound, from the link in the render report. Mark anything you could not see or hear NOT CHECKED. Check:
 - hook in the first 1-3 s; no dead or frozen stretches
@@ -15,6 +15,6 @@ No analytics: the owner does that in YouTube Studio.
 
 Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).
 
-For v4–v6, complete only with an explicit single line `Verdict: PASS` after a genuine full audiovisual review. A failing check or inability to review the video is not a pass; use the block procedure and report the exact issue. Inspect the verified video artifact's measured QA metadata (stream/dimensions/FPS/duration/LUFS), but do not treat those technical checks as a substitute for visual or editorial review. Final approval hashes the reviewed reports and exact file checksum; changing the video or packaging invalidates that approval.
+Complete only with an explicit single line `Verdict: PASS` after a genuine full audiovisual review. A failing check or inability to review the video is not a pass; use the block procedure and report the exact issue. Inspect the verified video artifact's measured QA metadata (stream/dimensions/FPS/duration/LUFS), but do not treat those technical checks as a substitute for visual or editorial review. Final approval hashes the reviewed reports and exact file checksum; changing the video or packaging invalidates that approval.
 
 **New Shorts and Videos with a creative brief.** Watch the actual export alongside the brief. Inspect opening, middle, payoff and all flagged drift, including palette, character, environment, caption placement, voice contacts and rhythm. Record `Style evidence: …` with timestamps, findings and resolutions. Only on a genuine pass add `Style review: PASS` alongside the existing verdict. Block unresolved defects. Sampling alone cannot pass QC.

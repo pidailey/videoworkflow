@@ -7,6 +7,7 @@ import portal from '../worker/index.js';
 import consoleWorker from '../../console/worker/index.js';
 import {WorkflowSharedRuns,projectSharedRuns,portalAdminApi} from '../../console/worker/workflow-portal.js';
 import {sendCode} from '../worker/mail.js';
+import {currentRun} from '../../console/scripts/current-run-fixture.mjs';
 import {hashPassword,PASSWORD_ITERATIONS} from '../worker/crypto.js';
 assert.equal(PASSWORD_ITERATIONS,600000);
 assert.equal(await hashPassword('Synthetic-password-012345','0123456789abcdef0123456789abcdef','a'.repeat(64)),'f5b4c8363c09dd525f6bf4dc32d92e1e73d032dddc3c01253462be37e7373ecb','six sequential native stages match independent vector');
@@ -16,7 +17,17 @@ const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migra
 const craw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())craw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));const cDB=binding(craw);
 const now=()=>Math.floor(Date.now()/1000),sha=x=>createHash('sha256').update(x).digest('hex');
 const master=Buffer.alloc(32,17).toString('base64url'),ownerId=sha(master),owner={scope:'owner',id:ownerId,role:'full',profile:null};craw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,now()+3600);
-const cenv={DB:cDB,WORKFLOW_DB:pDB};craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('workflow',JSON.stringify({runs:[{run:'demo-run',topic:'private title',format:'short',steps:{'01-research':{state:'done',agent:'Gemini',artifact:'PRIVATE_FILE'},'02-hooks':{state:'pending',agent:'SECRET_AGENT',note:'SECRET_INFO'},'03-script':{state:'pending'},'04-critic':{state:'pending'}},agent_overrides:{'04-critic':'Claude'},ownerEmail:'private@example.test',media:'https://drive.google.com/secret'}]}),new Date().toISOString());
+const cenv={DB:cDB,WORKFLOW_DB:pDB};
+const demo=currentRun({run:'demo-run',topic:'private title',format:'short',revision:9,doneThrough:'01-reference'});
+// The complete current graph is required at both projection boundaries. Seed
+// raw private fields and a non-authoritative agent hint to verify redaction.
+demo.steps['01-reference'].artifact='PRIVATE_FILE';
+demo.steps['03-hooks'].agent='SECRET_AGENT';demo.steps['03-hooks'].note='SECRET_INFO';
+demo.manual_assignments['03-hooks']=null;demo.assignment_log=demo.assignment_log.filter(a=>a.step!=='03-hooks');
+demo.steps['04-script'].agent='Claude';demo.manual_assignments['04-script'].agent='Claude';
+demo.assignment_log.find(a=>a.step==='04-script').to='Claude';
+demo.ownerEmail='private@example.test';demo.media='https://drive.google.com/secret';
+craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('workflow',JSON.stringify({runs:[demo]}),new Date().toISOString());
 const shared=new WorkflowSharedRuns({},cenv);
 let sends=[],allowSend=true,sender='youtube.pidailey@gmail.com';const realFetch=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{assert.match(String(url),/^https:\/\/backend\.composio\.dev\/api\/v3\.1\/tools\/execute\/(GMAIL_GET_PROFILE|GMAIL_SEND_EMAIL)$/);let req=JSON.parse(opts.body);assert.equal(req.connected_account_id,'fixture-connection');assert.equal(req.user_id,'fixture-user');if(String(url).endsWith('GMAIL_GET_PROFILE'))return Response.json({successful:true,data:{emailAddress:sender}});assert.equal(req.arguments.from_email,'youtube.pidailey@gmail.com');assert.equal(req.arguments.extra_recipients,undefined);assert.equal(req.arguments.include_signature,false);assert.equal(req.arguments.is_html,true);assert.equal(req.arguments.subject,'Pidailey Workflow verification code');assert.match(req.arguments.body,/Pidailey Workflow/);assert.doesNotMatch(req.arguments.body,/Subhajit Workflow/);assert.match(req.arguments.body,/<table[^>]*role="presentation"/);assert.match(req.arguments.body,/https:\/\/workflow\.pidailey\.workers\.dev\/brand\.png/);assert.match(req.arguments.body,/#000000/);assert.match(req.arguments.body,/Expires in 10 minutes/);if(!allowSend)return Response.json({successful:false,error:'fixture offline'});let m=req.arguments.body.match(/code is: (\d{6})/);assert(m);sends.push({email:req.arguments.recipient_email,code:m[1],text:req.arguments.body});return Response.json({successful:true,data:{id:'fixture-sent'}})};
@@ -37,7 +48,11 @@ try{
  let approvedList=await admin();assert.equal(approvedList.status,200);let l=await approvedList.json();assert.equal(l.accounts.length,1);const a=l.accounts[0];assert.equal(a.status,'pending');assert.deepEqual(Object.keys(a).sort(),['access','created','email','id','revision','status','updated']);
  assert.equal((await portalAdminApi(new Request(consoleOrigin+'/api/workflow-portal/users'),cenv,{scope:'drive',role:'full',id:'a'.repeat(64)},null)).status,403);
  r=await admin(undefined,'POST',{id:a.id,action:'approve',revision:a.revision,confirmed:true,access:'read_only'});assert.equal(r.status,200);
- const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',steps:[{id:'01-research',state:'done',agent:'Gemini'},{id:'02-hooks',state:'pending'},{id:'03-script',state:'pending',agent:'Gemini'},{id:'04-critic',state:'pending',agent:'Claude'}]}]);assert(!JSON.stringify(summary).includes('PRIVATE_FILE'));assert(!JSON.stringify(summary).includes('private title'));assert(!JSON.stringify(summary).includes('SECRET_INFO'));assert.equal(projectSharedRuns('not-json'),null);
+ const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:6,revision:9,steps:[
+  {id:'01-reference',state:'done',agent:'Gemini'},{id:'02-research',state:'pending',agent:'Gemini'},
+  {id:'03-hooks',state:'pending',agent:'Unassigned'},{id:'04-script',state:'pending',agent:'Claude'},
+  ...['05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'].map(id=>({id,state:'pending',agent:'Gemini'}))
+ ]}]);assert(!JSON.stringify(summary).includes('SECRET_AGENT'));assert(!JSON.stringify(summary).includes('private@example.test'));assert(!JSON.stringify(summary).includes('https://drive.google.com/secret'));assert(!JSON.stringify(summary).includes('PRIVATE_FILE'));assert(!JSON.stringify(summary).includes('private title'));assert(!JSON.stringify(summary).includes('SECRET_INFO'));assert.equal(projectSharedRuns('not-json'),null);
  // Second projection preserves only safe canonical revision/mode for
  // both apps' post-commit freshness fence; no receipt, raw proof or identities.
  // Exact conditional body and grant, no stored response or auth bypass.
@@ -46,7 +61,7 @@ try{
  const unchanged=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(unchanged.status,304);assert.equal(await unchanged.text(),'');
  assert.equal((await call('/api/workspace','GET',undefined,undefined,{'If-None-Match':tag})).status,401);
  const sourceRow=craw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get();
- const changed=JSON.parse(sourceRow.payload);changed.runs[0].steps['02-hooks'].state='done';
+ const changed=JSON.parse(sourceRow.payload);changed.runs[0].steps['02-research'].state='done';
  craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(changed));
  const updated=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(updated.status,200);assert.notEqual(updated.headers.get('etag'),tag);assert.equal((await updated.json()).runs[0].steps[1].state,'done');
  craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(sourceRow.payload);
@@ -54,15 +69,16 @@ try{
  const ownerUnchanged=await admin('/api/dashboard','GET',undefined,'__Host-pidailey_key='+master,{'If-None-Match':ownerTag});assert.equal(ownerUnchanged.status,304);assert.equal(await ownerUnchanged.text(),'');
  assert.equal((await admin('/api/dashboard','GET',undefined,'',{'If-None-Match':ownerTag})).status,401);
  console.log('PASS: authenticated exact ETag, changed source invalidation, denied anonymous matching validator; unchanged bodies '+Buffer.byteLength(wsText)+' and '+Buffer.byteLength(ownerText)+' bytes -> 0');
- env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'native-v5',format:'short',version:5,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external',receipt:'SECRET'},{id:'02-hooks',state:'pending',agent:'Unassigned',assignment_mode:'manual_external'},{id:'03-script',state:'pending',agent:'Claude',assignment_mode:'fake'}]},{name:'legacy',format:'clip',version:4,revision:'9',steps:[{id:'01-research',state:'pending',agent:'Muse',assignment_mode:'manual_external'}]}]})};
- const safeManual=await(await call('/api/workspace','GET',undefined,session)).json();
- assert.deepEqual(safeManual.runs,[{name:'native-v5',format:'short',version:5,revision:9,steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external'},{id:'02-hooks',state:'pending',agent:'Unassigned'},{id:'03-script',state:'pending',agent:'Claude'}]},{name:'legacy',format:'clip',version:4,steps:[{id:'01-research',state:'pending',agent:'Muse'}]}]);assert(!JSON.stringify(safeManual).includes('SECRET')&&!JSON.stringify(safeManual).includes('DO_NOT_COPY'));env.CONSOLE_SHARED=shared;
- const clipV6=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'],runV6={name:'native-v6',format:'clip',version:6,revision:2,steps:clipV6.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external',receipt:'PRIVATE_V6'}:{})}))};
+ // Retired graph records fail closed instead of leaking a legacy workflow.
+ env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'retired',format:'short',version:5,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external',receipt:'SECRET'}]}]})};
+ const retired=await call('/api/workspace','GET',undefined,session);assert.equal(retired.status,503);assert(!/SECRET|DO_NOT_COPY|retired/.test(await retired.text()));
+ const clipIds=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+ const runV6={name:'native-current',format:'clip',version:6,revision:2,private_receipt:'DO_NOT_COPY',steps:clipIds.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':id==='04-script'?'Claude':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external',receipt:'PRIVATE_V6'}:id==='02-research'?{assignment_mode:'manual_external'}:id==='04-script'?{assignment_mode:'fake'}:{})}))};
  env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[runV6]})};
- const v6Workspace=await call('/api/workspace','GET',undefined,session);assert.equal(v6Workspace.status,200);const v6View=await v6Workspace.json();
- assert.equal(v6View.runs[0].version,6);assert.deepEqual(v6View.runs[0].steps.map(x=>x.id),clipV6);assert.equal(v6View.runs[0].steps[0].assignment_mode,'manual_external');assert(!JSON.stringify(v6View).includes('PRIVATE_V6'));
- runV6.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required v6 intake cannot be skipped');
- runV6.steps[0].state='pending';runV6.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing v6 stage fails closed');
+ const currentWorkspace=await call('/api/workspace','GET',undefined,session);assert.equal(currentWorkspace.status,200);const currentView=await currentWorkspace.json();
+ assert.deepEqual(currentView.runs,[{name:'native-current',format:'clip',version:6,revision:2,steps:clipIds.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':id==='04-script'?'Claude':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external'}:{})}))}]);
+ assert(!/PRIVATE_V6|DO_NOT_COPY|fake/.test(JSON.stringify(currentView))); runV6.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required current intake cannot be skipped');
+ runV6.steps[0].state='pending';runV6.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing current stage fails closed');
  env.CONSOLE_SHARED=shared;
  assert.equal((await admin(undefined,'POST',{id:a.id,action:'revoke',revision:a.revision,confirmed:true})).status,409);
  assert.equal((await call('/api/resources')).status,401);

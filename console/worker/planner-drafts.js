@@ -1,3 +1,4 @@
+import {workflowGraph} from './creative-projection.js';
 import {technicalGuard,technicalBindings,technicalAllowed,driveRosterBounds} from './monitor.js';
 // Owner-only routes. index.js must authenticate session and check POST origin.
 const MAX=100_000;
@@ -16,8 +17,19 @@ function validate(v,depth=0){
  return plain(v)&&Object.keys(v).length<=250&&Object.entries(v).every(([k,x])=>k.length<=160&&!['__proto__','constructor','prototype'].includes(k)&&validate(x,depth+1));
 }
 const exactKeys=(v,names)=>plain(v)&&Object.keys(v).length===names.length&&names.every(k=>Object.hasOwn(v,k));
+// Organizer proposals are private and non-executable, but must refer to
+// the sole current graph, not a retired workflow edition.
+function validBlueprint(v){
+ if(v===null)return true;
+ const graph=workflowGraph('short'),ids=graph.map(x=>x.id),known=new Set(ids);
+ if(!exactKeys(v,ids)||ids.some(id=>!Array.isArray(v[id])||new Set(v[id]).size!==v[id].length||v[id].some(d=>!known.has(d)||d===id)))return false;
+ const seen=new Map(),visiting=new Set();
+ function walk(id){if(seen.has(id))return seen.get(id);if(visiting.has(id))throw Error('cycle');visiting.add(id);const all=new Set(v[id]);for(const d of v[id])for(const x of walk(d))all.add(x);visiting.delete(id);seen.set(id,all);return all}
+ try{return ids.every(id=>{const all=walk(id),required=graph.find(x=>x.id===id).deps;return required.every(d=>all.has(d))})&&v['01-reference'].length===0&&v['02-research'].length===1&&v['02-research'][0]==='01-reference'}catch{return false}
+}
 function validDrafts(v){
  if(!plain(v)||!Object.keys(v).every(k=>keys.has(k))||!validate(v))return false;
+ if(v.blueprint!==undefined&&!validBlueprint(v.blueprint))return false;
  for(const key of ['fields','reviewFields'])if(v[key]!==undefined&&(!plain(v[key])||Object.keys(v[key]).length))return false;
  if(v.library!==undefined){
    const lib=v.library;
@@ -44,7 +56,8 @@ async function active(db,p){
 async function read(db,profile){
  const row=await db.prepare('SELECT revision,payload,updated FROM studio_planner_drafts WHERE profile=?').bind(profile).first();
  if(!row)return {profile,revision:0,drafts:null,updated:null};
- return {profile,revision:row.revision,drafts:JSON.parse(row.payload),updated:row.updated};
+ const drafts=JSON.parse(row.payload);if(plain(drafts)&&drafts.blueprint!==undefined&&!validBlueprint(drafts.blueprint))drafts.blueprint=null;
+ return {profile,revision:row.revision,drafts,updated:row.updated};
 }
 export async function plannerDraftApi(req,env,path,actor=null){
  if(path!=='/api/planner-drafts')return json({error:'Not found'},404);

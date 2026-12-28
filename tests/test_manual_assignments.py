@@ -1,4 +1,4 @@
-"""Synthetic canonical v5 tests; no live account, provider or remote calls."""
+"""Synthetic canonical tests; no live account, provider or remote calls."""
 import base64
 import contextlib
 import hmac
@@ -27,8 +27,8 @@ class ManualAssignmentTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.parent=Path(temp.name);self.root=self.parent/"repo";self.root.mkdir()
-        for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
+        for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
         self.receipt=self.parent/"private-receipt.txt"
 
     def invoke(self,command,*args):
@@ -38,6 +38,7 @@ class ManualAssignmentTests(unittest.TestCase):
         return result
 
     def init(self,fmt="clip",*flags):
+        if not flags: flags=("--topic","Synthetic topic",)
         self.assertEqual(self.invoke("init","--format",fmt,"--owner-authorized","--quote","Synthetic owner creates a run.",*flags),0,self.error)
         return self.run_obj()
 
@@ -54,7 +55,7 @@ class ManualAssignmentTests(unittest.TestCase):
         self.git("add",".");self.git("commit","-m","synthetic base")
         return self.git("rev-parse","HEAD").decode().strip()
 
-    def intent(self,head,step="01-research",agent="ChatGPT",quote=QUOTE):
+    def intent(self,head,step="01-reference",agent="ChatGPT",quote=QUOTE):
         rev=str(self.run_obj().state["revision"])
         self.assertEqual(self.invoke("assignment-intent","--step",step,"--agent",agent,"--expect-head",head,
             "--expect-revision",rev,"--owner-authorized","--quote",quote),0,self.error)
@@ -70,17 +71,17 @@ class ManualAssignmentTests(unittest.TestCase):
         return self.receipt.read_text()
 
     def assign(self,head,*,agent="ChatGPT",quote=QUOTE,rev=None,env=None):
-        args=["--step","01-research","--agent",agent,"--expect-head",head,
+        args=["--step","01-reference","--agent",agent,"--expect-head",head,
               "--expect-revision",str(self.run_obj().state["revision"] if rev is None else rev),
               "--owner-authorized","--quote",quote,"--receipt-file",str(self.receipt)]
         with patch.dict(os.environ,{"ORCHESTRATION_AUTH_SECRET":SECRET,"ORCHESTRATION_ACCOUNT_ID":ACCOUNT,**(env or {})}),patch("scripts.assignment_policy.time.time",return_value=1000):
             return self.invoke("assign",*args)
 
-    def test_new_v5_owner_init_does_not_autoassign_any_layer(self):
+    def test_owner_init_does_not_autoassign_any_layer(self):
         self.assertEqual(self.invoke("init","--format","clip","--agent","Muse"),2)
         self.assertEqual(self.invoke("init","--format","clip","--owner-authorized","--quote","owner","--agent","Muse"),2)
         r=self.init()
-        self.assertEqual(r.state["version"],5)
+        self.assertEqual(r.state["version"],wf.SCHEMA)
         self.assertEqual(r.state["started_by"],"Owner")
         self.assertEqual(set(r.state["manual_assignments"]),set(r.steps))
         self.assertTrue(all(v is None for v in r.state["manual_assignments"].values()))
@@ -89,9 +90,9 @@ class ManualAssignmentTests(unittest.TestCase):
 
     def test_reference_intake_order_preserved_without_default_agent(self):
         r=self.init("video","--reference","https://youtu.be/abcdefghijk")
-        self.assertEqual(r.steps["05-reference"]["deps"],[])
-        self.assertIn("05-reference",r.steps["01-research"]["deps"])
-        self.assertIsNone(r.steps["05-reference"]["agent"])
+        self.assertEqual(r.steps["01-reference"]["deps"],[])
+        self.assertIn("01-reference",r.steps["02-research"]["deps"])
+        self.assertIsNone(r.steps["01-reference"]["agent"])
         self.assertEqual(r.available(),[])
 
     def test_claim_packet_artifact_and_dispatch_block_before_first_manual_selection(self):
@@ -115,23 +116,23 @@ class ManualAssignmentTests(unittest.TestCase):
         token=self.sign(intent)
         self.assertEqual(self.assign(head),0,self.error)
         r=self.run_obj()
-        self.assertEqual(r.steps["01-research"]["agent"],"ChatGPT")
-        self.assertTrue(all(v is None for sid,v in r.state["manual_assignments"].items() if sid!="01-research"))
+        self.assertEqual(r.steps["01-reference"]["agent"],"ChatGPT")
+        self.assertTrue(all(v is None for sid,v in r.state["manual_assignments"].items() if sid!="01-reference"))
         state=json.dumps(r.state)
         for marker in (token,SECRET,ACCOUNT): self.assertNotIn(marker,state)
         rev=str(r.state["revision"])
         with patch("scripts.assignment_policy.time.time",return_value=1000):
-            self.assertEqual([s["id"] for s in r.available()],["01-research"])
+            self.assertEqual([s["id"] for s in r.available()],["01-reference"])
             self.assertEqual(self.invoke("claim","--step","01","--agent","Muse","--expect-revision",rev),2)
             self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),0,self.error)
-        self.assertEqual(self.run_obj().st("01-research")["agent"],"ChatGPT")
+        self.assertEqual(self.run_obj().st("01-reference")["agent"],"ChatGPT")
 
     def test_assignment_rejects_wrong_signature_capability_scope_owner_quote_replay(self):
         self.init();head=self.commit()
         initial=self.run_obj().state
         want=self.intent(head)
         for change in ({"account_id":"synthetic-other"},{"aud":"pidailey-assignment-selection-v1"},
-                       {"agent_id":"Claude"},{"assignment_id":"03-script"},{"source_head":"f"*40},
+                       {"agent_id":"Claude"},{"assignment_id":"04-script"},{"source_head":"f"*40},
                        {"source_revision":99},{"input_digest":"f"*64},{"capability_verified":False},
                        {"capability_digest":"invalid"},{"selection_revision":True},{"iat":600,"exp":900},
                        {"iat":1000,"exp":1400},{"unexpected":"value"}):
@@ -149,17 +150,17 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertEqual(self.assign(head,rev=1),2)
         r=self.run_obj()
         with patch("scripts.assignment_policy.time.time",return_value=1300):
-            self.assertIn("fresh verified agent capability required",r.blockers(r.steps["01-research"]))
+            self.assertIn("fresh verified agent capability required",r.blockers(r.steps["01-reference"]))
             self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",str(r.state["revision"])),2)
 
-    def test_v5_canonical_assignment_then_account_signed_planning_handoff(self):
+    def test_canonical_assignment_then_account_signed_planning_handoff(self):
         self.init();head=self.commit()
         self.sign(self.intent(head))
         self.assertEqual(self.assign(head),0,self.error)
         self.git("add",".");self.git("commit","-m","synthetic owner-assigned layer")
         r=self.run_obj();r.head=self.git("rev-parse","HEAD").decode().strip()
         r.tree={line.split("\t",1)[1]:line.split()[2] for line in self.git("ls-tree","-r","HEAD").decode().splitlines()}
-        def first(payload): return next(s for s in payload["steps"] if s["step_id"]=="01-research")
+        def first(payload): return next(s for s in payload["steps"] if s["step_id"]=="01-reference")
         before=(r.dir/"state.json").read_bytes()
         with patch("scripts.assignment_policy.time.time",return_value=1000):
             preview=snapshot_from_run(r,expected_head=r.head,expected_revision=r.state["revision"])
@@ -168,7 +169,7 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertEqual(row["canonical_agent"],"ChatGPT")
             self.assertFalse(row["ready"])
             claim={"aud":"pidailey-assignment-selection-v1","account_id":ACCOUNT,"run_id":r.name,
-                   "assignment_id":"01-research","agent_id":"ChatGPT","selection_revision":1,
+                   "assignment_id":"01-reference","agent_id":"ChatGPT","selection_revision":1,
                    "source_head":r.head,"source_revision":r.state["revision"],"input_digest":row["input_digest"],
                    "iat":1000,"exp":1100}
             encoded=base64.urlsafe_b64encode(json.dumps(claim,separators=(",",":")).encode()).rstrip(b"=")
@@ -181,10 +182,10 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertTrue(selected["selection_authorized"])
             self.assertTrue(selected["ready"])
             self.assertEqual({a["availability"] for a in result["agents"]},{"unknown"})
-            self.assertTrue(all(s["agent"] is None for s in result["steps"] if s["step_id"]!="01-research"))
+            self.assertTrue(all(s["agent"] is None for s in result["steps"] if s["step_id"]!="01-reference"))
         self.assertEqual(before,(r.dir/"state.json").read_bytes())
 
-    def manual_intent(self,head,agent="Gemini",step="01-research"):
+    def manual_intent(self,head,agent="Gemini",step="01-reference"):
         revision=self.run_obj().state["revision"]
         quote=wf.manual_policy.manual_confirmation(step,None if agent=="Unassigned" else agent,revision)
         self.assertEqual(self.invoke("assignment-intent","--mode","manual_external","--step",step,"--agent",agent,
@@ -200,7 +201,7 @@ class ManualAssignmentTests(unittest.TestCase):
         self.receipt.write_bytes(encoded+b"."+sig)
         return self.receipt.read_text()
 
-    def assign_manual(self,head,agent,quote,*,step="01-research",env=None,stamp=1000):
+    def assign_manual(self,head,agent,quote,*,step="01-reference",env=None,stamp=1000):
         with patch.dict(os.environ,{"MANUAL_HANDOFF_AUTH_SECRET":"cd"*32,"ORCHESTRATION_AUTH_SECRET":SECRET,
                                     "ORCHESTRATION_ACCOUNT_ID":ACCOUNT,**(env or {})}),patch("scripts.assignment_policy.time.time",return_value=stamp):
             return self.invoke("assign","--mode","manual_external","--step",step,"--agent",agent,
@@ -219,10 +220,10 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertEqual(self.assign(head,agent="Gemini",quote=quote),2)
         self.assertEqual(self.assign_manual(head,"Gemini",quote),0,self.error)
         r=self.run_obj()
-        a=r.state["manual_assignments"]["01-research"]
+        a=r.state["manual_assignments"]["01-reference"]
         self.assertEqual(a["mode"],"manual_external")
         self.assertNotIn("capability_digest",a)
-        self.assertEqual(r.st("01-research")["state"],"pending")
+        self.assertEqual(r.st("01-reference")["state"],"pending")
         self.assertEqual(r.state["assignment_log"][-1]["policy"],"manual-external-v5")
         for marker in (token,"cd"*32,ACCOUNT):
             self.assertNotIn(marker,json.dumps(r.state))
@@ -235,23 +236,23 @@ class ManualAssignmentTests(unittest.TestCase):
         with patch("scripts.assignment_policy.time.time",return_value=999999),patch("pidailey.operations.discover",side_effect=AssertionError("unexpected provider probe")),patch("pidailey.operations.adapter",side_effect=AssertionError("unexpected provider call")):
             self.assertTrue(wf.manual_policy.assignment_current(a))
             self.assertFalse(wf.manual_policy.capability_current(a))
-            self.assertEqual([s["id"] for s in r.available()],["01-research"])
+            self.assertEqual([s["id"] for s in r.available()],["01-reference"])
             self.assertEqual(operations.dispatch(Session(),SimpleNamespace(channel="synthetic"),{"channel":"synthetic"},r.name,True),[])
             preview=snapshot_from_run(r)
-            row=next(s for s in preview["steps"] if s["step_id"]=="01-research")
+            row=next(s for s in preview["steps"] if s["step_id"]=="01-reference")
             self.assertEqual(row["canonical_agent"],"Gemini")
             self.assertTrue(row["evidence_verified"])
             self.assertFalse(row["ready"])
             self.assertEqual(row["blocked_reason"],"manual_external_handoff")
             selection={"aud":"pidailey-assignment-selection-v1","account_id":ACCOUNT,"run_id":r.name,
-                       "assignment_id":"01-research","agent_id":"Gemini","selection_revision":1,
+                       "assignment_id":"01-reference","agent_id":"Gemini","selection_revision":1,
                        "source_head":head,"source_revision":r.state["revision"],"input_digest":row["input_digest"],
                        "iat":999999,"exp":1000100}
             enc=base64.urlsafe_b64encode(json.dumps(selection,separators=(",",":")).encode()).rstrip(b"=")
             sig=base64.urlsafe_b64encode(hmac.digest(bytes.fromhex(SECRET),enc,"sha256")).rstrip(b"=")
             bridged=snapshot_from_run(r,selection_receipts=[(enc+b"."+sig).decode()],
                     selection_verifier=TrustedSelectionVerifier(account_id=ACCOUNT,secret=SECRET))
-            selected=next(s for s in bridged["steps"] if s["step_id"]=="01-research")
+            selected=next(s for s in bridged["steps"] if s["step_id"]=="01-reference")
             self.assertFalse(selected["selection_authorized"])
             self.assertIsNone(selected["agent"])
             self.assertFalse(selected["ready"])
@@ -259,11 +260,11 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),2)
             self.assertEqual(self.invoke("claim","--step","01","--agent","Gemini","--expect-revision","1"),2)
             self.assertEqual(self.invoke("claim","--step","01","--agent","Gemini","--expect-revision",rev),0,self.error)
-        self.assertEqual(self.run_obj().st("01-research")["state"],"claimed")
+        self.assertEqual(self.run_obj().st("01-reference")["state"],"claimed")
         self.commit_again()
         # No silent active-claim override or clear, even though receipt is only a selection.
         r=self.run_obj();head=self.git("rev-parse","HEAD").decode().strip()
-        quote=wf.manual_policy.manual_confirmation("01-research",None,r.state["revision"])
+        quote=wf.manual_policy.manual_confirmation("01-reference",None,r.state["revision"])
         self.assertEqual(self.invoke("assignment-intent","--mode","manual_external","--step","01","--agent","Unassigned",
             "--expect-head",head,"--expect-revision",str(r.state["revision"]),"--owner-authorized","--quote",quote),2)
         self.assertEqual(self.invoke("release","--step","01","--expect-revision",str(r.state["revision"])),2)
@@ -272,9 +273,9 @@ class ManualAssignmentTests(unittest.TestCase):
         intent,quote=self.manual_intent(head,"Unassigned");self.sign_manual(intent)
         self.assertEqual(self.assign_manual(head,"Unassigned",quote),0,self.error)
         cleared=self.run_obj()
-        self.assertIsNone(cleared.state["manual_assignments"]["01-research"])
+        self.assertIsNone(cleared.state["manual_assignments"]["01-reference"])
         self.assertIsNone(cleared.state["assignment_log"][-1]["to"])
-        self.assertEqual(cleared.st("01-research")["state"],"pending")
+        self.assertEqual(cleared.st("01-reference")["state"],"pending")
         self.assertEqual(cleared.available(),[])
 
     def test_manual_external_receipt_scope_expiry_and_configured_roster(self):
@@ -282,7 +283,7 @@ class ManualAssignmentTests(unittest.TestCase):
         before=self.run_obj().state
         intent,quote=self.manual_intent(head,"Gemini")
         for change in ({"aud":wf.manual_policy.AUDIENCE},{"account_id":"other"},{"agent_id":"Claude"},
-                       {"assignment_id":"03-script"},{"source_head":"e"*40},{"source_revision":2},
+                       {"assignment_id":"04-script"},{"source_head":"e"*40},{"source_revision":2},
                        {"input_digest":"e"*64},{"owner_quote_sha256":"e"*64},{"selection_revision":True},
                        {"iat":600,"exp":900},{"iat":1000,"exp":1400},{"capability_verified":True},{"capability_digest":"e"*64}):
             with self.subTest(change=change):
@@ -299,46 +300,58 @@ class ManualAssignmentTests(unittest.TestCase):
             intent,quote=self.manual_intent(head,agent)
             self.sign_manual(intent)
             self.assertEqual(self.assign_manual(head,agent,quote),0,self.error)
-            self.assertEqual(self.run_obj().steps["01-research"]["agent"],None if agent=="Unassigned" else agent)
-            self.assertEqual(self.run_obj().st("01-research")["state"],"pending")
+            self.assertEqual(self.run_obj().steps["01-reference"]["agent"],None if agent=="Unassigned" else agent)
+            self.assertEqual(self.run_obj().st("01-reference")["state"],"pending")
             head=self.commit_again()
 
-    def test_handoff_uses_latest_canonical_reassignment_and_unassigned_frontier(self):
+    def prepare_completed_intake(self):
         self.init();head=self.commit()
-        for sid,agent in (("01-research","ChatGPT"),("03-script","Claude"),("03-script","Gemini")):
+        intent,quote=self.manual_intent(head,"ChatGPT","01-reference");self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"ChatGPT",quote,step="01-reference"),0,self.error)
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("claim","--step","01-reference","--agent","ChatGPT","--expect-revision",rev),0,self.error)
+        report=self.parent/"intake.md"
+        report.write_text("# Synthetic topic\n## Handoff\n- Topic: Synthetic topic\n- Rights: no footage yet; verify authorization before reuse")
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("complete","--step","01-reference","--agent","ChatGPT","--expect-revision",rev,"--report",str(report)),0,self.error)
+        return self.commit_again()
+
+    def test_handoff_uses_latest_canonical_reassignment_and_unassigned_frontier(self):
+        head=self.prepare_completed_intake()
+        for sid,agent in (("02-research","ChatGPT"),("04-script","Claude"),("04-script","Gemini")):
             intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
             self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
             head=self.commit_again()
         rev=str(self.run_obj().state["revision"])
-        self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),0,self.error)
+        self.assertEqual(self.invoke("claim","--step","02","--agent","ChatGPT","--expect-revision",rev),0,self.error)
         report=self.parent/"research.md"
         report.write_text("Synthetic findings\n## Handoff\n- Decision: synthetic | Reason: fixture")
         rev=str(self.run_obj().state["revision"])
-        self.assertEqual(self.invoke("complete","--step","01","--agent","ChatGPT","--expect-revision",rev,"--report",str(report)),0,self.error)
+        self.assertEqual(self.invoke("complete","--step","02","--agent","ChatGPT","--expect-revision",rev,"--report",str(report)),0,self.error)
         self.assertIn("Owner picks the topic",self.output)
-        self.assertIn("After approval: Please go to Gemini for Scriptwriter (run fixture, step 03-script).",self.output)
+        self.assertIn("After approval: Please go to Gemini for Scriptwriter (run fixture, step 04-script).",self.output)
         self.assertNotIn("Please go to Claude",self.output)
         self.assertNotIn("Please go to Muse",self.output)
         rev=str(self.run_obj().state["revision"])
         self.assertEqual(self.invoke("approve","--gate","topic","--owner-authorized","--quote","Synthetic approved","--expect-revision",rev),0,self.error)
-        self.assertEqual(self.output.strip(),"Please go to Gemini for Scriptwriter (run fixture, step 03-script).")
+        self.assertEqual(self.output.strip(),"Please go to Gemini for Scriptwriter (run fixture, step 04-script).")
         head=self.commit_again()
-        intent,quote=self.manual_intent(head,"Unassigned","03-script");self.sign_manual(intent)
-        self.assertEqual(self.assign_manual(head,"Unassigned",quote,step="03-script"),0,self.error)
+        intent,quote=self.manual_intent(head,"Unassigned","04-script");self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"Unassigned",quote,step="04-script"),0,self.error)
         rev=self.run_obj().state["revision"]
         self.assertEqual(self.invoke("handoff","--expect-revision",str(rev-1)),2)
         self.assertEqual(self.invoke("handoff","--expect-revision",str(rev)),0,self.error)
-        self.assertEqual(self.output.strip(),"Owner assignment required for Scriptwriter (run fixture, step 03-script).")
+        self.assertEqual(self.output.strip(),"Owner assignment required for Scriptwriter (run fixture, step 04-script).")
 
     def test_live_completion_refetches_assignment_published_after_completion_commit(self):
         from pidailey.live import Git, Session
-        self.init();head=self.commit()
-        for sid,agent in (("01-research","ChatGPT"),("03-script","Claude")):
+        head=self.prepare_completed_intake()
+        for sid,agent in (("02-research","ChatGPT"),("04-script","Claude")):
             intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
             self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
             head=self.commit_again()
         rev=str(self.run_obj().state["revision"])
-        self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),0,self.error)
+        self.assertEqual(self.invoke("claim","--step","02","--agent","ChatGPT","--expect-revision",rev),0,self.error)
         head=self.commit_again()
         remote=self.parent/"fixture.git"
         self.git("init","--bare",str(remote));self.git("remote","add","origin",str(remote))
@@ -355,7 +368,7 @@ class ManualAssignmentTests(unittest.TestCase):
                 return subprocess.check_output(["git",*args],cwd=reviewer,stderr=subprocess.PIPE)
             git("config","user.name","Synthetic Full Account");git("config","user.email","fixture@example.invalid")
             current=wf.Run(reviewer,"fixture").load()
-            rev=current.state["revision"];sid="03-script";agent="Gemini"
+            rev=current.state["revision"];sid="04-script";agent="Gemini"
             quote=wf.manual_policy.manual_confirmation(sid,agent,rev)
             intent={"run_id":"fixture","assignment_id":sid,"agent_id":agent,"source_head":completed,"source_revision":rev,
                     "input_digest":wf.manual_policy.intent(current,sid,agent,completed,quote,wf.manual_policy.MANUAL_EXTERNAL),
@@ -369,36 +382,35 @@ class ManualAssignmentTests(unittest.TestCase):
 
         report=self.parent/"research.md";report.write_text("Synthetic result\n## Handoff\n- Decision: test | Reason: fixture")
         with patch.object(source,"publish",side_effect=publish_and_reassign):
-            result=session.transact("fixture","01","ChatGPT",self.run_obj().state["revision"],head,report=report)
+            result=session.transact("fixture","02","ChatGPT",self.run_obj().state["revision"],head,report=report)
         self.assertTrue(result["handoff_verified"])
         self.assertNotEqual(result["handoff_head"],result["commit"])
         self.assertEqual(result["handoff_head"],source.current())
         self.assertIn("Please go to Gemini for Scriptwriter",result["handoff"])
         self.assertNotIn("Please go to Claude",result["handoff"])
 
-    def test_handoff_lists_only_independent_ready_steps(self):
+    def test_handoff_never_bypasses_intake_even_for_independent_step(self):
         p=self.root/"workflow.json";cfg=wf.jload(p)
-        cfg["formats"]["clip"]["steps"]["03-script"].update(deps=[],gate=None,inputs=[])
+        cfg["formats"]["clip"]["steps"]["04-script"].update(deps=[],gate=None,inputs=[])
         wf.jdump(p,cfg)
         self.init();head=self.commit()
-        for sid,agent in (("01-research","Claude"),("03-script","Gemini")):
+        for sid,agent in (("01-reference","Claude"),("04-script","Gemini")):
             intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
             self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
             head=self.commit_again()
         self.assertEqual(self.invoke("next","--expect-revision",str(self.run_obj().state["revision"])),0,self.error)
         self.assertEqual(self.output.strip().splitlines(),[
-            "Please go to Claude for Researcher (run fixture, step 01-research).",
-            "Please go to Gemini for Scriptwriter (run fixture, step 03-script)."])
+            "Please go to Claude for Reference / Intake (run fixture, step 01-reference)."])
 
-    def test_clip_packet_format_note_does_not_override_v5_assignee(self):
-        for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
+    def test_clip_packet_format_note_does_not_override_assignee(self):
+        for name in ("roles/01-reference.md","skills/clip/SKILL.md"):
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
         self.init();head=self.commit()
         intent,quote=self.manual_intent(head,"ChatGPT");self.sign_manual(intent)
         self.assertEqual(self.assign_manual(head,"ChatGPT",quote),0,self.error)
         self.assertEqual(self.invoke("context","--step","01"),0,self.error)
-        self.assertIn("01-research (ChatGPT)",self.output)
-        self.assertIn("Follow the current canonical assignment for your step.",self.output)
+        self.assertIn("01-reference (ChatGPT)",self.output)
+        self.assertIn("Follow the canonical assignment for each step.",self.output)
         self.assertNotIn("Muse owns everything up to packaging.",self.output)
 
     def test_modified_source_checkout_cannot_issue_current_assignment_intent(self):
@@ -408,18 +420,10 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertEqual(self.assign(head),2)
         self.assertIn("source inputs changed",self.error)
 
-    def test_v4_legacy_graph_and_agent_assignment_unchanged(self):
+    def test_unsupported_schema_rejected_before_run_creation(self):
         config=wf.jload(self.root/"workflow.json");config["version"]=4;wf.jdump(self.root/"workflow.json",config)
-        self.assertEqual(self.invoke("init","--format","clip","--agent","Muse"),0,self.error)
-        r=self.run_obj()
-        self.assertFalse(r.manual())
-        self.assertNotIn("manual_assignments",r.state)
-        self.assertEqual(r.steps["01-research"]["agent"],"Muse/Subhajit")
-        for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
-            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/("workflow-v5.json" if name=="workflow.json" else name),dst)
-        self.assertEqual(self.invoke("context","--step","01"),0,self.error)
-        self.assertIn("Muse owns everything up to packaging.",self.output)
-        self.assertEqual(self.invoke("claim","--step","01","--agent","Muse"),0,self.error)
+        self.assertEqual(self.invoke("init","--format","clip","--topic","Synthetic topic","--owner-authorized","--quote",QUOTE),2)
+        self.assertFalse((self.root/"runs/fixture").exists())
 
 
 if __name__=="__main__":

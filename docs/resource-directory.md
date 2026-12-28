@@ -1,6 +1,6 @@
 # Resource directory (lookup only)
 
-Open the assigned role and exact packet first. This index is not a required agent read. Historical tools are retained for supported older runs; use current policy and the actual run version.
+Open the assigned role and exact packet first. This index is not a required agent read. Use the current policy and the actual run packet.
 
 ## .github
 - [.github/pull_request_template.md](../.github/pull_request_template.md)
@@ -11,7 +11,6 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [LICENSES.md](../LICENSES.md)
 - [VERSIONS.md](../VERSIONS.md)
 - [workflow.json](../workflow.json)
-- [workflow-v5.json](../workflow-v5.json) (historical graph)
 
 ## agents
 - [agents/chatgpt.md](../agents/chatgpt.md)
@@ -73,7 +72,6 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [docs/production-reference.md](../docs/production-reference.md)
 - [docs/production-tools.md](../docs/production-tools.md)
 - [docs/production.md](../docs/production.md)
-- [docs/release-41.md](../docs/release-41.md)
 - [docs/setup.md](../docs/setup.md)
 - [docs/studio-tools.md](../docs/studio-tools.md)
 
@@ -104,16 +102,11 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [references/render-status-card.html](../references/render-status-card.html)
 
 ## roles
-- [roles/01-researcher.md](../roles/01-researcher.md)
-- [roles/02-hook.md](../roles/02-hook.md)
-- [roles/03-script.md](../roles/03-script.md)
-- [roles/04-critic.md](../roles/04-critic.md)
-- [roles/05-reference.md](../roles/05-reference.md)
-- [roles/v6/01-reference.md](../roles/v6/01-reference.md)
-- [roles/v6/02-researcher.md](../roles/v6/02-researcher.md)
-- [roles/v6/03-hook.md](../roles/v6/03-hook.md)
-- [roles/v6/04-script.md](../roles/v6/04-script.md)
-- [roles/v6/05-critic.md](../roles/v6/05-critic.md)
+- [roles/01-reference.md](../roles/01-reference.md)
+- [roles/02-researcher.md](../roles/02-researcher.md)
+- [roles/03-hook.md](../roles/03-hook.md)
+- [roles/04-script.md](../roles/04-script.md)
+- [roles/05-critic.md](../roles/05-critic.md)
 - [roles/06-art.md](../roles/06-art.md)
 - [roles/07-voice.md](../roles/07-voice.md)
 - [roles/08-motion.md](../roles/08-motion.md)

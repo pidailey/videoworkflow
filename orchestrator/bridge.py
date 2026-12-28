@@ -24,7 +24,7 @@ _HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _STEP = re.compile(r"[a-z0-9-]{1,50}\Z")
-_STATES = {"pending", "claimed", "done", "skipped", "blocked", "failed", "cancelled"}
+_STATES = {"pending", "claimed", "done", "blocked", "failed", "cancelled"}
 
 
 _RECEIPT_AUD = "pidailey-assignment-selection-v1"
@@ -123,7 +123,7 @@ class TrustedSelectionVerifier:
         return result
 
 
-def public_reference_intake(value, *, version=5):
+def public_reference_intake(value):
     """Validate and canonicalize public YouTube reference; never fetch media.
 
     This describes intake only, not a claim or evidence of the video's contents.
@@ -135,7 +135,7 @@ def public_reference_intake(value, *, version=5):
         raise BridgeError("Only a public HTTPS YouTube video URL is accepted") from None
     if reference is None:
         raise BridgeError("A YouTube reference is required for reference intake")
-    return {"reference": reference, "step_id": "01-reference" if version >= 6 else "05-reference",
+    return {"reference": reference, "step_id": "01-reference",
             "agent": None, "intake_only": True}
 
 
@@ -212,18 +212,8 @@ def _artifact_evidence(run, kind):
 
 def _assignment(run, sid, spec):
     selected = spec["agent"]
-    override = run.state.get("agent_overrides", {}).get(sid)
-    valid = selected is not None
-    entry = None
-    if getattr(run,"manual",lambda:False)():
-        entry = wf.manual_policy.assignment_record(run.state, sid, wf.manual_policy.configured(run.wf))
-        valid = bool(entry and selected == entry.get("agent"))
-    if override is not None:
-        entries = [e for e in run.state.get("assignment_log", []) if e.get("step") == sid]
-        entry = entries[-1] if entries else None
-        valid = bool(entry and entry.get("to") == selected and
-                     isinstance(entry.get("quote"), str) and entry["quote"].strip()
-                     and entry.get("at") and wf.delegated_log_valid(entry, "assignment"))
+    entry = wf.manual_policy.assignment_record(run.state, sid, wf.manual_policy.configured(run.wf))
+    valid = bool(entry and selected == entry.get("agent"))
     claimed = run.st(sid)
     if claimed["state"] in {"claimed", "done"}:
         try:
@@ -241,7 +231,7 @@ def _gate(run, spec):
     state = run.state.get("approvals", {}).get(gate)
     entries = [e for e in run.state.get("approval_log", []) if e.get("gate") == gate]
     entry = entries[-1] if entries else None
-    # Do not turn legacy boolean approvals into shadow authorization: a
+    # The boolean approval alone is not shadow authorization: a
     # current owner review/receipt is necessary for scheduling evidence.
     controller_approved = run.gate_approved(spec)
     exact = bool(entry and isinstance(entry.get("quote"), str) and entry["quote"].strip()
@@ -263,9 +253,7 @@ def _policy(run, spec):
     # commits and revision events do not perturb the per-layer digest.
     tree = getattr(run, "tree", {})
     paths = {"AGENTS.md", "scripts/workflow.py", spec.get("role_file")}
-    if getattr(run,"manual",lambda:False)():
-        paths.add("scripts/assignment_policy.py")
-    if getattr(run,"intake",lambda:False)(): paths.add("scripts/style_manifest.py")
+    paths.update(("scripts/assignment_policy.py","scripts/style_manifest.py","workflow.json"))
     agent_card = {"Muse/Subhajit":"muse", "ChatGPT":"chatgpt", "Claude":"claude", "Gemini":"gemini"}.get(spec["agent"])
     if agent_card:
         paths.add(f"agents/{agent_card}.md")
@@ -293,24 +281,19 @@ def _validate(run, expected_head, expected_revision):
         raise BridgeError("Controller graph does not match state")
     if not isinstance(registry.get("artifacts"), list):
         raise BridgeError("Invalid controller artifact registry")
-    if run.modern():
-        log = state.get("revision_log", [])
-        entry = log[-1] if log else None
-        if not entry or entry.get("revision") != revision or entry.get("state_sha256") != wf.digest({k:v for k,v in state.items() if k!="revision_log"}) or entry.get("artifacts_sha256") != wf.digest(registry):
-            raise BridgeError("Controller revision journal digest mismatch")
+    if state.get("version")!=6:
+        raise BridgeError("Controller schema is unsupported")
+    log = state.get("revision_log", [])
+    entry = log[-1] if log else None
+    if not entry or entry.get("revision") != revision or entry.get("state_sha256") != wf.digest({k:v for k,v in state.items() if k!="revision_log"}) or entry.get("artifacts_sha256") != wf.digest(registry):
+        raise BridgeError("Controller revision journal digest mismatch")
     ref = state.get("reference")
-    if ref:
-        normalized = public_reference_intake(ref)["reference"]
-        if run.modern() and normalized != ref:
-            raise BridgeError("Stored reference URL is not canonical")
-    if state.get("creative", {}).get("mode") == "reference" or state.get("version", 2) >= 6:
-        version = state.get("version", 2)
-        intake_id = "01-reference" if version >= 6 else "05-reference"
-        research_id = "02-research" if version >= 6 else "01-research"
-        if ((state.get("creative", {}).get("mode") == "reference" and not ref)
-                or intake_id not in run.steps or research_id not in run.steps
-                or run.steps[intake_id]["deps"] or intake_id not in run.steps[research_id]["deps"]):
-            raise BridgeError("Canonical reference-first intake graph missing")
+    if ref and public_reference_intake(ref)["reference"] != ref:
+        raise BridgeError("Stored reference URL is not canonical")
+    if ((state.get("creative", {}).get("mode") == "reference" and not ref)
+            or "01-reference" not in run.steps or "02-research" not in run.steps
+            or run.steps["01-reference"]["deps"] or "01-reference" not in run.steps["02-research"]["deps"]):
+        raise BridgeError("Canonical reference-first intake graph missing")
     return revision
 
 
@@ -321,7 +304,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
     Availability remains unknown: the bridge cannot assert a real model probe.
     Every layer is Unassigned unless an authenticated coordinator-issued,
     signed selection receipt proves a manual choice for the verified account.
-    Canonical defaults alone are never used for a selection.
+    No implicit selection.
     Input/gate/receipt digests are computed locally and no private data is emitted.
     """
     try:
@@ -329,7 +312,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
         steps = []
         assignment_valid = {}
         controller_ready = {}
-        agents = set(wf.manual_policy.configured(run.wf)) if getattr(run,"manual",lambda:False)() else {spec["agent"] for spec in run.steps.values() if spec.get("agent")}
+        agents = set(wf.manual_policy.configured(run.wf))
         kinds = sorted({kind for spec in run.steps.values() for kind in (*spec.get("needs", []), *spec.get("produces", []))})
         artifact_cache = {kind: _artifact_evidence(run, kind) for kind in kinds}
         report_cache = {sid: _report(run, sid, artifact_cache) for sid in run.steps}
@@ -347,8 +330,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
             reports_ok = all(r["state"] != "done" or
                              isinstance(r["expected_sha256"], str) and _HEX64.fullmatch(r["expected_sha256"]) and
                              r["actual_sha256"] == r["expected_sha256"] and r["assignment_valid"] and r["products_ok"] for r in reports.values())
-            # v2/v3 reports have no mandatory SHA receipts; they are displayed
-            # as observed but not treated as independently verified inputs.
+            # Missing or changed report SHA evidence never authorizes a job.
             artifacts = {}
             artifacts_ok = True
             for kind in sorted(set(spec.get("needs", []))):
@@ -365,12 +347,12 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
             evidence_ok = bool(assignment_ok and dependencies_ok and reports_ok and artifacts_ok and own_outputs_ok and not other_blockers)
             input_digest = wf.digest({"spec": spec, "assignment_receipt": assignment_receipt,
                 "reports": reports, "artifacts": artifacts, "gate": gate_digest,
-                "policy": _policy(run, spec), "assignment_policy": run.wf.get("manual_assignment_policy") if getattr(run,"manual",lambda:False)() else None, "gate_policy": run.wf.get("gates", {}).get(spec.get("gate")), "creative": run.state.get("creative"),
+                "policy": _policy(run, spec), "assignment_policy": run.wf.get("manual_assignment_policy"), "gate_policy": run.wf.get("gates", {}).get(spec.get("gate")), "creative": run.state.get("creative"),
                 "context": {k: run.state.get(k) for k in ("format","topic","brief","minutes")},
-                **({"intake":run.state.get("intake")} if getattr(run,"intake",lambda:False)() else {}),
-                "reference": run.state.get("reference") if sid == ("01-reference" if run.state.get("version",2)>=6 else "05-reference") else None,
+                "intake":run.state.get("intake"),
+                "reference": run.state.get("reference") if sid == "01-reference" else None,
                 "controller_blocked": bool(other_blockers)})
-            external = getattr(run,"manual",lambda:False)() and wf.manual_policy.external_step(run,sid)
+            external = wf.manual_policy.external_step(run,sid)
             # A manual external handoff may be ready for the human/agent chat,
             # but can never be eligible for a provider-backed shadow job.
             controller_ready[sid] = bool(not external and state == "pending" and evidence_ok and gate_state in {"not_required","approved"} and not controller_blockers)

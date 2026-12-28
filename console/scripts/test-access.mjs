@@ -1,3 +1,4 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -117,7 +118,7 @@ assert.equal((await direct('/hooks/github','POST',{})).status,403);
 assert.equal((await direct('/','POST',{})).status,401);
 console.log('PASS: exact direct browser redirect only; query/fragment privacy, no-store, safe fallback, primary/old alias, recovery toggle and API/assets unaffected.');
 
-const run={run:'example',topic:'test',format:'short',revision:1,steps:{'08-motion':{state:'done'},'09-render-qa':{state:'pending'}},approvals:{render:'pending'}}, roster=[{id:'googledrive_a',email:'example@example.test',label:'Example'}], data={runs:[run],roster,drives:[{...roster[0],files:[{name:'private report'}]}]};
+const run=currentRun({run:'example',topic:'test',doneThrough:'08-motion'}), roster=[{id:'googledrive_a',email:'example@example.test',label:'Example'}], data={runs:[run],roster,drives:[{...roster[0],files:[{name:'private report'}]}]};
 const t=new Date().toISOString();raw.prepare("INSERT INTO sync_inbox(id,payload,created,updated) VALUES(?,?,?,?)").run('job',JSON.stringify(data),t,t);
 await processInbox(env);assert.equal(raw.prepare("SELECT status FROM sync_inbox WHERE id='job'").get().status,'done');assert.equal(raw.prepare("SELECT payload FROM sync_inbox WHERE id='job'").get().payload,'{}');
 const dash=await(await call('/api/dashboard?profile=googledrive_a','GET',undefined,{cookie})).json();assert.equal(dash.workspace.runs[0].revision,1);assert.equal(dash.drive.files[0].name,'private report');
@@ -274,7 +275,7 @@ globalThis.fetch=async(url,opts)=>{
   if(u.pathname.endsWith('/git/trees/'+runs))return Response.json({sha:runs,truncated:false,tree:[{type:'tree',mode:'040000',path:'example',sha:'d'.repeat(40)}]});
   throw Error('Unexpected GitHub request');
  }
- assert(url.startsWith('https://raw.githubusercontent.com/pidailey/videoworkflow/'+event.after+'/runs/example/'));return Response.json(url.endsWith('state.json')?{...run,revision:2,steps:{...run.steps,'09-render-qa':{state:'done'}}}:{artifacts:[]})
+ assert(url.startsWith('https://raw.githubusercontent.com/pidailey/videoworkflow/'+event.after+'/runs/example/'));return Response.json(url.endsWith('state.json')?currentRun({run:run.run,topic:run.topic,revision:2,doneThrough:'09-render-qa',render_backend:'internal'}):{artifacts:[]})
 };
 try{await processInbox(hookEnv)}finally{globalThis.fetch=orig}
 assert.equal(raw.prepare("SELECT status FROM sync_inbox WHERE id LIKE 'github:%'").get().status,'done');

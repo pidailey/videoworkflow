@@ -29,10 +29,10 @@ TOKEN_ENV = "PIDAILEY_FCC_PROXY_TOKEN"
 APPROVED_MODEL_CATALOG = {}
 PROVIDERS = ("nvidia_nim", "openrouter_free")
 TASKS = {
-    "research_ideas": ("01-research", "Suggest two hypothetical angles for a toy paper windmill. Do not claim research or facts."),
-    "hook_ideas": ("02-hooks", "Draft two original short hooks about a fictional paper windmill."),
-    "script_draft": ("03-script", "Write a brief original fictional description of a paper windmill on a desk."),
-    "script_critique": ("04-critic", "Critique this synthetic sentence for clarity: A paper windmill turns in the breeze."),
+    "research_ideas": ("02-research", "Suggest two hypothetical angles for a toy paper windmill. Do not claim research or facts."),
+    "hook_ideas": ("03-hooks", "Draft two original short hooks about a fictional paper windmill."),
+    "script_draft": ("04-script", "Write a brief original fictional description of a paper windmill on a desk."),
+    "script_critique": ("05-critic", "Critique this synthetic sentence for clarity: A paper windmill turns in the breeze."),
     "package_ideas": ("10-package", "Suggest two titles for a fictional paper-windmill video."),
 }
 ATTESTATIONS = (

@@ -48,7 +48,7 @@ def parser():
         if name in ("prepare", "claim", "complete", "checkpoint", "resume", "reserve-upload"):
             c.add_argument("--agent", required=True)
         if name == "render":
-            c.add_argument("--agent", help="explicit selected renderer for v5 runs")
+            c.add_argument("--agent", help="explicit selected renderer")
         if name in ("claim", "complete", "checkpoint", "render", "reserve-upload"):
             c.add_argument("--revision", required=True, type=int)
             c.add_argument("--head", required=True)

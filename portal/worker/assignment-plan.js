@@ -36,7 +36,7 @@ function safeProjection(j,run){
  return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,...(reviewToken(j.source_review)?{source_review:j.source_review}:{}),fresh:j.fresh,layers}
 }
 
-const formats=new Set(['short','video','clip','v6-short','v6-video','v6-clip']),draftId=run=>/^draft-(?:v6-)?(short|video|clip)$/.test(run);
+const formats=new Set(['current-short','current-video','current-clip']),draftId=run=>/^draft-current-(short|video|clip)$/.test(run);
 function sameLiveSource(a,b){
  if(!a||!b)return a===b;
  const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
@@ -72,6 +72,7 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
   const parameter=blueprint?'format':'run',input=url.searchParams.get(parameter);
   if(url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(x=>x!==parameter)||(blueprint?!formats.has(input):!scopeId(input)))return err(400,'Invalid request');
   const run=blueprint?'draft-'+input:input;
+  if(!blueprint&&run.startsWith('draft-')&&!/^draft-current-(short|video|clip)$/.test(run))return err(404,'Plan unavailable');
   let account;try{account=await resolve(req,env)}catch{return err(503,'Assignment planning unavailable')}
   if(!account)return err(401,'Sign in required');
   if(!approved(account,write))return err(403,'Assignment access denied');
@@ -97,6 +98,7 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
     return err(503,'Assignment planning unavailable')
    }
    if(source&&source.run_id!==run)return err(503,'Assignment source unavailable');
+   if(!source&&!blueprint&&!draftId(run))return await authorizedRun(env,run)?err(503,'Canonical assignment source unavailable'):err(404,'Plan unavailable for this run');
    if(!source&&!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
    if(write&&!blueprint&&(!!source!==Object.hasOwn(body,'expected_source_review')))return err(400,'Invalid source review');
    const accountId='portal-'+account.id,subject='portal-account-'+account.id,role=account.access==='full'?'planner':'viewer';

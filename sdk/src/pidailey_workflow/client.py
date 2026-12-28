@@ -14,8 +14,8 @@ from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
 from .account_tools import (
-    ID as ACCOUNT_ID, RUN as PLAN_RUN, STEP as PLAN_STEP, AGENT as PLAN_AGENT,
-    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, REVIEW,
+    ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
+    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, REVIEW, FULL_STEPS, RUN_SCHEMA, graph, draft_format,
     matches, integer, plan_projection, manual_assignment_projection, assignment_rows,
     users_projection, user_mutation_projection,
 )
@@ -34,13 +34,11 @@ USER_AGENT = f"pidailey-workflow/{_VERSION} (+https://github.com/pidailey/videow
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
-_STEP = re.compile(r"[a-z0-9-]{1,50}")
-_STATES = frozenset(("pending", "ready", "claimed", "done", "completed",
-                     "skipped", "blocked", "approved", "cancelled", "failed"))
-_FORMATS = frozenset(("short", "video", "clip", "workflow"))
+_STATES = frozenset(("pending", "claimed", "done", "blocked"))
+_FORMATS = frozenset(DRAFT_FORMATS)
 _PROVIDERS = frozenset(("google", "github", "apple"))
 _ACCESS = frozenset(("none", "read_only", "full"))
-_AGENTS = frozenset((*MANUAL_AGENTS, "Muse", "Unassigned"))
+_AGENTS = frozenset((*MANUAL_AGENTS, "Unassigned"))
 _RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
 _DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
 _MAX_RESPONSE = 512 * 1024
@@ -337,37 +335,39 @@ class WorkflowClient:
             if rows or (status == "pending" and access != "none"):
                 raise ProtocolError("Restricted account returned unexpected run data or access.")
             return {"status": status, "access": access, "email": email, "runs": []}
-        safe = []
+        safe, seen_runs = [], set()
         for row in rows:
             if not isinstance(row, dict):
                 raise ProtocolError("Invalid run summary.")
             name, fmt, steps = row.get("name"), row.get("format"), row.get("steps")
-            if (not isinstance(name, str) or not _RUN.fullmatch(name)
+            if (not isinstance(name, str) or not _RUN.fullmatch(name) or name.startswith("draft-") or name in seen_runs
                     or not isinstance(fmt, str) or fmt not in _FORMATS
-                    or not isinstance(steps, list) or len(steps) > 30):
+                    or not isinstance(steps, list) or len(steps) != len(graph(fmt))):
                 raise ProtocolError("Invalid run summary.")
             version, revision = row.get("version"), row.get("revision")
-            if ("version" in row and (type(version) is not int or version not in (2, 3, 4, 5, 6))
-                    or "revision" in row and not integer(revision, 1)):
-                raise ProtocolError("Invalid run schema or revision.")
-            projected = []
+            if type(version) is not int or version != RUN_SCHEMA or not integer(revision, 1):
+                raise ProtocolError("Unsupported run schema or invalid revision.")
+            seen_runs.add(name)
+            expected, seen_steps, projected = graph(fmt), set(), []
             for step in steps:
                 if not isinstance(step, dict):
                     raise ProtocolError("Invalid step summary.")
                 sid, state = step.get("id"), step.get("state")
-                if (not isinstance(sid, str) or not _STEP.fullmatch(sid)
+                if (not isinstance(sid, str) or sid not in expected or sid in seen_steps
                         or not isinstance(state, str) or state not in _STATES):
                     raise ProtocolError("Invalid step summary.")
+                seen_steps.add(sid)
                 item = {"id": sid, "state": state}
                 agent = step.get("agent")
                 if isinstance(agent, str) and agent in _AGENTS:
                     item["agent"] = agent
-                    if version in (5, 6) and agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
+                    if agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
                         item["assignment_mode"] = "manual_external"
                 projected.append(item)
-            safe.append({"name": name, "format": fmt, "steps": projected,
-                         **({"version": version} if "version" in row else {}),
-                         **({"revision": revision} if "revision" in row else {})})
+            # The numeric wire discriminator is validated, not exposed in public output.
+            if seen_steps != set(expected):
+                raise ProtocolError("Invalid run graph.")
+            safe.append({"name": name, "format": fmt, "steps": projected, "revision": revision})
         return {"status": status, "access": access, "email": email, "runs": safe}
 
     def _approved_workspace(self, *, full=False):
@@ -405,7 +405,7 @@ class WorkflowClient:
         return _resource_summary(payload)
 
     def _plan_workspace(self, run, *, full=False):
-        if not matches(PLAN_RUN, run):
+        if not matches(PLAN_RUN, run) or (run.startswith("draft-") and run not in DRAFTS):
             raise ValueError("Invalid plan run name")
         workspace = self._approved_workspace(full=full)
         if run not in DRAFTS and not any(r["name"] == run for r in workspace["runs"]):
@@ -416,27 +416,31 @@ class WorkflowClient:
         """Read the account's own plan and exact live-source review, if any."""
         workspace = self._plan_workspace(run)
         data, _ = self._request("GET", "/api/assignment-plan?run=" + run, 200, authenticated=True)
-        return plan_projection(data, run, full=workspace["access"] == "full")
+        fmt = draft_format(run) or next(r["format"] for r in workspace["runs"] if r["name"] == run)
+        return plan_projection(data, run, full=workspace["access"] == "full", format=fmt)
 
     def create_assignment_draft(self, format, *, confirmed=False):
         """Create or refresh an account-only draft, never a canonical run."""
         if format not in DRAFT_FORMATS or confirmed is not True:
             raise ValueError("Draft format and explicit confirmation required")
         self._approved_workspace(full=True)
-        data, _ = self._request("POST", "/api/assignment-blueprint?format=" + format, 200,
+        data, _ = self._request("POST", "/api/assignment-blueprint?format=current-" + format, 200,
                                 body={"confirmed": True}, authenticated=True)
-        return plan_projection(data, "draft-" + format, full=True)
+        return plan_projection(data, "draft-current-" + format, full=True, format=format)
 
     def assign_agent(self, run, assignment_id, agent_id, *, expected_plan_revision,
                      expected_source_revision, expected_source_review=None, confirmed=False):
         """Save a reviewed private shadow choice; never change canonical Git state."""
-        if (confirmed is not True or not matches(PLAN_STEP, assignment_id) or
+        if (confirmed is not True or not isinstance(assignment_id, str) or assignment_id not in FULL_STEPS or
                 not matches(PLAN_AGENT, agent_id) or not integer(expected_plan_revision) or
                 not integer(expected_source_revision) or
                 (expected_source_review is not None and
                  (run in DRAFTS or not matches(REVIEW, expected_source_review)))):
             raise ValueError("Invalid assignment or missing confirmation/revisions")
-        self._plan_workspace(run, full=True)
+        workspace = self._plan_workspace(run, full=True)
+        fmt = draft_format(run) or next(r["format"] for r in workspace["runs"] if r["name"] == run)
+        if assignment_id not in graph(fmt):
+            raise ValueError("Assignment is not in this run graph")
         body = {"assignment_id": assignment_id, "agent_id": agent_id,
                 "expected_plan_revision": expected_plan_revision,
                 "expected_source_revision": expected_source_revision, "confirmed": True}
@@ -444,25 +448,25 @@ class WorkflowClient:
             body["expected_source_review"] = expected_source_review
         data, _ = self._request("POST", "/api/assignment-plan?run=" + run, 200,
                                 body=body, authenticated=True)
-        return plan_projection(data, run, full=True)
+        return plan_projection(data, run, full=True, format=fmt)
 
     def assign_live_agent(self, run, assignment_id, agent_id, *, expected_source_revision,
                           expected_source_review, confirmed=False):
-        """Record or explicitly clear a pending v5 or v6 canonical manual handoff.
+        """Record or explicitly clear a pending canonical manual handoff.
 
         Re-use only the exact source revision and review returned by a reviewed
         assignment_plan. None explicitly clears; never dispatches or authorizes
         provider execution. Conflicts and unavailable publication are not retried.
         """
-        if (not matches(PLAN_RUN, run) or run in DRAFTS or
-                confirmed is not True or not matches(PLAN_STEP, assignment_id) or
+        if (not matches(PLAN_RUN, run) or run.startswith("draft-") or
+                confirmed is not True or not isinstance(assignment_id, str) or assignment_id not in FULL_STEPS or
                 (agent_id is not None and agent_id not in MANUAL_AGENTS) or
                 not integer(expected_source_revision, 1) or not matches(REVIEW, expected_source_review)):
             raise ValueError("Invalid live assignment or missing exact source review/confirmation")
         workspace = self._plan_workspace(run, full=True)
         item = next(r for r in workspace["runs"] if r["name"] == run)
-        if item.get("version") not in (5, 6):
-            raise ValueError("Canonical manual handoff requires a supported v5 or v6 shared run")
+        if assignment_id not in graph(item["format"]):
+            raise ValueError("Assignment is not in this run graph")
         if item.get("revision", 0) > expected_source_revision:
             raise HTTPStatusError(409)
         body = {"assignment_id": assignment_id, "agent_id": agent_id, "confirmed": True,

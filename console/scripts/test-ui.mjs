@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
+import {currentRun} from './current-run-fixture.mjs';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -377,32 +378,26 @@ console.log('PASS: identity redaction preserves numerical metrics through pendin
 
 
 
-// Release 41: parallel optional branch, true terminal skip state, and fixed owner gates.
+// Current graph: mandatory intake, true dependency readiness, and owner gates.
 const {statusFor}=await import('../worker/studio.js');
-const ids=['01-research','02-hooks','03-script','04-critic','05-reference','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'];
-const modern={run:'example',version:4,revision:3,format:'short',approvals:{topic:'approved',storyline:'pending',render:'pending',final:'pending'},steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}]))};
-modern.steps['01-research'].state='done';modern.steps['05-reference'].state='skipped';
-let view=statusFor(modern);
-assert.equal(view.completed,1);assert.equal(view.skipped,1);assert.equal(view.done,2);
-assert.equal(view.steps.find(s=>s.id==='05-reference').state,'skipped');
-assert.deepEqual(view.steps.find(s=>s.id==='06-art').deps,['04-critic','05-reference']);
-assert.equal(view.next.id,'02-hooks');assert(view.next.ready);
-modern.steps['02-hooks'].state='done';modern.steps['05-reference'].state='pending';
-view=statusFor(modern);
-assert(view.steps.find(s=>s.id==='03-script').ready);assert(view.steps.find(s=>s.id==='05-reference').ready);
+const initial=currentRun({run:'example',revision:1,approvals:{topic:'approved'}});
+let view=statusFor(initial);
+assert.equal(view.completed,0);assert.equal(view.skipped,0);assert.equal(view.done,0);
+assert.equal(view.next.id,'01-reference');assert(view.next.ready);
+assert.deepEqual(view.steps.find(s=>s.id==='02-research').deps,['01-reference']);
+assert.equal(view.steps.find(s=>s.id==='01-reference').gate,null);
+const afterIntake=currentRun({run:'example',revision:2,doneThrough:'01-reference',approvals:{topic:'approved'}});
+view=statusFor(afterIntake);
+assert.equal(view.completed,1);assert.equal(view.done,1);assert.equal(view.skipped,0);
+assert.equal(view.next.id,'02-research');assert(view.next.ready);
 assert(!view.steps.find(s=>s.id==='06-art').ready);
-for(const id of ['03-script','04-critic','05-reference'])modern.steps[id].state='done';
-assert.equal(statusFor(modern).waiting,'Storyline approval required');
-for(const id of ids)modern.steps[id].state=id==='05-reference'?'skipped':'done';
+const beforeStory=currentRun({run:'example',revision:3,doneThrough:'05-critic'});
+assert.equal(statusFor(beforeStory).waiting,'Storyline approval required');
+assert.deepEqual(statusFor(beforeStory).steps.find(s=>s.id==='06-art').deps,['05-critic','01-reference']);
+const modern=currentRun({run:'example',revision:4,doneThrough:'12-upload'});
 assert.equal(statusFor(modern).percent,100);assert.equal(statusFor(modern).next,undefined);
-const intakeFirst=statusFor({version:4,format:'short',creative:{mode:'reference'},steps:Object.fromEntries(ids.map(k=>[k,{state:'pending'}]))});
-assert.equal(intakeFirst.next.id,'05-reference');
-assert.deepEqual(intakeFirst.steps.find(s=>s.id==='01-research').deps,['05-reference']);
-assert.equal(intakeFirst.steps.find(s=>s.id==='05-reference').gate,null);
-const legacy={...modern,version:3,steps:{...modern.steps,'05-reference':{state:'pending'}}};
-assert.deepEqual(statusFor(legacy).steps.find(s=>s.id==='05-reference').deps,['04-critic']);
-assert.equal(statusFor(legacy).steps.find(s=>s.id==='05-reference').gate,'storyline');
-console.log('PASS: v4 optional parallel branch, real dependency readiness, skipped terminal states and legacy v3 gate discipline.');
+assert.equal(statusFor({...modern,version:5}).total,0);
+console.log('PASS: mandatory intake, current dependency readiness, owner gates, completion, and retired graph rejection.');
 
 const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
 const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(opened=false){'));
@@ -411,11 +406,11 @@ const techFixture="let monitorPermissions=null;"+techCode;
 const dctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
 dctx.qa=()=>'<p>Read-only QA</p>';vm.runInContext(techFixture+toolsCode,dctx);
 assert(vm.runInContext('validGraph(graphDependencies(null))',dctx));
-assert(!vm.runInContext('validGraph({"01-research":["02-hooks"],"02-hooks":["01-research"]})',dctx));
-assert(!vm.runInContext('validGraph({"01-research":["unknown"]})',dctx));
-assert.equal(vm.runInContext('graphDependencies(null)["02-research"][0]',dctx),'01-reference');
+assert(!vm.runInContext('validGraph({"01-reference":["02-research"],"02-research":["01-reference"]})',dctx));
+assert(!vm.runInContext('validGraph({"01-reference":["unknown"]})',dctx));
+assert.equal(vm.runInContext('graphDependencies(null)["02-research"][0]',dctx),'01-reference');assert(!vm.runInContext('validGraph({"01-research":[]})',dctx));assert.equal(vm.runInContext('persistedDesk({blueprint:{"01-research":[]}}).blueprint["01-research"].length',dctx),0);
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtu.be/abcdefghijk"}).reference',dctx),'https://youtu.be/abcdefghijk');
-assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"clip",brief:"B",reference:"https://youtu.be/abcdefghijk"})',dctx),null);
+assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"clip",brief:"B",reference:"https://youtu.be/abcdefghijk"}).reference',dctx),'https://youtu.be/abcdefghijk');
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtube.com/"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("assets",{name:"A",kind:"Footage",rights:"Owner authorized",source:"javascript:alert(1)"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("ideas",{title:"A",why:"B",hook:4,fit:3,confidence:2}).score',dctx),9);
@@ -425,7 +420,7 @@ dctx.rendererFixture=rendererFixture;
 assert.equal(vm.runInContext('normalizeDraft("provider",rendererFixture).primary',dctx),'Better Colab MCP');
 assert.equal(vm.runInContext('normalizeDraft("provider",{...rendererFixture,primary:"Google Colab"})',dctx),null);
 assert.equal(vm.runInContext('persistedDesk({provider:[{...rendererFixture,primary:"Google Colab"}]}).provider[0].primary',dctx),'Google Colab');
-assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab (legacy, retired)');
+assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab (retired)');
 assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Better Colab MCP');
 {
  const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
@@ -434,9 +429,9 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
  const out=vm.runInContext(renderBackendCode+source+';current()',renderCtx);
  assert.match(out,/data-kind="render_backend" data-value="internal">Internal Hardware/);
  assert.match(out,/data-kind="render_backend" data-value="better_colab_mcp">Better Colab MCP/);
- assert(!out.includes('data-value="colab"'));assert(out.includes('Google Colab (legacy, retired)'));
+ assert(!out.includes('data-value="colab"'));assert(out.includes('Google Colab (retired)'));
  for(const statement of ['execution is unavailable until a permitted runtime is connected and verified','Free T4 is not guaranteed','Free T4 only; no paid compute or unpermitted remote automation','Runtime not verified','execution unverified'])assert(!out.includes(statement),statement);
- sample.render_backend='better_colab_mcp';assert(!vm.runInContext('current()',renderCtx).includes('Google Colab (legacy, retired)'));
+ sample.render_backend='better_colab_mcp';assert(!vm.runInContext('current()',renderCtx).includes('Google Colab (retired)'));
  sample.view.waiting=null;sample.view.next={id:'09-render-qa',state:'pending',ready:true,label:'Render QA',agent:'Muse'};const chosen=vm.runInContext('current()',renderCtx);assert(!chosen.includes('data-kind="render_backend"'));assert(chosen.includes('Pending'));assert(!chosen.includes('Ready'));assert(!chosen.includes('In progress'));assert(!chosen.includes('Runtime not verified'));assert(!chosen.includes('Free T4 is not guaranteed'));
  sample.render_backend='internal';const internal=vm.runInContext('current()',renderCtx);assert(internal.includes('Pending'));assert(!internal.includes('Ready'));assert.equal(chosen.replace('Better Colab MCP','Internal Hardware'),internal);
  sample.render_backend='better_colab_mcp';sample.view.next={...sample.view.next,state:'blocked',ready:false,note:'Actual runtime error: job returned 503'};const failure=vm.runInContext('current()',renderCtx);assert(failure.includes('Actual runtime error: job returned 503'));assert(failure.includes('Blocked'));
@@ -445,7 +440,7 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
  sample.view.next=null;sample.view.steps[0].state='done';assert(vm.runInContext('current()',renderCtx).includes('Complete'));
  const nodeSource=app.slice(app.indexOf('function nodeClass('),app.indexOf('function pipeline('));
  assert.equal(vm.runInContext(nodeSource+";nodeClass({id:'09-render-qa',state:'pending',ready:true},null)",renderCtx),'pending');
- assert.equal(vm.runInContext("nodeClass({id:'05-reference',state:'pending',ready:true},null)",renderCtx),'ready');
+ assert.equal(vm.runInContext("nodeClass({id:'01-reference',state:'pending',ready:true},null)",renderCtx),'ready');
 }
 {
  const source=app.slice(app.indexOf('async function request(kind'),app.indexOf('function requests(){'));
@@ -461,9 +456,9 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
  c.data.runFreshness.pending=true;assert(vm.runInContext('current()',c).includes('not yet verified'));
 }
 {
- const stage=app.slice(app.indexOf('function ongoingRuns(){'),app.indexOf('const COVER='));
+ const stage=app.slice(app.indexOf('function ongoingRuns(){'),app.indexOf('let assignmentStatus='));
  const liveCode=app.slice(app.indexOf('function live(){'),app.indexOf('function qa(){'));
- const pending={run:'pending-manual-run',topic:'Pending manual run',view:{done:1,total:12,percent:8,next:{label:'Reference',agent:'Unassigned',state:'pending'},steps:Array.from({length:12},(_,i)=>({id:'step-'+i,state:i===4?'skipped':'pending',agent:'Unassigned'}))}};
+ const pending={run:'pending-manual-run',topic:'Pending manual run',view:{done:1,total:12,percent:8,next:{label:'Reference',agent:'Unassigned',state:'pending'},steps:Array.from({length:12},(_,i)=>({id:'step-'+i,state:i===0?'done':'pending',agent:'Unassigned'}))}};
  const c=vm.createContext({data:{workspace:{runs:[]},runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true},requests:[]},esc:String,stat:(v,t)=>String(v)+' '+t,card:(t,b)=>t+b,pill:(x,t)=>t,fmt:String});
  vm.runInContext(freshnessCode+stage+liveCode,c);let out=vm.runInContext('live()',c);assert(out.includes('— Ongoing runs'));assert(!out.includes('No ongoing runs.'));
  c.data.workspace.runs=[pending];out=vm.runInContext('live()',c);assert(out.includes('1 Ongoing runs'));assert(out.includes('0 In progress'));assert(out.includes('Pending manual run'));assert(!out.includes('Gemini'));

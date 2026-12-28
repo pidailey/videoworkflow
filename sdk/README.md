@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.2.1`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.2.2`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -27,7 +27,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Version 1.2.1 supports both historical v5 and reference-first v6 shared runs. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Version 1.2.2 supports the current reference-first workflow. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
 
 ## Commands
 
@@ -61,9 +61,9 @@ already have reached the server; wait for email before retrying.
 - `assignments [RUN]`: recorded AI agent assignments and step states.
 - `resources`: authorized aggregate resource monitor (Full access only).
 - `plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
-- `draft FORMAT`: create/refresh your unassigned v6-short, v6-video or v6-clip draft (Full; confirm; legacy short/video/clip also supported).
+- `draft FORMAT`: create/refresh your unassigned short, video or clip draft (Full; confirm).
 - `assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
-- `assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending v5 or v6 shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
+- `assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
 - `users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
 - `approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
 - `set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
@@ -88,20 +88,20 @@ private Console retains its existing master/Drive authentication.
 
 ### Plan and user management
 
-Inside `pidailey login`, use `draft v6-short` (Full) to create an all-Unassigned
-reference-first account draft. `plan draft-v6-short` returns its current `plan_revision`,
+Inside `pidailey login`, use `draft short` (Full) to create an all-Unassigned
+reference-first account draft. `plan draft-current-short` returns its current `plan_revision`,
 `source_revision`, layers, assignments and candidate agent availability.
 Choose an eligible agent explicitly and use the returned revisions, for example:
 
 ```text
-assign draft-v6-short 01-reference Gemini 0 0
+assign draft-current-short 01-reference Gemini 0 0
 ```
 
-Use `draft short`, `draft video` or `draft clip` only for legacy drafts; existing draft IDs remain unchanged. New v6 drafts support `v6-short`, `v6-video` and `v6-clip`. Only use the displayed revisions; the example is not a default selection.
+Use `draft short`, `draft video` or `draft clip`. Only use the displayed revisions; the example is not a default selection.
 Planned choices need separate canonical review and may be unverified. No agent
 is dispatched. The CLI asks for exact `CONFIRM` before a draft or assignment change.
 
-For a v5 or v6 shared run, `plan RUN` returns its actual graph and current
+For a shared run, `plan RUN` returns its actual graph and current
 `source_revision`, `source_review`, recorded `canonical_agent`, and
 `manual_available` when the server has the required GitHub publication capability.
 Review the pending layer and its exact source. Only then use:

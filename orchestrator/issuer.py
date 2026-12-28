@@ -1,4 +1,4 @@
-"""Private receipt issuer for canonical v5 assignment. No public endpoint.
+"""Private receipt issuer for canonical assignment. No public endpoint.
 
 Only a trusted server may supply the authority resolver and operator profile.
 There is deliberately no default authority, provider, credential or CLI.
@@ -111,7 +111,7 @@ def _source(root, run_name, sid, agent, head, revision, quote):
     run = wf.Run(root, run_name).load()
     if run.state["revision"] != revision or sid not in run.steps:
         _deny()
-    # Both exact current canonical source and pending v5 layer are required.
+    # Both exact current canonical source and pending layer are required.
     digest = policy.intent(run, sid, agent, head, quote)
     return run, digest
 

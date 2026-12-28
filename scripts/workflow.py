@@ -40,18 +40,8 @@ def file_sha256(path):
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
-# Owner-authorized, run-scoped overrides; motion defaults to Muse.
-COVER = {"06-art": ("Claude", "Muse/Subhajit"),
-         "08-motion": ("Claude", "Muse/Subhajit"),
-         "12-upload": ("Claude", "ChatGPT")}
-
-def cover_agent(sid, agent):
-    for name in COVER.get(sid, ()):
-        if agent.strip().lower() in [x.lower() for x in [name, *name.split("/")]]:
-            return name
-    raise Err(f"invalid cover assignment for {sid}: {agent}")
 RENDER_BACKENDS = ("internal", "better_colab_mcp")
-HISTORICAL_RENDER_BACKENDS = (*RENDER_BACKENDS, "colab")
+
 DELEGATED_SCOPE = "delegated_full"
 
 def delegated_receipt(kind, value, revision):
@@ -64,11 +54,8 @@ def delegated_log_valid(entry, kind):
     if entry["authorization_scope"] != DELEGATED_SCOPE or type(rev) is not int or rev < 1: return False
     if kind == "approval":
         value = entry.get("backend")
-        return entry.get("gate") == "render" and value in HISTORICAL_RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
-    target = entry.get("to")
-    sid = entry.get("step")
-    if not isinstance(target, str) or not isinstance(sid, str) or target not in COVER.get(sid, ()): return False
-    return entry.get("quote") == delegated_receipt("reassign", sid+":"+target.split("/")[0], rev)
+        return entry.get("gate") == "render" and value in RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
+    return False  # assignment evidence is separately verified by the signed assignment policy
 
 def delegated_evidence(args, kind, value, revision):
     if not args.delegated_full: return {}
@@ -94,21 +81,14 @@ def jload(p, default=None):
 
 def jdump(p, d): write(p, json.dumps(d, indent=1, ensure_ascii=False) + "\n")
 
-# Canonical identifiers are version-bound, never aliases accepted from an
-# owner or receipt. Map internal semantic checks only; external IDs must match
-# the selected graph. Historical journals and reports keep their exact names.
-V6_IDS = {"05-reference":"01-reference", "01-research":"02-research",
-          "02-hooks":"03-hooks", "03-script":"04-script", "04-critic":"05-critic"}
+# The standalone production graph uses a private integrity schema marker.
+# The marker is not a user-facing workflow version or alternate model.
+SCHEMA=manual_policy.VERSION
 
 def definition(root, version=None):
-    root=Path(root)
-    wf=jload(root/"workflow.json")
-    if version is None: return wf
-    if type(version) is not int or version < 2 or version > wf["version"]:
-        raise Err("unsupported recorded workflow version")
-    if wf["version"] >= 6 and version < 6:
-        wf=jload(root/"workflow-v5.json")
-        if wf.get("version") != 5: raise Err("historical workflow definition is not v5")
+    wf=jload(Path(root)/"workflow.json")
+    if type(wf.get("version")) is not int or wf["version"] != SCHEMA or (version is not None and (type(version) is not int or version != SCHEMA)):
+        raise Err("unsupported workflow integrity schema")
     return wf
 
 class Run:
@@ -120,46 +100,29 @@ class Run:
         self.steps = {s["id"]: s for s in self.wf["steps"]}
     def use(self, fmt):
         if fmt not in self.wf["formats"]: raise Err(f"unknown format {fmt}")
-        f = self.wf["formats"][fmt]; skip = f.get("skip", [])
-        self.steps = {}
-        manual = self.manual()
-        roster = manual_policy.configured(self.wf) if manual else None
+        f=self.wf["formats"][fmt]; skip=f.get("skip",[])
+        self.steps={}
+        state=getattr(self,"state",None)
+        roster=manual_policy.configured(self.wf)
+        if state and "agent_overrides" in state: raise Err("only signed manual assignments allowed")
         for s in self.wf["steps"]:
             if s["id"] in skip: continue
-            s = {**s, **f.get("steps", {}).get(s["id"], {})}
-            if getattr(self, "state", {}).get("creative"):
-                s = {**s, **self.wf["creative_flow"].get(s["id"], {})}
-            # Existing v2/v3 states keep their original graph. Do not reinterpret
-            # historical approvals or auto-skip an in-flight reference.
-            if getattr(self, "state", {}).get("version", self.wf["version"]) < 4:
-                if s["id"] == "05-reference":
-                    s = {**s, "deps": ["04-critic"], "gate": "storyline", "inputs": ["03-script:full", "04-critic"], "role": "Reference Analyst",
-                         "done": "Legacy reference stage: shot table, pacing/caption/audio observations, match/gap statement. Use only lawful references and original assets; see references/rea-video.md."}
-                    s.pop("optional", None)
-                if s["id"] == "06-art": s = {**s, "deps": ["05-reference"], "gate": None}
-                if s["id"] == "09-render-qa" and fmt=="clip": s["produces"]=["timestamps","final_video"]
-            s["deps"] = [d for d in s["deps"] if d not in skip]
-            s["inputs"] = [i for i in s["inputs"] if i.split(":")[0] not in skip]
-            override = getattr(self, "state", {}).get("agent_overrides", {}).get(s["id"])
-            if manual:
-                if override is not None: raise Err("v5 manual assignments cannot use legacy overrides")
-                record = manual_policy.assignment_record(self.state, s["id"], roster)
-                s["agent"] = record["agent"] if record else None
-            elif override is not None:
-                s["agent"] = cover_agent(s["id"], override)
-            self.steps[s["id"]] = s
-        unknown = set(getattr(self, "state", {}).get("agent_overrides", {})) - set(self.steps)
-        if unknown: raise Err(f"unknown cover step: {', '.join(sorted(unknown))}")
-        if manual and set(self.state["manual_assignments"]) != set(self.steps): raise Err("manual assignment map differs from workflow graph")
-    def manual(self): return getattr(self, "state", {}).get("version", 0) >= manual_policy.VERSION
-    def v6(self): return getattr(self, "state", {}).get("version", self.wf["version"]) >= 6
-    def sid(self, legacy_id): return V6_IDS.get(legacy_id, legacy_id) if self.v6() else legacy_id
-    def semantic_step(self, sid):
-        return next((old for old, new in V6_IDS.items() if new == sid), sid) if self.v6() else sid
-    def intake(self): return self.state.get("intake", {}).get("version") == (2 if self.v6() else 1)
-    def direct_intake(self): return self.v6() and self.intake() and not self.reference_intake()
+            s={**s, **f.get("steps",{}).get(s["id"],{})}
+            if state and state.get("creative"): s={**s,**self.wf["creative_flow"].get(s["id"],{})}
+            s["deps"]=[d for d in s["deps"] if d not in skip]
+            s["inputs"]=[i for i in s["inputs"] if i.split(":")[0] not in skip]
+            record=manual_policy.assignment_record(state,s["id"],roster) if state is not None else None
+            s["agent"]=record["agent"] if record else None
+            self.steps[s["id"]]=s
+        if state is not None and set(state["manual_assignments"])!=set(self.steps):
+            raise Err("manual assignment map differs from workflow graph")
+    # These caller helpers identify capabilities of this single graph, not
+    # alternative graph versions. No legacy implementation or fallback exists.
+    def manual(self): return True
+    def modern(self): return True
+    def intake(self): return self.state.get("intake",{}).get("version")==2
+    def direct_intake(self): return self.intake() and not self.reference_intake()
     def check_intake(self):
-        if not self.v6(): return
         i=self.state.get("intake", {})
         kind=i.get("source_kind")
         ref=self.state.get("reference")
@@ -169,24 +132,24 @@ class Run:
                 and type(i.get("topic_confirmed")) is bool and kind in ("topic","reference","clip_source")
                 and (i["topic_confirmed"] == bool(isinstance(self.state.get("topic"),str) and self.state["topic"].strip()))
                 and (not i["topic_confirmed"] or isinstance(i.get("topic_quote"),str) and i["topic_quote"].strip())):
-            raise Err("v6 intake choice or topic confirmation is invalid")
+            raise Err("Intake choice or topic confirmation is invalid")
         if kind=="topic" and ref or kind!="topic" and (not ref or public_reference(ref)!=ref):
-            raise Err("v6 intake reference/source choice is invalid")
+            raise Err("Intake reference/source choice is invalid")
         if fmt=="clip":
             if kind=="reference" or c is not None: raise Err("clip intake cannot authorize visual style extraction")
         elif kind=="clip_source" or not isinstance(c,dict) or c.get("mode") not in ("reference","original","default","saved") or (c.get("mode")=="reference")!=(kind=="reference"):
-            raise Err("v6 intake and creative direction do not match")
+            raise Err("Intake and creative direction do not match")
         if isinstance(c,dict) and kind!="reference" and "style_manifest" in c:
             raise Err("non-reference intake cannot claim a reference publication manifest")
-        if self.st(self.sid("05-reference"))["state"]=="skipped":
-            raise Err("v6 intake is required and cannot be skipped")
+        if any(v.get("state") not in ("pending","claimed","done","blocked") for v in self.state["steps"].values()):
+            raise Err("invalid workflow stage state; intake is required")
 
     def reference_intake(self): return self.intake() and self.state.get("creative", {}).get("mode") == "reference"
     def pinned_style(self):
         if not self.reference_intake(): return None
         c=self.state["creative"]
-        report=self.dir / self.step(self.sid("05-reference"))["report"]
-        if self.st(self.sid("05-reference"))["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st(self.sid("05-reference")).get("report_sha256"):
+        report=self.dir / self.step("01-reference")["report"]
+        if self.st("01-reference")["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st("01-reference").get("report_sha256"):
             raise Err("Verify the current reference style before research or production")
         try:
             proof=style_manifest.verify(self.root,c.get("style_manifest"),c.get("presets"),file_sha256(report))
@@ -198,23 +161,24 @@ class Run:
         return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
-        self.wf = definition(self.root, self.state.get("version", 2))
+        if self.state.get("version") != SCHEMA: raise Err("unsupported run integrity schema")
+        self.wf = definition(self.root, self.state["version"])
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
-        if self.manual():
-            self.check_intake()
-            logs=self.state.get("revision_log", [])
-            entry=logs[-1] if logs else {}
-            if (entry.get("revision")!=self.state["revision"] or entry.get("state_sha256")!=digest({k:v for k,v in self.state.items() if k!="revision_log"})
-                    or entry.get("artifacts_sha256")!=digest(self.arts)):
-                raise Err("v5 controller revision journal mismatch")
-            if set(self.state.get("steps",{}))!=set(self.steps): raise Err("v5 step graph differs from state")
-            for sid,v in self.state["steps"].items():
-                record=self.state["manual_assignments"][sid]
-                if manual_policy.external(record) and record["source_revision"] >= self.state["revision"]:
-                    raise Err("manual external record must follow its reviewed revision")
-                if v["state"] in ("claimed","done"): check_agent(self.steps[sid],v.get("agent"))
-                if v["state"]=="blocked" and not self.steps[sid].get("agent"): raise Err("unassigned v5 layer cannot be blocked by an agent")
+        self.check_intake()
+        if self.state.get("render_backend") not in (*RENDER_BACKENDS,None): raise Err("unsupported render backend")
+        logs=self.state.get("revision_log", [])
+        entry=logs[-1] if logs else {}
+        if (entry.get("revision")!=self.state["revision"] or entry.get("state_sha256")!=digest({k:v for k,v in self.state.items() if k!="revision_log"})
+                or entry.get("artifacts_sha256")!=digest(self.arts)):
+            raise Err("Controller revision journal mismatch")
+        if set(self.state.get("steps",{}))!=set(self.steps): raise Err("Workflow step graph differs from state")
+        for sid,v in self.state["steps"].items():
+            record=self.state["manual_assignments"][sid]
+            if manual_policy.external(record) and record["source_revision"] >= self.state["revision"]:
+                raise Err("manual external record must follow its reviewed revision")
+            if v["state"] in ("claimed","done"): check_agent(self.steps[sid],v.get("agent"))
+            if v["state"]=="blocked" and not self.steps[sid].get("agent"): raise Err("Unassigned layer cannot be blocked by an agent")
         return self
     def step(self, sid):
         hit = [k for k in self.steps if k == sid or k.startswith(sid + "-")]
@@ -222,24 +186,20 @@ class Run:
         return self.steps[hit[0]]
     def st(self, sid): return self.state["steps"][sid]
     def ready(self, kind):
-        if self.manual() and not any(s.get("agent") and kind in s.get("produces", []) for s in self.steps.values()): return False
-        return any(a["type"] == kind and a.get("verified") and (kind!="final_video" or self.state.get("render_backend")!="better_colab_mcp" or (a.get("render_backend")=="better_colab_mcp" and re.fullmatch(r"[0-9a-f]{64}",str(a.get("render_provenance_sha256",""))) and re.fullmatch(r"[0-9a-f]{64}",str(a.get("render_manifest_sha256",""))))) and (not self.reference_intake() or (self.style_digest() and a.get("style_manifest_sha256")==self.style_digest())) and (
-            not self.modern() or (a.get("accessible") and isinstance(a.get("size"),int) and a["size"]>0
-            and re.fullmatch(r"[0-9a-f]{64}",str(a.get("sha256","")))
-            and (kind!="final_video" or bool(a.get("qa"))))) for a in self.arts["artifacts"])
-    def modern(self): return self.state.get("version", 2) >= 4
+        if not any((s.get('agent') and kind in s.get('produces', []) for s in self.steps.values())): return False
+        return any(a['type'] == kind and a.get('verified') and (kind != 'final_video' or self.state.get('render_backend') != 'better_colab_mcp' or (a.get('render_backend') == 'better_colab_mcp' and re.fullmatch('[0-9a-f]{64}', str(a.get('render_provenance_sha256', ''))) and re.fullmatch('[0-9a-f]{64}', str(a.get('render_manifest_sha256', ''))))) and (not self.reference_intake() or (self.style_digest() and a.get('style_manifest_sha256') == self.style_digest())) and (a.get('accessible') and isinstance(a.get('size'), int) and (a['size'] > 0) and re.fullmatch('[0-9a-f]{64}', str(a.get('sha256', ''))) and (kind != 'final_video' or bool(a.get('qa')))) for a in self.arts["artifacts"])
     def satisfied(self, sid):
         state = self.st(sid)["state"]
-        return state == "done" or (state == "skipped" and bool(self.steps[sid].get("optional")))
+        return state == "done"
     def approval_reports(self, gate):
         reports = {
-            "topic": [self.sid("01-research")],
-            "storyline": [self.sid("03-script"), self.sid("04-critic")],
-            "render": [self.sid("03-script"), self.sid("04-critic"), "06-art", "07-voice", "08-motion"],
-            "final": [self.sid("03-script"), self.sid("04-critic"), "09-render-qa", "10-package", "11-quality-check"],
+            "topic": ["02-research"],
+            "storyline": ["04-script", "05-critic"],
+            "render": ["04-script", "05-critic", "06-art", "07-voice", "08-motion"],
+            "final": ["04-script", "05-critic", "09-render-qa", "10-package", "11-quality-check"],
         }[gate]
-        if (self.v6() or self.state.get("creative")) and self.st(self.sid("05-reference"))["state"] == "done":
-            reports = [self.sid("05-reference"), *reports]
+        if self.st('01-reference')['state'] == 'done':
+            reports = ["01-reference", *reports]
         return [sid for sid in reports if sid in self.steps]
 
     def approval_scope(self, gate, backend=None):
@@ -271,25 +231,17 @@ class Run:
         gate = s["gate"]
         if not gate: return True
         if self.state["approvals"].get(gate) != "approved": return False
-        if self.modern():
-            entries = [e for e in self.state.get("approval_log", []) if e.get("gate") == gate]
-            if not entries: return False
-            entry = entries[-1]
-            if not isinstance(entry.get("revision"), int) or not entry.get("quote") or not entry.get("at") or not delegated_log_valid(entry, "approval"): return False
-            if entry.get("scope_sha256") != self.approval_scope(gate, self.state.get("render_backend") if gate=="render" else None): return False
+        entries = [e for e in self.state.get("approval_log", []) if e.get("gate") == gate]
+        if not entries: return False
+        entry = entries[-1]
+        if not isinstance(entry.get("revision"), int) or not entry.get("quote") or not entry.get("at") or not delegated_log_valid(entry, "approval"): return False
+        if entry.get("scope_sha256") != self.approval_scope(gate, self.state.get("render_backend") if gate=="render" else None): return False
         if gate != "render": return True
         backend = self.state.get("render_backend")
-        return backend in HISTORICAL_RENDER_BACKENDS and any(
+        return backend in RENDER_BACKENDS and any(
             e.get("gate") == "render" and e.get("backend") == backend and
             str(e.get("quote", "")).strip() and e.get("at") and delegated_log_valid(e, "approval")
             for e in self.state.get("approval_log", []))
-    def legacy_render(self, s):
-        # Existing completed v2 renders predate this gate. Do not invent approval.
-        return (s["id"] == "09-render-qa" and s["gate"] == "render"
-                and self.state.get("version", 2) < 3
-                and self.st(s["id"])["state"] == "done"
-                and "render" not in self.state["approvals"]
-                and "render_backend" not in self.state)
     def reset_render_choice(self):
         if self.steps["09-render-qa"]["gate"] == "render":
             self.state["approvals"]["render"] = "pending"
@@ -308,39 +260,34 @@ class Run:
         self.save()
     def blockers(self, s):
         out = [f"dependency {d} not done" for d in s["deps"] if not self.satisfied(d)]
-        if self.manual():
-            record=self.state["manual_assignments"][s["id"]]
-            if not s.get("agent") or record is None:
-                out.insert(0,"manual agent assignment required")
-            elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.assignment_current(record):
-                out.insert(0,"fresh verified agent capability required")
-        if self.intake() and s["id"] != self.sid("05-reference"):
-            if self.v6():
-                first=self.sid("05-reference")
-                report=self.dir/self.steps[first]["report"]
-                if self.st(first)["state"]!="done": out.append("required intake not complete")
-                elif not report.is_file() or file_sha256(report)!=self.st(first).get("report_sha256"):
-                    out.append("required intake report changed; recover and review")
+        record=self.state["manual_assignments"][s["id"]]
+        if not s.get("agent") or record is None:
+            out.insert(0,"manual agent assignment required")
+        elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.assignment_current(record):
+            out.insert(0,"fresh verified agent capability required")
+        if s["id"] != "01-reference":
+            first="01-reference"
+            report=self.dir/self.steps[first]["report"]
+            if self.st(first)["state"]!="done": out.append("required intake not complete")
+            elif not report.is_file() or file_sha256(report)!=self.st(first).get("report_sha256"):
+                out.append("required intake report changed; recover and review")
             if not self.state["intake"].get("topic_confirmed") or not self.state.get("topic"):
                 out.append("explicit topic confirmation required after direction/reference review")
-            if self.reference_intake() and self.st(self.sid("05-reference"))["state"]=="done":
+            if self.reference_intake() and self.st("01-reference")["state"]=="done":
                 try: self.pinned_style()
                 except Err as exc: out.append(str(exc))
-            elif self.direct_intake() and self.state.get("creative") and self.st(self.sid("05-reference"))["state"]=="done":
+            elif self.direct_intake() and self.state.get("creative") and self.st("01-reference")["state"]=="done":
                 try: codevideo_pair(self)
                 except Err as exc: out.append(str(exc))
-        if self.modern():
-            for dep in s["deps"]:
-                expected = self.st(dep).get("report_sha256")
-                report = self.dir / self.steps[dep]["report"]
-                if expected and (not report.is_file() or file_sha256(report) != expected):
-                    out.append(f"dependency {dep} report changed; recover and review")
-            if (not out and s["id"] in ("06-art", "08-motion", "09-render-qa")
-                    and self.state.get("format")!="clip" and self.sid("05-reference") in self.steps and self.satisfied(self.sid("05-reference"))):
-                try: codevideo_pair(self, check_plan=s["id"] != "06-art")
-                except Err as exc: out.append(str(exc))
-        if s["id"]=="09-render-qa" and self.state.get("render_backend")=="colab" and self.st(s["id"])["state"] not in ("done","skipped"):
-            out.append("legacy Colab renderer retired; release/recover if claimed and explicitly re-review Internal Hardware or Better Colab MCP")
+        for dep in s["deps"]:
+            expected = self.st(dep).get("report_sha256")
+            report = self.dir / self.steps[dep]["report"]
+            if expected and (not report.is_file() or file_sha256(report) != expected):
+                out.append(f"dependency {dep} report changed; recover and review")
+        if (not out and s["id"] in ("06-art", "08-motion", "09-render-qa")
+                and self.state.get("format")!="clip" and "01-reference" in self.steps and self.satisfied("01-reference")):
+            try: codevideo_pair(self, check_plan=s["id"] != "06-art")
+            except Err as exc: out.append(str(exc))
         if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or better_colab_mcp)" if s["gate"] == "render" else ""))
         out += [f"verified artifact '{k}' missing" for k in s.get("needs", []) if not self.ready(k)]
         return out
@@ -357,7 +304,7 @@ class Run:
                 except (KeyError,ValueError,TypeError): pass
             rows.append({"step":sid,"agent":s["agent"],"state":st["state"],"dependencies":s["deps"],
                          "gate":s["gate"],"blockers":self.blockers(s) if st["state"] in ("pending","blocked") else [],
-                         "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({"recommended_agent":self.wf.get("intake_policy",{}).get("recommended_agents",{}).get(self.state["format"],{}).get(sid)} if self.manual() else {})})
+                         "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({'recommended_agent': self.wf.get('intake_policy', {}).get('recommended_agents', {}).get(self.state['format'], {}).get(sid)})})
         return {"run":self.name,"revision":self.state["revision"],"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
                 "revision_log":self.state.get("revision_log",[]),"needs_recovery_review":any(s["stale"] or s["state"]=="blocked" for s in rows)}
     def restore_checkpoint(self, old, old_arts, stamp, quote, reason):
@@ -367,7 +314,6 @@ class Run:
         completed reports still matching bytes and artifacts still verified in
         the CURRENT run; current assignments and owner log stay authoritative.
         """
-        if not self.modern(): raise Err("checkpoint restore is available for v4 runs")
         upload=self.st("12-upload")
         if upload["state"] not in ("pending","blocked") or upload.get("claimed_at"):
             raise Err("cannot restore after upload claim; first verify actual channel result")
@@ -375,7 +321,7 @@ class Run:
             raise Err("invalid state or artifact checkpoint document")
         older=old.get("revision")
         if old.get("run")!=self.name or old.get("format")!=self.state.get("format") or old.get("version")!=self.state.get("version") or not isinstance(older,int) or older>=self.state["revision"]:
-            raise Err("checkpoint must be an earlier revision of this same run/version/format")
+            raise Err("checkpoint must be an earlier revision of this same run and format")
         if set(old.get("steps",{}))!=set(self.steps): raise Err("checkpoint graph differs")
         journal=next((e for e in self.state.get("revision_log",[]) if e.get("revision")==older),None)
         if not journal or journal.get("state_sha256")!=digest({k:v for k,v in old.items() if k!="revision_log"}) or journal.get("artifacts_sha256")!=digest(old_arts):
@@ -397,9 +343,7 @@ class Run:
         for sid,spec in self.steps.items():
             earlier=old["steps"][sid]
             new={"state":"pending","updated":stamp}
-            if spec.get("optional") and (earlier["state"]=="skipped" or not self.state.get("reference")):
-                new={"state":"skipped","updated":stamp,"note":"Optional reference skipped at restored checkpoint"}
-            elif earlier["state"]=="done" and sid!="12-upload":
+            if earlier["state"]=="done" and sid!="12-upload":
                 report=self.dir/spec["report"]
                 try: check_agent(spec,earlier.get("agent"))
                 except Err: pass
@@ -408,14 +352,14 @@ class Run:
                         new=dict(earlier)
             self.state["steps"][sid]=new
         self.state["approvals"]["final"]="pending"; self.state.pop("publication",None)
-        sources={"topic":self.sid("01-research"),"storyline":self.sid("04-critic"),"render":"08-motion","final":"11-quality-check"}
+        sources={"topic":"02-research","storyline":"05-critic","render":"08-motion","final":"11-quality-check"}
         # Reach a consistent safe frontier, dropping any stale gate and
         # dependent done states. Never import/replay prior approval entries.
         while True:
             changed=False
             for gate,prior in sources.items():
                 if gate not in self.state["approvals"] or self.state["approvals"][gate]!="approved": continue
-                if prior not in self.steps: prior=self.sid("03-script")
+                if prior not in self.steps: prior="04-script"
                 spec=next(s for s in self.steps.values() if s["gate"]==gate)
                 if self.st(prior)["state"]!="done" or not self.gate_approved(spec):
                     self.state["approvals"][gate]="pending"; changed=True
@@ -428,11 +372,10 @@ class Run:
             remaining=[a for a in self.arts["artifacts"] if a["type"] in keep]
             if remaining!=self.arts["artifacts"]: self.arts["artifacts"]=remaining;changed=True
             if not changed: break
-        if self.state.get("creative") and not self.satisfied(self.sid("05-reference")) and (not self.v6() or self.reference_intake()):
+        if self.state.get('creative') and (not self.satisfied('01-reference')) and self.reference_intake():
             self.state["creative"] = {"mode": "reference"}
-            if self.intake():
-                self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
-                if self.v6(): self.state["intake"].pop("topic_quote",None)
+            self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
+            self.state["intake"].pop("topic_quote",None)
         self.state.setdefault("recovery_log",[]).append({"action":"restore","checkpoint_revision":older,
              "from_revision":self.state["revision"],"quote":quote,"reason":reason,"at":stamp})
         jdump(self.dir/"artifacts.json",self.arts);self.save()
@@ -441,7 +384,6 @@ class Run:
         # a chosen step and dependants; artifacts remain in storage, unregistered.
         upload=self.st("12-upload")
         if upload["state"] not in ("pending","blocked") or upload.get("claimed_at"): raise Err("cannot recover after upload claim; first verify the actual channel result")
-        if self.st(sid)["state"]=="skipped": raise Err("optional skipped step has nothing to recover")
         affected={sid}
         while True:
             new={s["id"] for s in self.steps.values() if affected.intersection(s["deps"])}
@@ -449,15 +391,13 @@ class Run:
             affected|=new
         kinds={k for i in affected for k in self.steps[i].get("produces",[])}
         for i in affected:
-            if self.steps[i].get("optional") and self.st(i)["state"]=="skipped": continue
             self.state["steps"][i]={"state":"pending","updated":stamp}
-        if self.sid("05-reference") in affected and self.state.get("creative") and (not self.v6() or self.reference_intake()):
+        if '01-reference' in affected and self.state.get('creative') and self.reference_intake():
             self.state["creative"] = {"mode": "reference"}
-            if self.intake():
-                self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
-                if self.v6(): self.state["intake"].pop("topic_quote",None)
+            self.state["intake"]["topic_confirmed"]=False; self.state["topic"]=""
+            self.state["intake"].pop("topic_quote",None)
         self.state["steps"][sid]["note"]="Owner recovery: "+reason
-        sources={"topic":{self.sid("01-research")},"storyline":{self.sid("03-script"),self.sid("04-critic")},
+        sources={"topic":{"02-research"},"storyline":{"04-script","05-critic"},
                  "render":{"06-art","07-voice","08-motion"},"final":{"09-render-qa","10-package","11-quality-check"}}
         for gate,inputs in sources.items():
             if gate in self.state["approvals"] and affected.intersection(inputs): self.state["approvals"][gate]="pending"
@@ -471,19 +411,18 @@ class Run:
         return [s for s in self.steps.values() if self.st(s["id"])["state"] == "pending" and not self.blockers(s)]
     def save(self, action=None):
         self.state["revision"] += 1
-        if self.modern():
-            events = self.state.setdefault("revision_log", [])
-            events.append({"revision": self.state["revision"], "action": action or getattr(self, "action", "update"),
-                           "at": now().isoformat(), "state_sha256": digest({k:v for k,v in self.state.items() if k != "revision_log"}),
-                           "artifacts_sha256": digest(self.arts)})
-            self.state["revision_log"] = events[-100:]
+        events = self.state.setdefault("revision_log", [])
+        events.append({"revision": self.state["revision"], "action": action or getattr(self, "action", "update"),
+                       "at": now().isoformat(), "state_sha256": digest({k:v for k,v in self.state.items() if k != "revision_log"}),
+                       "artifacts_sha256": digest(self.arts)})
+        self.state["revision_log"] = events[-100:]
         jdump(self.dir / "state.json", self.state)
         write(self.dir / "STATUS.md", self.status())
     def status(self):
         a = self.state["approvals"]
         rows = [f"| {s['id']} | {s['agent'] or 'Unassigned'} | {self.st(s['id'])['state']} | {self.st(s['id']).get('updated','')} | {self.st(s['id']).get('note','')} |" for s in self.steps.values()]
         return "\n".join([f"# STATUS — {self.name}", "", "<!-- generated from state.json; do not edit -->", "",
-            f"- Topic: {self.state.get('topic','')}", *([f"- {'Source lead' if self.v6() and self.state.get('format')=='clip' else 'Visual reference'}: {self.state.get('reference') or ('none (topic intake)' if self.v6() else 'none (optional)')}"] if self.modern() else []), f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
+            f"- Topic: {self.state.get('topic','')}", f"- {'Source lead' if self.state.get('format')=='clip' else 'Visual reference'}: {self.state.get('reference') or 'none (topic intake)'}", f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
             *(["- Direction: " + self.state["creative"]["mode"]] if self.state.get("creative") else []),
             "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.steps["09-render-qa"]["gate"] == "render"),
             f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.steps['09-render-qa']['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
@@ -647,12 +586,12 @@ def decisions(sid, report):
     fields = {}
     for line in (section(report) or "").splitlines():
         m = re.fullmatch(r"- (Audience|Hook|Emotion|Voice|Character|Environment|Look|Decision|Gap|Promise): (.+)", line.strip())
-        owners = {"Audience": ("01","02"), "Hook": ("02",), "Emotion": ("02",),
-                  "Voice": ("03","07"), "Look": ("05",), "Character": ("06",),
+        owners = {"Audience": ("02","03"), "Hook": ("03",), "Emotion": ("03",),
+                  "Voice": ("04","07"), "Look": ("01",), "Character": ("06",),
                   "Environment": ("06",), "Promise": ("10",)}
         if m and m[2].strip() and sid[:2] in owners.get(m[1], (sid[:2],)):
             fields[m[1]] = m[2].strip()[:150]
-    required = {"05": ("Look",), "02": ("Audience", "Hook", "Emotion"), "03": ("Voice",),
+    required = {"01": ("Look",), "03": ("Audience", "Hook", "Emotion"), "04": ("Voice",),
                 "06": ("Character", "Environment"), "07": ("Voice",), "10": ("Promise",)}
     for label in required.get(sid[:2], ()):
         if not fields.get(label):
@@ -759,12 +698,12 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         catalog = jload(r.root / "codevideo/presets/index.json")
         if catalog["schema"] != "pidailey.catalog.v1":
             raise Err("Unknown Codevideo catalog version")
-        if r.st(r.sid("05-reference"))["state"] == "skipped" or r.direct_intake():
+        if r.direct_intake():
             ids = r.state.get("creative", {}).get("presets", catalog["defaults"])
         else:
             if report is None:
-                report = r.dir / r.step(r.sid("05-reference"))["report"]
-                if not report.is_file() or file_sha256(report) != r.st(r.sid("05-reference")).get("report_sha256"):
+                report = r.dir / r.step("01-reference")["report"]
+                if not report.is_file() or file_sha256(report) != r.st("01-reference").get("report_sha256"):
                     raise Err("Codevideo reference report missing or changed")
             handoff = section(report.read_text(encoding="utf-8")) or ""
             lines = [line.strip() for line in handoff.splitlines() if line.strip().startswith("- Codevideo ")]
@@ -776,7 +715,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         if not isinstance(ids, dict) or set(ids) != {"motion", "style"}:
             raise Err("Expected both Codevideo presets")
         c = r.state.get("creative")
-        if c and r.st(r.sid("05-reference"))["state"] in ("done","skipped") and c.get("presets") != ids:
+        if c and r.st("01-reference")["state"] =="done" and c.get("presets") != ids:
             raise Err("Pinned direction differs from receipt")
         if c and "presets" in c:
             rebuilt = direction(r.root, "saved", plan_controls(c), pinned=True)
@@ -787,7 +726,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
         else:
             for kind, key in ids.items():
                 preset(r.root, catalog, kind, key)
-        if r.reference_intake() and r.st(r.sid("05-reference"))["state"] == "done": r.pinned_style()
+        if r.reference_intake() and r.st("01-reference")["state"] == "done": r.pinned_style()
         if check_plan:
             plan = jload(r.dir / "art/plan.json")
             if c and (any(plan.get(k) != v for k, v in plan_controls(c).items()) or
@@ -813,7 +752,7 @@ def context_files(r, sid):
     inputs = {}
     for spec in s["inputs"]:
         dep, _, mode = spec.partition(":")
-        if r.st(dep)["state"] != "skipped":
+        if dep in r.steps:
             inputs[f"{run}/{r.steps[dep]['report']}"] = mode or "handoff"
     files = {
         "step": s["id"], "agent": s["agent"], "revision": r.state["revision"],
@@ -824,25 +763,24 @@ def context_files(r, sid):
         "inputs": inputs,
     }
     evidence = set()
-    if r.modern():
-        deps = set(s["deps"])
-        if r.state.get("format")!="clip" and (s["id"] == r.sid("05-reference") or r.v6() and r.state.get("creative")): files["presets"] = "codevideo/presets/index.json"
-        if r.v6() and s["id"] != r.sid("05-reference"):
-            deps.add(r.sid("05-reference"))
-        if r.reference_intake() and s["id"] != r.sid("05-reference"):
-            deps.add(r.sid("05-reference"))
-            files["presets"]="codevideo/presets/index.json"
-        if s["gate"]:
-            deps.update(r.approval_reports(s["gate"]))
-        if s["gate"] in ("render", "final"):
-            files["evidence_trees"] = [f"{run}/art/", f"{run}/motion/"]
-        if s["id"] in ("06-art", "08-motion", "09-render-qa") and r.state.get("format")!="clip" and r.sid("05-reference") in r.steps:
-            deps.add(r.sid("05-reference"))
-            files["presets"] = "codevideo/presets/index.json"
-            if s["id"] != "06-art":
-                evidence.add(f"{run}/art/plan.json")
-        evidence.update(f"{run}/{r.steps[d]['report']}" for d in deps
-                        if r.st(d)["state"] != "skipped")
+    deps = set(s["deps"])
+    if r.state.get('format') != 'clip' and (s['id'] == '01-reference' or r.state.get('creative')): files["presets"] = "codevideo/presets/index.json"
+    if s['id'] != '01-reference':
+        deps.add("01-reference")
+    if r.reference_intake() and s["id"] != "01-reference":
+        deps.add("01-reference")
+        files["presets"]="codevideo/presets/index.json"
+    if s["gate"]:
+        deps.update(r.approval_reports(s["gate"]))
+    if s["gate"] in ("render", "final"):
+        files["evidence_trees"] = [f"{run}/art/", f"{run}/motion/"]
+    if s["id"] in ("06-art", "08-motion", "09-render-qa") and r.state.get("format")!="clip" and "01-reference" in r.steps:
+        deps.add("01-reference")
+        files["presets"] = "codevideo/presets/index.json"
+        if s["id"] != "06-art":
+            evidence.add(f"{run}/art/plan.json")
+    evidence.update(f"{run}/{r.steps[d]['report']}" for d in deps
+                    if d in r.steps)
     files["verify_only"] = sorted(evidence.difference(inputs))
     return files
 
@@ -891,11 +829,6 @@ def context(r, sid, known_policy=None):
     approval_evidence = context_approval_evidence(r,s)
     fmt = r.state.get("format","short")
     format_note = r.wf["formats"][fmt]["note"]
-    if r.manual() and fmt == "clip":
-        # The legacy clip format note must not override an explicit native v5
-        # assignment. Keep the historical config and its old display intact.
-        format_note = format_note.replace("Muse owns everything up to packaging.",
-                                          "Follow the current canonical assignment for your step.")
     out = [f"# Task packet: {r.name} / {s['id']} ({s['agent']})", f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
            f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.steps['09-render-qa']['gate'] else 'internal (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
            policy_text, f"## Format\n{format_note} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
@@ -904,25 +837,15 @@ def context(r, sid, known_policy=None):
         if s["id"] in ("10-package", "11-quality-check", "12-upload"):
             review = [a.get("qa", {}).get("style") for a in r.arts["artifacts"] if a["type"] == "final_video" and a.get("verified")]
             out.append("## Decoded style measurements\n" + json.dumps(review))
-    if r.v6() and s["id"]==r.sid("05-reference"):
+    if s['id'] == '01-reference':
         out.append("## Intake choice\n"+json.dumps(r.state["intake"],ensure_ascii=False)+"\nSource: "+str(r.state.get("reference") or "topic")+".")
-    if s.get("optional"):
-        out.append(f"## Reference learning\nReference: {r.state.get('reference') or 'none; skip this branch'}.")
-    if (r.modern() and s["id"] in ("06-art", "08-motion", "09-render-qa") and r.sid("05-reference") in r.steps
-            and r.state.get("format")!="clip" and r.satisfied(r.sid("05-reference"))):
+    if (s['id'] in ('06-art', '08-motion', '09-render-qa') and '01-reference' in r.steps and (r.state.get('format') != 'clip') and r.satisfied('01-reference')):
         try: out.append("## Required Codevideo presets for art/plan.json\n" + json.dumps(plan_controls(r.state["creative"]) if r.state.get("creative", {}).get("presets") else {"presets": codevideo_pair(r)}))
         except Err as exc: out.append(f"Codevideo blocked. {exc}")
-    if not r.v6() and r.reference_intake() and s["id"]==r.sid("01-research") and r.satisfied(r.sid("05-reference")):
-        try:
-            r.pinned_style()
-            out.append(("## Verified reference handoff\n" if r.v6() else "## Verified Muse reference handoff\n")+(section((r.dir/r.step(r.sid("05-reference"))["report"]).read_text(encoding="utf-8")) or ""))
-        except Err as exc: out.append("Reference handoff blocked: "+str(exc))
     out.append((R / s["role_file"]).read_text(encoding="utf-8").strip())
     if r.st(s["id"]).get("note"): out.append("## Note\n" + r.st(s["id"])["note"])
     for spec in s["inputs"]:
         dep, _, mode = spec.partition(":")
-        if r.st(dep)["state"] == "skipped":
-            out.append(f"## From {dep}\n(Optional reference skipped. Use this packet’s pinned controls.)"); continue
         p = r.dir / r.step(dep)["report"]
         if not p.exists(): out.append(f"## From {dep}\n(missing report)"); continue
         t = p.read_text(encoding="utf-8")
@@ -996,12 +919,12 @@ def manual_handoff_blockers(r):
 def handoff(r):
     if r.direct_intake() and r.state["intake"]["source_kind"]=="topic" and not r.state["intake"]["topic_confirmed"]:
         return "Blocked / approval needed: confirm the new original/manual topic before completing intake."
-    if r.intake() and r.satisfied(r.sid("05-reference")) and not r.state["intake"].get("topic_confirmed"):
+    if r.intake() and r.satisfied("01-reference") and not r.state["intake"].get("topic_confirmed"):
         if r.reference_intake():
             try: r.pinned_style()
             except Err as exc: return "Blocked: "+str(exc)
         prompt = "Blocked / approval needed: ask for the explicit topic; confirm it after direction/reference review."
-        research = r.step(r.sid("01-research"))
+        research = r.step("02-research")
         if not research.get("agent"):
             return prompt + "\n" + owner_assignment_line(r, research)
         other = [b for b in r.blockers(research) if not b.startswith("explicit topic confirmation required")]
@@ -1010,33 +933,20 @@ def handoff(r):
         return prompt + "\nAfter topic confirmation: " + handoff_line(r, research)
     lines = [handoff_line(r, s) for s in r.available()]
     if lines: return "\n".join(lines)
-    if r.manual():
-        blocked = manual_handoff_blockers(r)
-        if blocked: return blocked
-    else:
-        # Historical graph, recorded defaults/covers and approval handoffs
-        # remain intact; only the wording of the named handoff is updated.
-        for s in r.steps.values():
-            if r.st(s["id"])["state"] == "pending" and s.get("agent") and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
-                if s["id"] == "09-render-qa": return handoff_line(r,s) + " Owner must choose Internal Hardware or Better Colab MCP before claim/render."
-                if s["id"] == "12-upload": return handoff_line(r,s) + " Final approval is asked there."
-                return f"Blocked / approval needed: {r.wf['gates'][s['gate']]}"
-        pending = [f"{s['id']}: {', '.join(r.blockers(s))}" for s in r.steps.values() if r.st(s["id"])["state"] == "pending"]
-        active = [f"{k}: {v['state']}" for k,v in r.state["steps"].items() if v["state"] in ("claimed","blocked")]
-        if active or pending: return "\n".join(active+pending)
-    if r.modern() and r.st("12-upload")["state"]=="done" and not r.gate_approved(r.step("12")):
+    blocked = manual_handoff_blockers(r)
+    if blocked: return blocked
+    if r.st('12-upload')['state'] == 'done' and (not r.gate_approved(r.step('12'))):
         return "Upload recorded; final approval evidence changed. Reconcile the actual channel result before finishing; never post again."
     return "Run complete." if r.gate_approved(r.step("12")) else f"Blocked / approval needed: {r.wf['gates']['final']}"
 
 def validate(root):
     root = Path(root); errors, warns = [], []
-    wf = jload(root / "workflow.json"); ids = [s["id"] for s in wf["steps"]]; seen = set()
-    if wf["version"]>=manual_policy.VERSION:
-        try: manual_policy.configured(wf)
-        except ValueError as exc: errors.append(str(exc))
+    wf = definition(root); ids = [s["id"] for s in wf["steps"]]; seen = set()
+    try: manual_policy.configured(wf)
+    except ValueError as exc: errors.append(str(exc))
     if len(ids)!=len(set(ids)):errors.append("duplicate workflow step ids")
     for s in wf["steps"]:
-        if s.get("optional") and s.get("optional")!="reference": errors.append(f"{s['id']}: unknown optional condition")
+        if s.get("optional"): errors.append(f"{s['id']}: optional production stage is not allowed")
         for d in s["deps"]:
             if d not in seen: errors.append(f"{s['id']}: dependency {d} must precede it")
         seen.add(s["id"])
@@ -1051,35 +961,33 @@ def validate(root):
                 if not delegated_log_valid(entry, kind): errors.append(f"{r.name}: invalid {kind} authorization receipt")
         if set(r.state["steps"]) != set(r.steps): errors.append(f"{r.name}: step set differs"); continue
         for sid, v in r.state["steps"].items():
-            if v["state"] not in ("pending", "claimed", "done", "blocked", "skipped") or (v["state"]=="skipped" and not r.steps[sid].get("optional")): errors.append(f"{r.name}: bad state {sid}")
-            if r.modern() and v["state"] in ("done","claimed") and any(not r.satisfied(d) for d in r.steps[sid]["deps"]):
+            if v["state"] not in ("pending", "claimed", "done", "blocked"): errors.append(f"{r.name}: bad state {sid}")
+            if v['state'] in ('done', 'claimed') and any((not r.satisfied(d) for d in r.steps[sid]['deps'])):
                 errors.append(f"{r.name}: {sid} has unfinished dependencies")
             if v["state"] == "claimed" and r.steps[sid]["gate"] == "render" and not r.gate_approved(r.steps[sid]):
                 errors.append(f"{r.name}: {sid} claimed without render approval")
             if v["state"] == "done":
                 report=r.dir / r.steps[sid]["report"]
                 if not report.is_file(): errors.append(f"{r.name}: {sid} done without report")
-                elif r.modern() and v.get("report_sha256") != file_sha256(report): errors.append(f"{r.name}: {sid} report changed or digest missing")
-                if r.v6() and sid==r.sid("05-reference") and report.is_file():
+                elif v.get('report_sha256') != file_sha256(report): errors.append(f"{r.name}: {sid} report changed or digest missing")
+                if sid == '01-reference' and report.is_file():
                     try: intake_report(r, report.read_text(encoding="utf-8"))
                     except Err as exc: errors.append(f"{r.name}: {sid} {exc}")
-                if r.modern() and (sid=="06-art" or sid==r.sid("05-reference") and (not r.v6() or r.state.get("creative"))):
+                if sid == '06-art' or (sid == '01-reference' and r.state.get('creative')):
                     try: codevideo_pair(r, check_plan=sid=="06-art")
                     except Err as exc: errors.append(f"{r.name}: {sid} {exc}")
                 g = r.steps[sid]["gate"]
-                if not r.gate_approved(r.steps[sid]) and not r.legacy_render(r.steps[sid]): errors.append(f"{r.name}: {sid} done without {g} approval")
+                if not r.gate_approved(r.steps[sid]): errors.append(f"{r.name}: {sid} done without {g} approval")
                 missing = [k for k in r.steps[sid].get("produces", []) if not r.ready(k)]
                 if missing: warns.append(f"{r.name}: {sid} done but unverified: {', '.join(missing)}")
         if not (r.dir / "STATUS.md").exists() or (r.dir / "STATUS.md").read_text(encoding="utf-8") != r.status():
             warns.append(f"{r.name}: STATUS.md stale (run: workflow.py status --write)")
     for f in sorted(root.glob("runs/*/state.json")):  # agent lock: who started, who claimed
-        st = jload(f); fmt = definition(root,st.get("version",2))["formats"].get(st.get("format", "short"), {})
+        st = jload(f); fmt = definition(root,st.get("version"))["formats"].get(st.get("format", "short"), {})
         over = {**fmt.get("steps", {})}; name = f.parent.name
         owner = {sid: s["agent"] for sid, s in Run(root, name).load().steps.items()}
-        if st.get("version",2)>=manual_policy.VERSION:
-            start=st.get("start_authorization",{})
-            if st.get("started_by")!="Owner" or not isinstance(start.get("quote"),str) or not start["quote"].strip() or not start.get("at"): errors.append(f"{name}: v5 init requires explicit owner authorization")
-        elif st.get("started_by") != next(iter(owner.values())): errors.append(f"{name}: run must be started by {next(iter(owner.values()))}")
+        start=st.get("start_authorization",{})
+        if st.get("started_by")!="Owner" or not isinstance(start.get("quote"),str) or not start["quote"].strip() or not start.get("at"): errors.append(f"{name}: Run initialization requires explicit owner authorization")
         for sid, v in st["steps"].items():
             if v["state"] in ("claimed", "done", "blocked") and sid in owner:
                 a = str(v.get("agent", "")).lower()
@@ -1127,7 +1035,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     cmds["block"].add_argument("--reason", required=True)
     cmds["release"].add_argument("--force", action="store_true")
     cmds["reassign"].add_argument("--quote", required=True, help="owner's exact approval words or delegated Console receipt")
-    cmds["init"].add_argument("--quote", default="", help="exact owner authorization for new v5 run")
+    cmds["init"].add_argument("--quote", default="", help="exact owner authorization for new run")
     for name in ("assign","assignment-intent"):
         cmds[name].add_argument("--quote", required=True, help="exact owner or structured Full Access authorization")
         cmds[name].add_argument("--expect-head", required=True, help="exact reviewed canonical source SHA")
@@ -1153,48 +1061,36 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
         r = Run(x.root, x.run)
         if x.cmd == "init":
             if r.dir.exists(): raise Err("run exists")
-            if r.wf["version"]>=4 and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",r.name): raise Err("new run name must be a safe ASCII slug")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",r.name) or r.name.startswith("draft-"): raise Err("new run name must be a safe non-draft ASCII slug")
             if x.minutes is not None and (x.format != "video" or not 0 < x.minutes <= 20): raise Err("--minutes is for video only, up to 20")
-            ref = public_reference(x.reference)
-            if ref and x.format == "clip" and not r.v6(): raise Err("optional visual research is not used in clip runs")
-            r.use(x.format); first = next(iter(r.steps.values()))
-            manual_init = r.wf["version"] >= manual_policy.VERSION
-            if manual_init:
-                manual_policy.configured(r.wf)
-                if not x.owner_authorized or not x.quote.strip() or x.agent: raise Err("v5 init requires exact owner authorization; omit --agent (all layers unassigned)")
-            else: check_agent(first, x.agent)
-            r.state = {"started_by": "Owner" if manual_init else first["agent"], "format": x.format, "minutes": x.minutes, "version": r.wf["version"], "run": r.name, "topic": x.topic, "brief": x.brief, "revision": 0,
-                       "approvals": {g: "pending" for g in r.wf["gates"] if g != "render" or x.format != "clip"}, "steps": {s: {"state": "pending"} for s in r.steps}}
-            if manual_init:
-                r.state["manual_assignments"] = {sid:None for sid in r.steps}
-                r.state["start_authorization"] = {"quote":x.quote.strip(),"at":now().isoformat()}
-            if x.format == "clip" and (x.direction or x.selection):
-                raise Err("Clips use their own source intake")
-            if r.modern() and x.format != "clip" and r.wf.get("creative_flow"):
-                mode = x.direction or ("reference" if ref else None)
-                if bool(ref) != (mode == "reference") or (ref and x.selection):
+            ref=public_reference(x.reference)
+            r.use(x.format)
+            manual_policy.configured(r.wf)
+            if not x.owner_authorized or not x.quote.strip() or x.agent:
+                raise Err("Run initialization requires exact owner authorization; omit --agent (all layers unassigned)")
+            r.state={"started_by":"Owner","format":x.format,"minutes":x.minutes,"version":SCHEMA,"run":r.name,"topic":x.topic.strip(),"brief":x.brief,"revision":0,
+                     "approvals":{g:"pending" for g in r.wf["gates"] if g!="render" or x.format!="clip"},
+                     "steps":{sid:{"state":"pending"} for sid in r.steps},
+                     "manual_assignments":{sid:None for sid in r.steps},
+                     "start_authorization":{"quote":x.quote.strip(),"at":now().isoformat()}}
+            if x.format=="clip":
+                if x.direction or x.selection: raise Err("Clips use their own source intake")
+                source_kind="clip_source" if ref else "topic"
+            else:
+                mode=x.direction or ("reference" if ref else None)
+                if bool(ref)!=(mode=="reference") or (ref and x.selection):
                     raise Err("Supply --reference URL for reference mode only, without --selection")
-                r.state["creative"] = direction(r.root, mode, jload(x.selection) if x.selection else None)
-                if manual_init and r.wf.get("intake_policy",{}).get("version") in (1,2):
-                    if mode=="reference" and x.topic.strip(): raise Err("Ask for the topic after verified reference style publication")
-                    r.state["topic"]=x.topic.strip()
-                    r.state["intake"]={"version":2 if r.v6() else 1,"topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
-                    if r.v6(): r.state["intake"]["source_kind"]="reference" if ref else "topic"
-                    if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
-                r.use(x.format)
-            elif manual_init: r.use(x.format)
-            if ref: r.state["reference"] = ref
-            if r.v6() and x.format=="clip":
-                r.state["topic"]=x.topic.strip()
-                r.state["intake"]={"version":2,"source_kind":"clip_source" if ref else "topic",
-                    "topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
-                if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
-            if r.v6():
-                if not ref and not r.state["intake"]["topic_confirmed"]:
-                    raise Err("Confirm an original/manual topic before initializing an intake without a reference/source")
-                r.check_intake()
-            if not r.v6() and r.modern() and r.sid("05-reference") in r.steps and not ref:
-                r.state["steps"][r.sid("05-reference")] = {"state":"skipped","updated":now().isoformat(),"note":"No reference link supplied"}
+                if mode=="reference" and x.topic.strip():
+                    raise Err("Ask for the topic after verified reference style publication")
+                r.state["creative"]=direction(r.root,mode,jload(x.selection) if x.selection else None)
+                source_kind="reference" if ref else "topic"
+            r.state["intake"]={"version":2,"source_kind":source_kind,
+                               "topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}
+            if x.topic.strip(): r.state["intake"]["topic_quote"]=x.quote.strip()
+            if ref: r.state["reference"]=ref
+            if not ref and not r.state["intake"]["topic_confirmed"]:
+                raise Err("Confirm an original/manual topic before initializing an intake without a reference/source")
+            r.use(x.format);r.check_intake()
             # Reserve only after every input/creative choice is validated.
             # The earlier existence check is advisory: another initializer may
             # have created this ID in the meantime. Never overwrite its state.
@@ -1222,8 +1118,8 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
         try:
             if mutating: r.load()
             if rev is not None and rev != r.state["revision"]: raise Err(f"stale state: revision is {r.state['revision']}")
-            if r.modern() and x.cmd in ("finish","reject","reassign","release") and rev is None: raise Err("v4+ owner action needs --expect-revision from fresh state")
-            if r.manual() and (x.cmd == "claim" or r.v6() and x.cmd=="complete") and rev is None: raise Err("v5 claim requires --expect-revision from fresh state")
+            if x.cmd in ('finish', 'reject', 'reassign', 'release') and rev is None: raise Err("Owner action needs --expect-revision from fresh state")
+            if (x.cmd == 'claim' or x.cmd == 'complete') and rev is None: raise Err("Claim/completion requires --expect-revision from fresh state")
             stamp = now().isoformat()
             if x.cmd == "status":
                 if x.write: write(r.dir / "STATUS.md", r.status())
@@ -1233,7 +1129,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd=="select-topic":
                 if not r.intake() or not x.owner_authorized or rev is None or not x.quote.strip() or not x.topic.strip():
                     raise Err("new intake topic requires exact owner authorization, topic and current revision")
-                if r.state["intake"].get("topic_confirmed") or r.st(r.sid("01-research"))["state"]!="pending" or (not r.satisfied(r.sid("05-reference")) and not (r.direct_intake() and r.st(r.sid("05-reference"))["state"] in ("pending","claimed","blocked"))):
+                if r.state["intake"].get("topic_confirmed") or r.st("02-research")["state"]!="pending" or (not r.satisfied("01-reference") and not (r.direct_intake() and r.st("01-reference")["state"] in ("pending","claimed","blocked"))):
                     raise Err("Confirm topic once, only after direction/reference review and before research")
                 if r.reference_intake(): r.pinned_style()
                 r.state["topic"]=x.topic.strip(); r.state["intake"].update(topic_confirmed=True,topic_quote=x.quote.strip())
@@ -1249,21 +1145,15 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         raise Err("checkpoint needs valid bounded historical state/artifact files")
                     r.restore_checkpoint(jload(files[0]),jload(files[1]),stamp,x.quote.strip(),x.reason.strip())
                 else:
-                    if not r.modern() or r.sid("05-reference") not in r.steps or r.v6() and not r.reference_intake(): raise Err("reference branch is not applicable")
-                    if r.st("06-art")["state"] != "pending" or r.st(r.sid("05-reference"))["state"] not in ("pending","claimed","blocked"):
+                    if not r.reference_intake(): raise Err("reference branch is not applicable")
+                    if r.st("06-art")["state"] != "pending" or r.st("01-reference")["state"] not in ("pending","claimed","blocked"):
                         raise Err("cannot waive reference after art starts or reference finished")
-                    if r.state.get("creative"):
-                        if r.intake():
-                            if not x.direction: raise Err("Choose an explicit non-reference direction; no fallback on reference failure")
-                            r.state["creative"]=direction(r.root,x.direction,jload(x.selection) if x.selection else None)
-                            r.state["intake"]["direction_authorized"]=x.quote.strip()
-                            r.state["intake"]["topic_confirmed"]=False; r.state["topic"]=""
-                        else: r.state["creative"] = direction(r.root, "default")
-                        r.state.pop("reference", None)
-                    if r.v6():
-                        r.state["intake"]["source_kind"]="topic"
-                        r.state["intake"].pop("topic_quote",None)
-                    r.state["steps"][r.sid("05-reference")]={"state":"pending" if r.v6() else "skipped","updated":stamp,"note":"Owner waived reference: "+x.reason.strip()}
+                    if not x.direction: raise Err("Choose an explicit non-reference direction; no fallback on reference failure")
+                    r.state["creative"]=direction(r.root,x.direction,jload(x.selection) if x.selection else None)
+                    r.state["intake"].update(direction_authorized=x.quote.strip(),topic_confirmed=False,source_kind="topic")
+                    r.state["intake"].pop("topic_quote",None)
+                    r.state["topic"]="";r.state.pop("reference",None)
+                    r.state["steps"]["01-reference"]={"state":"pending","updated":stamp,"note":"Owner waived reference: "+x.reason.strip()}
                     r.state.setdefault("reference_log",[]).append({"action":"skip","quote":x.quote.strip(),"revision":r.state["revision"],"at":stamp})
                     r.save()
                 print(handoff(r))
@@ -1282,15 +1172,15 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if miss: raise Err("; ".join(miss))
                 src = Path(x.report) if x.report else r.dir / s["report"]
                 if not src.exists() or "## Handoff" not in src.read_text(encoding="utf-8"): raise Err("report missing or lacks '## Handoff'")
-                if r.modern() and s["id"] == "11-quality-check" and not qc_pass(src.read_text(encoding="utf-8")):
+                if s['id'] == '11-quality-check' and (not qc_pass(src.read_text(encoding='utf-8'))):
                     raise Err("QC completion requires Verdict: PASS; otherwise block and report genuine gaps")
                 creative = r.state.get("creative")
-                if r.v6() and s["id"]==r.sid("05-reference"):
+                if s['id'] == '01-reference':
                     intake_report(r,src.read_text(encoding="utf-8"))
                     if r.direct_intake() and creative: codevideo_pair(r)
                 if creative:
                     body = src.read_text(encoding="utf-8")
-                    v["creative"] = decisions(r.semantic_step(s["id"]), body)
+                    v["creative"] = decisions(s["id"], body)
                     if s["id"] == "06-art":
                         plan = jload(r.dir / "art/plan.json")
                         for k in ("Character", "Environment"):
@@ -1304,7 +1194,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         if not any(a.get("qa", {}).get("style") for a in r.arts["artifacts"]
                                    if a["type"] == "final_video" and a.get("verified")):
                             raise Err("Final video requires measured style evidence")
-                if r.modern() and s["id"] == r.sid("05-reference") and (not r.v6() or r.reference_intake()):
+                if s['id'] == '01-reference' and r.reference_intake():
                     pair = codevideo_pair(r, src)
                     if creative:
                         selected=direction(r.root, "reference", learned=pair)
@@ -1314,17 +1204,17 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                             try: selected["style_manifest"]=style_manifest.build(r.root,pair,receipt[1],file_sha256(src),verifier=reference_verifier)
                             except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError) as exc: raise Err("Cannot verify current reference publication and exact style records") from exc
                         r.state["creative"]=selected
-                if r.modern() and s["id"] == "06-art": codevideo_pair(r, check_plan=True)
+                if s['id'] == '06-art': codevideo_pair(r, check_plan=True)
                 if x.report: write(r.dir / s["report"], src.read_text(encoding="utf-8"))
                 v.update(state="done", updated=stamp, note=x.note)
-                if r.modern(): v["report_sha256"] = file_sha256(r.dir/s["report"])
+                v["report_sha256"] = file_sha256(r.dir/s["report"])
                 r.save(); print(handoff(r))
             elif x.cmd == "block":
                 s = r.step(x.step); check_agent(s, x.agent)
-                if r.st(s["id"])["state"] in ("done","skipped"): raise Err("step already done or intentionally skipped")
-                if s["id"] == r.sid("04-critic") and not r.st(r.sid("03-script")).get("note", "").startswith("Critic fail"):  # one revision
+                if r.st(s["id"])["state"]=="done": raise Err("step already done")
+                if s["id"] == "05-critic" and not r.st("04-script").get("note", "").startswith("Critic fail"):  # one revision
                     if r.blockers(s): raise Err("; ".join(r.blockers(s)))
-                    r.state["steps"][r.sid("03-script")] = {"state": "pending", "updated": stamp, "note": "Critic fail: " + x.reason}
+                    r.state["steps"]["04-script"] = {"state": "pending", "updated": stamp, "note": "Critic fail: " + x.reason}
                     r.state["steps"][s["id"]] = {"state": "pending", "updated": stamp}
                     r.save(); print(handoff(r))
                 elif s["id"] == "11-quality-check":  # fail: send back to render
@@ -1349,55 +1239,45 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if r.reference_intake(): r.pinned_style()
                 if x.delegated_full and x.gate != "render": raise Err("delegated Full Access approval is limited to the render backend")
                 if not x.quote.strip(): raise Err("approval needs --quote with the owner's exact words")
-                if r.modern() and rev is None: raise Err("v4 approval requires --expect-revision from the owner's reviewed state")
-                if x.reference and (r.v6() or r.state.get("creative")): raise Err("Choose direction before research on new runs")
+                if rev is None: raise Err("Owner approval requires --expect-revision from the owner's reviewed state")
+                if x.reference: raise Err("Choose direction before research on new runs")
                 if x.reference and x.gate != "topic": raise Err("--reference is only for topic approval")
                 if x.publish_at and x.gate != "final": raise Err("--publish-at is only for final approval")
-                if x.reference:
-                    if not r.modern() or r.sid("05-reference") not in r.steps: raise Err("reference branch is not applicable")
-                    ref = public_reference(x.reference)
-                    if r.st(r.sid("05-reference"))["state"] not in ("pending","skipped") or r.st("06-art")["state"] != "pending":
-                        raise Err("reference must be selected before research/art starts")
-                    r.state["reference"] = ref
-                    r.state["steps"][r.sid("05-reference")] = {"state":"pending","updated":stamp}
                 if x.gate == "render":
                     if r.steps["09-render-qa"]["gate"] != "render": raise Err("clips always render internally; render gate not applicable")
                     if x.backend is None: raise Err("render approval requires --backend internal or better_colab_mcp")
                     if r.st("09-render-qa")["state"] not in ("pending", "blocked"): raise Err("select backend before claiming or rendering")
                 elif x.backend is not None: raise Err("--backend is only for --gate render")
-                prior = {"topic": r.sid("01-research"), "storyline": r.sid("04-critic"), "render": "08-motion", "final": "11-quality-check"}[x.gate]
-                if prior not in r.steps: prior = r.sid("03-script")
+                prior = {"topic": "02-research", "storyline": "05-critic", "render": "08-motion", "final": "11-quality-check"}[x.gate]
+                if prior not in r.steps: prior = "04-script"
                 if r.st(prior)["state"] != "done": raise Err(f"{prior} not done")
-                if r.modern():
-                    reviewed = r.dir / r.steps[prior]["report"]
-                    if not reviewed.is_file() or file_sha256(reviewed)!=r.st(prior).get("report_sha256"):
-                        raise Err(f"{prior} review report missing or changed; recover and review first")
-                    if x.gate == "final":
-                        quote = x.quote.strip()
-                        if x.publish_at:
-                            try: scheduled=dt.datetime.fromisoformat(x.publish_at.replace("Z","+00:00"))
-                            except ValueError: raise Err("schedule requires ISO date/time with timezone") from None
-                            if scheduled.tzinfo is None or scheduled.utcoffset() is None or scheduled<=now() or x.publish_at not in quote or "schedule" not in quote.lower():
-                                raise Err("owner must confirm the exact future scheduled date/time and timezone in their quote")
-                            r.state["publication"]={"mode":"schedule","at":x.publish_at}
-                        elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[.!]?",quote,re.I):
-                            r.state["publication"]={"mode":"now"}
-                        elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[, ]+private[.!]?",quote,re.I):
-                            r.state["publication"]={"mode":"private"}
-                        else: raise Err("final approval must explicitly say upload now, upload now, private, or authorize exact schedule")
-                        if r.st("12-upload")["state"] not in ("pending","blocked") or r.st("12-upload").get("claimed_at"):
-                            raise Err("cannot reapprove after upload claim")
-                        if not r.ready("final_video"): raise Err("verified final video required")
-                        if not qc_pass(reviewed.read_text(encoding="utf-8")): raise Err("quality check must record Verdict: PASS")
+                reviewed = r.dir / r.steps[prior]["report"]
+                if not reviewed.is_file() or file_sha256(reviewed)!=r.st(prior).get("report_sha256"):
+                    raise Err(f"{prior} review report missing or changed; recover and review first")
+                if x.gate == "final":
+                    quote = x.quote.strip()
+                    if x.publish_at:
+                        try: scheduled=dt.datetime.fromisoformat(x.publish_at.replace("Z","+00:00"))
+                        except ValueError: raise Err("schedule requires ISO date/time with timezone") from None
+                        if scheduled.tzinfo is None or scheduled.utcoffset() is None or scheduled<=now() or x.publish_at not in quote or "schedule" not in quote.lower():
+                            raise Err("owner must confirm the exact future scheduled date/time and timezone in their quote")
+                        r.state["publication"]={"mode":"schedule","at":x.publish_at}
+                    elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[.!]?",quote,re.I):
+                        r.state["publication"]={"mode":"now"}
+                    elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[, ]+private[.!]?",quote,re.I):
+                        r.state["publication"]={"mode":"private"}
+                    else: raise Err("final approval must explicitly say upload now, upload now, private, or authorize exact schedule")
+                    if r.st("12-upload")["state"] not in ("pending","blocked") or r.st("12-upload").get("claimed_at"):
+                        raise Err("cannot reapprove after upload claim")
+                    if not r.ready("final_video"): raise Err("verified final video required")
+                    if not qc_pass(reviewed.read_text(encoding="utf-8")): raise Err("quality check must record Verdict: PASS")
                 entry = {"gate": x.gate, "quote": x.quote.strip(), "at": stamp, **delegated_evidence(x, "render_backend", x.backend, rev)}
-                if r.modern():
-                    entry.update(revision=r.state["revision"], scope_sha256=r.approval_scope(x.gate,x.backend))
+                entry.update(revision=r.state["revision"], scope_sha256=r.approval_scope(x.gate,x.backend))
                 if x.gate == "render":
                     r.state["render_backend"] = x.backend
                     entry["backend"] = x.backend
                 r.state["approvals"][x.gate] = "approved"; r.state.setdefault("approval_log", []).append(entry); r.save(); print(handoff(r))
             elif x.cmd in ("assign","assignment-intent"):
-                if not r.manual(): raise Err("manual assignment is for v5 runs; use legacy reassignment rules")
                 if not x.owner_authorized or not x.quote.strip() or rev is None: raise Err("exact owner authorization and --expect-revision required")
                 s=r.step(x.step);sid=s["id"];quote=x.quote.strip()
                 head=manual_policy.checkout_head(r.root,x.expect_head,r.name)
@@ -1413,20 +1293,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 r.state.setdefault("assignment_log",[]).append({"step":sid,"from":s["agent"],"to":agent,"quote":quote,"at":stamp,"policy":manual_policy.MANUAL_LOG_POLICY if external else "manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
                 r.use(r.state.get("format","short"));r.save();print(handoff(r))
             elif x.cmd == "reassign":
-                if r.manual(): raise Err("v5 reassignment requires fresh signed manual assign command")
-                if not x.owner_authorized or not x.quote.strip(): raise Err("reassign needs owner authorization and exact quote")
-                s = r.step(x.step); sid = s["id"]
-                if r.st(sid)["state"] != "pending": raise Err("only pending steps may be reassigned; release a claim first")
-                target = cover_agent(sid, x.agent)
-                evidence = delegated_evidence(x, "reassign", sid+":"+target.split("/")[0], rev)
-                overrides = r.state.setdefault("agent_overrides", {})
-                base = next(v for v in r.wf["steps"] if v["id"] == sid)
-                fmt = r.wf["formats"][r.state.get("format", "short")]
-                default = fmt.get("steps", {}).get(sid, {}).get("agent", base["agent"])
-                if target == default: overrides.pop(sid, None)
-                else: overrides[sid] = target
-                r.state.setdefault("assignment_log", []).append({"step": sid, "from": s["agent"], "to": target, "quote": x.quote.strip(), "at": stamp, **evidence})
-                r.use(r.state.get("format", "short")); r.save(); print(handoff(r))
+                raise Err("Reassignment requires a fresh signed manual assign command")
             elif x.cmd == "release":
                 s = r.step(x.step); v = r.st(s["id"])
                 if not x.owner_authorized: raise Err("release needs --owner-authorized")
@@ -1440,16 +1307,12 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 kind = hit["type"] if hit else x.type
                 makers = [s for s in r.steps.values() if kind in s.get("produces", [])]
                 allowed = makers + ([s for s in r.steps.values() if kind in s.get("needs", [])] if x.action == "verify" else [])
-                if r.manual():
-                    selected=[s for s in allowed if s.get("agent")]
-                    if not selected: raise Err("manual artifact producer/consumer assignment required")
-                    if not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in selected): check_agent(selected[0],x.agent)
-                elif allowed and not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in allowed): check_agent(allowed[0], x.agent)
+                selected=[s for s in allowed if s.get("agent")]
+                if not selected: raise Err("manual artifact producer/consumer assignment required")
+                if not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in selected): check_agent(selected[0],x.agent)
                 if kind in ("timestamps", "final_video"):
                     render = r.steps["09-render-qa"]
-                    if r.state.get("render_backend")=="colab" and r.st(render["id"])["state"]!="done":
-                        raise Err("legacy Colab renderer retired; explicitly re-review backend before registering outputs")
-                    if not r.gate_approved(render) and not r.legacy_render(render):
+                    if not r.gate_approved(render):
                         raise Err("owner must choose render backend before registering render outputs")
                 if x.action == "add" and makers and all(r.st(s["id"])["state"] == "done" for s in makers): raise Err(f"{makers[0]['id']} already done")
                 style_digest=r.pinned_style() if r.reference_intake() else None
@@ -1458,21 +1321,20 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if x.action == "add":
                     if hit: raise Err("artifact id exists")
                     if not (x.type and x.file and x.location): raise Err("--type --file --location required")
-                    if r.modern():
-                        if not makers: raise Err("artifact type has no producer in this run")
-                        if not any(r.st(s["id"])["state"]=="claimed" for s in makers): raise Err("claim the artifact producer step first")
-                        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",x.id): raise Err("invalid artifact id")
-                        if x.duration is not None and (not math.isfinite(x.duration) or x.duration<=0): raise Err("artifact duration must be positive")
-                        location=x.location
-                        if location.startswith("runs/"):
-                            local=(r.root/location).resolve()
-                            if not local.is_relative_to(r.dir.resolve()) or not local.is_file():
-                                raise Err("repository artifact must exist inside this run")
-                        else:
-                            parsed=urlparse(location)
-                            if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password:
-                                raise Err("artifact location must be a run-local repository path or authorized HTTPS link")
-                        if x.type in ("narration","timestamps","final_video") and any(a["type"]==x.type for a in r.arts["artifacts"]): raise Err("gating artifact already registered; use owner recovery before replacing")
+                    if not makers: raise Err("artifact type has no producer in this run")
+                    if not any(r.st(s["id"])["state"]=="claimed" for s in makers): raise Err("claim the artifact producer step first")
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",x.id): raise Err("invalid artifact id")
+                    if x.duration is not None and (not math.isfinite(x.duration) or x.duration<=0): raise Err("artifact duration must be positive")
+                    location=x.location
+                    if location.startswith("runs/"):
+                        local=(r.root/location).resolve()
+                        if not local.is_relative_to(r.dir.resolve()) or not local.is_file():
+                            raise Err("repository artifact must exist inside this run")
+                    else:
+                        parsed=urlparse(location)
+                        if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password:
+                            raise Err("artifact location must be a run-local repository path or authorized HTTPS link")
+                    if x.type in ("narration","timestamps","final_video") and any(a["type"]==x.type for a in r.arts["artifacts"]): raise Err("gating artifact already registered; use owner recovery before replacing")
                     r.arts["artifacts"].append(dict(id=x.id, type=x.type, file=x.file, location=x.location, size=None, sha256=None, duration=x.duration,
                         source=x.source, license=x.license, generated=True, stored=True, accessible=False, verified=False,**({"style_manifest_sha256":style_digest} if style_digest else {})))
                 else:
@@ -1483,7 +1345,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     dur = duration_of(f) if hit["type"] in ("narration","final_video") else None
                     if dur is not None and (not math.isfinite(dur) or dur<=0): raise Err("invalid measured duration")
                     if hit.get("sha256") and hit["sha256"] != digest: raise Err("checksum mismatch")
-                    if r.modern() and hit.get("location","").startswith("runs/"):
+                    if hit.get('location', '').startswith('runs/'):
                         committed=(r.root/hit["location"]).resolve()
                         if not committed.is_relative_to(r.dir.resolve()) or not committed.is_file() or file_sha256(committed)!=digest:
                             raise Err("local artifact bytes do not match its repository location")
@@ -1491,11 +1353,11 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     if hit.get("duration") and dur and abs(hit["duration"] - dur) > 0.1: raise Err(f"duration mismatch: file is {dur}s")
                     if hit["type"] in ("narration", "final_video") and dur is None: raise Err("cannot measure duration; install ffprobe")
                     quality=None
-                    if r.modern() and hit["type"]=="thumbnail": thumbnail_quality(f)
-                    if r.modern() and hit["type"]=="narration":
+                    if hit['type'] == 'thumbnail': thumbnail_quality(f)
+                    if hit['type'] == 'narration':
                         data,_=media_probe(f)
                         if not any(v.get("codec_type")=="audio" for v in data.get("streams",[])): raise Err("narration requires a readable audio stream")
-                    if r.modern() and hit["type"]=="final_video":
+                    if hit['type'] == 'final_video':
                         nar=next((i for i in r.arts["artifacts"] if i["type"]=="narration" and i.get("verified")),None)
                         if r.state.get("format")!="clip" and not nar: raise Err("verified narration required")
                         quality=hit.get("qa") if hit.get("verified") and hit.get("sha256")==digest else None
@@ -1507,13 +1369,12 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         words = data if isinstance(data, list) else data.get("words") or [w for g in data.get("segments", []) for w in g.get("words", [])]
                         nar = next((i for i in r.arts["artifacts"] if i["type"] == "narration" and i["verified"]), None)
                         if not words or not nar: raise Err("need word entries and a verified narration")
-                        if r.modern():
-                            prev=0
-                            for w in words:
-                                start,end=float(w["start"]),float(w["end"])
-                                if not all(map(math.isfinite,(start,end))) or start<0 or end<start or start<prev-0.05:
-                                    raise Err("timestamp words must have ordered finite nonnegative ranges")
-                                prev=end
+                        prev=0
+                        for w in words:
+                            start,end=float(w["start"]),float(w["end"])
+                            if not all(map(math.isfinite,(start,end))) or start<0 or end<start or start<prev-0.05:
+                                raise Err("timestamp words must have ordered finite nonnegative ranges")
+                            prev=end
                         end = float(words[-1]["end"])
                         if not 0 <= nar["duration"] - end <= 3: raise Err(f"timestamps end {end}s, narration {nar['duration']}s")
                     if hit["type"]=="final_video" and r.state.get("render_backend")=="better_colab_mcp":

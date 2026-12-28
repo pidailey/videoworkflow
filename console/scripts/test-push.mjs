@@ -1,3 +1,4 @@
+import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -30,7 +31,7 @@ assert.equal((await call("/api/push/config","GET",undefined,null)).status,401);
 assert.equal((await(await call("/api/push/config")).json()).publicKey,publicVapid(jwk));
 assert.equal((await call("/api/push/subscribe","POST",{endpoint:"https://evil.test/",keys:{p256dh:ua,auth:sub.auth}})).status,400);
 assert.equal((await call("/api/push/subscribe","POST",{endpoint,keys:{p256dh:ua,auth:sub.auth}},"owner","https://attacker.test")).status,403);
-const run=rev=>({run:"test",topic:"test",format:"short",revision:rev,steps:{"01-research":{state:rev>1?"done":"pending"},"02-hooks":{state:"pending"}},approvals:{}});
+const run=revision=>currentRun({run:"test",topic:"test",revision,doneThrough:revision>1?"01-reference":undefined});
 let first=await(await call("/api/sync","POST",{runs:[run(1)]},null)).json();assert.equal(first.push.subscribed,0);
 assert.equal((await call("/api/push/subscribe","POST",{endpoint,keys:{p256dh:ua,auth:sub.auth}})).status,200);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM push_subscriptions").get().n,1);

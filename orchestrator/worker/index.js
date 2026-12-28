@@ -1,7 +1,7 @@
 import {verifyToken,secretReady,safeRun} from './auth.js';
-import {MODE,QueueError,ingestSnapshot,claimJob,heartbeat,completeJob,failJob,getRun} from './queue.js';
+import {MODE,QueueError,retiredDraft,ingestSnapshot,claimJob,heartbeat,completeJob,failJob,getRun} from './queue.js';
 import {getPlan,savePlanChoice,getSelectionReceipts} from './planner.js';
-import {buildBlueprint,BLUEPRINT_SOURCE_HEAD} from './blueprint.js';
+import {buildBlueprint,validBlueprintHead} from './blueprint.js';
 import {displayPlan} from './display-plan.js';
 
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','content-security-policy':"default-src 'none'"};
@@ -34,16 +34,16 @@ export function createWorker({time=clock}={}){
   try{
    if(method==='GET'&&p==='/v1/readiness')return json({ok:true,mode:MODE,production_execution:false});
    if(method==='POST'&&p==='/v1/runs/snapshot')return json(await ingestSnapshot(db,actor,await body(req),t));
-   const draft=/^\/v1\/blueprints\/((?:v6-)?(?:short|video|clip))$/.exec(p);
+   const draft=/^\/v1\/blueprints\/current-(short|video|clip)$/.exec(p);
    if(method==='POST'&&draft){
-    const format=draft[1],run='draft-'+format,v=await body(req);
+    const format=draft[1],run='draft-current-'+format,v=await body(req);
     if(!['owner','planner'].includes(actor.role)||actor.run_id!==run)return fail('forbidden',403);
     if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length)return fail('invalid_request',400);
     // Only server-generated, all-unassigned graph metadata enters this reserved
     // account-scoped namespace. No real run or provider job is created.
-    const v6=format.startsWith('v6-'),head=v6?env.BLUEPRINT_V6_SOURCE_HEAD:BLUEPRINT_SOURCE_HEAD;
-    if(v6&&(!/^[a-f0-9]{40}$/.test(head||'')||/^0+$/.test(head)||head===BLUEPRINT_SOURCE_HEAD))return unavailable();
-    const snapshot=await buildBlueprint(format,head,t,{v6SourceHead:env.BLUEPRINT_V6_SOURCE_HEAD});
+    const head=env.BLUEPRINT_SOURCE_HEAD;
+    if(!validBlueprintHead(head))return unavailable();
+    const snapshot=await buildBlueprint(format,head,t,{sourceHead:head});
     await ingestSnapshot(db,{...actor,role:'coordinator'},snapshot,t,{blueprint:true});
     return json(await getPlan(db,actor,run,t))
    }
@@ -52,6 +52,7 @@ export function createWorker({time=clock}={}){
    if(method==='POST'&&p==='/v1/jobs/claim')return json(await claimJob(db,actor,await body(req),t));
    let m=/^\/v1\/runs\/([A-Za-z0-9_-]{1,100})(\/plan|\/selection-receipts)?$/.exec(p);
    if(m&&safeRun(m[1])){
+    if(retiredDraft(m[1]))return fail('not_found',404);
     if(m[2]==='/selection-receipts'&&method==='GET')return json(await getSelectionReceipts(db,actor,m[1],t,env.ORCHESTRATION_AUTH_SECRET));
     if(m[2]==='/plan'&&method==='GET')return json(await getPlan(db,actor,m[1],t));
     if(m[2]==='/plan'&&method==='POST')return json(await savePlanChoice(db,actor,m[1],await body(req),t));

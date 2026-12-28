@@ -1,8 +1,8 @@
 // Ordinary private display choices deliberately cannot create canonical
 // receipts, queue jobs, authorize a provider, dispatch, or modify GitHub.
-import {QueueError,MODE,isDraftRun} from './queue.js';
+import {QueueError,MODE,isDraftRun,retiredDraft} from './queue.js';
 import {safeRun,safeAccount,digest,hex40} from './auth.js';
-import {v6BlueprintGraph} from './blueprint.js';
+import {blueprintGraph} from './blueprint.js';
 const MAX_AGE=70*60; // same saved canonical observation bound as Console
 const agents=['ChatGPT','Claude','Gemini','Muse/Subhajit'];
 const states=new Set(['pending','claimed','blocked','done','skipped','failed','cancelled']);
@@ -13,16 +13,16 @@ const fields=(v,keys)=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k
 const bad=()=>new QueueError(400,'invalid_request'),denied=()=>new QueueError(403,'forbidden'),stale=()=>new QueueError(409,'stale_plan_or_source');
 const p=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const rows=r=>r?.results||[];
-function scope(actor,run,write){if(!safeRun(run)||isDraftRun(run)||!safeAccount(actor?.account_id)||actor.run_id!==run||!(write?['owner','planner']:['owner','planner','viewer']).includes(actor.role))throw denied()}
+function scope(actor,run,write){if(!safeRun(run)||isDraftRun(run)||retiredDraft(run)||!safeAccount(actor?.account_id)||actor.run_id!==run||!(write?['owner','planner']:['owner','planner','viewer']).includes(actor.role))throw denied()}
 async function normalize(v,run,t){
- if(!fields(v,['run_id','source_head','source_revision','generation','observed_at','steps',...(Object.hasOwn(v||{},'workflow_version')?['workflow_version']:[])])||v.workflow_version!==undefined&&![5,6].includes(v.workflow_version)||v.run_id!==run||!hex40(v.source_head)||!int(v.source_revision)||v.source_revision<1||!int(v.generation)||v.generation<1||!int(v.observed_at)||v.observed_at>(t+5)*1000||!Array.isArray(v.steps)||v.steps.length<1||v.steps.length>12)throw bad();
+ if(!fields(v,['run_id','source_head','source_revision','generation','observed_at','steps','workflow_version'])||v.workflow_version!==6||v.run_id!==run||!hex40(v.source_head)||!int(v.source_revision)||v.source_revision<1||!int(v.generation)||v.generation<1||!int(v.observed_at)||v.observed_at>(t+5)*1000||!Array.isArray(v.steps)||v.steps.length<1||v.steps.length>12)throw bad();
  const map=new Map();
  for(const s of v.steps){
   if(!fields(s,['step_id','state','canonical_agent','effective_agent','deps'])||!stepId(s.step_id)||map.has(s.step_id)||!states.has(s.state)||!(s.canonical_agent===null||agents.includes(s.canonical_agent))||!(s.effective_agent===null||s.effective_agent===s.canonical_agent)||!Array.isArray(s.deps)||s.deps.length>12||s.deps.some(x=>!stepId(x)||x===s.step_id)||new Set(s.deps).size!==s.deps.length)throw bad();
   map.set(s.step_id,{...s,deps:[...s.deps].sort()});
  }
- if(v.workflow_version===6){
-  const graph=v6BlueprintGraph(map.size===7?'clip':'short');
+ {
+  const graph=blueprintGraph(map.size===7?'clip':'short');
   if(map.size!==graph.length||graph.some(x=>!map.has(x.step_id)||map.get(x.step_id).state==='skipped'||JSON.stringify(map.get(x.step_id).deps)!==JSON.stringify([...x.deps].sort())))throw bad();
  }
  const depth=new Map(),visiting=new Set();

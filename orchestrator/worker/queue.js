@@ -62,10 +62,12 @@ export function normalizeSnapshot(v,t){
 const ingestGuard="EXISTS(SELECT 1 FROM orch_runs r WHERE r.account_id=? AND r.run_id=? AND r.ingest_token=?)";
 const stepGenerationChanged="orch_steps.agent IS NOT excluded.agent OR orch_steps.canonical_agent IS NOT excluded.canonical_agent OR orch_steps.selection_revision IS NOT excluded.selection_revision OR orch_steps.selection_authorized<>excluded.selection_authorized OR orch_steps.state<>excluded.state OR orch_steps.ready<>excluded.ready OR orch_steps.input_digest<>excluded.input_digest OR orch_steps.gate_state<>excluded.gate_state OR orch_steps.evidence_verified<>excluded.evidence_verified OR orch_steps.agent_verified<>excluded.agent_verified OR orch_steps.layer_id<>excluded.layer_id OR orch_steps.deps_json<>excluded.deps_json";
 const selectionsGuard="NOT EXISTS(SELECT 1 FROM json_each(?) x WHERE NOT EXISTS(SELECT 1 FROM orch_plan_assignments pa WHERE pa.account_id=? AND pa.run_id=? AND pa.step_id=json_extract(x.value,'$.step_id') AND pa.planned_agent=json_extract(x.value,'$.agent') AND pa.selection_revision=json_extract(x.value,'$.selection_revision')))";
-export const isDraftRun=v=>typeof v==='string'&&/^draft-(?:v6-)?(short|video|clip)$/.test(v);
+export const isDraftRun=v=>typeof v==='string'&&/^draft-current-(short|video|clip)$/.test(v);
+// Reserved stale client IDs are rejected everywhere; they never become live jobs.
+export const retiredDraft=v=>typeof v==='string'&&v.startsWith('draft-')&&!isDraftRun(v);
 export async function ingestSnapshot(db,actor,value,t,{blueprint=false}={}){
  const s=normalizeSnapshot(value,t);scope(actor,s.run_id,'coordinator');
- if(isDraftRun(s.run_id)!==blueprint)throw forbidden();
+ if(retiredDraft(s.run_id)||isDraftRun(s.run_id)!==blueprint)throw forbidden();
  if(blueprint&&(s.revision!==0||s.agents.some(a=>a.availability!=='unknown'||a.capabilities!==undefined)||s.steps.some(x=>x.agent!==null||x.canonical_agent!==null||x.selection_authorized||x.ready||x.evidence_verified||!['pending','skipped'].includes(x.state))))throw bad();
  const account=actor.account_id,token=crypto.randomUUID(),sd=await digest(JSON.stringify(s));
  const proofs=s.steps.filter(x=>x.selection_authorized).map(({step_id,agent,selection_revision})=>({step_id,agent,selection_revision}));
@@ -91,7 +93,7 @@ const currentJoin=" JOIN orch_steps st ON st.account_id=j.account_id AND st.run_
 const currentCondition="st.snapshot_token=r.ingest_token AND st.ready=1 AND st.agent_verified=1 AND st.selection_authorized=1 AND st.selection_revision=j.selection_revision AND st.agent=j.agent AND st.input_digest=j.input_digest AND r.observed_at>=? AND r.observed_at<=?";
 const publicLeaseColumns="job_id,account_id,run_id,step_id,agent,generation,selection_revision,lease_epoch,lease_expires_at AS expires_at,source_head,source_revision,input_digest";
 export async function claimJob(db,actor,body,t){
- nowInt(t);if(!fields(body,['run_id']))throw bad();scope(actor,body.run_id,'agent');if(!safeAgent(actor.agent)||isDraftRun(body.run_id))throw forbidden();
+ nowInt(t);if(!fields(body,['run_id']))throw bad();scope(actor,body.run_id,'agent');if(!safeAgent(actor.agent)||isDraftRun(body.run_id)||retiredDraft(body.run_id))throw forbidden();
  const raw=b64url(crypto.getRandomValues(new Uint8Array(32))), hash=await digest(raw);
  const batch=[
   param(db,"UPDATE orch_jobs SET state='dead',last_failure='lease_expired',finished_at=?,updated_at=? WHERE account_id=? AND run_id=? AND agent=? AND state='leased' AND lease_expires_at<=? AND attempts>=max_attempts",t,t,actor.account_id,body.run_id,actor.agent,t),

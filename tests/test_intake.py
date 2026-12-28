@@ -1,4 +1,4 @@
-"""V6 native intake tests with synthetic local Git/style publication; no media access."""
+"""Standalone native intake tests with synthetic local Git/style publication; no media access."""
 import contextlib
 import io
 import json
@@ -9,28 +9,28 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from scripts import workflow as wf
-import test_intake_style as legacy
+import test_intake_style as fixture
 
 ROOT=Path(__file__).resolve().parents[1]
-TOPIC=legacy.TOPIC
-QUOTE=legacy.QUOTE
+TOPIC=fixture.TOPIC
+QUOTE=fixture.QUOTE
 LINK="https://www.youtube.com/watch?v=abcdefghijk"
 
 
-class V6IntakeTests(unittest.TestCase):
-    git=legacy.IntakeStyleTests.git
-    commit=legacy.IntakeStyleTests.commit
-    cmd=legacy.IntakeStyleTests.cmd
-    assign=legacy.IntakeStyleTests.assign
-    claim=legacy.IntakeStyleTests.claim
-    run_obj=legacy.IntakeStyleTests.run_obj
-    topic=legacy.IntakeStyleTests.topic
-    published=legacy.IntakeStyleTests.published
+class IntakeTests(unittest.TestCase):
+    git=fixture.IntakeStyleTests.git
+    commit=fixture.IntakeStyleTests.commit
+    cmd=fixture.IntakeStyleTests.cmd
+    assign=fixture.IntakeStyleTests.assign
+    claim=fixture.IntakeStyleTests.claim
+    run_obj=fixture.IntakeStyleTests.run_obj
+    topic=fixture.IntakeStyleTests.topic
+    published=fixture.IntakeStyleTests.published
 
     def setUp(self):
         tmp=tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.scratch=Path(tmp.name); self.root=self.scratch/"repo";self.root.mkdir()
-        for name in ("AGENTS.md","workflow.json","workflow-v5.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
+        for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
             dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","roles","agents","skills"):
             shutil.copytree(ROOT/rel,self.root/rel)
@@ -102,6 +102,8 @@ class V6IntakeTests(unittest.TestCase):
         self.assertEqual(list(r.steps),["01-reference","02-research","04-script","09-render-qa","10-package","11-quality-check","12-upload"])
         self.assertEqual(r.state["intake"]["source_kind"],"clip_source")
         self.assertNotIn("creative",r.state)
+        self.assertNotIn("render",r.state["approvals"])
+        self.assertIsNone(r.steps["09-render-qa"]["gate"])
         self.assign("01-reference","Muse/Subhajit");self.assign("02-research","Gemini")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.complete(f"## Handoff\n- Source: {LINK}\n- Constraints: synthetic fixture"),2)
@@ -148,18 +150,6 @@ class V6IntakeTests(unittest.TestCase):
         self.assertIn("runs/fixture/01-reference.md",packet["verify_only"])
         self.assertEqual(wf.validate(self.root),([],[]))
 
-    def test_legacy_run_state_and_status_untouched(self):
-        current=(self.root/"workflow.json").read_bytes()
-        shutil.copyfile(self.root/"workflow-v5.json",self.root/"workflow.json")
-        self.assertEqual(self.init("short","--direction","default","--topic",TOPIC),0,self.error)
-        r=self.run_obj();legacy_state=(r.dir/"state.json").read_bytes();legacy_status=(r.dir/"STATUS.md").read_bytes()
-        (self.root/"workflow.json").write_bytes(current)
-        r=self.run_obj()
-        self.assertEqual(r.state["version"],5)
-        self.assertEqual(r.st("05-reference")["state"],"skipped")
-        self.assertEqual(r.status().encode(),legacy_status)
-        self.assertEqual((r.dir/"state.json").read_bytes(),legacy_state)
-        self.assertEqual(wf.validate(self.root),([],[]))
 
 
 if __name__=="__main__": unittest.main()
