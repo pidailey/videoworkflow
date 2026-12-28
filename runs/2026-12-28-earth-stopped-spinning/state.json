@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 37,
+ "revision": 39,
  "revision_log": [
   {
    "action": "init",
@@ -587,6 +587,20 @@
    "at": "2026-12-28T05:41:05+00:00",
    "state_sha256": "6d1f361c49a0d8dfde3f3ef6df54dabdafdf99d7d747292dec9fc46f821f708d",
    "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 38,
+   "action": "claim",
+   "at": "2026-12-28T05:42:32+00:00",
+   "state_sha256": "0e5a2c840b52d67a621a2ac1409eaa70604198de05b2d8bf7faf38f056ac30ee",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 39,
+   "action": "complete",
+   "at": "2026-12-28T05:45:16+00:00",
+   "state_sha256": "682555e004b54847636bdeab74a4d5147edf0445095532b8e337e81122173a14",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -673,7 +687,13 @@
    "report_sha256": "4c46de5db60458bb3343fcd966317ff7b080459ab31256133f8eddfe186ab07a"
   },
   "08-motion": {
-   "state": "pending"
+   "state": "done",
+   "agent": "Muse/Subhajit",
+   "claimed_at": "2026-12-28T05:42:32+00:00",
+   "updated": "2026-12-28T05:45:16+00:00",
+   "creative": {},
+   "note": "Motion bound to measured word times; alignment, motion.mjs, SRT, sync table; checker and contact-sheet inspected.",
+   "report_sha256": "2b1abea91dbf3388f5cd7e36fe68274727677db4172b6470b751330555688311"
   },
   "09-render-qa": {
    "state": "pending"

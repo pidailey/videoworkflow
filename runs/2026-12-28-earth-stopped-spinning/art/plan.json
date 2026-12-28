@@ -94,7 +94,8 @@
       "id": "b01",
       "scriptBeat": "B01",
       "first": {
-        "word": "Earth"
+        "word": "Earth",
+        "occurrence": 0
       },
       "action": {
         "word": "moving"
@@ -114,7 +115,8 @@
       "id": "b02",
       "scriptBeat": "B02",
       "first": {
-        "word": "At"
+        "word": "At",
+        "occurrence": 0
       },
       "action": {
         "word": "1,670"
@@ -133,7 +135,8 @@
       "id": "b03",
       "scriptBeat": "B03",
       "first": {
-        "word": "In"
+        "word": "In",
+        "occurrence": 0
       },
       "action": {
         "word": "going"
@@ -153,7 +156,8 @@
       "id": "b04",
       "scriptBeat": "B04",
       "first": {
-        "word": "Near"
+        "word": "Near",
+        "occurrence": 0
       },
       "action": {
         "word": "surge"
@@ -173,7 +177,8 @@
       "id": "b05",
       "scriptBeat": "B05",
       "first": {
-        "word": "Near"
+        "word": "Near",
+        "occurrence": 1
       },
       "action": {
         "word": "registers"
@@ -192,7 +197,8 @@
       "id": "b06",
       "scriptBeat": "B06",
       "first": {
-        "word": "And"
+        "word": "And",
+        "occurrence": 1
       },
       "action": {
         "word": "gravity"
@@ -214,7 +220,8 @@
         "word": "Now"
       },
       "action": {
-        "word": "sideways"
+        "word": "sideways",
+        "occurrence": 1
       },
       "caption": "GRADUAL STOP",
       "composition": "Split clears; slowing dial beside upright buildings",
@@ -230,7 +237,8 @@
       "id": "b08",
       "scriptBeat": "B08",
       "first": {
-        "word": "But"
+        "word": "But",
+        "occurrence": 1
       },
       "action": {
         "word": "west"
