@@ -68,6 +68,17 @@ function statusFor(s){
  const done=steps.filter(x=>x.state==="done").length;
  return {steps,next,stale,waiting,done,completed:done,skipped:0,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
 }
+// Event-time snapshot follows the validated canonical assignments above.
+ // Native video state has no verified per-account creator receipt. Never infer
+ // a username from a connected Drive account, agent name or current viewer.
+ function discordRunDetails(s,eventId){
+  const view=statusFor(s),step=id=>({step:id,agent:displayAgent(manualAssignment(s,id)?.agent)||null});
+  const completed=view.steps.filter(x=>x.state==='done').map(x=>step(x.id));
+  const candidate=eventId.slice(eventId.lastIndexOf(':')+1);
+  const stage=completed.some(x=>x.step===candidate)?candidate:null;
+  const n=view.next;
+  return {schema:1,run:s.run,format:s.format,revision:s.revision,total:view.total,completed,stage,next:n?{...step(n.id),state:n.state,ready:n.ready}:null,waiting:view.waiting,owner:null};
+ }
 function projectDashboardRun(s){
  // Only strict current graph may expose canonical data. Unsupported stored
  // snapshots fail closed until the signed publisher reconciles them.
@@ -109,7 +120,8 @@ async function ingest(db,data,env={},actionMarker=null,observationMarker=null,ge
  if(observationMarker)batch.push(db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(observationMarker),t));
  for(const x of generationChanges)batch.push(db.prepare('INSERT INTO run_lifecycle(run,generation,active,updated) VALUES(?,?,?,?) ON CONFLICT(run) DO UPDATE SET generation=excluded.generation,active=excluded.active,updated=excluded.updated').bind(x.run,x.generation,x.active,t));
 
- for(const e of events){const notice=eventNoticeStatement(db,e.id,noticeCategories.get(e.id),policyReady(env),Date.parse(t));if(notice)batch.push(notice);batch.push(db.prepare("INSERT OR IGNORE INTO handoffs(id,run,revision,title,detail,created) VALUES(?,?,?,?,?,?)").bind(e.id,e.run,e.revision,e.title,e.detail,e.created))}
+ const byRun=new Map(data.runs.map(s=>[s.run,s]));
+ for(const e of events){const notice=eventNoticeStatement(db,e.id,noticeCategories.get(e.id),policyReady(env),Date.parse(t),discordRunDetails(byRun.get(e.run),e.id));if(notice)batch.push(notice);batch.push(db.prepare("INSERT OR IGNORE INTO handoffs(id,run,revision,title,detail,created) VALUES(?,?,?,?,?,?)").bind(e.id,e.run,e.revision,e.title,e.detail,e.created))}
  if(data.analytics?.status==="ok"&&Array.isArray(data.analytics.videos)&&data.analytics.videos.length)batch.push(db.prepare("INSERT OR IGNORE INTO analytics_history(id,payload,updated) VALUES(?,?,?)").bind(data.analytics.date||t.slice(0,10),JSON.stringify(data.analytics),t));
  batch.push(...eventPushBatch(db,events,data.runs,t));await db.batch(batch);const push=await deliverPush(db,env);return {ok:true,updated:t,events,revision:data.runs[0]?.revision??null,profiles:(data.drives||[]).map(p=>({id:p.id,count:p.files.length})),push};
 }

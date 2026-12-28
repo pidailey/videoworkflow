@@ -118,3 +118,34 @@ r=await call('/delete','POST',{confirmed:true,expectedGeneration:c.generation});
 raw.prepare("UPDATE discord_notice_outbox SET status='uncertain' WHERE event_id='fixture-in-flight'").run();
 const before=calls.length;r=await call('/delete','POST',{confirmed:true,expectedGeneration:c.generation});assert.equal(r.status,200);const deleted=(await r.json()).config;assert.equal(deleted.linked,false);assert.equal(deleted.enabled,false);assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox').get().n,0);assert.equal(calls.length,before);
 console.log('PASS: actual Console owner Discord setup/code CAS, signed named RPC channel selection, disabled/opt-in/test, existing ingest/lease dedupe, provider cooldown/ambiguity, retention and confirmed local-only deletion; synthetic network only.');
+
+// Detailed data is explicitly opted in for one generation. The immutable
+// event-time summary survives later progress; no topics, emails, reports or
+// arbitrary payload are sent, and terminal delivery clears the summary.
+import {validNotice,noticeEmbed,noticeCard} from '../worker/discord-protocol.js';
+code=await issue();assert.equal(await setup.accept(...await signed(code.code,channel)),'bound');
+let detailed=(await status()).config;assert.equal(detailed.detailsEnabled,false);
+r=await call('/config','POST',{confirmed:true,expectedGeneration:detailed.generation,enabled:true,detailsEnabled:true,categories:['run_connected','stage_completed','handoff','approval_waiting','workflow_complete']});
+assert.equal(r.status,200);detailed=(await r.json()).config;assert.equal(detailed.detailsEnabled,true);
+const rr=currentRun({run:'fixture-detailed',topic:'private contact fixture@example.invalid',revision:1,doneThrough:'01-reference',approvals:{topic:'approved'}});
+const r2=currentRun({run:rr.run,topic:rr.topic,revision:2,doneThrough:'02-research',approvals:{topic:'approved'}});
+const r3=currentRun({run:rr.run,topic:rr.topic,revision:3,doneThrough:'03-hooks',approvals:{topic:'approved'}});
+await ingest(DB,{runs:[rr]},env);await ingest(DB,{runs:[r2]},env);await ingest(DB,{runs:[r3]},env);
+const event=raw.prepare("SELECT details_json FROM discord_notice_outbox WHERE event_id=?").get(rr.run+':2:02-research');assert(event?.details_json);
+const detail=JSON.parse(event.details_json);assert.equal(detail.revision,2);
+assert.equal(detail.stage,'02-research');assert.equal(detail.completed.length,2);assert.equal(detail.completed[1].agent,'Gemini');
+assert.equal(detail.next.step,'03-hooks');assert.equal(detail.owner,null);assert(!event.details_json.includes(rr.topic));
+const notice={guildId:guild,channelId:channel,nonce:'a'.repeat(24),category:'stage_completed',details:detail};
+assert(validNotice(notice));const embed=noticeEmbed(notice);assert.equal(embed.title,'Stage completed');assert(embed.fields.some(f=>f.name==='Completed now'&&f.value.includes('Gemini')));assert(embed.fields.some(f=>f.name==='Run owner'&&f.value==='Creator not recorded'));
+const card=noticeCard(notice);assert.equal(card.flags,32768);assert.equal(card.components[0].type,17);assert(card.components[0].components.some(x=>x.type===10&&x.content.includes('Completed now')));assert(card.components[0].components.some(x=>x.type===14));assert(!JSON.stringify(card).includes(rr.topic));
+assert(!validNotice({...notice,details:{...detail,topic:rr.topic}}));assert(!validNotice({...notice,details:{...detail,owner:{username:'fixture@example.invalid'}}}));
+assert(!validNotice({...notice,details:{...detail,next:{...detail.next,agent:'@everyone'}}}));
+assert(!validNotice({...notice,category:'test'}));assert.equal(noticeEmbed({guildId:guild,channelId:channel,nonce:'b'.repeat(24),category:'test'}).title,'Notification test');
+env.DISCORD_IDENTITY.notify=async n=>{calls.push(n);return {status:'accepted',messageId:'123456789012345683'}};
+const afterCooldown=Date.now()+10000;
+for(let i=0;i<7;i++)await drainNotice(DB,env.DISCORD_IDENTITY,true,afterCooldown,()=>afterCooldown);
+assert(calls.some(n=>n.details?.revision===2&&n.details.stage==='02-research'));
+assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status IN ('accepted','failed','cancelled','uncertain') AND details_json IS NOT NULL").get().n,0);
+code=await issue();assert.equal(await setup.accept(...await signed(code.code,other)),'bound');
+assert.equal((await status()).config.detailsEnabled,false);assert.equal((await status()).config.enabled,false);
+console.log('PASS: detailed notices opt-in, event-time immutable handoff, bounded exact payload, no invented creator, terminal cleanup, rebind reset.');

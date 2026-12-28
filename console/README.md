@@ -375,7 +375,7 @@ Interactions endpoint, the exact public application ID and Ed25519 public key,
 the updated published privacy notice, and explicit server configuration of
 `DISCORD_NOTIFICATION_POLICY_READY=true` and `DISCORD_INTERACTIONS_READY=true`.
 The private bot Worker retains its secret and receives only bounded generic
-notification categories, not run contents, personal identities or arbitrary text.
+notification categories, plus a bounded event-time run summary only after a Full administrator opts in for that bound channel. It never receives reports, topics, credentials, emails, or arbitrary text.
 
 The fixed public policy is served at
 https://console.pidailey.workers.dev/discord-privacy.html (GET/HEAD only; no
@@ -418,6 +418,13 @@ Deployment checkpoint (2026-12-26): the public privacy notice and signed
 ingress were verified, and the fixed `/setup` command was registered. Channel
 setup was deferred by the owner; registration does not enable notices.
 
+Detailed notices are rendered as Discord cards with run ID, format, revision,
+progress, completed step and actual canonical assigned agent, next assignment,
+and approval/blocker status. The native video workflow does not persist a
+verified account creator, so it shows Creator not recorded rather than guessing.
+Enable details only in a trusted channel. The card uses Discord’s native text-only Containers; no external media or
+links are required. The existing generic setting remains available; rebinding
+clears details consent. Event-time details are cleared on terminal delivery.
 Notifications use existing workflow event IDs and the existing reconciliation
 lease. Only future selected events are queued; no historical messages are
 backfilled. A test is explicitly confirmed and queued, not sent immediately.
