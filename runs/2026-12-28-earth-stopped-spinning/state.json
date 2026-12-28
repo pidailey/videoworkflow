@@ -3,7 +3,7 @@
   "final": "pending",
   "render": "pending",
   "storyline": "pending",
-  "topic": "pending"
+  "topic": "approved"
  },
  "assignment_log": [
   {
@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 15,
+ "revision": 18,
  "revision_log": [
   {
    "action": "init",
@@ -433,6 +433,27 @@
    "at": "2026-12-28T04:47:38+00:00",
    "state_sha256": "c5503d4fd4985a2a71b172459ab354d163dba39885652b823b54d6726dd24f9e",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 16,
+   "action": "claim",
+   "at": "2026-12-28T04:56:38+00:00",
+   "state_sha256": "dd6ed6b92cdb09446b5bfbe5650a4a6a796bfa43c352e3271e9a738adb284f0d",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 17,
+   "action": "complete",
+   "at": "2026-12-28T04:56:38+00:00",
+   "state_sha256": "9a759d5d9ee821707a759d43d19a5c998618d1f963d0ba5b3eba3c87a260ceb4",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 18,
+   "action": "approve",
+   "at": "2026-12-28T04:57:12+00:00",
+   "state_sha256": "c74b674c47cc024d0159467f7c6f374943713945832202aa1cb7c788c87f2b0d",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -454,7 +475,13 @@
    "report_sha256": "ffd6951962e79c5557041bd617758b84d8e06c625b38607b1825c8cc6951788b"
   },
   "02-research": {
-   "state": "pending"
+   "state": "done",
+   "agent": "Gemini",
+   "claimed_at": "2026-12-28T04:56:38+00:00",
+   "updated": "2026-12-28T04:56:38+00:00",
+   "creative": {},
+   "note": "",
+   "report_sha256": "c1575b29104e2eac4d7ce864787656718366c7f756a0d73e902de29f84e18a10"
   },
   "03-hooks": {
    "state": "pending"
@@ -488,5 +515,14 @@
   }
  },
  "topic": "What if Earth stopped spinning?",
- "version": 6
+ "version": 6,
+ "approval_log": [
+  {
+   "gate": "topic",
+   "quote": "1. Earth Stops. The Air Doesn't. — Sudden vs. Gradual Split (Recommended, Low risk) | Approve and send to ChatGPT for 03-hooks",
+   "at": "2026-12-28T04:57:12+00:00",
+   "revision": 17,
+   "scope_sha256": "3eb7c0401b3f0637db9a16e9b9319aab736d31b682d02be927e8040141295938"
+  }
+ ]
 }
