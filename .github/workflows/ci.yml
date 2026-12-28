@@ -36,7 +36,6 @@ jobs:
       - run: npm test
         working-directory: console
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
-      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-oauth.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
       - run: node portal/tests/test-profile.mjs
       - run: node portal/tests/test-assignment-plan.mjs

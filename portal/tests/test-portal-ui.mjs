@@ -27,7 +27,7 @@ assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
 assert.equal((await worker('/')).status,200);
-assert.equal((await worker('/login?oauth=failed')).status,200);
+assert.equal((await worker('/login?oauth=failed')).status,404);
 assert.equal((await worker('/signup?unexpected=1')).status,404);
 assert.equal((await worker('/api/readiness?unexpected=1')).status,404);
 assert.match(lr.headers.get('content-security-policy'),/script-src 'self';/);
@@ -39,11 +39,7 @@ assert.match(login,/<meta name="viewport"[^>]*width=device-width/);
 for(const html of [login,signup]){
  const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);
  assert.equal(ids.length,new Set(ids).size,'unique DOM IDs');
- assert.match(html,/<section id="oauth-methods"[^>]*\bhidden\b/);
- for(const id of ['google','apple','github']){
-  const method=html.match(new RegExp('<a[^>]*data-provider="'+id+'"[^>]*>'));
-  assert(method&&/\bhidden\b/.test(method[0])&&!/\bhref=/.test(method[0]),'provider is not active before readiness');
- }
+ assert.doesNotMatch(html,/oauth-methods|data-provider=|Social sign-in|>OR<|>Google<|>Apple<|>GitHub</i);
  assert(!/<(?:script|iframe)[^>]*src="https?:/i.test(html),'no third-party scripts or frames');
 }
 const logo=await worker('/brand.png');
@@ -87,6 +83,8 @@ for(const provider of ['google','apple','github','unknown']){
 }
 assert.equal((await worker('/api/workspace')).status,401);
 const [,client]=await text('/app.js',/javascript/);
+assert.doesNotMatch(client,/oauthButtons|oauth-methods|Social sign-in|api\/auth\/oauth/i);
+assert.doesNotMatch(css,/\.oauth|\.separator/);
 
 assert.match(login,/<button id="account-select"/);
 assert.doesNotMatch(login,/id="workspace-email"/);
@@ -187,14 +185,12 @@ const n=h.nodes;
 assert.equal(n['form-title'].textContent,'Create your Pidailey Workflow account');
 assert.equal(n.password.autocomplete,'new-password');
 assert.equal(n['submit'].disabled,false);
-assert.equal(n['oauth-methods'].hidden,false);
+assert.equal(n['oauth-methods'],undefined);
 assert(!h.requests.some(([p])=>p==='/api/profile'),'no profile fetch before authenticated session');
-assert.deepEqual(h.buttons.filter(x=>!x.hidden).map(x=>x.dataset.provider),['google','github']);
-assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=signup');
+assert.equal(h.buttons.length,0);
 await h.open('login-tab');
 assert.equal(h.loc.pathname,'/login');
 assert.equal(n.password.autocomplete,'current-password');
-assert.equal(h.buttons[0].href,'/api/auth/oauth/google/start?mode=login');
 n.password.value='synthetic cleared value';
 await h.open('password-toggle');
 assert.equal(n.password.type,'text');
@@ -211,7 +207,7 @@ assert.equal(n.password.value,'');
 assert.equal(n.credentials.hidden,true);
 assert.equal(n.verification.hidden,false);
 assert.equal(n.status.textContent,'Check your mail inbox for a six digit code.');
-assert.equal(n['oauth-methods'].hidden,true);
+assert.equal(n['auth-switches'].hidden,true);
 n.code.value='123456';
 await h.submit('verification');
 assert.equal(n.workspace.hidden,false);
@@ -324,13 +320,8 @@ assert.equal(n['workspace-content'].textContent,'');
 const unconfigured=makeHarness(login,'/login',{emailVerification:false,oauthProviders:[]});
 await flush();
 assert.equal(unconfigured.nodes.submit.disabled,true);
-assert.equal(unconfigured.nodes['oauth-methods'].hidden,true);
+assert.equal(unconfigured.nodes['oauth-methods'],undefined);
 assert(unconfigured.buttons.every(x=>x.hidden&&!x.href));
-const failed=makeHarness(login,'/login?oauth=failed',{emailVerification:true,oauthProviders:[]});
-await flush();
-assert.match(failed.nodes.status.textContent,/not completed/i);
-assert.equal(failed.loc.search,'');
-
 const staleProfile=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
 staleProfile.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test'}});
 let resolveProfile;staleProfile.setProfileResponse(new Promise(r=>resolveProfile=r));
@@ -399,7 +390,7 @@ const planRace=makeHarness(login,'/login',{emailVerification:true,oauthProviders
 let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-short';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-short','Gemini',3)});await flush();
 assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-content'].textContent.includes('Gemini'),'late plan response cannot rehydrate signed-out view');
 
-console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, fail-closed unconfigured OAuth, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');
+console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, removed social login routes and controls, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');
 
 const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'pending',access:'none',revision:1};
 const fullUsers=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();

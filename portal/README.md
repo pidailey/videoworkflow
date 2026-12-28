@@ -18,20 +18,15 @@ Self profile deployed: public login/signup/readiness respond, unauthenticated pr
 
 ## Deployment prerequisites (private)
 
-1. Existing dedicated portal D1 only: apply reviewed new migrations (new DB in order `0001_portal.sql`, `0002_oauth.sql`, `0003_portal_access.sql`, `0004_portal_profiles.sql`, `0005_portal_access_audit.sql`). 0005 adds the atomic private access audit; 0003 adds roles, approved legacy read-only; no migration touches Console DB. Preserve existing Console master/encryption/Drive bindings/routes/cron; provision optional Console `WORKFLOW_DB` portal reference and portal `CONSOLE_SHARED` named entrypoint. Exact origin, no preview URLs, no public secret/config.
+1. Existing dedicated portal D1 only: apply reviewed new migrations (new DB in order `0001_portal.sql`, `0002_oauth.sql`, `0003_portal_access.sql`, `0004_portal_profiles.sql`, `0005_portal_access_audit.sql`). 0002 is retained as historical schema only; no social login is supported. 0005 adds the atomic private access audit; 0003 adds roles, approved legacy read-only; no migration touches Console DB. Preserve existing Console master/encryption/Drive bindings/routes/cron; provision optional Console `WORKFLOW_DB` portal reference and portal `CONSOLE_SHARED` named entrypoint. Exact origin, no preview URLs, no public secret/config.
 2. `WORKFLOW_AUTH_SECRET` 32 random bytes/64 hex, private server secret; rotating invalidates existing password verification/sessions. Scoped `WORKFLOW_COMPOSIO_API_KEY`, `WORKFLOW_COMPOSIO_USER_ID`, `WORKFLOW_GMAIL_CONNECTION_ID`: exact authorized Gmail identity, least-privilege tool-execution access only, no org-wide/Console key reuse. Verify GMAIL_GET_PROFILE then GMAIL_SEND_EMAIL to submitted recipient; no chat secrets.
 3. Enable `WORKFLOW_EMAIL_AUTH_ENABLED=true` only after configuration/sender/quota and scoped checks. Real consented test signup→OTP→pending→Full-authorized approval→read→logout/new login→revoke. Check runtime hashing load, no paid upgrade without permission. Tests use synthetic inputs only. If unavailable disable/report blocker; rollback reviewed Worker changes without deleting accounts.
 4. Portal/Console planner gateway service bindings `ORCHESTRATION_PORTAL_AUTH_SECRET`, `ORCHESTRATION_SERVICE`, `ORCHESTRATION_ORIGIN`, only server-side/account-bound. Console gateway has a separate private key and verified per-principal scope. Full plans map to technical planner; Read only to viewer. Never use portal credentials to sign coordinator/agent or controller receipt tokens.
-
-## Optional social sign-in
-
-Verified Google/GitHub/Apple identities can create pending account without OTP; approval by a verified Full actor still required; never link existing account by email. After migration + actual provider setup, set `WORKFLOW_OAUTH_ENABLED=true`; configure dedicated identity-only `WORKFLOW_GOOGLE_CLIENT_ID` / `WORKFLOW_GOOGLE_CLIENT_SECRET` (GITHUB, APPLE equivalents) privately. Callback `https://workflow.pidailey.workers.dev/api/auth/oauth/{provider}/callback`. Google openid/email, GitHub verified primary email, Apple email/form_post and rotating signed client secret. Incomplete config hidden/disabled; no paid enrollment, fake identity or guessed keys.
 
 ## Local test
 
 ```sh
 node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
-node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-oauth.mjs
 node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
 (cd console && npm test)
 ```
