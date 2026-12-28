@@ -73,7 +73,15 @@ function statusFor(s){
   const intakeWaiting=manualV5(s)&&s.intake?.version===1&&id!=='05-reference'&&(!s.intake.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['05-reference']?.state==='done'&&!s.creative?.style_manifest);
   return {id,label:id==="05-reference"&&modern?"Optional visual brief":STEPS[id]?.[0]||id,agent:manualV5(s)?manualAssignment(s,id)?.agent||"Unassigned":v.agent||s.agent_overrides?.[id]||(clip&&["01-research","03-script"].includes(id)?"Muse":STEPS[id]?.[1])||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps:required,gate,unmet,gateWaiting:!!gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&(!manualV5(s)||manualReady(s,id))};
  });
- const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending");
+ // Native v5 display order follows the effective dependency graph, not
+ // JSON key order or legacy step numbers. Keep canonical IDs and historical
+ // v2-v4 presentation untouched; equal-depth parallel work remains stable.
+ if(manualV5(s)){
+  const byId=new Map(steps.map(x=>[x.id,x])),depth=new Map(),index=new Map(base.map((id,i)=>[id,i]));
+  const level=id=>{if(depth.has(id))return depth.get(id);const ds=byId.get(id).deps,n=ds.length?1+Math.max(...ds.map(level)):0;depth.set(id,n);return n};
+  steps.sort((a,b)=>level(a.id)-level(b.id)||(index.get(a.id)??base.length)-(index.get(b.id)??base.length)||a.id.localeCompare(b.id));
+ }
+ const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||(manualV5(s)?steps.find(x=>x.state==="pending"&&!x.unmet.length):undefined)||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
  const waiting=(next?.state==="pending"||next?.state==="blocked"&&next.gate==="render"&&s.render_backend==="colab")&&next.gateWaiting&&!next.unmet.length?({render:"Choose rendering backend",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
  const completed=steps.filter(x=>x.state==="done").length,skipped=steps.filter(x=>x.state==="skipped").length,done=completed+skipped;

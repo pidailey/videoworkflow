@@ -58,8 +58,14 @@ export async function assignmentPlanGateway(req,env,actor,body,recheck){
  let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
  if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||!service||typeof service.fetch!=='function')return err(503,'Assignment planning unavailable');
  try{
-  const principal=await planPrincipal(env,actor);if(!principal)return err(actor.scope==='drive'?403:503,'Assignment planning unavailable');
-  const source=blueprint||/^draft-(short|video|clip)$/.test(run)?null:await readLivePlanSource(env.DB,run);
+  // After the initial role check, identity resolution and independent
+  // read-only source observation can run together; the actor is rechecked
+  // before the private service receives its scoped token.
+  const [identity,observation]=await Promise.allSettled([planPrincipal(env,actor),blueprint||/^draft-(short|video|clip)$/.test(run)?null:readLivePlanSource(env.DB,run)]);
+  if(identity.status==='rejected')throw identity.reason;
+  const principal=identity.value;if(!principal)return err(actor.scope==='drive'?403:503,'Assignment planning unavailable');
+  if(observation.status==='rejected')throw observation.reason;
+  const source=observation.value;
   if(req.method==='POST'&&!blueprint&&(!!source!==Object.hasOwn(body,'expected_source_review')))return err(400,'Invalid source review');
   const jwt=await sign(secret,run,principal,Math.floor(Date.now()/1000));
   if(!await recheck())return err(403,'Access denied');

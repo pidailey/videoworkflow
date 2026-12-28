@@ -12,8 +12,12 @@ const ctx=vm.createContext({data:{access:'owner',actorProfile:null,workspace:{ru
  fetch:async(path,opts)=>{saved.push([path,opts]);if(opts.method==='POST'){const b=JSON.parse(opts.body);result=structuredClone(result);result.plan_revision++;result.layers[0].assignments.find(a=>a.assignment_id===b.assignment_id).planned_agent=b.agent_id;}return{ok:true,json:async()=>result}}});
 vm.runInContext(graph+'\n'+assignment,ctx);
 const exec=x=>vm.runInContext(x,ctx);
+function rowHTML(html,id){const start=html.indexOf('data-assignment-row="'+id+'"');assert(start>=0,id);return html.slice(start,html.indexOf('</article>',start))}
+function identity(html,id,name){assert(rowHTML(html,id).includes('<strong>'+name+'</strong>'),id+' displays '+name)}
+function action(html,id,label){assert.match(rowHTML(html,id),new RegExp('data-open-manual="'+id+'"[^>]*>'+label+'</button>'))}
+
 let m=exec('assignmentModel()');assert.deepEqual(Array.from(m.layers,l=>Array.from(l.rows,r=>r.id)),[['05-reference'],['01-research'],['06-art','08-motion']]);
-let html=exec('assignments()');assert.equal((html.match(/Planned agent<select/g)||[]).length,4);assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(html.includes('Recorded workflow assignment: Muse'));assert(html.includes('Private plan unavailable'));
+let html=exec('assignments()');assert.equal((html.match(/aria-label="Planned agent for /g)||[]).length,4);assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);identity(html,'05-reference','Muse');assert(html.includes('Private plan unavailable'));
 await exec('refreshAssignmentPlan()');html=exec('assignments()');assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(html.includes('Muse · Unverified'));assert(html.includes('Claude · Unavailable'));assert(!html.includes('Muse · Verified'));
 exec("changePlanChoice('01-research','Claude')");await exec("savePlanChoice('01-research')");assert.equal(saved.length,1);
 exec("changePlanChoice('01-research','Muse')");await exec("savePlanChoice('01-research')");assert.deepEqual(JSON.parse(saved[1][1].body),{assignment_id:'01-research',agent_id:'Muse',expected_plan_revision:0,expected_source_revision:42,confirmed:true});
@@ -46,7 +50,7 @@ ctx.fetch=async(path,opts)=>{if(path.includes('assignment-blueprint')){assert.eq
 assert(exec('assignments()').includes('Private short draft'));assert(!exec('assignments()').includes('Create private draft'));
 await exec('refreshAssignmentPlan()');assert.equal(loads,1);assert(exec('assignments()').includes('Create private draft'));
 write=false;assert(!exec('assignments()').includes('Create private draft'));await exec('createDraftPlan()');assert.equal(creates,0);
-write=true;await exec('createDraftPlan()');assert.equal(creates,1);html=exec('assignments()');assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
+write=true;await exec('createDraftPlan()');assert.equal(creates,1);html=exec('assignments()');const definitions=JSON.parse(fs.readFileSync(new URL('../../workflow.json',import.meta.url),'utf8'));for(const step of definitions.steps)assert.equal(exec('draftStepNames['+JSON.stringify(step.id)+']'),step.role);assert(rowHTML(html,'05-reference').includes('<strong>Reference learning</strong>'));identity(html,'01-research','Unassigned');assert(!/>Layer \d+</.test(html));assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
 exec("changePlanChoice('01-research','Muse')");await exec("savePlanChoice('01-research')");assert.equal(mutations,1);
 read=false;assert(!exec('currentPlan(assignmentModel())'));write=false;await exec('createDraftPlan()');assert.equal(creates,1);
 console.log('Console draft UI: no implicit creation, explicit Full create, all Unassigned, no legacy reassign or mutation from Read only and None passed');
@@ -76,19 +80,19 @@ ctx.fetch=fetchLive;ctx.data.workspace.runs=[run];ctx.data.account='synthetic-ac
 const open=()=>exec("openManualAssignment('01-research')"),stamp=()=>exec('planStamp(assignmentModel())'),choose=(agent,s=stamp())=>exec("changeManualChoice('01-research',"+JSON.stringify(agent)+","+JSON.stringify(s)+")"),apply=(s=stamp())=>exec("applyManualChoice('01-research',"+JSON.stringify(s)+")");
 exec("clearAssignmentPlan(); assignmentRunId='sample'");
 // Cached live run is rendered normally, with no private-plan read until edit.
-html=exec('assignments()');assert(html.includes('data-open-manual="01-research"'));assert(!html.includes('data-open-manual="08-motion"'));assert(!html.includes('Planned agent<select'));assert(!html.includes('data-save-plan'));assert(html.includes('Recorded workflow assignment: Gemini'));
+html=exec('assignments()');assert(html.includes('data-open-manual="01-research"'));assert(!html.includes('data-open-manual="08-motion"'));assert(!html.includes('aria-label="Planned agent for '));assert(!html.includes('data-save-plan'));identity(html,'01-research','Gemini');action(html,'01-research','Switch');assert(html.indexOf('data-assignment-row="05-reference"')<html.indexOf('data-assignment-row="01-research"'));assert(!/>Layer \d+</.test(html));assert(rowHTML(html,'01-research').includes('/agent-icons/gemini.png'));assert(rowHTML(html,'05-reference').includes('assignment-logo muse'));assert(!rowHTML(html,'05-reference').includes('/agent-icons/'));
 await exec('refreshAssignmentPlan()');await exec('refreshAssignmentPlan(true)');assert.equal(gets,0);assert.equal(posts.length,0);
-await open();assert.equal(gets,1);assert(stamp().includes(token));html=exec('assignments()');for(const name of names)assert(html.includes('value="'+name+'"'));assert(html.includes('value="Gemini" selected'));assert(!html.includes('Planned agent<select'));
+await open();assert.equal(gets,1);assert(stamp().includes(token));html=exec('assignments()');for(const name of names)assert(html.includes('value="'+name+'"'));assert(html.includes('value="Gemini" selected'));assert(!html.includes('aria-label="Planned agent for '));
 choose('Claude');assert.equal(posts.length,0);confirming=false;await apply();assert.equal(posts.length,0);confirming=true;await apply();
 assert.equal(posts.length,1);assert.deepEqual(posts[0],{assignment_id:'01-research',agent_id:'Claude',expected_source_revision:42,expected_source_review:token,confirmed:true});assert.equal(gets,1,'verified mutation response needs no additional GET');
-html=exec('assignments()');assert(html.includes('GitHub-confirmed assignment: Claude · Revision 43'));assert(!html.includes('GitHub-confirmed assignment: Muse'));assert.equal(run.view.steps[0].state,'pending','manual assignment is not a claim');
+html=exec('assignments()');identity(html,'01-research','Claude');assert(rowHTML(html,'01-research').includes('GitHub confirmed · rev 43'));assert(rowHTML(html,'01-research').includes('/agent-icons/claude.png'));assert.equal(run.view.steps[0].state,'pending','manual assignment is not a claim');
 // Private plan mutation cannot be invoked in a live canonical run.
 exec("changePlanChoice('01-research','Muse/Subhajit')");await exec("savePlanChoice('01-research')");assert.equal(posts.length,1);
 // The user can explicitly review a newer verified source before normal dashboard
 // sync, then remove to canonical Unassigned using the exact newest token.
 await open();assert.equal(gets,2);assert.equal(exec('currentPlan(assignmentModel()).source_revision'),43);assert(exec('assignments()').includes('value="Claude" selected'));
 choose('');assert(exec('assignments()').includes('Remove assignment'));await apply();assert.equal(posts.length,2);assert.equal(posts[1].agent_id,null);assert.equal(posts[1].expected_source_revision,43);assert.equal(gets,2);
-assert(exec('assignments()').includes('GitHub-confirmed assignment: Unassigned · Revision 44'));assert.equal(run.view.steps[0].state,'pending');
+html=exec('assignments()');identity(html,'01-research','Unassigned');assert(rowHTML(html,'01-research').includes('GitHub confirmed · rev 44'));action(html,'01-research','Assign');assert.equal(run.view.steps[0].state,'pending');
 // No idle scoped read or duplicate POST: even forced read without an open
 // edit does nothing; raw dashboard ticker has no assignment request.
 await exec('refreshAssignmentPlan()');await exec('refreshAssignmentPlan(true)');assert.equal(gets,2);assert.equal(posts.length,2);assert(!app.includes('tickAssignmentPlan()'));
@@ -110,14 +114,14 @@ await open();choose('Gemini');badReply=true;await apply();assert.equal(posts.len
 // An unresolved manual POST blocks a duplicate after route navigation. Its
 // late old-view result cannot resurrect cached controls or demonstrate success.
 await open();choose('ChatGPT');let finish,crossWrites=0;ctx.fetch=(path,opts)=>opts?.method==='POST'?new Promise(resolve=>{crossWrites++;finish=async()=>resolve(await fetchLive(path,opts))}):fetchLive(path,opts);
-const pending=apply();assert.equal(crossWrites,1);exec("clearAssignmentPlan(); assignmentRunId='sample'");await open();await apply();assert.equal(crossWrites,1);await finish();await pending;assert.equal(exec('currentPlan(assignmentModel())'),null);assert(!exec('assignments()').includes('GitHub-confirmed assignment: ChatGPT'));
+const pending=apply();assert.equal(crossWrites,1);exec("clearAssignmentPlan(); assignmentRunId='sample'");await open();await apply();assert.equal(crossWrites,1);await finish();await pending;assert.equal(exec('currentPlan(assignmentModel())'),null);assert(!rowHTML(exec('assignments()'),'01-research').includes('GitHub confirmed · rev '+canonical.source_revision));
 // A normal authoritative workflow snapshot is the long-term view, not a
 // fabricated local provider state or a private plan.
-run.revision=canonical.source_revision;run.view.steps[0].agent=canonical.layers[0].assignments.find(a=>a.step_id==='01-research').canonical_agent??'Unassigned';assert(exec('assignments()').includes('Recorded workflow assignment: ChatGPT'));assert.equal(run.view.steps[0].state,'pending');assert.equal(reqs.length,1);
+run.revision=canonical.source_revision;run.view.steps[0].agent=canonical.layers[0].assignments.find(a=>a.step_id==='01-research').canonical_agent??'Unassigned';identity(exec('assignments()'),'01-research','ChatGPT');assert(rowHTML(exec('assignments()'),'01-research').includes('/agent-icons/chatgpt.png'));assert.equal(run.view.steps[0].state,'pending');assert.equal(reqs.length,1);
 assert(app.includes('openManualAssignment(b.dataset.openManual)'));assert(app.includes('changeManualChoice(e.target.dataset.manualAgent,e.target.value,e.target.dataset.manualStamp)'));assert(app.includes('applyManualChoice(b.dataset.applyManual,b.dataset.manualStamp)'));assert(app.includes('const POLL_MS=30000,ERROR_POLL_MS=120000'));
 console.log('Console live v5: no idle traffic, Full-only direct GitHub assignment/remove, exact fresh-review CAS, one verified mutation, stale/role/visibility/conflict/late-response guards passed');
 
 // Long-idle canonical handoffs remain editable with the saved exact source
 // token when the dedicated writer is available; the POST itself rechecks head.
-ctx.fetch=fetchLive;canonical.fresh=false;const idleGets=gets,idlePosts=posts.length;await open();assert.equal(gets,idleGets+1);assert(exec('assignments()').includes('Reviewed saved GitHub revision'));choose('Claude');await apply();assert.equal(posts.length,idlePosts+1);assert.equal(gets,idleGets+1);assert.equal(posts.at(-1).agent_id,'Claude');assert(exec('assignments()').includes('GitHub-confirmed assignment: Claude'));
+ctx.fetch=fetchLive;canonical.fresh=false;const idleGets=gets,idlePosts=posts.length;await open();assert.equal(gets,idleGets+1);assert(exec('assignments()').includes('Reviewed saved GitHub revision'));choose('Claude');await apply();assert.equal(posts.length,idlePosts+1);assert.equal(gets,idleGets+1);assert.equal(posts.at(-1).agent_id,'Claude');identity(exec('assignments()'),'01-research','Claude');assert(rowHTML(exec('assignments()'),'01-research').includes('GitHub confirmed · rev '+canonical.source_revision));
 console.log('Long-idle exact saved review performs one explicit GitHub mutation; no idle polling or provider execution');

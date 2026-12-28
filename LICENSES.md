@@ -20,3 +20,11 @@ Notes:
 
 ## Codevideo
 Original drawing, motion, workflow and demonstration source. No reference frames, recordings or Rea Video source are included. Open Sans ExtraBold is restored separately from [Debian fonts-open-sans 1.11-2](https://deb.debian.org/debian/pool/main/f/fonts-open-sans/) under Apache-2.0. See the package copyright restored alongside the local font. The adapter imports the existing word alignment helper and uses the pinned short skill canvas dependency.
+
+## Manual handoff provider icons
+
+The ChatGPT, Gemini and Claude product favicons are provider-owned marks used only to identify corresponding external manual handoffs in the private assignment interface; this is not an endorsement, model integration, or claim of affiliation. Original artwork is proportionally scaled to 48 px without recoloring or cropping. Marks remain the property of their respective owners, are not covered by the repository's software license, and no external asset host is contacted at runtime.
+
+- [gemini](https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png) — official product site favicon, retrieved December 28, 2026.
+- [chatgpt](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png) — official product site favicon, retrieved December 28, 2026.
+- [claude](https://claude.com/icon.png) — official product site favicon, retrieved December 28, 2026.

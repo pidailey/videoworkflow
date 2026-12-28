@@ -37,6 +37,8 @@ jobs:
         working-directory: console
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
+      - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-agent-icons.mjs
+      - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-release-packages.mjs
       - run: node portal/tests/test-profile.mjs
       - run: node portal/tests/test-assignment-plan.mjs
       - run: node portal/tests/test-assignment-orchestrator.mjs

@@ -472,28 +472,49 @@ body{background:var(--bg);color:var(--text)}
  #workflow-shell .sidebar,#workflow-shell #section-nav,#workflow-shell #section-backdrop,.console-header-icon,.console-header-popover{transition:none!important;animation:none!important}
 }
 
-/* Assignment layers use the same restrained outline/filter surface as the portal. */
-#workflow-shell .assignment-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:12px 0;border-bottom:1px solid var(--line);margin-bottom:12px}
+/* Canonical assignment steps remain in dependency order. Each step has
+   one identity, an explicit action and a scoped picker only when editing. */
+#workflow-shell .assignment-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:8px 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px}
 #workflow-shell .assignment-flow .field{min-width:0}
-#workflow-shell .assignment-flow :is(input,select){width:100%;min-width:0;background:var(--bg);border-color:var(--line-hi);border-radius:8px;font-size:14px;min-height:38px}
-#workflow-shell [data-assignment-layer].task{padding:12px 0;border:0;border-top:1px solid var(--line);background:transparent}
-#workflow-shell [data-assignment-layer]>.row{margin-bottom:10px;color:var(--muted)}
-#workflow-shell [data-assignment-layer]>.row h3{font-size:14px;font-weight:550;color:var(--text);margin:0}
-#workflow-shell .assignment-row.task{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:13px;margin:0 0 12px;min-width:0}
+#workflow-shell .assignment-flow :is(input,select){width:100%;min-width:0;background:var(--bg);border-color:var(--line-hi);border-radius:9px;font-size:14px;min-height:38px}
+#workflow-shell .assignment-group[data-assignment-layer]{display:grid;gap:7px;margin-top:7px;min-width:0}
+#workflow-shell .assignment-row.task{background:#000;border:1px solid #303030;border-radius:12px;padding:10px 12px;margin:0;min-width:0}
 #workflow-shell .assignment-row[data-assignment-row][hidden]{display:none!important}
-#workflow-shell .assignment-row>.row{gap:8px;align-items:flex-start;min-width:0;flex-wrap:wrap}
-#workflow-shell .assignment-row>.row>div:first-child{min-width:0;flex:1;overflow-wrap:anywhere}
-#workflow-shell .assignment-row .field{min-width:0;flex:1 1 180px}
-#workflow-shell .assignment-row :is(input,select){background:var(--bg);border:1px solid var(--line-hi);min-height:40px;width:100%;font-size:14px;border-radius:8px}
-#workflow-shell .assignment-row>p.small,#workflow-shell .assignment-row .field p.small{font-size:12px;color:var(--muted);line-height:1.5}
-#workflow-shell .assignment-row>.row>button{min-height:40px;font-size:13px;white-space:nowrap}
-#workflow-shell .assignment-row>.row>button:not(:disabled){border-color:var(--accent);color:var(--accent);background:transparent}
-#workflow-shell .assignment-row details{margin-top:10px;border-top:1px solid var(--line);padding-top:8px;color:var(--muted);font-size:12px}
-#workflow-shell .assignment-row details>summary{cursor:pointer;padding:7px 0;color:var(--muted);font-size:13px}
+#workflow-shell .assignment-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;min-width:0}
+#workflow-shell .assignment-step{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;min-width:0}
+#workflow-shell .assignment-step strong{font-size:15px;letter-spacing:-.02em;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
+#workflow-shell .assignment-id{font-size:10.5px;color:#aaa;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#workflow-shell .assignment-heading .pill{margin:0;flex:none;font-size:11px}
+#workflow-shell .assignment-tray{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
+#workflow-shell .assignment-identity{display:flex;align-items:center;gap:9px;flex:0 1 auto;min-width:0}
+#workflow-shell .assignment-identity>div{min-width:0;overflow-wrap:anywhere}
+#workflow-shell .assignment-identity strong{font-size:14px;font-weight:600;line-height:1.3;letter-spacing:-.015em;display:block}
+#workflow-shell .assignment-identity small{font-size:11px;color:var(--muted);display:block;line-height:1.3;margin-top:2px}
+#workflow-shell .assignment-logo{display:grid;place-items:center;width:30px;height:30px;flex:0 0 30px;border-radius:8px;background:#111;border:1px solid #272727;color:#ddd;font-size:13px;font-weight:650;line-height:1}
+#workflow-shell .assignment-logo img{display:block;width:24px;height:24px;object-fit:contain}
+#workflow-shell .assignment-logo.unassigned{background:#080808;color:#999}
+#workflow-shell .assignment-actions{display:flex;justify-content:flex-end;min-width:0;flex:0 1 auto}
+#workflow-shell .assignment-editor{display:grid;gap:4px;min-width:0;max-width:100%}
+#workflow-shell .assignment-picker{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;min-width:0}
+#workflow-shell .assignment-picker select{background:#090909;border:1px solid var(--line-hi);border-radius:9px;font-size:14px;min-height:36px;max-width:100%;width:auto;min-width:0;flex:1 1 120px}
+#workflow-shell .assignment-row button{min-height:36px;font-size:13px;border-radius:8px;line-height:1.25;white-space:nowrap;transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease}
+#workflow-shell .assignment-row :is(.assignment-open,.assignment-apply,[data-save-plan],[data-apply-assignment]):not(:disabled){border-color:var(--accent);color:var(--accent);background:transparent;font-weight:650}
+#workflow-shell .assignment-row .assignment-open{min-width:68px}
+#workflow-shell .assignment-row .assignment-close{background:#080808;color:var(--muted)}
+#workflow-shell .assignment-row .assignment-review-note{font-size:11px;line-height:1.4;color:var(--muted);margin:0;text-align:right;overflow-wrap:anywhere}
+#workflow-shell .assignment-legacy{margin-top:7px;border-top:1px solid #242424;padding-top:5px;color:var(--muted);font-size:12px}
+#workflow-shell .assignment-row details>summary{cursor:pointer;padding:4px 0;color:var(--muted);font-size:12px}
 #workflow-shell .assignment-row details[open]>summary{color:var(--text)}
 @media(max-width:760px){#workflow-shell .assignment-flow{grid-template-columns:repeat(2,minmax(0,1fr))}#workflow-shell .assignment-flow>.field:nth-child(2){grid-column:1/-1;grid-row:1}}
-@media(max-width:480px){#workflow-shell .assignment-flow{grid-template-columns:1fr}#workflow-shell .assignment-flow>.field:nth-child(2){grid-column:auto;grid-row:auto}#workflow-shell .assignment-row.task{padding:11px}#workflow-shell .assignment-row>.row>button{width:100%}}
-
+@media(max-width:480px){
+ #workflow-shell .assignment-flow{grid-template-columns:1fr}
+ #workflow-shell .assignment-flow>.field:nth-child(2){grid-column:auto;grid-row:auto}
+ #workflow-shell .assignment-row.task{padding:10px}
+ #workflow-shell .assignment-tray:has(.assignment-editor){flex-wrap:wrap}
+ #workflow-shell .assignment-tray:has(.assignment-editor) .assignment-actions{flex:1 1 100%}
+ #workflow-shell .assignment-row .assignment-review-note{text-align:left}
+}
+@media(prefers-reduced-motion:reduce){#workflow-shell .assignment-row button{transition:none!important}}
 
 /* A mobile drawer has one scrollable section. The account/search/module
    controls and Lock Studio footer never overlap or shrink into the list.
@@ -594,6 +615,14 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .account-link:not(:disabled):hover{background:#121212;border-color:#303030}
 #workflow-shell .account-list .empty{background:transparent;border:0;padding:20px 0;color:var(--muted)}
 @media(max-width:480px){#workflow-shell .account-tools{align-items:flex-start}#workflow-shell .account-row .account-actions select{flex:1 1 100%}#workflow-shell .account-row{padding:12px 0}}
+
+/* Quiet existing card surfaces, readable system typography and compact rhythm. */
+#workflow-shell :is(.card,.monitor-card){padding:13px;border-radius:12px}
+#workflow-shell :is(.runbar,.nextbar,.inspect-panel,.canvas){border-radius:12px}
+#workflow-shell :is(.card,.monitor-card) h2{font-weight:650;letter-spacing:-.025em;line-height:1.3}
+#workflow-shell :is(.card,.monitor-card) .task:not(.assignment-row){padding-block:9px}
+#workflow-shell :is(.card,.monitor-card) :is(.meta,.small){line-height:1.4}
+@media(max-width:360px){#workflow-shell :is(.card,.monitor-card){padding:10px}}
 
 `;
 

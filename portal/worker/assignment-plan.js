@@ -42,7 +42,18 @@ function sameLiveSource(a,b){
  const fence=x=>({run_id:x.run_id,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
  return JSON.stringify(fence(a))===JSON.stringify(fence(b));
 }
-async function liveSource(env,run){if(draftId(run)||typeof env.CONSOLE_SHARED?.livePlanSource!=='function')return null;return env.CONSOLE_SHARED.livePlanSource(run)}
+async function liveReview(env,run){
+ if(draftId(run))return {source:null,manual_available:null};
+ const binding=env.CONSOLE_SHARED;
+ if(typeof binding?.livePlanReview==='function'){
+  const r=await binding.livePlanReview(run);
+  if(!r||typeof r.manual_available!=='boolean'||!Object.hasOwn(r,'source'))throw Error('Invalid source review');
+  return {source:r.source,manual_available:r.manual_available}
+ }
+ // During independent worker deployments the existing private RPC remains
+ // compatible. Never downgrade on an invalid combined response.
+ return {source:typeof binding?.livePlanSource==='function'?await binding.livePlanSource(run):null,manual_available:null}
+}
 function approved(a,write=false){return a?.status==='approved'&&/^[A-Za-z0-9_-]{22}$/.test(a.id)&&Number.isSafeInteger(a.revision)&&(write?a.access==='full':['full','read_only'].includes(a.access))}
 function sameAccount(a,b,write){return approved(b,write)&&a.id===b.id&&a.revision===b.revision&&a.status===b.status&&a.access===b.access}
 async function authorizedRun(env,run){
@@ -81,7 +92,7 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
    // complete saved observation, active lifecycle and current run/revision.
    // Do not fetch the entire shared-run dashboard twice for a scoped plan.
    // Missing/invalid source still fails closed; legacy retains listing auth.
-   let source;try{source=blueprint?null:await liveSource(env,run)}catch{
+   let source;try{source=blueprint?null:(await liveReview(env,run)).source}catch{
     if(!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
     return err(503,'Assignment planning unavailable')
    }
@@ -99,14 +110,15 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
    const projected=safeProjection(await limitedJson(upstream),run);
    if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
    if(!await recheck())return err(403,'Access denied');
+   let ready=null;
    if(source){
-    let latest;try{latest=await liveSource(env,run)}catch{
+    let latest;try{const review=await liveReview(env,run);latest=review.source;ready=review.manual_available}catch{
      if(!await authorizedRun(env,run))return err(403,'Access denied');
      return err(503,'Assignment planning unavailable')
     }
     if(!sameLiveSource(source,latest))return err(409,'Plan source changed. Refresh and review.');
    }else if(!await authorizedRun(env,run))return err(403,'Access denied');
-   let manual_available=false;if(source&&account.access==='full'&&typeof env.CONSOLE_SHARED?.manualAssignmentStatus==='function'){try{manual_available=(await env.CONSOLE_SHARED.manualAssignmentStatus())?.available===true}catch{}}
+   let manual_available=false;if(source&&account.access==='full'){if(ready!==null)manual_available=ready===true;else if(typeof env.CONSOLE_SHARED?.manualAssignmentStatus==='function'){try{manual_available=(await env.CONSOLE_SHARED.manualAssignmentStatus())?.available===true}catch{}}}
    if(!await recheck())return err(403,'Access denied');
    return status(200,{...projected,...(source?{manual_available}:{})});
   }catch{return err(503,'Assignment planning unavailable')}

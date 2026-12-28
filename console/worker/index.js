@@ -3,6 +3,7 @@
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
 import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot} from './studio.js';
 import {driveKeyApi} from './drive-key.js';
+import {agentIcon} from './agent-icons.js';
 import {driveLifecycleApi} from './drive-lifecycle.js';
 import {recordSessionInfo,listSessionInfo,pruneSessionInfo} from './session-info.js';
 import {MONITOR_MODES,monitorSession,monitorSnapshotRows,projectCloudflare,projectMonitorStatus,technicalGuard,technicalBindings,technicalAllowed,technicalLabel} from './monitor.js';
@@ -986,6 +987,7 @@ export default {
    }
    if(origin&&origin!==url.origin)return denied(req.method==='GET'?401:403);
    const browserRedirect=directBrowserRedirect(req,env,url);if(browserRedirect)return browserRedirect;
+   if(path.startsWith('/agent-icons/'))return !url.search?agentIcon(req.method,path)||json({error:'Not found'},404):json({error:'Not found'},404);
    if(path.startsWith('/auth/'))return await auth(req,env,path);
    if(path==='/key.js'&&req.method==='GET')return new Response(keyJs,{headers:{...headers,'content-type':'application/javascript;charset=utf-8'}});
    if(path.startsWith('/api/service/')||['/api/sync','/api/roster'].includes(path))return denied(403);

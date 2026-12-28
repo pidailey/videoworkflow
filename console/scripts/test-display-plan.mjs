@@ -9,14 +9,15 @@ import {WorkflowSharedRuns} from '../worker/workflow-portal.js';
 
 function database(){
  const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
+ const metrics={statements:0,bytes:0};
  class Statement{
   constructor(text,params=[]){this.text=text;this.params=params}
   bind(...params){return new Statement(this.text,params)}
   result(){const results=sql.prepare(this.text).all(...this.params);return {results,meta:{changes:sql.prepare('SELECT changes() n').get().n}}}
-  async first(){return sql.prepare(this.text).get(...this.params)||null}
+  async first(){const row=sql.prepare(this.text).get(...this.params)||null;metrics.statements++;metrics.bytes+=Buffer.byteLength(JSON.stringify(row));return row}
   async all(){return this.result()}
  }
- return {sql,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const results=stmts.map(s=>s.result());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}}
+ return {sql,metrics,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const results=stmts.map(s=>s.result());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}}
 }
 const canonical=database(),planner=database();
 canonical.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
@@ -32,6 +33,37 @@ function update({generation=1,head='a'.repeat(40),stamp=Date.now(),observedRevis
  canonical.sql.prepare('INSERT OR REPLACE INTO run_lifecycle VALUES(?,?,?,?)').run(run,generation,active,at)
 }
 update({stamp:now});
+// Reproducible binding-cost fixture: one active native run plus unrelated
+// canonical metadata and large workspace history. Measure serialized row
+// payload bytes (not a claim about physical cloud/network latency).
+const extra={...src,run:'fixture-other-run',revision:9,topic:'Synthetic unrelated '+ 'x'.repeat(9000)};
+const enriched={runs:[src,extra],eventEpochs:{[run]:1,'fixture-other-run':1},qa:{summary:'q'.repeat(50000)},analytics:{summary:'a'.repeat(50000)}};
+const verified={sha:'a'.repeat(40),observedAt:new Date(now).toISOString(),source:'action',runs:[{run,revision:1},{run:'fixture-other-run',revision:9}]};
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(enriched));
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(verified));
+const oldRows=[
+ canonical.sql.prepare("SELECT payload FROM workspace WHERE id='workflow'").get(),
+ canonical.sql.prepare("SELECT payload FROM workspace WHERE id='github_observation'").get(),
+ canonical.sql.prepare("SELECT generation,active FROM run_lifecycle WHERE run=?").get(run),
+ canonical.sql.prepare("SELECT payload FROM workspace WHERE id='github_action_observation'").get(),
+ canonical.sql.prepare("SELECT id FROM sync_inbox WHERE status='processing' LIMIT 1").get()||null
+],oldBytes=oldRows.reduce((n,r)=>n+Buffer.byteLength(JSON.stringify(r)),0);
+canonical.metrics.statements=canonical.metrics.bytes=0;
+const scoped=await readLivePlanSource(canonical,run);
+assert.equal(scoped.source_revision,1);
+assert.equal(scoped.steps.length,ids.length);
+assert.equal(canonical.metrics.statements,1);
+const scopedBytes=canonical.metrics.bytes;
+assert(scopedBytes<oldBytes/10,'unrelated data must stay in D1');
+console.log('Scoped source binding fixture: 5→'+canonical.metrics.statements+' statements, '+oldBytes+'→'+scopedBytes+' serialized row bytes');
+// Full observed set remains required even though only one raw run crosses
+// the binding; a mismatched unrelated revision fails closed.
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify({...verified,runs:[verified.runs[0],{run:'fixture-other-run',revision:10}]}));
+await assert.rejects(readLivePlanSource(canonical,run),/Unverified/);
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify({...verified,runs:[verified.runs[0],verified.runs[0]]}));
+await assert.rejects(readLivePlanSource(canonical,run),/Unverified/);
+update({stamp:now});
+
 const serviceOrigin='https://planner.example.test',consoleOrigin='https://console.example.test',portalOrigin='https://portal.example.test',secret='ab'.repeat(32),portalKey='cd'.repeat(32);
 const worker=createWorker(),wenv={ORCHESTRATION_MODE:'shadow',ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_DB:planner};
 let calls=0;
@@ -41,11 +73,11 @@ const cenv={DB:canonical,ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_OWNER_AC
 let account={id:'a'.repeat(22),status:'approved',access:'full',revision:1};
 const portalHandler=createAssignmentPlanHandler(async()=>account);
 const shared=new WorkflowSharedRuns({}, {DB:canonical});
-let scopedSourceReads=0,broadListReads=0;
+let scopedSourceReads=0,broadListReads=0,readinessReads=0;
 const measuredShared={
  listSharedRuns:async()=>{broadListReads++;return shared.listSharedRuns()},
  livePlanSource:async name=>{scopedSourceReads++;return shared.livePlanSource(name)},
- manualAssignmentStatus:()=>shared.manualAssignmentStatus()
+ manualAssignmentStatus:()=>{readinessReads++;return shared.manualAssignmentStatus()}
 };
 const penv={WORKFLOW_ORIGIN:portalOrigin,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_SERVICE:transport,CONSOLE_SHARED:measuredShared};
 const req=(origin,method='GET',body=null,path='/api/assignment-plan?run='+run)=>new Request(origin+path,{method,headers:method==='POST'?{'origin':origin,'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
@@ -63,6 +95,18 @@ assert.equal((await c('POST',choose('unregistered',1))).status,400);
 p=await c('GET',null,{...cenv,ORCHESTRATION_OWNER_ACCOUNT_ID:'other-account'});assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_plans'),1);
 // Portal Full uses its own private scope, same exact canonical source.
 p=await u();assert.equal(p.status,200,JSON.stringify(p));assert.equal(row(p.data).planned_agent,null);assert.equal(scopedSourceReads,2,'exact source read before and after');assert.equal(broadListReads,0,'no broad workspace list for verified native v5 read');
+assert.equal(readinessReads,1,'legacy RPC needs one separate readiness request');
+let combinedReads=0;
+const oldBinding=penv.CONSOLE_SHARED;
+penv.CONSOLE_SHARED={...measuredShared,livePlanReview:async name=>{combinedReads++;return shared.livePlanReview(name)}};
+const optimized=await u();
+assert.equal(optimized.status,200);assert.deepEqual(optimized.data,p.data);
+assert.equal(combinedReads,2,'combined RPC still checks exact source before and after');
+assert.equal(scopedSourceReads,2,'no legacy source RPC on combined path');
+assert.equal(readinessReads,1,'no extra readiness RPC on combined path');
+assert.equal(broadListReads,0);
+penv.CONSOLE_SHARED=oldBinding;
+
 let before=calls;p=await u('POST',choose('Claude'));assert.equal(p.status,200,JSON.stringify(p));assert.equal(calls,before+1);assert.equal(row(p.data).planned_agent,'Claude');assert.equal(scopedSourceReads,4,'exact source remains twice per change');assert.equal(broadListReads,0,'no broad workspace list for verified native v5 mutation');assert.equal(row((await c()).data).planned_agent,'Gemini');
 // Preserve the second exact source fence despite eliminating broad listing.
 const ordinaryLiveSource=measuredShared.livePlanSource;let raceReads=0;

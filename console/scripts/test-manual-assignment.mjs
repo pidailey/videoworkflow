@@ -24,4 +24,41 @@ assert.equal(shared(m).agent,'Muse/Subhajit');assert.equal(shared(m).state,'pend
 m.manual_assignments['01-research'].capability_digest=hex;
 assert.equal(view(m).agent,'Unassigned','mixed manual and capability record rejected');
 a.agent='unknown-agent';assert.equal(view(v5).agent,'Unassigned');assert.equal(shared(v5).agent,'Unassigned');
+// A freshly initialized reference run is entirely Unassigned: the next
+// visible frontier is still Reference, not numerically earlier Research.
+const fullIDs=['01-research','02-hooks','03-script','04-critic','05-reference','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'];
+const referenceFirst=['05-reference',...fullIDs.filter(id=>id!=='05-reference')];
+const baseFor=(format,ids=fullIDs)=>({version:5,format,revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),
+ manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],approvals:{topic:'pending',storyline:'pending',render:'pending',final:'pending'}});
+for(const format of ['short','video']){
+ for(const reference of [true,false]){
+  const s={...baseFor(format),topic:reference?'':'Synthetic topic',creative:{mode:reference?'reference':'default'},intake:{version:1,topic_confirmed:!reference}};
+  if(!reference)s.steps['05-reference'].state='skipped';
+  const before=JSON.stringify(s),v=statusFor(s);
+  assert.deepEqual(v.steps.map(x=>x.id),referenceFirst);
+  assert.equal(v.next.id,reference?'05-reference':'01-research','unassigned dependency frontier, not a claim');
+  assert(v.steps.every(x=>x.agent==='Unassigned'&&!x.ready));
+  assert.equal(v.steps[0].state,reference?'pending':'skipped');
+  assert.deepEqual(v.steps[1].deps,['05-reference']);
+  assert.equal(v.steps[1].unmet.includes('05-reference'),reference);
+  assert.equal(v.steps.find(x=>x.id==='06-art').gate,'storyline');
+  assert.equal(JSON.stringify(s),before,'projection is read-only');
+ }
+}
+// The old noncreative v5 branch remains a genuine parallel dependency DAG,
+// not forcibly transformed into the newer reference-first intake.
+const old=statusFor(baseFor('short'));
+assert.deepEqual(old.steps.slice(0,4).map(x=>x.id),['01-research','02-hooks','05-reference','03-script']);
+assert.deepEqual(old.steps.find(x=>x.id==='05-reference').deps,['01-research']);
+assert.equal(old.next.id,'01-research');
+const clipIDs=['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'];
+const clip=statusFor(baseFor('clip',[...clipIDs].reverse()));
+assert.deepEqual(clip.steps.map(x=>x.id),clipIDs);
+assert.equal(clip.steps.find(x=>x.id==='09-render-qa').gate,null);
+assert.equal(clip.next.id,'01-research');
+const legacy=statusFor({...baseFor('short'),version:3});
+assert.deepEqual(legacy.steps.map(x=>x.id),fullIDs,'legacy display order unchanged');
+assert.deepEqual(legacy.steps.find(x=>x.id==='05-reference').deps,['04-critic']);
+assert.equal(legacy.steps.find(x=>x.id==='05-reference').gate,'storyline');
+console.log('PASS: native v5 reference-first and skip-aware dependency order, actual unassigned next frontier, historical parallel branch and six-step clip unchanged');
 console.log('Native v5 projection: no legacy defaults, verified manual record and log, expired readiness blocked, legacy v4 unchanged, portal audit data redacted');

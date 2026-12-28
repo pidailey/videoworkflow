@@ -42,6 +42,9 @@ export function projectSharedResources(row){
 export class WorkflowSharedRuns extends WorkerEntrypoint {
  async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const safe=projectSharedRuns(row?.payload);if(!safe)return null;return {...safe,runFreshness:await runFreshness(this.env.DB,JSON.parse(row.payload).runs)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
+ // Combined private read avoids a separate readiness round-trip; only
+ // a verified exact source is returned and no account status is cached.
+ async livePlanReview(run){return {source:await readLivePlanSource(this.env.DB,run),manual_available:manualAssignmentAvailable(this.env)}}
  async manualAssignmentStatus(){return {available:manualAssignmentAvailable(this.env)}}
  async publishManualAssignment(run,body,auth){
   // Private named service-binding RPC, independent of public browser routes.
