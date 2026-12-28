@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 41,
+ "revision": 54,
  "revision_log": [
   {
    "action": "init",
@@ -615,6 +615,97 @@
    "at": "2026-12-28T05:46:50+00:00",
    "state_sha256": "e87e01a0e954db5d314f0e6fe2b51c1f0e0fbd88a8c1ebf0da11f48aafea3649",
    "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 42,
+   "action": "release",
+   "at": "2026-12-28T10:40:52+00:00",
+   "state_sha256": "c03d40d7416f0fff1e590c1cb16ac5bbdcda987796a2d10bfd32b256d0b5441d",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 43,
+   "action": "approve",
+   "at": "2026-12-28T10:40:53+00:00",
+   "state_sha256": "75acb375c5c26e0d0b71a85a77f7bcf3697729fbda993055e0cb7411c9d0b326",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 44,
+   "action": "claim",
+   "at": "2026-12-28T10:40:55+00:00",
+   "state_sha256": "a63c79322f37edc8013af08cc2155d12f9af86b560559c3fab1b1dcd5a2e9e0c",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 45,
+   "action": "artifact",
+   "at": "2026-12-28T10:48:32+00:00",
+   "state_sha256": "948a53084f853906848baa417cf6ce49541fd04be0db0f0fb90fba276a03020c",
+   "artifacts_sha256": "d22bf905d549b96e638dc2ab4f5a621473579f1e94fafe4b8428659a7cc6a7ae"
+  },
+  {
+   "revision": 46,
+   "action": "artifact",
+   "at": "2026-12-28T10:48:42+00:00",
+   "state_sha256": "5b66a330328c4dd3b38e00130631f4b1f553e757e34d3edde38960c467f3808b",
+   "artifacts_sha256": "a332da21c1bd0941adaa307a54f3a3367322439c07ee06ab3f7757675b2058aa"
+  },
+  {
+   "revision": 47,
+   "action": "artifact",
+   "at": "2026-12-28T10:48:54+00:00",
+   "state_sha256": "ea3276013108832cac213387250ced7109d7b844b2b8637ce8ba5b7f156ffce8",
+   "artifacts_sha256": "23555e48bfa8761b5a7ba4b98ddc8d385197798c34b6dc6b77cd16ce46fc7272"
+  },
+  {
+   "revision": 48,
+   "action": "recover",
+   "at": "2026-12-28T10:49:12+00:00",
+   "state_sha256": "8b4e9335be812064a8874acb86bb89afbafe72dd5578f2759a0d5974b0eb9b4e",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 49,
+   "action": "claim",
+   "at": "2026-12-28T10:49:15+00:00",
+   "state_sha256": "ec21f712afc129ded6acf7a3ab607b0f56540fe1479e9aaef03ab50ab02bafd2",
+   "artifacts_sha256": "5f649600c9278f4635f186241b14760cfb08553a0004f1979ce113b1cf441f4f"
+  },
+  {
+   "revision": 50,
+   "action": "artifact",
+   "at": "2026-12-28T10:49:15+00:00",
+   "state_sha256": "12a5c4a4e40c536b5b8718b38d6b540758153923159d02a1e04f648085b60a25",
+   "artifacts_sha256": "9202bc0c7a313e762e866dd65cc46eee8c93c44d2d964d61ca0d93157b699844"
+  },
+  {
+   "revision": 51,
+   "action": "artifact",
+   "at": "2026-12-28T10:49:15+00:00",
+   "state_sha256": "49cb75cccb33f7ac89007ecb23784b72de171974b6f88469b96c364ec4276b08",
+   "artifacts_sha256": "cbd58177398211a460e2d580d84fdbf33326d6d14235c7311af65cefaac00b95"
+  },
+  {
+   "revision": 52,
+   "action": "artifact",
+   "at": "2026-12-28T10:49:15+00:00",
+   "state_sha256": "eba26da48646ea832e0c59513f06c15f7a64a897856ba2214a25155148775470",
+   "artifacts_sha256": "3d782545f9d32b92ff2606b9ade2890afc22e5018e1ccd5ec2ef6289fb94f1de"
+  },
+  {
+   "revision": 53,
+   "action": "artifact",
+   "at": "2026-12-28T10:49:23+00:00",
+   "state_sha256": "0890bca792946026d391126c927b58e6c56eeedbfa13bebe2efab42c4fbadb77",
+   "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
+  },
+  {
+   "revision": 54,
+   "action": "complete",
+   "at": "2026-12-28T10:49:25+00:00",
+   "state_sha256": "fe68cf3c1f2578ce4ebbfe55ddc575b2baad4ae72dc2ea9a75513111de043409",
+   "artifacts_sha256": "a21f3369235bb8570c267d84aeaacd67dcf8bd5a17c84863998350df6e7a82e7"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -710,19 +801,25 @@
    "report_sha256": "2b1abea91dbf3388f5cd7e36fe68274727677db4172b6470b751330555688311"
   },
   "09-render-qa": {
-   "state": "claimed",
+   "state": "done",
    "agent": "Muse/Subhajit",
-   "claimed_at": "2026-12-28T05:46:50+00:00",
-   "updated": "2026-12-28T05:46:50+00:00"
+   "claimed_at": "2026-12-28T10:49:15+00:00",
+   "updated": "2026-12-28T10:49:25+00:00",
+   "creative": {},
+   "note": "Internal render QA pass: 1080x1920 30fps 65.80s, -14.03 LUFS, final+thumbnail on Drive link-viewer",
+   "report_sha256": "ac0fb6648cc4eb481c3cd7a294ee1937b89c2a9d90e65dfcd6892b428145c1e4"
   },
   "10-package": {
-   "state": "pending"
+   "state": "pending",
+   "updated": "2026-12-28T10:49:12+00:00"
   },
   "11-quality-check": {
-   "state": "pending"
+   "state": "pending",
+   "updated": "2026-12-28T10:49:12+00:00"
   },
   "12-upload": {
-   "state": "pending"
+   "state": "pending",
+   "updated": "2026-12-28T10:49:12+00:00"
   }
  },
  "topic": "What if Earth stopped spinning?",
@@ -749,7 +846,30 @@
    "revision": 39,
    "scope_sha256": "7f51e68fdbf4d079eebb055276a686e4d22930ecca4b144b9cf096bffd22ff87",
    "backend": "better_colab_mcp"
+  },
+  {
+   "gate": "render",
+   "quote": "Switch to Internal Hardware and render 09 now",
+   "at": "2026-12-28T10:40:53+00:00",
+   "revision": 42,
+   "scope_sha256": "38528028e181240d9a7eda6fb9e2f859887f0e71d3eadaec20cc45cc607deb5d",
+   "backend": "internal"
   }
  ],
- "render_backend": "better_colab_mcp"
+ "render_backend": "internal",
+ "recovery_log": [
+  {
+   "step": "09-render-qa",
+   "from_revision": 47,
+   "reset": [
+    "09-render-qa",
+    "10-package",
+    "11-quality-check",
+    "12-upload"
+   ],
+   "quote": "Switch to Internal Hardware and render 09 now",
+   "reason": "timestamps artifact registered against captions.srt instead of alignment.json; re-register render outputs correctly",
+   "at": "2026-12-28T10:49:12+00:00"
+  }
+ ]
 }
