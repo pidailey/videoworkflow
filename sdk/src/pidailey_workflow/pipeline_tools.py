@@ -114,7 +114,7 @@ def _state(s, pipeline, run):
     _check(isinstance(events, list) and len(events) == s["revision"])
     safe_events = []
     for i, e in enumerate(events):
-        _check(isinstance(e, dict) and type(e.get("revision")) is int and e["revision"] == i + 1 and e.get("action") in ("create", "assign", "claim", "complete", "approve") and (i > 0 or e["action"] == "create"))
+        _check(isinstance(e, dict) and type(e.get("revision")) is int and e["revision"] == i + 1 and e.get("action") in ("create", "assign", "claim", "complete", "approve", "release") and (i > 0 or e["action"] == "create"))
         safe_events.append({"revision": e["revision"], "action": e["action"]})
     return {"schema": 1, "pipeline": pipeline, "run": run, "objective": s["objective"], "inputs": s["inputs"],
             "revision": s["revision"], "definition": definition, "definition_sha256": digest,
@@ -167,9 +167,11 @@ class PipelineOperations:
         _check(s["revision"] == expected_revision + (publication == "committed") and (publication == "committed" or action in ("assign", "approve")))
         if action == "assign":
             _check(all(s["steps"].get(c["step"], {}).get("agent", object()) == c["agent"] for c in fields["changes"]))
-        elif action in ("claim", "complete"):
+        elif action in ("claim", "complete", "release"):
             step = s["steps"].get(fields["step"], {})
-            _check(step.get("state") == ("claimed" if action == "claim" else "done") and step.get("agent") == fields["agent"])
+            _check(step.get("state") == ({"claim":"claimed","complete":"done","release":"pending"}[action]) and step.get("agent") == fields["agent"])
+            if action == "release":
+                _check(fields["step"] not in s["approvals"] and "report_sha256" not in step)
             if action == "complete":
                 _check(step.get("report_sha256") == hashlib.sha256(fields["report"].encode("utf-8")).hexdigest())
         elif action == "approve":
@@ -222,3 +224,130 @@ class PipelineOperations:
         if public_safe is not True or not _id(SLUG, step) or not _text(quote, 3000):
             raise ValueError("Valid step and public-safe exact approval quote required")
         return self._pipeline_write(pipeline, run, "approve", expected_revision, dict(step=step, quote=quote, public_safe=True), confirmed)
+
+    def release_pipeline_step(self, pipeline, run, step, agent, *, expected_revision, confirmed=False):
+        """Release a claimed stage, retain assignment, clear approval. Never dispatch."""
+        if not _id(SLUG, step) or agent not in MANUAL_AGENTS:
+            raise ValueError("Invalid step or agent")
+        return self._pipeline_write(pipeline, run, "release", expected_revision, dict(step=step, agent=agent), confirmed)
+
+    def pipeline_view(self, pipeline, run, view):
+        """Read a verified, scoped status projection. No provider activity is inferred."""
+        path = _path(pipeline, run)
+        if view not in VIEWS:
+            raise ValueError("Unknown pipeline view")
+        self._approved_workspace()
+        data, _ = self._request("GET", path + "/" + view, 200, authenticated=True)
+        _check(data.get("pipeline")==pipeline and data.get("run")==run and data.get("view")==view and integer(data.get("revision"),1) and data["revision"]<=1000)
+        return {"pipeline":pipeline,"run":run,"view":view,"revision":data["revision"],"source_head":_source(data),"data":_view_data(view,data.get("data"))}
+
+    def pipeline_report(self, pipeline, run, step):
+        """Read explicitly requested public completion evidence; validate exact hash."""
+        path = _path(pipeline, run)
+        if not _id(SLUG, step):
+            raise ValueError("Invalid step")
+        self._approved_workspace()
+        data, _ = self._request("GET", path + "/reports/" + step, 200, authenticated=True)
+        _check(data.get("pipeline")==pipeline and data.get("run")==run and data.get("step")==step and integer(data.get("revision"),1) and data["revision"]<=1000)
+        _check(_text(data.get("report"),65536) and matches(HASH,data.get("sha256")) and hashlib.sha256(data["report"].encode("utf-8")).hexdigest()==data["sha256"])
+        return {"pipeline":pipeline,"run":run,"step":step,"revision":data["revision"],"source_head":_source(data),"report":data["report"],"sha256":data["sha256"]}
+
+
+VIEWS = frozenset(("agents","recovery","quality","handoffs","review","analytics","reports"))
+ACTIONS = ("create","assign","approve","claim","complete","release")
+
+def _rows(items, project, maximum=1024):
+    _check(isinstance(items,list) and len(items)<=maximum)
+    return [project(item) for item in items]
+
+def _sid(value):
+    _check(_id(SLUG,value))
+    return value
+
+def _number(value):
+    _check(integer(value,0) and value<=1000)
+    return value
+
+def _boolean(value):
+    _check(type(value) is bool)
+    return value
+
+def _agent(value, required=True):
+    _check(value in MANUAL_AGENTS or (not required and value is None))
+    return value
+
+def _record(item):
+    _check(isinstance(item,dict))
+    return item
+
+def _report_entry(item):
+    d=_record(item)
+    _check(matches(HASH,d.get("sha256")) and d.get("verified") is True)
+    return {"step":_sid(d.get("step")),"sha256":d["sha256"],"verified":True}
+
+def _gate(item):
+    d=_record(item)
+    rev=d.get("approval_revision")
+    _check(rev is None or (integer(rev,1) and rev<=1000))
+    required,approved=_boolean(d.get("required")),_boolean(d.get("approved"))
+    _check(not approved or required)
+    return {"step":_sid(d.get("step")),"required":required,"approved":approved,
+            "agent":_agent(d.get("agent"),False),"approval_revision":rev}
+
+def _event(item):
+    d=_record(item)
+    _check(d.get("action") in ACTIONS and integer(d.get("revision"),1) and d["revision"]<=1000)
+    # No free-text quote or report from status views.
+    return {"revision":d["revision"],"action":d["action"]}
+
+def _criterion(item):
+    d=_record(item)
+    _check(_text(d.get("deliverable"),3000) and _text(d.get("role"),200))
+    return {"step":_sid(d.get("step")),"deliverable":d["deliverable"],"role":d["role"]}
+
+def _handoff_event(item):
+    d=_record(item)
+    event=_event(d)
+    _check(event["action"] in ("claim","complete","release"))
+    event.update(step=_sid(d.get("step")),agent=_agent(d.get("agent")))
+    if event["action"]=="complete":
+        _check(matches(HASH,d.get("report_sha256")))
+        event["report_sha256"]=d["report_sha256"]
+    return event
+
+def _view_data(view,data):
+    d=_record(data)
+    if view=="agents":
+        def one(raw):
+            r=_record(raw)
+            return dict(agent=_agent(r.get("agent")),steps=_rows(r.get("steps"),_sid,32),
+                        **{k:_number(r.get(k)) for k in ("assigned","claimed","done","pending")})
+        return {"agents":_rows(d.get("agents"),one,8),"unassigned":_rows(d.get("unassigned"),_sid,32)}
+    if view=="recovery":
+        def blocked(raw):
+            r=_record(raw)
+            _check(_text(r.get("reason"),300))
+            return {"step":_sid(r.get("step")),"reason":r["reason"],"dependencies":_rows(r.get("dependencies"),_sid,32)}
+        def release(raw):
+            r=_record(raw)
+            return {"step":_sid(r.get("step")),"agent":_agent(r.get("agent"))}
+        return {"blocked":_rows(d.get("blocked"),blocked,32),"releasable":_rows(d.get("releasable"),release,32)}
+    if view in ("quality","review"):
+        result={"gates":_rows(d.get("gates"),_gate,32)}
+        if view=="quality":
+            result["reports"]=_rows(d.get("reports"),_report_entry,32)
+            result["criteria"]=_rows(d.get("criteria"),_criterion,32)
+        else:
+            result["events"]=_rows(d.get("events"),_event,1000)
+        return result
+    if view=="reports":
+        return {"reports":_rows(d.get("reports"),_report_entry,32)}
+    if view=="handoffs":
+        def edge(raw):
+            r=_record(raw)
+            return {"from":_sid(r.get("from")),"to":_sid(r.get("to")),"ready":_boolean(r.get("ready"))}
+        return {"edges":_rows(d.get("edges"),edge),"ready":_rows(d.get("ready"),_sid,32),"events":_rows(d.get("events"),_handoff_event,1000)}
+    _check(view=="analytics")
+    events=_record(d.get("events"))
+    return {**{k:_number(d.get(k)) for k in ("total","pending","claimed","done","assigned","approved","revision")},
+            "events":{k:_number(events.get(k)) for k in ACTIONS}}

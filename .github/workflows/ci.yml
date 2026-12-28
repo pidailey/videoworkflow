@@ -71,6 +71,7 @@ jobs:
         if: ${{ needs.classify.outputs.scope == 'full' }}
         run: |
           python scripts/generate-pipeline-catalog.py --check
+          python scripts/generate-pipeline-navigation.py --check
           python scripts/validate_pipeline_runs.py --all --head "$GITHUB_SHA"
       - run: for f in scripts/*.sh; do bash -n "$f"; done
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}

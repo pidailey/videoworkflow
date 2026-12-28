@@ -9,7 +9,7 @@ pidailey help
 pidailey login
 ```
 
-An installation includes the exact tested implementation, `pidailey-workflow==1.3.0`.
+An installation includes the exact tested implementation, `pidailey-workflow==1.3.1`.
 The original command `pidailey-workflow` and module invocation
 `python -m pidailey_workflow` continue to work.
 

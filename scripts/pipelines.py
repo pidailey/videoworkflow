@@ -226,7 +226,7 @@ def validate_state(state):
         if s["approvalRequired"] and v["state"] != "pending" and not a:
             fail("Missing approval")
     events = state.get("events")
-    if not isinstance(events, list) or len(events) != rev or any(not isinstance(e, dict) or e.get("revision") != i or e.get("action") not in ("create", "assign", "claim", "complete", "approve") for i, e in enumerate(events, 1)):
+    if not isinstance(events, list) or len(events) != rev or any(not isinstance(e, dict) or e.get("revision") != i or e.get("action") not in ("create", "assign", "claim", "complete", "approve", "release") for i, e in enumerate(events, 1)):
         fail("Invalid event journal")
     if events[0]["action"] != "create":
         fail("Missing creation event")
@@ -266,7 +266,7 @@ def mutation(state, action, expected_revision, **payload):
         if not changed:
             return result
         event["changes"] = changed
-    elif action in ("claim", "complete", "approve"):
+    elif action in ("claim", "complete", "approve", "release"):
         id = payload.get("step")
         if not isinstance(id, str) or id not in steps:
             fail("Unknown step")
@@ -291,6 +291,11 @@ def mutation(state, action, expected_revision, **payload):
                 if v["state"] != "pending":
                     fail("Only a pending step may be claimed")
                 v["state"] = "claimed"
+            elif action == "release":
+                if v["state"] != "claimed":
+                    fail("Only a claimed step may be released")
+                v["state"] = "pending"
+                result["approvals"].pop(id, None)
             else:
                 if v["state"] != "claimed":
                     fail("Only a claimed step may be completed")
@@ -472,7 +477,7 @@ def parser():
     validator.add_argument("--file", required=True)
     listing = sub.add_parser("list")
     listing.add_argument("--pipeline")
-    for action in ("status", "init", "assign", "claim", "complete", "approve"):
+    for action in ("status", "init", "assign", "claim", "complete", "approve", "release"):
         a = sub.add_parser(action)
         a.add_argument("--pipeline", required=True)
         a.add_argument("--run", required=True)

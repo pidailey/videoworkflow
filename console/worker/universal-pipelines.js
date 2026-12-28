@@ -14,7 +14,12 @@ const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.
 const canonical=v=>v===null||typeof v==='string'||typeof v==='boolean'||Number.isSafeInteger(v)?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':obj(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':fail(400);
 const definitions=new Map(catalog.pipelines.map(d=>[d.id,d]));
 export const pipelineRoute=p=>p==='/api/pipelines'||p.startsWith('/api/pipelines/');
-function pathParts(path){let m=/^\/api\/pipelines\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(path);if(!m||!ids(m[1])||!runs(m[2])||!definitions.has(m[1]))fail(404);return [m[1],m[2]]}
+const views=new Set(['agents','recovery','quality','handoffs','review','analytics','reports']);
+function pathParts(path){
+ const m=/^\/api\/pipelines\/([a-z0-9-]+)\/([a-z0-9-]+)(?:\/([a-z]+)(?:\/([a-z0-9-]+))?)?$/.exec(path);
+ if(!m||!ids(m[1])||!runs(m[2])||!definitions.has(m[1])||m[3]&&!views.has(m[3])||m[4]&&(m[3]!=='reports'||!ids(m[4])))fail(404);
+ return m.slice(1);
+}
 const repoOk=r=>r?.nameWithOwner==='pidailey/videoworkflow'&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
 const repoFields='nameWithOwner databaseId owner{... on User{databaseId}}';
 const wrap=s=>'repository(owner:"pidailey",name:"videoworkflow"){'+repoFields+' '+s+'}';
@@ -55,9 +60,31 @@ async function checkState(s,pipeline,run){
   if(v.state!=='pending'&&defs.get(k).approvalRequired&&!obj(s.approvals[k]))fail(503);
   if(Object.hasOwn(s.approvals,k)){let a=s.approvals[k];if(!defs.get(k).approvalRequired||!keyed(a,['quote','revision','agent'])||!txt(a.quote,4000)||!Number.isSafeInteger(a.revision)||a.revision<2||a.revision>s.revision||a.agent!==v.agent||v.agent===null)fail(503)}
  }
- if(s.events.some((e,i)=>!obj(e)||e.revision!==i+1||!['create','assign','claim','approve','complete'].includes(e.action))||s.events[0].action!=='create')fail(503);
+ if(s.events.some((e,i)=>!obj(e)||e.revision!==i+1||!['create','assign','claim','approve','complete','release'].includes(e.action))||s.events[0].action!=='create')fail(503);
  for(const e of s.events){const base=['revision','action'];if(e.action==='create'){if(!keyed(e,[...base,'quote'])||!txt(e.quote,4000))fail(503)}else if(e.action==='assign'){if(!keyed(e,[...base,'changes'])||!Array.isArray(e.changes)||e.changes.length<1||e.changes.length>defs.size||e.changes.some(x=>!keyed(x,['step','agent'])||!defs.has(x.step)||x.agent!==null&&!agents.includes(x.agent)))fail(503)}else if(e.action==='approve'){if(!keyed(e,[...base,'step','quote'])||!defs.has(e.step)||!txt(e.quote,4000))fail(503)}else if(!keyed(e,[...base,'step','agent',...(e.action==='complete'?['report_sha256']:[])])||!defs.has(e.step)||!agents.includes(e.agent)||e.action==='complete'&&!hex(e.report_sha256,64))fail(503)}
- 
+
+ // Replay the public journal before accepting any state from GitHub. Static
+ // shape checks alone miss approvals or claims fabricated without their event.
+ const replay=Object.fromEntries([...defs.keys()].map(id=>[id,{state:'pending',agent:null}])),replayApprovals={};
+ for(const e of s.events.slice(1)){
+  if(e.action==='create')fail(503);
+  if(e.action==='assign'){
+   if(new Set(e.changes.map(x=>x.step)).size!==e.changes.length)fail(503);
+   for(const x of e.changes){const v=replay[x.step];if(v.state!=='pending'||v.agent===x.agent)fail(503);v.agent=x.agent;delete replayApprovals[x.step]}
+   continue
+  }
+  const v=replay[e.step],d=defs.get(e.step);
+  if(v.agent===null||d.dependsOn.some(id=>replay[id].state!=='done'))fail(503);
+  if(e.action==='approve'){
+   if(!d.approvalRequired||v.state!=='pending')fail(503);replayApprovals[e.step]={quote:e.quote,revision:e.revision,agent:v.agent}
+  }else{
+   if(v.agent!==e.agent)fail(503);
+   if(e.action==='claim'){if(v.state!=='pending'||d.approvalRequired&&replayApprovals[e.step]?.agent!==v.agent)fail(503);v.state='claimed'}
+   else if(e.action==='release'){if(v.state!=='claimed')fail(503);v.state='pending';delete replayApprovals[e.step]}
+   else if(e.action==='complete'){if(v.state!=='claimed')fail(503);v.state='done';v.report_sha256=e.report_sha256}
+  }
+ }
+ if(canonical(replay)!==canonical(s.steps)||canonical(replayApprovals)!==canonical(s.approvals))fail(503);
  return s
 }
 async function head(env,fetcher){const r=(await graph(env,fetcher,'PipelineHead',HEAD)).repository;if(!repoOk(r)||!hex(r.ref?.target?.oid,40))fail(503);return r.ref.target.oid}
@@ -69,11 +96,19 @@ async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+
 async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
  const done=state?Object.entries(state.steps).filter(([,v])=>v.state==='done'):[],targets=done.map(([id,v])=>({id,digest:v.report_sha256}));
  if(extraStep&&!targets.some(x=>x.id===extraStep))targets.push({id:extraStep,digest:null});
- if(!targets.length)return;
- const args=Object.fromEntries(targets.map((x,i)=>['p'+i,h+':'+prefix+'/reports/'+x.id+'.md']));
- const query='query PipelineEvidence('+targets.map((_,i)=>'$p'+i+':String!').join(',')+'){'+wrap(targets.map((_,i)=>'r'+i+':object(expression:$p'+i+'){... on Blob{oid text byteSize isBinary isTruncated}}').join(' '))+'}';
- const r=(await graph(env,fetcher,'PipelineEvidence',query,args)).repository;if(!repoOk(r))fail(503);
- for(let i=0;i<targets.length;i++){let t=targets[i],b=r['r'+i];if(t.digest===null){if(b!==null)fail(409)}else if(await hash(await blob(b,65536))!==t.digest)fail(409)}
+ if(!targets.length)return new Map();
+ // At most four 64 KiB reports per GraphQL response, even if every byte
+ // expands to a six-byte JSON escape. Keep the original transport cap intact.
+ // Typical small runs still require just one evidence request.
+ const reports=new Map();
+ for(let at=0;at<targets.length;at+=4){
+  const batch=targets.slice(at,at+4);
+  const args=Object.fromEntries(batch.map((x,i)=>['p'+i,h+':'+prefix+'/reports/'+x.id+'.md']));
+  const query='query PipelineEvidence('+batch.map((_,i)=>'$p'+i+':String!').join(',')+'){'+wrap(batch.map((_,i)=>'r'+i+':object(expression:$p'+i+'){... on Blob{oid text byteSize isBinary isTruncated}}').join(' '))+'}';
+  const r=(await graph(env,fetcher,'PipelineEvidence',query,args)).repository;if(!repoOk(r))fail(503);
+  for(let i=0;i<batch.length;i++){let t=batch[i],b=r['r'+i];if(t.digest===null){if(b!==null)fail(409)}else{const text=await blob(b,65536);if(await hash(text)!==t.digest)fail(409);reports.set(t.id,text)}}
+ }
+ return reports
 }
 async function list(env,fetcher){
  const h=await head(env,fetcher),r=(await graph(env,fetcher,'PipelineList',LIST,{tree:h+':pipeline-runs'})).repository;if(!repoOk(r))fail(503);
@@ -106,6 +141,9 @@ export async function pipelineTransition(state,pipeline,run,b){
    s.approvals[b.step]={quote:b.quote,revision:rev,agent:step.agent};event.quote=b.quote;
   }else if(action==='claim'){
    if(!keyed(b,[...base,'step','agent'])||!agents.includes(b.agent))fail(400);if(b.agent!==step.agent||step.state!=='pending'||d.approvalRequired&&s.approvals[b.step]?.agent!==step.agent)fail(409);event.agent=step.agent;step.state='claimed'
+  }else if(action==='release'){
+   if(!keyed(b,[...base,'step','agent'])||!agents.includes(b.agent))fail(400);if(step.state!=='claimed'||b.agent!==step.agent)fail(409);
+   event.agent=step.agent;step.state='pending';delete s.approvals[b.step]
   }else if(action==='complete'){
    if(!keyed(b,[...base,'step','agent','report'])||!agents.includes(b.agent)||!txt(b.report,65536))fail(400);if(step.state!=='claimed'||b.agent!==step.agent)fail(409);
    event.agent=step.agent;step.state='done';step.report_sha256=await hash(b.report);event.report_sha256=step.report_sha256;report={path:'reports/'+b.step+'.md',text:b.report}
@@ -113,12 +151,41 @@ export async function pipelineTransition(state,pipeline,run,b){
  }
  s.revision=rev;s.events.push(event);await checkState(s,pipeline,run);return {state:s,report}
 }
+// Scoped views derive from the same validated state + verified canonical reports.
+// No provider activity, uptime, or quality scores are invented. A gate approval is
+// recorded human authorization, not an external test result.
+function projectView(s,view,reports){
+ const ds=s.definition.stages,steps=s.steps;
+ const missing=d=>d.dependsOn.filter(id=>steps[id].state!=='done');
+ const approved=d=>!!s.approvals[d.id];
+ const gates=()=>ds.filter(d=>d.approvalRequired).map(d=>({step:d.id,required:true,approved:approved(d),agent:steps[d.id].agent,approval_revision:s.approvals[d.id]?.revision??null}));
+ const reportIndex=()=>ds.filter(d=>reports.has(d.id)).map(d=>({step:d.id,sha256:steps[d.id].report_sha256,verified:true}));
+ const ready=d=>steps[d.id].state==='pending'&&steps[d.id].agent!==null&&!missing(d).length&&(!d.approvalRequired||approved(d));
+ switch(view){
+ case 'agents':return {agents:agents.map(agent=>{const own=ds.filter(d=>steps[d.id].agent===agent);return {agent,assigned:own.length,claimed:own.filter(d=>steps[d.id].state==='claimed').length,done:own.filter(d=>steps[d.id].state==='done').length,pending:own.filter(d=>steps[d.id].state==='pending').length,steps:own.map(d=>d.id)}}),unassigned:ds.filter(d=>steps[d.id].agent===null).map(d=>d.id)};
+ case 'recovery':return {blocked:ds.filter(d=>steps[d.id].state==='pending'&&!ready(d)).map(d=>({step:d.id,reason:missing(d).length?'dependencies':steps[d.id].agent===null?'unassigned':'approval',dependencies:missing(d)})),releasable:ds.filter(d=>steps[d.id].state==='claimed').map(d=>({step:d.id,agent:steps[d.id].agent}))};
+ case 'quality':return {gates:gates(),reports:reportIndex(),criteria:ds.map(d=>({step:d.id,deliverable:d.deliverable,role:d.role}))};
+ case 'handoffs':return {edges:ds.flatMap(d=>d.dependsOn.map(id=>({from:id,to:d.id,ready:steps[id].state==='done'}))),ready:ds.filter(ready).map(d=>d.id),events:s.events.filter(e=>['claim','complete','release'].includes(e.action))};
+ case 'review':return {gates:gates(),events:s.events};
+ case 'analytics':{const count=state=>ds.filter(d=>steps[d.id].state===state).length;return {total:ds.length,pending:count('pending'),claimed:count('claimed'),done:count('done'),assigned:ds.filter(d=>steps[d.id].agent!==null).length,approved:Object.keys(s.approvals).length,revision:s.revision,events:Object.fromEntries(['create','assign','approve','claim','complete','release'].map(a=>[a,s.events.filter(e=>e.action===a).length]))}}
+ case 'reports':return {reports:reportIndex()};
+ default:fail(404)
+ }
+}
 export async function universalPipelines(env,path,method,body,auth,fetcher=fetch){
  try{
   const write=method==='POST';if(!['GET','POST'].includes(method)||typeof auth?.recheck!=='function'||!await auth.recheck(write))fail(403);
   if(path==='/api/pipelines'&&method==='GET'){const v=await list(env,fetcher);if(!await auth.recheck(false))fail(403);return json(v)}
-  const [pipeline,run]=pathParts(path),h=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
-  if(!write){if(!state)fail(404);await verifyEvidence(env,fetcher,h,prefix,state);if(!await auth.recheck(false))fail(403);return json({state,source_head:h})}
+  const [pipeline,run,view,reportStep]=pathParts(path);if(write&&view)fail(404);
+  const h=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
+  if(!write){
+   if(!state)fail(404);if(reportStep&&state.steps[reportStep]?.state!=='done')fail(404);
+   const reports=await verifyEvidence(env,fetcher,h,prefix,state);if(!await auth.recheck(false))fail(403);
+   const scope={pipeline,run,revision:state.revision,source_head:h};
+   if(reportStep)return json({...scope,step:reportStep,report:reports.get(reportStep),sha256:state.steps[reportStep].report_sha256});
+   if(view)return json({...scope,view,data:projectView(state,view,reports)});
+   return json({state,source_head:h})
+  }
   const q=await pipelineTransition(state,pipeline,run,body);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
   if(!await auth.recheck(true))fail(403);
   if(q.unchanged)return json({state,publication:'unchanged',source_head:h,execution_authorized:false});

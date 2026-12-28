@@ -66,6 +66,30 @@ class ValidatePipelineRunsTests(unittest.TestCase):
             h = new
         return h
 
+    def test_release_replay_and_scope_rejection(self):
+        h = self.save()
+        for action, fields in [
+            ("assign", {"changes": [{"step": "research", "agent": "ChatGPT"}]}),
+            ("approve", {"step": "research", "quote": "Owner approves"}),
+            ("claim", {"step": "research", "agent": "ChatGPT"}),
+            ("release", {"step": "research", "agent": "ChatGPT"}),
+            ("approve", {"step": "research", "quote": "Owner reapproves"}),
+            ("claim", {"step": "research", "agent": "ChatGPT"}),
+            ("complete", {"step": "research", "agent": "ChatGPT", "report": "Reclaimed report"})]:
+            self.mutate(action, **fields)
+            if action == "complete":
+                self.write(self.run + "reports/research.md", fields["report"])
+            new = self.save()
+            self.assertEqual(validate(self.root, new, h), 1)
+            h = new
+        self.assertEqual(validate(self.root, h, all_runs=True), 1)
+        self.write("pipeline-runs/software/run-a/state.json", json.dumps(self.state))
+        bad = self.commit()
+        with self.assertRaises(PipelineError):
+            validate(self.root, bad, h)
+        with self.assertRaises(PipelineError):
+            validate(self.root, bad, all_runs=True)
+
     def test_exact_run_and_full_delete(self):
         h = self.full_run()
         self.assertEqual(validate(self.root, h, all_runs=True), 1)

@@ -82,6 +82,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [Agent workflow and API](../docs/pipelines.md)
 - [Shared controller](../scripts/pipelines.py)
 - [Catalog generator](../scripts/generate-pipeline-catalog.py)
+- [Framework navigation generator](../scripts/generate-pipeline-navigation.py)
 
 ## memory
 - [memory/benchmarks.json](../memory/benchmarks.json)

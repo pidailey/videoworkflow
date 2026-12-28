@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.3.0`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.3.1`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -27,25 +27,42 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Version 1.3.0 supports the reference-first video workflow and universal pipeline commands. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Version 1.3.1 supports all 21 framework modules. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+
+## Module help
+
+`pidailey help` lists the 21 framework IDs and shared account commands. Enter a framework alone or append `help` to inspect its commands without signing in:
+
+```sh
+pidailey video
+pidailey education help
+pidailey audio help
+pidailey account help
+```
+
+Protected operations require an authenticated, approved account. Help is local and does not start a run or dispatch an agent. Flat commands remain compatible with existing scripts.
 
 ## Generic pipeline domains
 
 The universal client in this checkout supports the 20 non-video domains alongside the existing Video commands. Use the matching published SDK release when it is verified, or install the reviewed source with `python -m pip install ./sdk`. Installation does not grant access or permit automatic agent dispatch. See [generic agent work](../docs/pipelines.md#agent-work).
 
 ```text
-pidailey pipelines
-pidailey pipeline-run PIPELINE RUN
-pidailey pipeline-create PIPELINE RUN OBJECTIVE INPUTS_JSON QUOTE --public-safe [--definition-json JSON]
-pidailey pipeline-assign PIPELINE RUN REVISION CHANGES_JSON
-pidailey pipeline-claim PIPELINE RUN REVISION STEP AGENT
-pidailey pipeline-complete PIPELINE RUN REVISION STEP AGENT REPORT --public-safe
-pidailey pipeline-approve PIPELINE RUN REVISION STEP QUOTE --public-safe
+pidailey education list-runs
+pidailey education definition
+pidailey education run RUN
+pidailey education view RUN VIEW
+pidailey education report RUN STEP
+pidailey education release RUN REVISION STEP AGENT
+pidailey education create RUN OBJECTIVE INPUTS_JSON QUOTE --public-safe
+pidailey education assign RUN REVISION CHANGES_JSON
+pidailey education claim RUN REVISION STEP AGENT
+pidailey education complete RUN REVISION STEP AGENT REPORT --public-safe
+pidailey education approve RUN REVISION STEP QUOTE --public-safe
 ```
 
-Run these commands in the authenticated session using exact IDs and revisions. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. The corresponding client methods are `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
+Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
 
-## Commands
+## Video and account commands
 
 ```sh
 python -m pidailey_workflow help
@@ -69,21 +86,22 @@ If submission stalls, `pidailey readiness` checks public service connectivity
 without sending a verification email. A timed-out verification request may
 already have reached the server; wait for email before retrying.
 
-- `help`: available syntax, command descriptions, and examples.
+- `help`: framework module list.
 - `readiness`: public server connectivity and verification availability only.
 - `login`: authenticate and enter an interactive session.
-- `workspace` / `list-runs`: shared authorized run summaries.
-- `status RUN`: one eligible run and its recorded step states.
-- `assignments [RUN]`: recorded AI agent assignments and step states.
-- `resources`: authorized aggregate resource monitor (Full access only).
-- `plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
-- `draft FORMAT`: create/refresh your unassigned short, video or clip draft (Full; confirm).
-- `assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
-- `assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
-- `users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
-- `approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
-- `set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
-- `revoke-user ID REV`: revoke one portal account and its sessions (Full; confirm).
+- `video list-runs`: shared Video run summaries.
+- `account workspace`: approved workspace and Video run summaries.
+- `video status RUN`: one eligible run and its recorded step states.
+- `video assignments [RUN]`: recorded AI agent assignments and step states.
+- `account resources`: authorized aggregate resource monitor (Full access only).
+- `video plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
+- `video draft FORMAT`: create/refresh your unassigned short, video or clip draft (Full; confirm).
+- `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
+- `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
+- `account users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
+- `account approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
+- `account set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
+- `account revoke-user ID REV`: revoke one portal account and its sessions (Full; confirm).
 - `logout`: revoke an active session and clear it from memory.
 
 Read-only accounts can inspect shared runs, recorded assignments and their own

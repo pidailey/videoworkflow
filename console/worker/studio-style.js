@@ -649,6 +649,9 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .pipeline-folder summary{cursor:pointer;color:#ececec;padding:7px 9px;font-size:14px;font-weight:600;min-height:36px;overflow-wrap:anywhere}
 #workflow-shell .pipeline-folder:not([open])>button{display:none}
 #workflow-shell .pipeline-folder[open]>button{padding-left:24px}
+#workflow-shell .pipeline-folder>button>svg{flex:0 0 17px;width:17px;height:17px}
+#workflow-shell .pipeline-folder>button>span:not(.nav-chevron){min-width:0;overflow-wrap:anywhere}
+#workflow-shell .pipeline-folder>button>.nav-chevron{flex:none}
 #workflow-shell .pipeline-folder summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .universal-view{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px;width:100%}
 .universal-form{display:grid;gap:12px}.universal-form label,.universal-label{display:grid;gap:5px;width:100%;min-width:0}
@@ -656,6 +659,8 @@ body{background:var(--bg);color:var(--text)}
 .universal-stage{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0;min-width:0}
 .universal-stage>div{min-width:0;overflow-wrap:anywhere}.universal-stage select{max-width:50%;min-width:100px}.universal-stage.control{flex-wrap:wrap;align-items:flex-start}.universal-stage.control label{display:grid;gap:6px;width:100%}
 @media(max-width:760px){.universal-stage{align-items:flex-start}.universal-stage select{max-width:50%}}
+#workflow-shell .top .framework-heading{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px;letter-spacing:.02em}
+.universal-report-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--bg)}
 `;
 
 export {css};

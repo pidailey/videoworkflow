@@ -1,6 +1,6 @@
 # Unified pipelines
 
-Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each folder has its own Dashboard, Assignments and Controls; global API Monitor, Resources and Users are single tabs. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
+Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has nine domain-specific views; API Monitor, Resources and Users remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
 
 ## Domains
 
@@ -27,7 +27,27 @@ Video retains its native controller and existing run/artifact paths. The other 2
 | localization | Translation, terminology, adaptation and review |
 | productivity | Planning, prioritization, execution checks and review |
 
+## Framework navigation
+
+Both Console and Workflow use the same nine-view structure for all 21 frameworks. The view names use the selected domain's terminology; the framework label identifies its domain above the title. All nine entries remain available when there is no run: show an honest empty state, with creation where applicable and no fabricated metrics, tasks, reports or approvals. The former generic Controls route is a compatibility link, not a second submenu.
+
+| Video equivalent | Other framework function |
+|---|---|
+| Pipeline | Create/select a run; inspect inputs, definition, dependencies and current revision. |
+| Live | Current authorized run status, readiness, progress and refresh. |
+| Handoffs | Actual dependency and stage-to-agent handoff record; no automatic dispatch. |
+| Assignments | Review and batch-confirm pending-stage agent selections. |
+| Recovery | Identify actual blockers; explicitly release an eligible claim at the reviewed revision, requeue and invalidate its approval. |
+| Quality | Inspect pinned criteria, approvals and actual verified report evidence. |
+| Agents | See recorded assigned agents and their stage states; no inferred availability. |
+| Review | Inspect revision/event history and actual approval gates; explicit approvals only. |
+| Analytics | Derive counts and progress from canonical run states; provider-specific telemetry is unavailable without verified configuration. |
+
+Each framework owns its run views, not its own Users or API/Resource monitors. These remain single global tabs. Video retains its native pipeline controller, existing run paths, artifacts and domain-specific operations. Cross-domain records never substitute for the selected run. A run does not activate any external provider or grant a new capability.
+
 ## Run and assignment controls
+
+Natural-language entrypoints route “start video workflow” to Video, “start educational workflow” to Education, and “start music workflow” to Audio. Resolve other clear domain names using the catalog; clarify real ambiguity. Collect the selected template’s required inputs, objective and (for Video) format. Never initialize an unintended domain, invent inputs or bypass actual confirmation, public-safe acknowledgment, assignment or capability gates.
 
 Use a pipeline-specific, non-sensitive run ID and objective. Full users explicitly create a run; it starts with all stages pending and Unassigned. Stage multiple pending assignment edits locally and press Commit once. A single revision-bound batch persists only changed selections; no-op selections do not write. Invalid or stale changes are rejected as a whole; refresh and review the latest source before retrying.
 
@@ -49,6 +69,7 @@ python scripts/pipelines.py init --pipeline software --run RUN --objective OBJEC
 python scripts/pipelines.py assign --pipeline software --run RUN --expect-revision N --confirmed --changes JSON
 python scripts/pipelines.py approve --pipeline software --run RUN --expect-revision N --confirmed --public-safe --step STEP --quote OWNER_QUOTE
 python scripts/pipelines.py claim --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT
+python scripts/pipelines.py release --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT
 python scripts/pipelines.py complete --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT --report FILE --public-safe
 ```
 
@@ -60,17 +81,22 @@ For a custom definition, use `python scripts/pipelines.py validate-definition --
 
 ## SDK
 
-Use the matching [Python SDK commands](../sdk/README.md#generic-pipeline-domains) after authenticated sign-in, or the source controller above for isolated connector work. The GitHub run remains authoritative.
+Use `pidailey help` to list frameworks and `pidailey <framework> help` (or the framework name alone) for its scoped commands; see [SDK module help](../sdk/README.md#module-help). Use the matching SDK after authenticated sign-in, or the source controller above for isolated connector work. The GitHub run remains authoritative.
 
 ## Website API
 
-The same role-checked Console/Workflow API uses GET `/api/pipelines` for the catalog and run summaries, GET `/api/pipelines/<pipeline>/<run>` for an authorized run, and POST to that run route with a confirmed action. Mutations carry the reviewed revision, except initial creation which must prove absence. Create, approve and complete additionally require `public_safe:true` and only safe content. Action fields: create (objective, inputs, exact quote, optional custom definition for Builder), assign (changes), claim (step and agent), complete (step, agent and report), approve (step and exact quote). The server publishes one GitHub commit using exact-head compare-and-swap. Never send a stale revision or retry an ambiguous result blindly; read latest state first.
+The same role-checked Console/Workflow API uses GET `/api/pipelines` for the catalog and run summaries, GET `/api/pipelines/<pipeline>/<run>` for an authorized run, and POST to that run route with a confirmed action. Mutations carry the reviewed revision, except initial creation which must prove absence. Create, approve and complete additionally require `public_safe:true` and only safe content. Action fields: create (objective, inputs, exact quote, optional custom definition for Builder), assign (changes), claim (step and agent), complete (step, agent and report), approve (step and exact quote), release (step and existing claimed agent, explicit confirmation; claimed stage only). The server publishes one GitHub commit using exact-head compare-and-swap. Never send a stale revision or retry an ambiguous result blindly; read latest state first.
+
+Use `pidailey <framework> view RUN VIEW` for scoped views, `report RUN STEP` for verified reports and `release RUN REVISION STEP AGENT` for explicit recovery within that module. The compatibility command `pipeline-resolve REQUEST` selects a domain without execution.
+
+For a selected run, GET `/api/pipelines/<pipeline>/<run>/<view>` supports `agents`, `recovery`, `quality`, `handoffs`, `review`, `analytics` and `reports`; response includes pipeline, run, revision, exact source head, view and its recorded data. GET `/api/pipelines/<pipeline>/<run>/reports/<step>` reads the exact verified report and digest for that step. No provider telemetry, private account data or simulated execution is inferred by these views. Recovery release never claims another stage or triggers unreviewed execution.
+
 
 ## Safety and verification
 
 Do not interpret a run, assignment, approval or report as blanket authorization for external spending, sending, posting, deployments, provider operation or accessing private records. Every consequential action remains separately authorized. Defensive security reviews require explicit scope; do not operate on third-party targets without permission. Audio/media must be original, public domain or supplied/authorized for the intended use. Provider connections are not simulated.
 
-Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, Console/Portal mobile and desktop navigation, global tab uniqueness, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
+Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 9 Console/Portal view routes (both empty and populated states), domain heading and label parity, mobile/desktop navigation, global tab uniqueness, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
 
 ### CI and isolation
 

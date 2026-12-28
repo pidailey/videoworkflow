@@ -8,7 +8,7 @@ import threading
 from itertools import cycle
 
 from .client import WorkflowClient
-from . import pipeline_cli
+from . import pipeline_cli, module_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -16,15 +16,11 @@ from .errors import (
 )
 
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
-_COMMANDS = ("Commands: workspace | list-runs | status RUN | assignments [RUN] | plan RUN | "
-             "resources | draft FORMAT | assign RUN STEP AGENT PLAN_REV SOURCE_REV | "
-             "assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW | "
-             "users [pending|all] [CURSOR] | approve-user ID REV ROLE | set-user-access ID REV ROLE | "
-             "revoke-user ID REV | logout | help | pipelines | pipeline-run | pipeline-create | pipeline-assign | pipeline-claim | pipeline-complete | pipeline-approve")
+_COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS
+                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS
 _FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS
-_SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS
+_SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
 _EXAMPLES = """Examples:
   pidailey-workflow help
@@ -259,6 +255,9 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
+    if command in module_cli.INTERNAL_READS:
+        _json(module_cli.scoped_catalog(client,command,options.pipeline))
+        return 0
     if command in pipeline_cli.COMMANDS:
         return pipeline_cli.execute(client, command, options, _confirm, _json)
     if command == "workspace":
@@ -339,16 +338,26 @@ def _interactive(client):
         command = parts[0]
         if command in ("logout", "exit", "quit") and len(parts) == 1:
             return 0
-        if command == "help" and len(parts) == 1:
-            _parser().print_help()
+        if parts in (["help"],["--help"],["-h"]):
+            print(module_cli.top_help())
             continue
-        if command not in _OPERATIONS:
-            print(_COMMANDS)
+        result=module_cli.route(parts)
+        if result and result[0] in ("help","error"):
+            print(result[1],file=sys.stdout if result[0]=="help" else sys.stderr)
             continue
-        try:
-            options = _parser().parse_args(parts)
-        except SystemExit:
-            continue
+        if result and result[0]=="legacy":
+            parts=result[1]
+        if result and result[0]=="namespace":
+            options=result[1]
+        else:
+            if parts[0] not in _OPERATIONS:
+                print(_COMMANDS)
+                continue
+            try:
+                options = _parser().parse_args(parts)
+            except SystemExit:
+                continue
+        command=options.command
         try:
             result = _action(client, command, getattr(options, "run", None), options=options)
             if result == _END_SESSION:
@@ -405,17 +414,36 @@ def _authenticated_command(client, args):
 
 def main(argv=None):
     """Run a command; no arguments prints only the installation banner."""
-    parser = _parser()
-    args = parser.parse_args(argv)
+    parts = list(sys.argv[1:] if argv is None else argv)
+    if parts in (["help"],["--help"],["-h"]):
+        print(module_cli.top_help())
+        return 0
+    routed = module_cli.route(parts)
+    if routed and routed[0] in ("help","error"):
+        print(routed[1], file=sys.stdout if routed[0]=="help" else sys.stderr)
+        return 0 if routed[0]=="help" else 1
+    if routed and routed[0]=="namespace":
+        args = routed[1]
+    else:
+        if routed and routed[0]=="legacy":
+            parts = routed[1]
+        parser = _parser()
+        args = parser.parse_args(parts)
     if args.command is None:
         print(BANNER)
         return 0
     if args.command == "help":
-        parser.print_help()
+        print(module_cli.top_help())
         return 0
     if args.command == "logout":
         print("No stored CLI session. Use logout inside an interactive login session.")
         return 0
+    if args.command == "pipeline-resolve":
+        try:
+            return pipeline_cli.execute(None,args.command,args,_confirm,_json)
+        except ValueError as exc:
+            _report_error(exc)
+            return 1
     client = WorkflowClient()
     if args.command == "readiness":
         try:

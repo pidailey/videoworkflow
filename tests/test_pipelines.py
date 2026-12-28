@@ -91,6 +91,57 @@ class UniversalWorkflowTests(unittest.TestCase):
         with self.assertRaises(p.PipelineError):
             p.initialize(d, "../escape", "Objective", sample(d), "Approved")
 
+    def test_release_claim_requires_correct_agent_and_new_gate(self):
+        d = copy.deepcopy(DEFS[0]); d["stages"][0]["approvalRequired"] = True
+        s = self.make(d); id = d["stages"][0]["id"]
+        s = self.action(s, "assign", changes=[{"step": id, "agent": "ChatGPT"}])
+        with self.assertRaises(p.PipelineError):
+            self.action(s, "release", step=id, agent="ChatGPT")
+        s = self.action(s, "approve", step=id, quote="Owner confirms scoped work")
+        s = self.action(s, "claim", step=id, agent="ChatGPT")
+        with self.assertRaises(p.PipelineError):
+            self.action(s, "release", step=id, agent="Claude")
+        with self.assertRaises(p.PipelineError):
+            p.mutation(s, "release", s["revision"] - 1, step=id, agent="ChatGPT")
+        before = copy.deepcopy(s)
+        s = self.action(s, "release", step=id, agent="ChatGPT")
+        self.assertEqual(s["revision"], before["revision"] + 1)
+        self.assertEqual(s["steps"][id], {"state": "pending", "agent": "ChatGPT"})
+        self.assertNotIn(id, s["approvals"])
+        self.assertEqual(s["events"][-1], {"revision": s["revision"], "action": "release", "step": id, "agent": "ChatGPT"})
+        self.assertEqual(s["events"][:-1], before["events"])
+        with self.assertRaises(p.PipelineError):
+            self.action(s, "claim", step=id, agent="ChatGPT")
+        s = self.action(s, "approve", step=id, quote="Owner reapproves")
+        s = self.action(s, "claim", step=id, agent="ChatGPT")
+        s = self.action(s, "complete", step=id, agent="ChatGPT", report="Verified report")
+        with self.assertRaises(p.PipelineError):
+            self.action(s, "release", step=id, agent="ChatGPT")
+
+    def test_cross_scope_same_run_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / "pipelines").mkdir()
+            (root / "pipelines/catalog.json").write_bytes(CATALOG.read_bytes())
+            cli = [sys.executable, str(ROOT / "scripts/pipelines.py"), "--root", tmp]
+            def invoke(args, code=0):
+                r = subprocess.run(cli + args, text=True, capture_output=True)
+                self.assertEqual(r.returncode, code, r.stderr)
+                return json.loads(r.stdout) if code == 0 else None
+            a, b = DEFS[0], DEFS[1]
+            for d in (a,b):
+                invoke(["init","--pipeline",d["id"],"--run","same","--objective","Synthetic","--inputs",json.dumps(sample(d)),"--quote","Owner confirms","--public-safe","--confirmed"])
+            def state(d):
+                return root / "pipeline-runs" / d["id"] / "same" / "state.json"
+            snapshot = state(b).read_bytes()
+            id = a["stages"][0]["id"]
+            scope = ["--pipeline",a["id"],"--run","same"]
+            invoke(["assign",*scope,"--expect-revision","1","--confirmed","--changes",json.dumps([{"step":id,"agent":"ChatGPT"}])])
+            invoke(["claim",*scope,"--expect-revision","2","--confirmed","--step",id,"--agent","ChatGPT"])
+            invoke(["release",*scope,"--expect-revision","3","--confirmed","--step",id,"--agent","ChatGPT"])
+            self.assertEqual(state(b).read_bytes(),snapshot)
+            state(a).write_bytes(snapshot)
+            invoke(["status",*scope], code=2)
+
     def test_invalid_custom_definition(self):
         d = copy.deepcopy(DEFS[0])
         d["stages"][0]["dependsOn"] = [d["stages"][-1]["id"]]

@@ -2,6 +2,8 @@
 
 ## Choose the task first
 
+Resolve explicit requests to the correct namespace: “start video workflow” → Video native controller; “start educational workflow” → `education`; “start music workflow” → `audio`. Match other clear domain names to the [catalog](pipelines/catalog.json); clarify genuine ambiguity and collect missing required objective/format/inputs before any creation. Do not silently route between domains. SDK users can inspect `pidailey <framework> help` before authenticated work. Creation requires actual owner confirmation; assignments, claims, gates and provider authorization remain separate.
+
 - **Generic pipeline:** one actual assigned step in an explicit non-video pipeline and run. [Agent work and safety](docs/pipelines.md#agent-work).
 - **Video production:** one actual assigned step, not the whole repo. [Fresh install](README.md#fresh-install) only for setup; [resource index](docs/resource-directory.md) lookup-only.
 - **Maintenance:** inspect only task-owned code/docs/tests; no production claim. Regenerate cards with `python scripts/cards.py`. Console: [source guide](console/README.md).

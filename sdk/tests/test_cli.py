@@ -47,8 +47,12 @@ class CLITests(unittest.TestCase):
     def test_help_lists_commands_and_examples_without_network(self):
         rc, out, err, factory, prompt = self.invoke(["help"])
         self.assertEqual(rc, 0)
-        for command in ("login", "readiness", "workspace", "list-runs", "status example-run", "run example-run", "assignments", "resources", "logout"):
-            self.assertIn("pidailey-workflow " + command, out)
+        from pidailey_workflow.module_cli import MODULES
+        for module in MODULES:
+            self.assertIn(module,out)
+        for flat in ("assign-live RUN","pipeline-create","approve-user ACCOUNT_ID","list-runs","status example-run"):
+            self.assertNotIn(flat,out)
+        self.assertIn("pidailey login | readiness | logout | account | help",out)
         self.assertIn("owner approval", out)
         self.assertNotRegex(out, r"\bv[1-6]\b|legacy|draft-v")
         factory.assert_not_called()

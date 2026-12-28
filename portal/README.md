@@ -2,6 +2,8 @@
 
 Separate public `workflow` Worker/D1 at https://workflow.pidailey.workers.dev/; Console retains its private master/Drive authentication. Never share sessions or databases. Verify release readiness and actual behavior separately.
 
+
+The authenticated portal uses the same 21 framework folders and nine always-visible entries per domain as Console, with domain-specific titles and true no-run states; global API/Resources/Users remain single role-filtered tabs. See [framework views and actions](../docs/pipelines.md#framework-navigation).
 ## Access and authentication
 
 - Separate /login and /signup. Email/password, six-digit 10-minute single-use OTP from exactly verified `youtube.pidailey@gmail.com`; five attempts, hashed challenges/session tokens, no plaintext/password logging. Password KDF: six sequential PBKDF2-HMAC-SHA256 stages of 100,000 iterations with separated salts plus secret prehash (600,000 total); do not weaken. Signup cannot overwrite account. Failed send creates no usable challenge; generic invalid credential response.

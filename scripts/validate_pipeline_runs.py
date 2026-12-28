@@ -109,7 +109,7 @@ def verify_run(root, pipeline, run, entries):
             payload = {"changes": event["changes"]}
         elif action == "approve":
             payload = {"step": event["step"], "quote": event["quote"]}
-        elif action in ("claim", "complete"):
+        elif action in ("claim", "complete", "release"):
             payload = {"step": event["step"], "agent": event["agent"]}
             if action == "complete":
                 payload["report"] = reports[event["step"]]

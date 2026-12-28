@@ -1,6 +1,6 @@
 # Pidailey Workflow
 
-One workspace, 21 pipeline domains. The existing Video pipeline retains its production controller; the 20 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each pipeline has its own dashboard, assignments and controls; API Monitor, Resources and Users are global, not duplicated.
+One workspace, 21 pipeline domains. The existing Video pipeline retains its production controller; the 20 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each framework has nine domain-specific views (pipeline, live state, handoffs, assignments, recovery, quality, agents, review and analytics), available even before a run exists. API Monitor, Resources and Users remain global. [View functions](docs/pipelines.md#framework-navigation).
 
 ## Agents: start here
 
