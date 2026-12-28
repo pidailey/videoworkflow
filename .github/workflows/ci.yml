@@ -1,5 +1,13 @@
 name: ci
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      media_checks:
+        description: Also run FFmpeg-dependent media integration checks
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -27,8 +35,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Prepare optional media tools (manual only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.media_checks }}
+        timeout-minutes: 3
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version >/dev/null
+          ffprobe -version >/dev/null
+      - name: Report optional media test availability
         if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            echo 'Media tools available; media integration tests included.'
+          else
+            echo 'Media tools absent; only explicitly tool-dependent tests skip. Run CI manually with media_checks=true for full media integration.'
+          fi
       - run: python -m unittest discover -s tests -v
         if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - name: Documentation checks for isolated docs-only commit

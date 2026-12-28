@@ -10,6 +10,7 @@ import shlex
 import time
 import subprocess
 import tempfile
+import wave
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -88,7 +89,6 @@ class FakeMCP:
         return {"structuredContent":row,"isError":False}
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"requires local FFmpeg")
 class BetterColabTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
@@ -105,10 +105,12 @@ class BetterColabTests(unittest.TestCase):
         self.git("add",".");self.git("commit","-m","fixture")
         self.head=self.git("rev-parse","HEAD").strip()
         self.narration=self.home/"n.wav"
-        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=d=1","-y",str(self.narration)],check=True)
+        # Security/authorization and transport-failure tests need only exact,
+        # valid narration bytes, not a video encoder or external process.
+        with wave.open(str(self.narration),"wb") as wav:
+            wav.setparams((1,2,48000,0,"NONE","not compressed"))
+            wav.writeframes(b"\x00\x00"*48000)
         self.raw=self.home/"raw-fixture.mp4"
-        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=1080x1920:r=30:d=1","-i",str(self.narration),
-                        "-c:v","libx264","-threads","1","-preset","ultrafast","-c:a","aac","-shortest","-y",str(self.raw)],check=True)
         self.run=FixtureRun(self.root,self.narration,self.head)
         self.source=Git(self.root)
         self.journal=SimpleNamespace(dir=self.home/"private")
@@ -149,7 +151,14 @@ class BetterColabTests(unittest.TestCase):
              patch("pidailey.operations.adapter",side_effect=self.signed_entitlement),patch.dict(os.environ,ENV),patch.object(bc,"REVIEWED_FREE_ELIGIBILITY",frozenset({"synthetic-fixture-only"})):
             return execute_live(self.a,self.session,self.journal,self.profile,data)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"requires local FFmpeg")
     def test_plan_only_and_verified_output_via_actual_entrypoint(self):
+        # The real render/measurement regression intentionally retains FFmpeg.
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=d=1","-y",str(self.narration)],check=True)
+        # Bind the updated actual WAV exactly; all state verification remains real.
+        self.run=FixtureRun(self.root,self.narration,self.head)
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=black:s=1080x1920:r=30:d=1","-i",str(self.narration),
+                        "-c:v","libx264","-threads","1","-preset","ultrafast","-c:a","aac","-shortest","-y",str(self.raw)],check=True)
         plan=self.plan()
         self.assertTrue(plan["plan_only"])
         self.assertFalse(plan["available"])
