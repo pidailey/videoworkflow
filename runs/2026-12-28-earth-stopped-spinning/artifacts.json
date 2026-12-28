@@ -16,6 +16,23 @@
    "verified": true,
    "verified_by": "Muse/Subhajit",
    "verified_at": "2026-12-28T05:30:31+00:00"
+  },
+  {
+   "id": "narration",
+   "type": "narration",
+   "file": "earth_stopped_spinning_charon.wav",
+   "location": "https://drive.google.com/file/d/12AfYEkabhBZCKSt3k4GHYXzSP3d7Bs5m/view?usp=drivesdk",
+   "size": 3158444,
+   "sha256": "955a3bc1ff0ee31e2ea364ce649613f7726a747e458be5e2e0998507ef289d1e",
+   "duration": 65.8,
+   "source": "",
+   "license": "",
+   "generated": true,
+   "stored": true,
+   "accessible": true,
+   "verified": true,
+   "verified_by": "Gemini",
+   "verified_at": "2026-12-28T05:41:05+00:00"
   }
  ]
 }
