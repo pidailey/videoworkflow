@@ -132,7 +132,9 @@ export async function portalManualAssignment(req,env){
  const u=new URL(req.url),run=u.searchParams.get('run');
  if(req.method!=='POST'||u.origin!==env.WORKFLOW_ORIGIN||req.headers.get('origin')!==u.origin||!scopeId(run)||draftId(run)||u.searchParams.getAll('run').length!==1||[...u.searchParams.keys()].some(k=>k!=='run')||req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return err(400,'Invalid manual assignment');
  let body;try{body=await limitedJson(req,2048)}catch{return err(400,'Invalid manual assignment')}
- if(!body||Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_source_review,expected_source_revision'||body.confirmed!==true||!assignmentId(body.assignment_id)||!(body.agent_id===null||agentId(body.agent_id))||!validRev(body.expected_source_revision)||!reviewToken(body.expected_source_review))return err(400,'Invalid manual assignment');
+ const batch=Array.isArray(body?.changes),shape=body&&Object.keys(body).sort().join(',');
+ const choices=batch?body.changes:[{assignment_id:body?.assignment_id,agent_id:body?.agent_id}];
+ if(!body||shape!==(batch?'changes,confirmed,expected_source_review,expected_source_revision':'agent_id,assignment_id,confirmed,expected_source_review,expected_source_revision')||body.confirmed!==true||!validRev(body.expected_source_revision)||!reviewToken(body.expected_source_review)||choices.length<1||choices.length>12||new Set(choices.map(c=>c?.assignment_id)).size!==choices.length||!choices.every(c=>c&&Object.keys(c).sort().join(',')==='agent_id,assignment_id'&&assignmentId(c.assignment_id)&&(c.agent_id===null||agentId(c.agent_id))))return err(400,'Invalid manual assignment');
  try{
   const account=await currentAccount(req,env),cookie=readCookie(req);
   if(!account||!cookie)return err(401,'Sign in required');if(!approved(account,true))return err(403,'Access denied');
@@ -146,7 +148,7 @@ export async function portalManualAssignment(req,env){
   if(!r||![200,400,403,409,503].includes(r.status))return err(503,'Manual assignment unavailable');
   if(r.status!==200)return err(r.status,r.status===409?'Exact source changed. Refresh and review.':r.status===403?'Access denied.':r.status===400?'Invalid manual assignment.':'Manual assignment unavailable or outcome unconfirmed. Refresh before another attempt.');
   const j=r.body;
-  if(!j||j.ok!==true||!['committed','unchanged'].includes(j.publication)||j.assignment_id!==body.assignment_id||j.canonical_agent!==body.agent_id||!/^([a-f0-9]{40})$/.test(j.source_head||'')||j.execution_authorized!==false||j.source_revision!==body.expected_source_revision+(j.publication==='committed'?1:0))return err(503,'Manual assignment outcome unconfirmed');
-  return status(200,{ok:true,publication:j.publication,assignment_id:j.assignment_id,canonical_agent:j.canonical_agent,source_head:j.source_head,source_revision:j.source_revision,execution_authorized:false})
+  if(!j||j.ok!==true||!['committed','unchanged'].includes(j.publication)||(batch?(!Array.isArray(j.changes)||j.changes.length!==choices.length||!choices.every((c,i)=>j.changes[i]?.assignment_id===c.assignment_id&&j.changes[i]?.canonical_agent===c.agent_id)):j.assignment_id!==body.assignment_id||j.canonical_agent!==body.agent_id)||!/^([a-f0-9]{40})$/.test(j.source_head||'')||j.execution_authorized!==false||j.source_revision!==body.expected_source_revision+(j.publication==='committed'?1:0))return err(503,'Manual assignment outcome unconfirmed');
+  return status(200,{ok:true,publication:j.publication,...(batch?{changes:choices.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id}))}:{assignment_id:j.assignment_id,canonical_agent:j.canonical_agent}),source_head:j.source_head,source_revision:j.source_revision,execution_authorized:false})
  }catch{return err(503,'Manual assignment unavailable or outcome unconfirmed. Refresh before another attempt.')}
 }

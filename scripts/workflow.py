@@ -40,7 +40,9 @@ def file_sha256(path):
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
-RENDER_BACKENDS = ("internal", "better_colab_mcp")
+RENDER_BACKENDS = ("internal", "colab")
+# Existing immutable receipts stay valid, but new approvals cannot select this retired backend.
+RECORDED_RENDER_BACKENDS = (*RENDER_BACKENDS, "better_colab_mcp")
 
 DELEGATED_SCOPE = "delegated_full"
 
@@ -54,7 +56,7 @@ def delegated_log_valid(entry, kind):
     if entry["authorization_scope"] != DELEGATED_SCOPE or type(rev) is not int or rev < 1: return False
     if kind == "approval":
         value = entry.get("backend")
-        return entry.get("gate") == "render" and value in RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
+        return entry.get("gate") == "render" and value in RECORDED_RENDER_BACKENDS and entry.get("quote") == delegated_receipt("render_backend", value, rev)
     return False  # assignment evidence is separately verified by the signed assignment policy
 
 def delegated_evidence(args, kind, value, revision):
@@ -166,7 +168,7 @@ class Run:
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
         self.check_intake()
-        if self.state.get("render_backend") not in (*RENDER_BACKENDS,None): raise Err("unsupported render backend")
+        if self.state.get("render_backend") not in (*RECORDED_RENDER_BACKENDS,None): raise Err("unsupported render backend")
         logs=self.state.get("revision_log", [])
         entry=logs[-1] if logs else {}
         if (entry.get("revision")!=self.state["revision"] or entry.get("state_sha256")!=digest({k:v for k,v in self.state.items() if k!="revision_log"})
@@ -238,7 +240,7 @@ class Run:
         if entry.get("scope_sha256") != self.approval_scope(gate, self.state.get("render_backend") if gate=="render" else None): return False
         if gate != "render": return True
         backend = self.state.get("render_backend")
-        return backend in RENDER_BACKENDS and any(
+        return backend in RECORDED_RENDER_BACKENDS and any(
             e.get("gate") == "render" and e.get("backend") == backend and
             str(e.get("quote", "")).strip() and e.get("at") and delegated_log_valid(e, "approval")
             for e in self.state.get("approval_log", []))
@@ -288,7 +290,7 @@ class Run:
                 and self.state.get("format")!="clip" and "01-reference" in self.steps and self.satisfied("01-reference")):
             try: codevideo_pair(self, check_plan=s["id"] != "06-art")
             except Err as exc: out.append(str(exc))
-        if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or better_colab_mcp)" if s["gate"] == "render" else ""))
+        if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or colab)" if s["gate"] == "render" else ""))
         out += [f"verified artifact '{k}' missing" for k in s.get("needs", []) if not self.ready(k)]
         return out
     def inspect(self):
@@ -889,7 +891,7 @@ def manual_handoff_blockers(r):
             # Render and upload agents must obtain their actual owner gate
             # before claiming. Preserve this special handoff (not readiness).
             if sid == "09-render-qa":
-                lines.append(handoff_line(r, s) + " Owner must choose Internal Hardware or Better Colab MCP before claim/render.")
+                lines.append(handoff_line(r, s) + " Owner must choose Internal Hardware or Google Colab before claim/render.")
             elif sid == "12-upload":
                 lines.append(handoff_line(r, s) + " Final approval is asked there.")
             else:
@@ -1028,7 +1030,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     cmds["approve"].add_argument("--quote", default="", help="owner's exact approval words or delegated Console receipt")
     for name in ("approve", "reassign"):
         cmds[name].add_argument("--delegated-full", action="store_true", help="verified delegated Full Access Console confirmation; render/reassign only")
-    cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; Internal Hardware or Better Colab MCP")
+    cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; Internal Hardware or Google Colab")
     cmds["approve"].add_argument("--publish-at", help="exact owner-confirmed ISO date/time with timezone for scheduled final approval")
     cmds["complete"].add_argument("--report", help="file to install as the step report")
     cmds["complete"].add_argument("--note", default="")
@@ -1245,7 +1247,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if x.publish_at and x.gate != "final": raise Err("--publish-at is only for final approval")
                 if x.gate == "render":
                     if r.steps["09-render-qa"]["gate"] != "render": raise Err("clips always render internally; render gate not applicable")
-                    if x.backend is None: raise Err("render approval requires --backend internal or better_colab_mcp")
+                    if x.backend is None: raise Err("render approval requires --backend internal or colab")
                     if r.st("09-render-qa")["state"] not in ("pending", "blocked"): raise Err("select backend before claiming or rendering")
                 elif x.backend is not None: raise Err("--backend is only for --gate render")
                 prior = {"topic": "02-research", "storyline": "05-critic", "render": "08-motion", "final": "11-quality-check"}[x.gate]

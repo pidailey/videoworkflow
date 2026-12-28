@@ -65,6 +65,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 ## docs
 - [docs/ai-gateway.md](../docs/ai-gateway.md)
 - [docs/colab.md](../docs/colab.md)
+- [Google Colab notebook](../notebooks/colab_render.ipynb) · [render script](../scripts/colab.sh) · [existing approval compatibility](../docs/colab-existing-approval.md)
 - [docs/console-sync.md](../docs/console-sync.md)
 - [docs/email-notifications.md](../docs/email-notifications.md)
 - [docs/immutable-snapshot.md](../docs/immutable-snapshot.md)

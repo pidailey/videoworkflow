@@ -104,7 +104,7 @@ is dispatched. The CLI asks for exact `CONFIRM` before a draft or assignment cha
 For a shared run, `plan RUN` returns its actual graph and current
 `source_revision`, `source_review`, recorded `canonical_agent`, and
 `manual_available` when the server has the required GitHub publication capability.
-Review the pending layer and its exact source. Only then use:
+The two web interfaces stage multiple pending changes and publish them atomically with Commit. The existing SDK/CLI retains the explicit single-role action for compatibility. Review the pending layer and its exact source. Only then use:
 
 ```text
 assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW

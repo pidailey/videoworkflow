@@ -70,8 +70,8 @@ const otherMaster=await call('/auth/unlock','POST',{proof:body.newProof});const 
 assert.equal((await call('/api/dashboard','GET',undefined,master3+'; '+a)).status,403);
 assert.equal((await call('/auth/session','POST',{},master3+'; '+a)).status,403);
 // Exact Full workflow request source and generation-bound claim. No live provider call.
-const request={profile:B.id,run:run.run,revision:1,kind:'render_backend',value:'better_colab_mcp',confirmed:true};
-assert.equal((await call('/api/request','POST',{...request,value:'colab'},a)).status,400);
+const request={profile:B.id,run:run.run,revision:1,kind:'render_backend',value:'colab',confirmed:true};
+assert.equal((await call('/api/request','POST',{...request,value:'better_colab_mcp'},a)).status,400);
 assert.equal((await call('/api/request','POST',request,b)).status,403);assert.equal((await call('/api/request','POST',request,c)).status,403);
 const r=await call('/api/request','POST',request,a);assert.equal(r.status,200);const queued=await r.json();
 assert(!queued.id.includes(a));assert.equal((await call('/api/request','POST',request,a)).status,200);

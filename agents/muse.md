@@ -18,7 +18,7 @@
 - Then copy `skills/short` (with `assets/`), `skills/clip` and `skills/ffmpeg_skill` into your skill directory.
 - Clip runs: Python 3.12, FFmpeg with libass and libx264, then `bash skills/clip/scripts/run.sh setup`.
 - Intake: follow [Reference / intake](../orchestrator/INTAKE.md); reference style verified before topic. Recommendations are not assignments.
-- 09 short/video only: ask and record owner's Internal Hardware or Better Colab MCP choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim.
+- 09 short/video only: ask and record owner's Internal Hardware or Google Colab choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim.
 - 12 only when assigned: read upload role, verify video/channel, show summary/options, obtain final approval and explicit post/schedule confirmation. Block if tool unavailable.
 
 ## Assigned role

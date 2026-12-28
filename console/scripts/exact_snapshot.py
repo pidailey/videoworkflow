@@ -250,7 +250,7 @@ def project_current(run):
         if k not in ("topic","storyline","render","final") or v not in ("pending","approved"): creative_error()
         out["approvals"][k]=v
     if "render_backend" in run:
-        if run["render_backend"] not in ("internal","better_colab_mcp"): creative_error()
+        if run["render_backend"] not in ("internal","colab","better_colab_mcp"): creative_error()
         out["render_backend"]=run["render_backend"]
     for sid,s in steps.items():
         if not STEP.fullmatch(sid) or not isinstance(s,dict) or not isinstance(s.get("state"),str) or s["state"] not in STATES: creative_error()

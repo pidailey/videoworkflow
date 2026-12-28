@@ -174,7 +174,7 @@ pulse.data.workspace.syncedAt=null;pulseState('Awaiting sync','warm');
 pulse.data.workspace.syncedAt=new Date().toISOString();pulseState('Live','good');
 const freshnessCode=app.slice(app.indexOf('function workflowSource('),app.indexOf('function updatePulse(){'));
 const modeCode=app.slice(app.indexOf('function isWorkflowView('),app.indexOf('function pollDelay()'));
-vm.runInContext(freshnessCode+modeCode,pulse);pulse.tab='dashboard';pulse.data.runFreshness={observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false};pulseState('Verified snapshot','good');
+vm.runInContext(freshnessCode+modeCode,pulse);pulse.tab='dashboard';pulse.data.runFreshness={observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false};pulseState('Live','good');
 pulse.data.runFreshness.pending=true;pulseState('Sync queued','warm');pulse.data.runFreshness.cooldownUntil=new Date(Date.now()+60000).toISOString();pulseState('Sync held','warm');pulse.data.runFreshness.cooldownUntil=null;pulse.data.runFreshness.pending=false;pulse.data.runFreshness.stale=true;pulseState('Source stale','warm');pulse.data.runFreshness.observedAt=null;pulseState('Awaiting sync','warm');
 pulse.tab='cloudflare';pulseState('Live','good');
 console.log('PASS: status dot distinguishes healthy live, offline/paused/loading/stale/unsynced, actual refresh error, and recovered live.');
@@ -415,25 +415,25 @@ assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short
 assert.equal(vm.runInContext('normalizeDraft("assets",{name:"A",kind:"Footage",rights:"Owner authorized",source:"javascript:alert(1)"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("ideas",{title:"A",why:"B",hook:4,fit:3,confidence:2}).score',dctx),9);
 assert.equal(vm.runInContext('normalizeDraft("ideas",{title:"A",why:"B",hook:6,fit:3,confidence:2})',dctx),null);
-const rendererFixture={task:'Render',primary:'Better Colab MCP',fallback:'Internal hardware',cost:'Unknown – hold',note:'Awaiting verified connector setup'};
+const rendererFixture={task:'Render',primary:'Google Colab',fallback:'Internal hardware',cost:'Unknown – hold',note:'Awaiting verified connector setup'};
 dctx.rendererFixture=rendererFixture;
-assert.equal(vm.runInContext('normalizeDraft("provider",rendererFixture).primary',dctx),'Better Colab MCP');
-assert.equal(vm.runInContext('normalizeDraft("provider",{...rendererFixture,primary:"Google Colab"})',dctx),null);
+assert.equal(vm.runInContext('normalizeDraft("provider",rendererFixture).primary',dctx),'Google Colab');
+assert.equal(vm.runInContext('normalizeDraft("provider",{...rendererFixture,primary:"Better Colab MCP"})',dctx),null);
 assert.equal(vm.runInContext('persistedDesk({provider:[{...rendererFixture,primary:"Google Colab"}]}).provider[0].primary',dctx),'Google Colab');
-assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab (retired)');
-assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Better Colab MCP');
+assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab');
+assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Existing Colab MCP approval (retired)');
 {
  const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
  const sample={run:'example',format:'short',revision:1,render_backend:'colab',topic:'Sample',view:{done:0,total:1,percent:0,next:null,steps:[{id:'09-render-qa',state:'pending'}],waiting:'Choose rendering backend'}};
  const renderCtx=vm.createContext({sample,activeRun:()=>sample,data:{workspace:{runs:[sample]}},esc:x=>String(x??''),card:(t,b)=>t+b,link:()=>'',pill:(v,l)=>l||v,pipeline:()=>'',inspector:()=>''});
  const out=vm.runInContext(renderBackendCode+source+';current()',renderCtx);
  assert.match(out,/data-kind="render_backend" data-value="internal">Internal Hardware/);
- assert.match(out,/data-kind="render_backend" data-value="better_colab_mcp">Better Colab MCP/);
- assert(!out.includes('data-value="colab"'));assert(out.includes('Google Colab (retired)'));
+ assert.match(out,/data-kind="render_backend" data-value="colab">Google Colab/);
+ assert(!out.includes('data-value="better_colab_mcp"'));assert(out.includes('Google Colab'));
  for(const statement of ['execution is unavailable until a permitted runtime is connected and verified','Free T4 is not guaranteed','Free T4 only; no paid compute or unpermitted remote automation','Runtime not verified','execution unverified'])assert(!out.includes(statement),statement);
- sample.render_backend='better_colab_mcp';assert(!vm.runInContext('current()',renderCtx).includes('Google Colab (retired)'));
+ sample.render_backend='better_colab_mcp';assert(vm.runInContext('current()',renderCtx).includes('Existing Colab MCP approval (retired)'));
  sample.view.waiting=null;sample.view.next={id:'09-render-qa',state:'pending',ready:true,label:'Render QA',agent:'Muse'};const chosen=vm.runInContext('current()',renderCtx);assert(!chosen.includes('data-kind="render_backend"'));assert(chosen.includes('Pending'));assert(!chosen.includes('Ready'));assert(!chosen.includes('In progress'));assert(!chosen.includes('Runtime not verified'));assert(!chosen.includes('Free T4 is not guaranteed'));
- sample.render_backend='internal';const internal=vm.runInContext('current()',renderCtx);assert(internal.includes('Pending'));assert(!internal.includes('Ready'));assert.equal(chosen.replace('Better Colab MCP','Internal Hardware'),internal);
+ sample.render_backend='internal';const internal=vm.runInContext('current()',renderCtx);assert(internal.includes('Pending'));assert(!internal.includes('Ready'));assert.equal(chosen.replace('Existing Colab MCP approval (retired)','Internal Hardware'),internal);
  sample.render_backend='better_colab_mcp';sample.view.next={...sample.view.next,state:'blocked',ready:false,note:'Actual runtime error: job returned 503'};const failure=vm.runInContext('current()',renderCtx);assert(failure.includes('Actual runtime error: job returned 503'));assert(failure.includes('Blocked'));
  sample.view.next={...sample.view.next,state:'failed'};assert(vm.runInContext('current()',renderCtx).includes('Failed'));
  sample.view.next={...sample.view.next,state:'claimed',note:''};assert(vm.runInContext('current()',renderCtx).includes('In progress'));
@@ -445,8 +445,8 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Bet
 {
  const source=app.slice(app.indexOf('async function request(kind'),app.indexOf('function requests(){'));
  const confirms=[],writes=[];const context=vm.createContext({activeRun:()=>({run:'example',revision:21}),technicalWrite:()=>true,confirm:message=>{confirms.push(message);return false},toast(){},fetch(){writes.push(1)}});
- vm.runInContext(renderBackendCode+source,context);await vm.runInContext('request("render_backend","better_colab_mcp")',context);await vm.runInContext('request("render_backend","internal")',context);
- assert.deepEqual(confirms.map(x=>x.replace('Better Colab MCP','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
+ vm.runInContext(renderBackendCode+source,context);await vm.runInContext('request("render_backend","colab")',context);await vm.runInContext('request("render_backend","internal")',context);
+ assert.deepEqual(confirms.map(x=>x.replace('Google Colab','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
 }
 {
  const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
@@ -990,7 +990,7 @@ const dotRules=[...css.matchAll(/\.live-dot(?:\.(?:good|warm|bad))?:before\{[^}]
 assert.equal(dotRules.length,4);assert(dotRules[0].includes('background:#facc15;box-shadow:none'));
 assert.deepEqual(dotRules.slice(1),['.live-dot.good:before{background:#22c55e}','.live-dot.warm:before{background:#facc15}','.live-dot.bad:before{background:#ef4444}']);
 assert(!dotRules.join('').includes('box-shadow:0'));assert(!dotRules.join('').includes('filter:'));
-const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455','ffe66b','a58843','64cf93','35694a','f08a8a','834949','e8c66a','786338','e96060']);
+const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455','ffe66b','a58843','64cf93','35694a','f08a8a','834949','e8c66a','786338','e96060','14281d','302818','301a1a']);
 const charcoalCSS=dotRules.reduce((remaining,rule)=>remaining.replace(rule,''),css);
 for(const [color] of charcoalCSS.matchAll(/#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{4}\b|#[0-9a-f]{3}\b/gi)){
  const h=color.slice(1),n=h.length<=4?1:2;assert(h.slice(0,n)===h.slice(n,n*2)&&h.slice(0,n)===h.slice(n*2,n*3)||semanticColors.has(h),color);

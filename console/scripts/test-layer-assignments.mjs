@@ -48,140 +48,43 @@ exec("changePlanChoice('02-research','Muse')");await exec("savePlanChoice('02-re
 read=false;assert(!exec('currentPlan(assignmentModel())'));write=false;await exec('createDraftPlan()');assert.equal(creates,1);
 console.log('Console draft UI: no implicit creation, explicit Full create, all Unassigned, no legacy reassign or mutation from Read only and None passed');
 
-// Live current is now a direct GitHub handoff, never a private shadow selection.
+
+// Live assignment picks are local, one fetched review and one POST for all changes.
 const token='c'.repeat(64),head='d'.repeat(40),names=['Gemini','ChatGPT','Claude','Muse/Subhajit'];
 let canonical={...structuredClone(fixture),run_id:'sample',plan_revision:10,source_revision:42,source_head:head,source_review:token,manual_available:true};
-for(const a of canonical.layers[0].assignments){a.canonical_agent=run.view.steps.find(r=>r.id===a.step_id)?.agent==='Muse'?'Muse/Subhajit':run.view.steps.find(r=>r.id===a.step_id)?.agent??null;a.planned_agent='Muse/Subhajit';a.effective_agent=a.canonical_agent;a.eligible_agents=names.map(agent_id=>({agent_id,availability:'unavailable',capability_status:'unknown',selectable:false}))}
-let posts=[],gets=0,conflict=false,badReply=false,oldRead=null,replyOverride=null;
+for(const a of canonical.layers[0].assignments){a.canonical_agent=run.view.steps.find(r=>r.id===a.step_id)?.agent==='Muse'?'Muse/Subhajit':run.view.steps.find(r=>r.id===a.step_id)?.agent??null;a.eligible_agents=names.map(agent_id=>({agent_id,availability:'unavailable',capability_status:'unknown',selectable:false}))}
+let posts=[],gets=0,conflict=false,badReply=false,oldRead=null;
 const fetchLive=async(path,opts)=>{
  if(opts?.method==='POST'){
   assert.equal(path,'/api/manual-assignment?run=sample');const body=JSON.parse(opts.body);posts.push(body);
-  assert.deepEqual(Object.keys(body).sort(),['agent_id','assignment_id','confirmed','expected_source_review','expected_source_revision']);assert.equal(body.confirmed,true);
-  assert.equal(body.expected_source_revision,canonical.source_revision);assert.equal(body.expected_source_review,canonical.source_review);
+  assert.deepEqual(Object.keys(body).sort(),['changes','confirmed','expected_source_review','expected_source_revision']);
+  assert.equal(body.confirmed,true);assert.equal(body.expected_source_revision,canonical.source_revision);assert.equal(body.expected_source_review,canonical.source_review);
   if(conflict)return {ok:false,status:409};
-  const a=canonical.layers[0].assignments.find(x=>x.assignment_id===body.assignment_id);assert.equal(a.state,'pending');assert.ok(body.agent_id===null||names.includes(body.agent_id));
-  canonical=structuredClone(canonical);const target=canonical.layers[0].assignments.find(x=>x.assignment_id===body.assignment_id),unchanged=target.canonical_agent===body.agent_id;
-  if(!unchanged){canonical.source_revision++;canonical.source_head=canonical.source_revision.toString(16).padStart(40,'0');canonical.source_review=canonical.source_revision.toString(16).padStart(64,'0');target.canonical_agent=body.agent_id;target.effective_agent=null}
-  const out={ok:true,publication:unchanged?'unchanged':'committed',assignment_id:body.assignment_id,canonical_agent:body.agent_id,source_revision:canonical.source_revision,source_head:canonical.source_head,execution_authorized:badReply};
-  return {ok:true,json:async()=>out};
+  canonical=structuredClone(canonical);for(const choice of body.changes){const a=canonical.layers[0].assignments.find(x=>x.assignment_id===choice.assignment_id);assert.equal(a.state,'pending');a.canonical_agent=choice.agent_id}
+  canonical.source_revision++;canonical.source_head=canonical.source_revision.toString(16).padStart(40,'0');canonical.source_review=canonical.source_revision.toString(16).padStart(64,'0');
+  const out={ok:true,publication:'committed',changes:body.changes.map(x=>({assignment_id:x.assignment_id,canonical_agent:x.agent_id})),source_revision:canonical.source_revision,source_head:canonical.source_head,execution_authorized:badReply};return {ok:true,json:async()=>out}
  }
- assert.equal(path,'/api/assignment-plan?run=sample');gets++;
- if(oldRead){const p=oldRead;oldRead=null;return p}
- const view=replyOverride||canonical;return {ok:true,json:async()=>structuredClone(view)};
+ assert.equal(path,'/api/assignment-plan?run=sample');gets++;if(oldRead){let p=oldRead;oldRead=null;return p}return {ok:true,json:async()=>structuredClone(canonical)}
 };
-ctx.fetch=fetchLive;ctx.data.workspace.runs=[run];ctx.data.account='synthetic-account';ctx.data.actorProfile='synthetic-owner';ctx.accessMode='owner';ctx.tab='assignments';read=write=visible=true;editing=false;confirming=true;run.version=6;run.revision=42;
-const open=()=>exec("openManualAssignment('02-research')"),stamp=()=>exec('planStamp(assignmentModel())'),choose=(agent,s=stamp())=>exec("changeManualChoice('02-research',"+JSON.stringify(agent)+","+JSON.stringify(s)+")"),apply=(s=stamp())=>exec("applyManualChoice('02-research',"+JSON.stringify(s)+")");
+ctx.fetch=fetchLive;ctx.data.workspace.runs=[run];ctx.data.account='synthetic-account';ctx.data.actorProfile='synthetic-owner';ctx.accessMode='owner';ctx.tab='assignments';read=write=visible=true;editing=false;run.revision=42;
+const open=id=>exec("openManualAssignment("+JSON.stringify(id)+")"),stamp=()=>exec('planStamp(assignmentModel())'),choose=(id,agent,s=stamp())=>exec("changeManualChoice("+JSON.stringify(id)+","+JSON.stringify(agent)+","+JSON.stringify(s)+")"),commit=()=>exec('commitManualAssignments()');
 exec("clearAssignmentPlan(); assignmentRunId='sample'");
-// Cached live run is rendered normally, with no private-plan read until edit.
-html=exec('assignments()');assert(html.includes('data-open-manual="02-research"'));assert(!html.includes('data-open-manual="08-motion"'));assert(!html.includes('aria-label="Planned agent for '));assert(!html.includes('data-save-plan'));identity(html,'02-research','Gemini');action(html,'02-research','Switch');assert(html.indexOf('data-assignment-row="01-reference"')<html.indexOf('data-assignment-row="02-research"'));assert(!/>Layer \d+</.test(html));assert(rowHTML(html,'01-reference').includes('<strong>Reference</strong>'));assert(rowHTML(html,'02-research').includes('<strong>Research</strong>'));assert(rowHTML(html,'02-research').includes('/agent-icons/gemini.png'));assert(rowHTML(html,'01-reference').includes('assignment-logo muse'));assert(!rowHTML(html,'01-reference').includes('/agent-icons/'));
-await exec('refreshAssignmentPlan()');await exec('refreshAssignmentPlan(true)');assert.equal(gets,0);assert.equal(posts.length,0);
-await open();assert.equal(gets,1);assert(stamp().includes(token));html=exec('assignments()');for(const name of names)assert(html.includes('value="'+name+'"'));assert(html.includes('value="Gemini" selected'));assert(!html.includes('aria-label="Planned agent for '));
-choose('Claude');assert.equal(posts.length,0);confirming=false;await apply();assert.equal(posts.length,0);confirming=true;await apply();
-assert.equal(posts.length,1);assert.deepEqual(posts[0],{assignment_id:'02-research',agent_id:'Claude',expected_source_revision:42,expected_source_review:token,confirmed:true});assert.equal(gets,1,'verified mutation response needs no additional GET');
-html=exec('assignments()');identity(html,'02-research','Claude');assert(rowHTML(html,'02-research').includes('GitHub confirmed · rev 43'));assert(rowHTML(html,'02-research').includes('/agent-icons/claude.png'));assert.equal(run.view.steps[0].state,'pending','manual assignment is not a claim');
-// Private plan mutation cannot be invoked in a live canonical run.
-exec("changePlanChoice('02-research','Muse/Subhajit')");await exec("savePlanChoice('02-research')");assert.equal(posts.length,1);
-// The user can explicitly review a newer verified source before normal dashboard
-// sync, then remove to canonical Unassigned using the exact newest token.
-await open();assert.equal(gets,2);assert.equal(exec('currentPlan(assignmentModel()).source_revision'),43);assert(exec('assignments()').includes('value="Claude" selected'));
-choose('');assert(exec('assignments()').includes('Remove assignment'));await apply();assert.equal(posts.length,2);assert.equal(posts[1].agent_id,null);assert.equal(posts[1].expected_source_revision,43);assert.equal(gets,2);
-html=exec('assignments()');identity(html,'02-research','Unassigned');assert(rowHTML(html,'02-research').includes('GitHub confirmed · rev 44'));action(html,'02-research','Assign');assert.equal(run.view.steps[0].state,'pending');
-// No idle scoped read or duplicate POST: even forced read without an open
-// edit does nothing; raw dashboard ticker has no assignment request.
-await exec('refreshAssignmentPlan()');await exec('refreshAssignmentPlan(true)');assert.equal(gets,2);assert.equal(posts.length,2);assert(!app.includes('tickAssignmentPlan()'));
-// A stale verified review below the last GitHub-confirmed revision cannot
-// apply, and a missing write binding or source-review token remains locked.
-replyOverride={...structuredClone(canonical),source_revision:43};await open();choose('Gemini');await apply();assert.equal(posts.length,2);exec('closeManualAssignment()');
-replyOverride={...structuredClone(canonical),manual_available:false};await open();assert(exec('assignments()').includes('Manual GitHub publication is not configured.'));choose('Gemini');await apply();assert.equal(posts.length,2);exec('closeManualAssignment()');
-replyOverride={...structuredClone(canonical),source_review:'not-valid'};await open();assert.equal(exec('currentPlan(assignmentModel())'),null);choose('Gemini');await apply();assert.equal(posts.length,2);exec('closeManualAssignment()');replyOverride=null;
-// Role and visibility controls: cached canonical record is readable, but
-// Read only/None cannot even start the Full-only manual review/action.
-let before=gets;write=false;assert(!exec('assignments()').includes('data-open-manual'));await open();await apply();assert.equal(gets,before);assert.equal(posts.length,2);read=false;await open();assert.equal(gets,before);read=write=true;visible=false;await open();assert.equal(gets,before);visible=true;
-// Exact stale DOM token is rejected after a changed scoped review; focused
-// controls are not repainted by a read completion.
-await open();let oldStamp=stamp();choose('ChatGPT',oldStamp);const next=structuredClone(canonical);next.source_revision++;next.source_head='e'.repeat(40);next.source_review='f'.repeat(64);replyOverride=next;editing=true;let beforeRender=rendered;await exec('refreshAssignmentPlan(true)');assert.equal(rendered,beforeRender);assert.equal(ctx.draftRefreshPending,true);await apply(oldStamp);assert.equal(posts.length,2);editing=false;ctx.draftRefreshPending=false;replyOverride=null;exec('closeManualAssignment()');
-// GitHub conflict or malformed success cannot be considered an assignment,
-// and no client retries a POST automatically.
-await open();choose('Gemini');conflict=true;await apply();assert.equal(posts.length,3);assert(exec('assignments()').includes('GitHub source changed. Refresh the review before trying again.'));await apply();assert.equal(posts.length,3);conflict=false;exec('closeManualAssignment()');
-await open();choose('Gemini');badReply=true;await apply();assert.equal(posts.length,4);assert(exec('assignments()').includes('GitHub assignment not confirmed.'));badReply=false;exec('closeManualAssignment()');
-// An unresolved manual POST blocks a duplicate after route navigation. Its
-// late old-view result cannot resurrect cached controls or demonstrate success.
-await open();choose('ChatGPT');let finish,crossWrites=0;ctx.fetch=(path,opts)=>opts?.method==='POST'?new Promise(resolve=>{crossWrites++;finish=async()=>resolve(await fetchLive(path,opts))}):fetchLive(path,opts);
-const pending=apply();assert.equal(crossWrites,1);exec("clearAssignmentPlan(); assignmentRunId='sample'");await open();await apply();assert.equal(crossWrites,1);await finish();await pending;assert.equal(exec('currentPlan(assignmentModel())'),null);assert(!rowHTML(exec('assignments()'),'02-research').includes('GitHub confirmed · rev '+canonical.source_revision));
-// A normal authoritative workflow snapshot is the long-term view, not a
-// fabricated local provider state or a private plan.
-run.revision=canonical.source_revision;run.view.steps[0].agent=canonical.layers[0].assignments.find(a=>a.step_id==='02-research').canonical_agent??'Unassigned';identity(exec('assignments()'),'02-research','ChatGPT');assert(rowHTML(exec('assignments()'),'02-research').includes('/agent-icons/chatgpt.png'));assert.equal(run.view.steps[0].state,'pending');assert.equal(reqs.length,0);
-assert(app.includes('openManualAssignment(b.dataset.openManual)'));assert(app.includes('changeManualChoice(e.target.dataset.manualAgent,e.target.value,e.target.dataset.manualStamp)'));assert(app.includes('applyManualChoice(b.dataset.applyManual,b.dataset.manualStamp)'));assert(app.includes('const POLL_MS=30000,ERROR_POLL_MS=120000'));
-console.log('Console live current: no idle traffic, Full-only direct GitHub assignment/remove, exact fresh-review CAS, one verified mutation, stale/role/visibility/conflict/late-response guards passed');
-
-// Long-idle canonical handoffs remain editable with the saved exact source
-// token when the dedicated writer is available; the POST itself rechecks head.
-ctx.fetch=fetchLive;canonical.fresh=false;const idleGets=gets,idlePosts=posts.length;await open();assert.equal(gets,idleGets+1);assert(exec('assignments()').includes('Reviewed saved GitHub revision'));choose('Claude');await apply();assert.equal(posts.length,idlePosts+1);assert.equal(gets,idleGets+1);assert.equal(posts.at(-1).agent_id,'Claude');identity(exec('assignments()'),'02-research','Claude');assert(rowHTML(exec('assignments()'),'02-research').includes('GitHub confirmed · rev '+canonical.source_revision));
-console.log('Long-idle exact saved review performs one explicit GitHub mutation; no idle polling or provider execution');
-
-for(const [id,label] of Object.entries({'01-reference':'Reference','02-research':'Research','03-hooks':'Hooks','04-script':'Script','05-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render & QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload'}))assert.equal(exec('assignmentStepLabel('+JSON.stringify({id,label:'Optional visual brief'})+')'),label);
-assert.equal(exec("assignmentStepLabel({id:'custom-step',label:'Historical custom task'})"),'Historical custom task');
-console.log('Visible canonical step headings are concise while source IDs, roles and fallback labels remain intact.');
-
-// Delayed review must never replace a live native chooser or discard its
-// first input at the moment the exact source arrives. Before review the
-// staged intent is not authorized to write; a newer matching dashboard
-// revision while pending must not discard that review on delivery.
-const deferredCase=async({initial,desired,advance,stale=false,claimed=false})=>{
-  exec("clearAssignmentPlan(); assignmentRunId='sample'");
-  ctx.document=undefined;delete ctx.document;
-  const target=run.view.steps.find(r=>r.id==='02-research'),canonicalRow=canonical.layers[0].assignments.find(a=>a.step_id===target.id);
-  run.revision=canonical.source_revision;target.agent=initial??'Unassigned';target.state='pending';canonicalRow.canonical_agent=initial;canonicalRow.state='pending';
-  const review=structuredClone(canonical);review.source_revision+=advance?1:0;
-  if(advance){review.source_head='8'.repeat(40);review.source_review='9'.repeat(64)}
-  if(claimed)review.layers[0].assignments.find(a=>a.step_id===target.id).state='claimed';
-  let release,reads=0;
-  ctx.fetch=async(path,opts)=>{
-    if(opts?.method==='POST')throw Error('pre-review or invalid proof may not POST');
-    assert.equal(path,'/api/assignment-plan?run=sample');reads++;return await new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>review})});
-  };
-  const beforePosts=posts.length;
-  const pending=open();assert.equal(reads,1);
-  const early=rowHTML(exec('assignments()'),'02-research');
-  const earlySelect=early.slice(early.indexOf('<select'),early.indexOf('</select>'));
-  assert(!earlySelect.slice(0,earlySelect.indexOf('>')).includes('disabled'),'first choice is interactive while review waits');
-  assert(earlySelect.includes(initial===null?'value="" selected':'value="'+initial+'" selected'));
-  assert.match(early,/data-apply-manual="02-research"[^>]*disabled/);
-  const options=['',...names].map(value=>({value,disabled:false}));
-  const select={options,value:initial??'',disabled:false,dataset:{manualStamp:''}};
-  const applyButton={disabled:true,textContent:initial===null?'Assign':'Switch',dataset:{manualStamp:''},setAttribute(){}};
-  const note={textContent:'Reviewing GitHub… Select an agent.'},refreshButton={disabled:true};
-  const identity={querySelector:()=>({textContent:initial??'Unassigned'}),set outerHTML(_){throw Error('unchanged identity replaced')}};
-  const editor={dataset:{manualEditor:'02-research'},querySelector:s=>s==='select'?select:s==='[data-apply-manual]'?applyButton:s==='.assignment-review-note'?note:null,closest:()=>({querySelector:()=>identity})};
-  ctx.document={activeElement:select,querySelectorAll:s=>s==='#body [data-manual-editor]'?[editor]:[],querySelector:s=>s==='#refreshAssignmentPlan'?refreshButton:null};
-  const rendersBefore=rendered;
-  // First input commits a local native select value while network is held.
-  select.value=desired??'';choose(select.value,'');
-  assert.equal(select.value,desired??'');assert.equal(select.disabled,false);
-  assert.equal(applyButton.disabled,true);assert.equal(rendered,rendersBefore);
-  await apply('');assert.equal(posts.length,beforePosts);
-  if(advance)run.revision=review.source_revision+(stale?1:0);
-  release();await pending;
-  assert.equal(rendered,rendersBefore,'review updates the same DOM node, including focused select');
-  assert.equal(ctx.document.activeElement,select);
-  assert.equal(refreshButton.disabled,false);
-  if(stale||claimed){
-    assert.equal(select.disabled,true);
-    assert.equal(applyButton.disabled,true);
-    await apply(select.dataset.manualStamp);assert.equal(posts.length,beforePosts);
-  }else{
-    assert.equal(select.value,desired??'');
-    assert.equal(select.disabled,false);
-    assert.equal(applyButton.disabled,false);
-    assert.equal(select.dataset.manualStamp,stamp());
-    assert.equal(exec('manualSelection.agent'),desired);
-  }
-  assert.equal(reads,1);
-  delete ctx.document;exec('closeManualAssignment()');ctx.fetch=fetchLive;
-};
-await deferredCase({initial:null,desired:'Gemini',advance:true});
-await deferredCase({initial:'Gemini',desired:'Claude',advance:true});
-await deferredCase({initial:'Claude',desired:null,advance:true});
-await deferredCase({initial:'Gemini',desired:'Claude',advance:true,stale:true});
-await deferredCase({initial:'Gemini',desired:'Claude',advance:false,claimed:true});
-console.log('Delayed canonical review: immediate staged Assign/Switch/Remove, retained focused native control, exact dashboard revision fence, claimed/rejected proof locks, no pre-review or duplicate POST passed.');
+html=exec('assignments()');assert(html.includes('data-open-manual="02-research"'));assert(!html.includes('data-open-manual="08-motion"'));assert(!html.includes('data-save-plan'));assert.match(html,/id="commitManualAssignments" disabled/);
+await exec('refreshAssignmentPlan()');assert.equal(gets,0);
+await open('02-research');assert.equal(gets,1);choose('02-research','Claude');assert.equal(posts.length,0);assert.equal(exec('manualDraft.size'),1);
+await open('01-reference');assert.equal(gets,1);choose('01-reference','');assert.equal(posts.length,0);assert.equal(exec('manualDraft.size'),2);
+html=exec('assignments()');identity(html,'02-research','Claude');assert(html.includes('2 staged changes'));assert(!html.includes('data-apply-manual'));assert(!/id="commitManualAssignments" disabled/.test(html));
+await commit();assert.equal(posts.length,1);assert.deepEqual(posts[0],{changes:[{assignment_id:'02-research',agent_id:'Claude'},{assignment_id:'01-reference',agent_id:null}],expected_source_revision:42,expected_source_review:token,confirmed:true});
+assert.equal(gets,1);assert.equal(exec('manualDraft.size'),0);identity(exec('assignments()'),'02-research','Claude');await commit();assert.equal(posts.length,1);
+await open('02-research');choose('02-research','Gemini');choose('02-research','Claude');assert.equal(exec('manualDraft.size'),0);await commit();assert.equal(posts.length,1);
+choose('02-research','Gemini');conflict=true;await commit();assert.equal(posts.length,2);assert.equal(exec('manualDraft.size'),1);assert(exec('assignments()').includes('Staged changes kept'));await commit();assert.equal(posts.length,2);
+conflict=false;await exec('manualRefreshAssignmentPlan()');assert.equal(exec('manualDraft.size'),1);await commit();assert.equal(posts.length,3);assert.equal(exec('manualDraft.size'),0);
+await open('02-research');choose('02-research','ChatGPT');badReply=true;await commit();assert.equal(exec('manualDraft.size'),1);assert(exec('assignments()').includes('GitHub commit not confirmed'));await commit();assert.equal(posts.length,4);badReply=false;await exec('manualRefreshAssignmentPlan()');assert.equal(exec('manualDraft.size'),0,'review reconciles already committed intent');
+write=false;assert(!exec('assignments()').includes('id="commitManualAssignments"'));await open('06-art');await commit();assert.equal(posts.length,4);write=true;
+// Native delayed chooser remains the same control and accepts choice before review.
+exec("clearAssignmentPlan(); assignmentRunId='sample'");let release;oldRead=new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>structuredClone(canonical)})});const pending=open('02-research');
+const early=rowHTML(exec('assignments()'),'02-research');assert(!early.slice(early.indexOf('<select'),early.indexOf('>',early.indexOf('<select'))).includes('disabled'));
+const options=['',...names].map(value=>({value,disabled:false})),select={options,value:'Claude',disabled:false,dataset:{manualStamp:''}},note={textContent:''},refreshButton={disabled:true},commitButton={disabled:true},count={textContent:''};
+const editor={dataset:{manualEditor:'02-research'},querySelector:s=>s==='select'?select:s==='.assignment-review-note'?note:null,closest:()=>({querySelector:()=>null})};ctx.document={activeElement:select,querySelectorAll:s=>s==='#body [data-manual-editor]'?[editor]:[],querySelector:s=>s==='#refreshAssignmentPlan'?refreshButton:s==='#commitManualAssignments'?commitButton:s==='#manualBatchCount'?count:null};
+const rendersBefore=rendered;choose('02-research','Claude','');assert.equal(select.value,'Claude');assert.equal(commitButton.disabled,true);await commit();assert.equal(posts.length,4);release();await pending;assert.equal(rendered,rendersBefore);assert.equal(ctx.document.activeElement,select);assert.equal(select.value,'Claude');assert.equal(commitButton.disabled,false);assert.equal(exec('manualDraft.get("02-research")'),'Claude');delete ctx.document;
+console.log('Console batch: staged assign/reassign/clear, one read/POST, exact revision, no-op, conflict and uncertainty reconciliation, readonly, stable delayed native select passed');

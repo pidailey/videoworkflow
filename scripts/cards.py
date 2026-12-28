@@ -53,7 +53,7 @@ def card(wf, name):
                 "- Requested scores/analytics/approvals: native rich cards if supported, actual numbers and targets only. Completion replies stay short."]
     if name == "muse":
         out += ["- Intake: follow [Reference / intake](../orchestrator/INTAKE.md); reference style verified before topic. Recommendations are not assignments.",
-                "- 09 short/video only: ask and record owner's Internal Hardware or Better Colab MCP choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim."]
+                "- 09 short/video only: ask and record owner's Internal Hardware or Google Colab choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim."]
     if name == "gemini":
         out += ["- Research only: use confirmed topic and pinned visual direction; follow the role's native presentation cards for required topic/approval snapshots."]
     if name in ("gemini", "chatgpt"):

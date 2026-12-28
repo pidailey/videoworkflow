@@ -33,8 +33,8 @@ const oldBytes=Buffer.byteLength(JSON.stringify(oldRows));assert(profileReads[0]
 console.log('PASS: dashboard native freshness 3 -> 1 SQL, all-profile metadata row bytes '+oldBytes+' -> '+profileReads[0]);
 raw.prepare("UPDATE drive_profiles SET payload=? WHERE id='googledrive_b'").run(oldPayload);
 assert.equal((await (await call('/api/dashboard?profile=other')).json()).account,'googledrive_a');
-let req={profile:'googledrive_a',run:'r',revision:1,kind:'render_backend',value:'better_colab_mcp',confirmed:true};
-assert.equal((await call('/api/request','POST',{...req,value:'colab'})).status,400);
+let req={profile:'googledrive_a',run:'r',revision:1,kind:'render_backend',value:'colab',confirmed:true};
+assert.equal((await call('/api/request','POST',{...req,value:'better_colab_mcp'})).status,400);
 assert.equal((await call('/api/request','POST',{...req,revision:0})).status,409);
 assert.equal((await call('/api/request','POST',req,'owner','https://attacker.test')).status,403);
 assert.equal((await call('/api/request','POST',req)).status,200);
@@ -50,13 +50,13 @@ assert.equal((await call('/api/sync','POST',{...data,runs:[next]},null)).status,
 let synced=await (await call('/api/dashboard?profile=googledrive_a')).json();assert.equal(synced.events.length,3);assert.equal(synced.requests[0].status,'applied');
 assert.equal((await call('/api/sync','POST',data,null)).status,400);
 // Retired backend and old snapshots are rejected, not rendered as a fallback.
-for (const invalid of [{...s,version:5},{...s,render_backend:'colab'}]) {
+for (const invalid of [{...s,version:5},{...s,render_backend:'unknown-backend'}]) {
  assert.equal((await call('/api/sync','POST',{...data,runs:[next,invalid]},null)).status,400);
 }
 const reviewed=currentRun({run:'reviewed-render',revision:10,doneThrough:'08-motion'});
 assert.equal((await call('/api/sync','POST',{...data,runs:[next,reviewed]},null)).status,200);
 const reviewReq={...req,run:reviewed.run,revision:10};
-assert.equal((await call('/api/request','POST',{...reviewReq,value:'colab'})).status,400);
+assert.equal((await call('/api/request','POST',{...reviewReq,value:'better_colab_mcp'})).status,400);
 assert.equal((await call('/api/request','POST',{...reviewReq,revision:9})).status,409);
 assert.equal((await call('/api/request','POST',reviewReq)).status,200);
 const blocked=currentRun({run:reviewed.run,revision:11,doneThrough:'08-motion',states:{'09-render-qa':'blocked'}});

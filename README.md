@@ -19,7 +19,7 @@ Only your capability setup: [Gemini](agents/gemini.md#your-setup-only-yours) · 
 
 [01 Intake](orchestrator/INTAKE.md): format first (short, landscape video ≤20m, rights-cleared clip), then topic or YouTube link. Intake is required, with real Rea Video analysis and verified controls for animation references, rights/source checks for clip footage. No automatic assignment.
 
-**Assignments:** all steps start Unassigned. Approved Full can explicitly save/clear a pending shared manual handoff on exact current GitHub main and revision; unchanged saves do not write. Selected agent works in its own chat, checks fresh state and claims only ready assigned work. Assignment persists until explicitly changed; it is not automated execution or a claim. Read-only cannot write; None is denied. Private drafts are separate. [Assignment policy](orchestrator/NATIVE_ASSIGNMENT.md).
+**Assignments:** all steps start Unassigned. Approved Full can stage pending shared assignments locally, then press Commit once to publish all changes atomically against the reviewed GitHub main and revision; unchanged selections do not write. Selected agent works in its own chat, checks fresh state and claims only ready assigned work. Assignment persists until explicitly changed; it is not automated execution or a claim. Read-only cannot write; None is denied. Private drafts are separate. [Assignment policy](orchestrator/NATIVE_ASSIGNMENT.md).
 
 After verified completion: useful result + links, then `Please go to [actual assigned agent] for [next task].` Verify latest canonical handoff; if Unassigned, ask the owner. Keep required approvals, evidence gaps, errors and upload confirmation; full report stays in its file.
 
@@ -51,16 +51,16 @@ Read **only your assigned role** (the controller packet determines current forma
 ## Owner use
 
 - Initialize: `python3 scripts/workflow.py init --run R --format short|video|clip --topic "<confirmed topic>" --brief "..." --owner-authorized --quote "<exact words>"`. Short/video choose `--reference URL` without a topic, `--direction original|default` or `--direction saved --selection FILE`; video may specify minutes. Do not pass --agent. Explicitly select the 01 intake agent after authorized initialization.
-- Assign pending live steps in Full Console/Workflow; apply/remove once per explicit change. Unchanged assignments never repeat GitHub writes or idle assignment polling.
+- Stage pending live assignments in Full Console/Workflow, then press Commit once. Unchanged selections do not write; conflicts require fresh review before retry.
 - Handoff: `python3 scripts/workflow.py handoff --run R --expect-revision N` after fetching exact current run. [Live runner](docs/production-tools.md#live-work).
-- Approve with exact owner quote and reviewed revision. Render: **Internal Hardware** or **Better Colab MCP**, then [status card](references/render-status-card.html) before claim/render. Colab requires verified authorized entitlement/local setup.
+- Approve with exact owner quote and reviewed revision. Render: **Internal Hardware** or **Google Colab**, then [status card](references/render-status-card.html) before claim/render. Google Colab uses the owner-run notebook and verified Drive output.
 - Recovery/rejection and final upload require independent actual owner approvals. [Full policy](AGENTS.md).
 
 ## Studio toolkit and console
 
 [Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
 
-[Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration; [Better Colab](docs/colab.md) live execution requires genuine entitlement. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
+[Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration; [Google Colab](docs/colab.md) uses the owner-run notebook and authorized Drive round trip. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
 
 ### Google Drive organization
 

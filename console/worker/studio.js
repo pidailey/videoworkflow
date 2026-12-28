@@ -108,12 +108,13 @@ async function ingest(db,data,env={},actionMarker=null){
  if(data.analytics?.status==="ok"&&Array.isArray(data.analytics.videos)&&data.analytics.videos.length)batch.push(db.prepare("INSERT OR IGNORE INTO analytics_history(id,payload,updated) VALUES(?,?,?)").bind(data.analytics.date||t.slice(0,10),JSON.stringify(data.analytics),t));
  batch.push(...eventPushBatch(db,events,data.runs,t));await db.batch(batch);const push=await deliverPush(db,env);return {ok:true,updated:t,events,revision:data.runs[0]?.revision??null,profiles:(data.drives||[]).map(p=>({id:p.id,count:p.files.length})),push};
 }
-const actionTypes={refresh:()=>true,render_backend:v=>["internal","better_colab_mcp"].includes(v),recovery_review:v=>["stale_claim","blocked","rerender","quota"].includes(v),reassign:v=>["06-art:Muse","06-art:Claude","08-motion:Muse","08-motion:Claude","12-upload:ChatGPT","12-upload:Claude"].includes(v)};
+const actionTypes={refresh:()=>true,render_backend:v=>["internal","colab"].includes(v),recovery_review:v=>["stale_claim","blocked","rerender","quota"].includes(v)};
 async function enqueue(db,req,actor,cap=null){
  const delegated=cap?.scope==='drive',g=delegated?technicalGuard(cap,true):'1=1',bindings=()=>delegated?technicalBindings(cap,driveRosterBounds()):[];
  if(delegated&&!await technicalAllowed(db,cap,driveRosterBounds(),true))return json({error:'Full access required'},403);
  if(!sameOrigin(req))return json({error:"Invalid origin"},403);
  const d=await body(req),kind=d.kind,value=compact(d.value,100),profile=d.profile||"workspace";
+ if(kind==="reassign")return json({error:"Use the assignment batch Commit"},409);
  if((profile!=="workspace"&&!(await isActive(db,profile)))||!Object.hasOwn(actionTypes,kind)||!actionTypes[kind](value)||d.confirmed!==true)return json({error:"Invalid or unconfirmed request"},400);
  // The authoritative connection roster is workspace-wide and independent of
  // video runs. Dedupe only while pending; a finished refresh may be requested again.
@@ -133,7 +134,6 @@ async function enqueue(db,req,actor,cap=null){
  if(delegated&&profile!=='workspace'&&!target)return json({error:"Target account changed"},409);
  if(kind!=="refresh"&&(!currentWorkflow(s)||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
  if(kind==="render_backend"){const state=s.steps["09-render-qa"]?.state;if(s.format==="clip"||state!=="pending"||s.approvals?.render==="approved")return json({error:"Render choice is not pending"},409)}
- if(kind==="reassign")return json({error:"Use the manual assignment plan"},409);
  const run=s?.run||"",revision=s?.revision||0,id=[actor,profile,run,revision,...((w?.eventEpochs?.[run]||1)>1?["g"+w.eventEpochs[run]]:[]),kind,value].join("|"),t=now();
  let head=null;
  if(delegated&&run){

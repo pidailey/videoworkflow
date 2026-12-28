@@ -122,8 +122,8 @@ const run=currentRun({run:'example',topic:'test',doneThrough:'08-motion'}), rost
 const t=new Date().toISOString();raw.prepare("INSERT INTO sync_inbox(id,payload,created,updated) VALUES(?,?,?,?)").run('job',JSON.stringify(data),t,t);
 await processInbox(env);assert.equal(raw.prepare("SELECT status FROM sync_inbox WHERE id='job'").get().status,'done');assert.equal(raw.prepare("SELECT payload FROM sync_inbox WHERE id='job'").get().payload,'{}');
 const dash=await(await call('/api/dashboard?profile=googledrive_a','GET',undefined,{cookie})).json();assert.equal(dash.workspace.runs[0].revision,1);assert.equal(dash.drive.files[0].name,'private report');
-const req={profile:'googledrive_a',run:'example',revision:1,kind:'render_backend',value:'better_colab_mcp',confirmed:true};
-assert.equal((await call('/api/request','POST',{...req,value:'colab'},{cookie})).status,400);
+const req={profile:'googledrive_a',run:'example',revision:1,kind:'render_backend',value:'colab',confirmed:true};
+assert.equal((await call('/api/request','POST',{...req,value:'better_colab_mcp'},{cookie})).status,400);
 assert.equal((await call('/api/request','POST',req,{cookie,origin:'https://evil.test'})).status,403);
 assert.equal((await call('/api/request','POST',req,{cookie})).status,200);
 assert.equal((await call('/api/push/config','GET',undefined,{cookie})).status,200);

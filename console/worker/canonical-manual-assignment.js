@@ -81,9 +81,13 @@ async function verifiedBlob(v){const text=blob(v),bytes=enc.encode(text),prefix=
 function modeEntry(entries,name,oid,type='blob'){
  if(!Array.isArray(entries)||entries.length>1000)fail(503);const found=entries.filter(x=>x?.name===name);if(found.length!==1||found[0].type!==type||found[0].object?.oid!==oid||!(type==='blob'?[33188,33261]:[16384]).includes(found[0].mode))fail(503)
 }
-function bodyValid(b){return keys(b,['assignment_id','agent_id','expected_source_revision','expected_source_review','confirmed'])&&stepId(b.assignment_id)&&(b.agent_id===null||ROSTER.includes(b.agent_id))&&integer(b.expected_source_revision)&&hex(b.expected_source_review,64)&&b.confirmed===true}
+const choices=b=>Array.isArray(b?.changes)?b.changes:[{assignment_id:b?.assignment_id,agent_id:b?.agent_id}];
+function bodyValid(b){
+ if(!(keys(b,['assignment_id','agent_id','expected_source_revision','expected_source_review','confirmed'])||keys(b,['changes','expected_source_revision','expected_source_review','confirmed'])&&Array.isArray(b.changes))||!integer(b.expected_source_revision)||!hex(b.expected_source_review,64)||b.confirmed!==true)return false;
+ const rows=choices(b);return rows.length>=1&&rows.length<=12&&new Set(rows.map(x=>x?.assignment_id)).size===rows.length&&rows.every(c=>keys(c,['assignment_id','agent_id'])&&stepId(c.assignment_id)&&(c.agent_id===null||ROSTER.includes(c.agent_id)))
+}
 async function prepare(env,source,body,account,repository){
- const {run_id:run,source_head:head,source_revision:rev}=source,sid=body.assignment_id,agent=body.agent_id;
+ const {run_id:run,source_head:head,source_revision:rev}=source;
  if(!repoOk(repository)||repository.ref?.target?.oid!==head||repository.base?.oid!==head)fail(409);
  const [stText,artText,currentWfText]=await Promise.all([verifiedBlob(repository.state),verifiedBlob(repository.arts),verifiedBlob(repository.workflow)]);
  const rootEntries=repository.base.tree?.entries;
@@ -98,32 +102,40 @@ async function prepare(env,source,body,account,repository){
  if(!Object.hasOwn(w.formats||{},s.format)||!Array.isArray(w.steps)||skipIds!==undefined&&!Array.isArray(skipIds))fail(409);
  const expectedIds=w.steps.map(x=>x.id).filter(id=>!(skipIds||[]).includes(id));
  if(new Set(expectedIds).size!==expectedIds.length||expectedIds.length!==Object.keys(s.steps||{}).length||!expectedIds.every(id=>Object.hasOwn(s.steps,id)))fail(409);
- const step=source.steps.find(x=>x.step_id===sid);
- if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!Array.isArray(w.steps)||!w.steps.some(x=>x.id===sid)||Object.keys(s.steps).length!==Object.keys(s.manual_assignments).length||Object.keys(s.steps).length!==source.steps.length||!source.steps.every(x=>Object.hasOwn(s.steps,x.step_id)&&Object.hasOwn(s.manual_assignments,x.step_id)&&s.steps[x.step_id].state===x.state&&(s.manual_assignments[x.step_id]?.agent??null)===x.canonical_agent))fail(409);
- const old=s.manual_assignments[sid],before=old?.agent??null;
- if(before===agent&&(agent===null||old?.mode==='manual_external'))return {unchanged:true};
+ if(Object.keys(s.steps).length!==Object.keys(s.manual_assignments||{}).length||Object.keys(s.steps).length!==source.steps.length||!source.steps.every(x=>Object.hasOwn(s.steps,x.step_id)&&Object.hasOwn(s.manual_assignments,x.step_id)&&s.steps[x.step_id].state===x.state&&(s.manual_assignments[x.step_id]?.agent??null)===x.canonical_agent))fail(409);
+ const pending=choices(body).map(({assignment_id:sid,agent_id:agent})=>{
+  const step=source.steps.find(x=>x.step_id===sid);
+  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!w.steps.some(x=>x.id===sid))fail(409);
+  const old=s.manual_assignments[sid],before=old?.agent??null;
+  return {sid,agent,before,unchanged:before===agent&&(agent===null||old?.mode==='manual_external')}
+ }).filter(x=>!x.unchanged);
+ if(!pending.length)return {unchanged:true};
+ if(!Array.isArray(state.assignment_log??[])||(state.assignment_log?.length??0)+pending.length>1000)fail(503);
  const now=Math.floor(Date.now()/1000),stamp=new Date(now*1000).toISOString().replace('.000Z','+00:00');
- const quote='Full Access confirmed manual handoff of '+sid+' to '+(agent??'Unassigned')+' at revision '+rev;
- const quoteHash=await hash(quote);
- const intent=await hash(canonical({run,step:sid,agent,head,revision:rev,state,artifacts:arts,policy:currentWf.manual_assignment_policy,owner_quote_sha256:quoteHash,mode:'manual_external'}));
- const claims={aud:'pidailey-controller-manual-handoff-v1',account_id:account,run_id:run,assignment_id:sid,agent_id:agent,selection_revision:rev+1,source_head:head,source_revision:rev,input_digest:intent,owner_quote_sha256:quoteHash,iat:now,exp:now+300};
- const raw=b64url(enc.encode(JSON.stringify(claims)));
  const key=await crypto.subtle.importKey('raw',Uint8Array.from(env.MANUAL_HANDOFF_AUTH_SECRET.match(/../g),x=>parseInt(x,16)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
- const receipt=raw+'.'+b64url(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(raw)))),receiptHash=await hash(receipt);
- state.manual_assignments[sid]=agent===null?null:{agent,source_head:head,source_revision:rev,selection_revision:rev+1,input_digest:intent,receipt_sha256:receiptHash,owner_quote_sha256:quoteHash,iat:now,exp:now+300,at:stamp,mode:'manual_external'};
+ // Each selection receipt binds the same reviewed original state and head.
+ // No assignment changes until every receipt has been generated.
+ const records=await Promise.all(pending.map(async({sid,agent,before})=>{
+  const quote='Full Access confirmed manual handoff of '+sid+' to '+(agent??'Unassigned')+' at revision '+rev;
+  const quoteHash=await hash(quote);
+  const intent=await hash(canonical({run,step:sid,agent,head,revision:rev,state,artifacts:arts,policy:currentWf.manual_assignment_policy,owner_quote_sha256:quoteHash,mode:'manual_external'}));
+  const claims={aud:'pidailey-controller-manual-handoff-v1',account_id:account,run_id:run,assignment_id:sid,agent_id:agent,selection_revision:rev+1,source_head:head,source_revision:rev,input_digest:intent,owner_quote_sha256:quoteHash,iat:now,exp:now+300};
+  const raw=b64url(enc.encode(JSON.stringify(claims)));
+  const receipt=raw+'.'+b64url(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(raw)))),receiptHash=await hash(receipt);
+  return {sid,record:agent===null?null:{agent,source_head:head,source_revision:rev,selection_revision:rev+1,input_digest:intent,receipt_sha256:receiptHash,owner_quote_sha256:quoteHash,iat:now,exp:now+300,at:stamp,mode:'manual_external'},log:{step:sid,from:before,to:agent,quote,at:stamp,policy:'manual-external-v5',source_revision:rev,receipt_sha256:receiptHash}}
+ }));
  if(!state.assignment_log)state.assignment_log=[];
- if(!Array.isArray(state.assignment_log)||state.assignment_log.length>=1000)fail(503);
- state.assignment_log.push({step:sid,from:before,to:agent,quote,at:stamp,policy:'manual-external-v5',source_revision:rev,receipt_sha256:receiptHash});
+ for(const {sid,record,log} of records){state.manual_assignments[sid]=record;state.assignment_log.push(log)}
  state.revision=rev+1;
  state.revision_log=[...state.revision_log,{revision:rev+1,action:'assign',at:stamp,state_sha256:await hash(canonical(noLog(state))),artifacts_sha256:last.artifacts_sha256}].slice(-100);
  const stateText=canonical(state)+'\n';
  let statusText=null;
  if(repository.status!==null&&repository.status!==undefined){
   const status=await verifiedBlob(repository.status);modeEntry(repository.runTree?.entries,'STATUS.md',repository.status.oid);
-  const lines=status.split('\n'),revLine='- Revision: '+rev,oldPrefix='| '+sid+' | '+(before??'Unassigned')+' | ';
-  const revHits=lines.filter(x=>x===revLine).length,rowHits=lines.filter(x=>x.startsWith(oldPrefix)).length;
-  if(revHits!==1||rowHits!==1)fail(409);
-  statusText=lines.map(x=>x===revLine?'- Revision: '+(rev+1):x.startsWith(oldPrefix)?'| '+sid+' | '+(agent??'Unassigned')+' | '+x.slice(oldPrefix.length):x).join('\n')
+  const lines=status.split('\n'),revLine='- Revision: '+rev;
+  const replacements=pending.map(({sid,agent,before})=>['| '+sid+' | '+(before??'Unassigned')+' | ','| '+sid+' | '+(agent??'Unassigned')+' | ']);
+  if(lines.filter(x=>x===revLine).length!==1||replacements.some(([from])=>lines.filter(x=>x.startsWith(from)).length!==1))fail(409);
+  statusText=lines.map(x=>{if(x===revLine)return '- Revision: '+(rev+1);const match=replacements.find(([from])=>x.startsWith(from));return match?match[1]+x.slice(match[0].length):x}).join('\n')
  }
  if(enc.encode(stateText).length>500000)fail(503);
  return {stateText,statusText,stamp}
@@ -134,7 +146,7 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   if(typeof auth?.accountId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(auth.accountId)||typeof auth.recheck!=='function'||!await auth.recheck())fail(403);
   if(!manualAssignmentAvailable(env))fail(503);
   const source=await readLivePlanSource(env.DB,run);
-  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!source.steps.some(x=>x.step_id===body.assignment_id&&x.state==='pending'))fail(409);
+  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!choices(body).every(c=>source.steps.some(x=>x.step_id===c.assignment_id&&x.state==='pending')))fail(409);
   const head=source.source_head,prefix='runs/'+run+'/',vars={head,state:head+':'+prefix+'state.json',arts:head+':'+prefix+'artifacts.json',workflow:head+':workflow.json',status:head+':'+prefix+'STATUS.md',runTree:head+':runs/'+run};
   const sourceData=await graph(env,fetcher,'ManualAssignmentSource',SRC_QUERY,vars);
   const prepared=await prepare(env,source,body,auth.accountId,sourceData.repository);
@@ -142,7 +154,7 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   // write. GitHub expectedHeadOid prevents every concurrent branch change.
   if(!await auth.recheck())fail(403);
   if(!sameLiveSource(source,await readLivePlanSource(env.DB,run)))fail(409);
-  const result=(publication,source_head,source_revision)=>response({ok:true,publication,assignment_id:body.assignment_id,canonical_agent:body.agent_id,source_head,source_revision,execution_authorized:false});
+  const result=(publication,source_head,source_revision)=>response({ok:true,publication,...(Array.isArray(body.changes)?{changes:choices(body).map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id}))}:{assignment_id:body.assignment_id,canonical_agent:body.agent_id}),source_head,source_revision,execution_authorized:false});
   if(prepared.unchanged)return result('unchanged',head,source.source_revision);
   const additions=[{path:prefix+'state.json',contents:to64(enc.encode(prepared.stateText))}];
   if(prepared.statusText!==null)additions.push({path:prefix+'STATUS.md',contents:to64(enc.encode(prepared.statusText))});

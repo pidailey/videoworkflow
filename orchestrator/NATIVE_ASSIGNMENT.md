@@ -21,10 +21,12 @@ For new Short/Video runs use the reviewed direction flag (`--direction default`,
 ## Explicit manual external handoff (Full Access live-run control)
 
 The configured trusted publisher accepts a **confirmed** Full-account action on a
-pending layer of an actual current run. It verifies the current canonical Git
-head/revision, native state and configured candidate roster. A successful write
-is a single exact-head commit to main, which makes the shared assignment
-visible to every approved reader on refresh. Private drafts remain separate.
+one or more pending layers of an actual current run. Local selection does not
+publish; the Commit button verifies the reviewed canonical Git head/revision,
+native state and every configured candidate. A successful batch is a single
+exact-head commit to main, visible to approved readers on refresh. Reject
+conflicts and invalid batches without partial publication; unchanged choices
+do not write. Existing explicit one-role SDK actions remain supported. Private drafts remain separate.
 No account identity, credential or raw receipt is published.
 
 The canonical manual external record has `mode: "manual_external"`, a source

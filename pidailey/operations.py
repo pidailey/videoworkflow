@@ -216,7 +216,7 @@ def dispatch(session, journal, profile, name, execute=False):
             result = dict(step=sid, agent=s["agent"], **check)
             results.append(result)
             # Upload always requires a human handoff. The render card is shown by Muse first.
-            if sid == "12-upload" or sid not in profile.get("dispatch_steps", []) or (sid=="09-render-qa" and run.state.get("render_backend")=="better_colab_mcp"):
+            if sid == "12-upload" or sid not in profile.get("dispatch_steps", []) or (sid=="09-render-qa" and run.state.get("render_backend") in ("colab","better_colab_mcp")):
                 result["errors"].append("manual handoff")
             if not execute or check["errors"]:
                 continue

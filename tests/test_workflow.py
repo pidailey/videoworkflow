@@ -66,7 +66,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("schema",self.error)
         path.write_bytes(before);self.assertEqual(self.cmd("context","--step","01-research","--files-only"),2)
         # Old renderer records are not accepted by the standalone schema.
-        state=json.loads(before);state["render_backend"]="colab";state["revision_log"][-1]["state_sha256"]=W.digest({k:v for k,v in state.items() if k!="revision_log"})
+        state=json.loads(before);state["render_backend"]="unknown-backend";state["revision_log"][-1]["state_sha256"]=W.digest({k:v for k,v in state.items() if k!="revision_log"})
         W.jdump(path,state);self.assertEqual(self.cmd("inspect"),2);self.assertIn("backend",self.error)
         path.write_bytes(before)
     def test_packet_plan_is_narrow_and_preserves_gate_proof(self):
@@ -179,7 +179,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("checksum mismatch",self.error)
         self.assertFalse(self.run_obj().gate_approved(self.run_obj().steps["09-render-qa"]))
         self.assertEqual(self.cmd("approve","--gate","render","--owner-authorized","--quote","Synthetic yes","--expect-revision",str(self.run_obj().state["revision"])),2)
-        self.assertEqual(W.RENDER_BACKENDS,("internal","better_colab_mcp"))
+        self.assertEqual(W.RENDER_BACKENDS,("internal","colab"))
+        self.assertIn("better_colab_mcp",W.RECORDED_RENDER_BACKENDS)
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"ffmpeg/ffprobe required")
     def test_current_full_render_qa_and_final_approval_fences(self):
         self.script();r=self.run_obj();art=r.dir/"art";art.mkdir()

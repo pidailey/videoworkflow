@@ -86,7 +86,7 @@ def execute_live(a, session, j, cfg, data):
                 return run.state["format"]
 
         fmt = check()
-        if cfg.get("backend")=="colab": raise ValueError("legacy Colab renderer retired; explicitly review a current backend")
+        if cfg.get("backend")=="colab": raise ValueError("Google Colab uses the owner-run notebook; prepare notebooks/colab_render.ipynb from the exact approved claimed revision (docs/colab.md)")
         if cfg.get("backend")=="better_colab_mcp":
             from . import better_colab_mcp
             from .live import Git

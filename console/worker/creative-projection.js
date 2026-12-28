@@ -55,7 +55,7 @@ function projectManual(run){
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
- if(run.render_backend!==undefined){if(!['internal','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
+ if(run.render_backend!==undefined){if(!['internal','colab','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
  for(const [id,s] of Object.entries(run.steps)){
   if(!validID(id,stepPattern)||!plain(s)||!states.has(s.state))fail();
   const a=run.manual_assignments[id],step={state:s.state};

@@ -498,7 +498,7 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-editor{display:grid;gap:4px;min-width:0;max-width:100%}
 #workflow-shell .assignment-picker{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;min-width:0}
 #workflow-shell .assignment-picker select{background:#090909;border:1px solid var(--line-hi);border-radius:9px;font-size:14px;min-height:36px;max-width:100%;width:auto;min-width:0;flex:1 1 120px}
-#workflow-shell .assignment-row button{min-height:36px;font-size:13px;border-radius:8px;line-height:1.25;white-space:nowrap;transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease}
+#workflow-shell .assignment-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 12px}#workflow-shell .assignment-batch span{margin-right:auto;color:var(--muted);font-size:13px}#workflow-shell .assignment-row button{min-height:36px;font-size:13px;border-radius:8px;line-height:1.25;white-space:nowrap;transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease}
 #workflow-shell .assignment-row :is(.assignment-open,.assignment-apply,[data-save-plan],[data-apply-assignment]):not(:disabled){border-color:var(--accent);color:var(--accent);background:transparent;font-weight:650}
 #workflow-shell .assignment-row .assignment-open{min-width:68px}
 #workflow-shell .assignment-row .assignment-close{background:#080808;color:var(--muted)}
@@ -508,7 +508,7 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-tray:has(.manual-assignment-editor){display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
 #workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-identity{min-height:42px}
 #workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-actions{display:block;min-width:0;width:100%}
-#workflow-shell .manual-assignment-editor .assignment-picker{display:grid;grid-template-columns:minmax(0,1fr) 76px 62px;gap:5px;align-items:center}
+#workflow-shell .manual-assignment-editor .assignment-picker{display:grid;grid-template-columns:minmax(0,1fr) 62px;gap:5px;align-items:center}
 #workflow-shell .manual-assignment-editor .assignment-picker select{width:100%;min-width:0;font-size:16px}
 #workflow-shell .manual-assignment-editor .assignment-picker button{width:100%;padding-inline:5px}
 #workflow-shell .manual-assignment-editor .assignment-review-note{min-height:2.8em;text-align:left}
@@ -639,6 +639,8 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell :is(.card,.monitor-card) :is(.meta,.small){line-height:1.4}
 @media(max-width:360px){#workflow-shell :is(.card,.monitor-card){padding:10px}}
 
+
+#workflow-shell .pill.good{color:#64cf93;border-color:#35694a;background:#14281d}#workflow-shell .pill.warn{color:#e8c66a;border-color:#786338;background:#302818}#workflow-shell .pill.bad{color:#f08a8a;border-color:#834949;background:#301a1a}#workflow-shell .node.ready .dot,#workflow-shell .dot.ready{background:#64cf93}#workflow-shell .node.ready{border-color:#35694a;border-style:solid}#workflow-shell .node.ready .node-status{color:#64cf93}#workflow-shell .node.paused .node-status{color:#e8c66a}#workflow-shell .node.paused .dot{background:#e8c66a}#workflow-shell .node.blocked .node-status{color:#f08a8a}#workflow-shell .node.blocked .dot,#workflow-shell .dot.blocked{background:#f08a8a}
 `;
 
 export {css};

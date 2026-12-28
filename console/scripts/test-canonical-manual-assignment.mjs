@@ -14,7 +14,8 @@ function database(){
  class Statement{constructor(text,params=[]){this.text=text;this.params=params}bind(...params){return new Statement(this.text,params)}result(){return {results:sql.prepare(this.text).all(...this.params),meta:{changes:sql.prepare('SELECT changes() n').get().n}}}async first(){return sql.prepare(this.text).get(...this.params)||null}async all(){return this.result()}}
  return {sql,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(x=>x.result());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}}
 }
-const db=database(),portal=database(),run='fixture-manual-run',head='a'.repeat(40),newHead='b'.repeat(40),ids=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+const db=database(),portal=database(),run='fixture-manual-run',ids=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+let head='a'.repeat(40),newHead='b'.repeat(40);
 db.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
 portal.sql.exec("CREATE TABLE portal_accounts(id TEXT,email TEXT,status TEXT,access TEXT,revision INTEGER);CREATE TABLE portal_sessions(id TEXT,account_id TEXT,expires INTEGER)");
 const initial={run,topic:'Synthetic fixture',format:'clip',version:6,intake:{version:2,topic_confirmed:true,direction_authorized:'Synthetic topic confirmed',source_kind:'topic'},revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
@@ -24,7 +25,7 @@ a={"artifacts":[{"type":"thumbnail","verified":False,"duration":0.0}]}
 def d(v):return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
 s["revision_log"]=[{"revision":1,"action":"init","at":"2026-01-01T00:00:00+00:00","state_sha256":d(s),"artifacts_sha256":d(a)}]
 print(json.dumps([json.dumps(s,indent=1,ensure_ascii=False)+"\\n",json.dumps(a,indent=1)+"\\n"]))`],{input:JSON.stringify(initial),encoding:'utf8'});
-assert.equal(python.status,0,python.stderr);const [stateText,artsText]=JSON.parse(python.stdout);
+assert.equal(python.status,0,python.stderr);let [stateText,artsText]=JSON.parse(python.stdout);
 const initialState=JSON.parse(stateText),display={...initialState,artifacts:JSON.parse(artsText).artifacts};
 const stamp=new Date().toISOString();
 for(const [id,value] of [['workflow',{runs:[display],eventEpochs:{[run]:1}}],['github_observation',{sha:head,observedAt:stamp,source:'action',runs:[{run,revision:1}]}],['github_action_observation',{head,observedAt:stamp,sequence:1}]])db.sql.prepare('INSERT INTO workspace VALUES(?,?,?)').run(id,JSON.stringify(value),stamp);
@@ -33,7 +34,7 @@ const config=readFileSync(new URL('../../workflow.json',import.meta.url),'utf8')
 const digestBlob=text=>createHash('sha1').update('blob '+Buffer.byteLength(text)+'\0').update(text).digest('hex');
 const blob=text=>({oid:digestBlob(text),text,byteSize:Buffer.byteLength(text),isBinary:false,isTruncated:false});
 const ent=(name,text)=>({name,mode:33188,type:'blob',object:{oid:digestBlob(text)}});
-let operations=[],written=null,mutationFail=false,wrongHead=false,verifyWrong=false,wrongIdentity=false;
+let operations=[],written=null,mutationFail=false,wrongHead=false,verifyWrong=false,wrongIdentity=false,statusText=null,writtenStatus=null;
 const identity={nameWithOwner:'pidailey/videoworkflow',databaseId:1510420184,owner:{databaseId:316597086}};
 const fake=async(url,options)=>{
  assert.equal(url,'https://api.github.com/graphql');assert.equal(options.redirect,'error');assert.match(options.headers.authorization,/^Bearer github_pat_fixture/);
@@ -41,18 +42,18 @@ const fake=async(url,options)=>{
  if(q.operationName==='ManualAssignmentReadiness')return Response.json({data:{repository:{...identity,viewerPermission:'WRITE'}}});
  if(q.operationName==='ManualAssignmentSource'){
   assert.equal(q.variables.state,head+':runs/'+run+'/state.json');assert.equal(q.variables.arts,head+':runs/'+run+'/artifacts.json');assert.equal(q.variables.workflow,head+':workflow.json');assert.equal(q.variables.legacyWorkflow,undefined);
-  return Response.json({data:{repository:{...identity,...(wrongIdentity?{databaseId:0}:{}),ref:{target:{oid:wrongHead?newHead:head}},base:{oid:head,tree:{entries:[ent('workflow.json',config)]}},runTree:{entries:[ent('state.json',stateText),ent('artifacts.json',artsText)]},state:blob(stateText),arts:blob(artsText),workflow:blob(config),status:null}}})
+  return Response.json({data:{repository:{...identity,...(wrongIdentity?{databaseId:0}:{}),ref:{target:{oid:wrongHead?newHead:head}},base:{oid:head,tree:{entries:[ent('workflow.json',config)]}},runTree:{entries:[ent('state.json',stateText),ent('artifacts.json',artsText),...(statusText?[ent('STATUS.md',statusText)]:[])]},state:blob(stateText),arts:blob(artsText),workflow:blob(config),status:statusText?blob(statusText):null}}})
  }
  if(q.operationName==='ManualAssignmentCommit'){
   const input=q.variables.input;
   assert.equal(input.expectedHeadOid,head);assert.deepEqual(input.branch,{repositoryNameWithOwner:'pidailey/videoworkflow',branchName:'main'});
-  assert.deepEqual(input.fileChanges.additions.map(x=>x.path),['runs/'+run+'/state.json']);
+  assert.deepEqual(input.fileChanges.additions.map(x=>x.path),['runs/'+run+'/state.json',...(statusText?['runs/'+run+'/STATUS.md']:[])]);
   if(mutationFail)return Response.json({errors:[{type:'STALE_DATA'}]});
-  written=Buffer.from(input.fileChanges.additions[0].contents,'base64').toString('utf8');
+  written=Buffer.from(input.fileChanges.additions[0].contents,'base64').toString('utf8');if(statusText)writtenStatus=Buffer.from(input.fileChanges.additions[1].contents,'base64').toString('utf8');
   return Response.json({data:{createCommitOnBranch:{commit:{oid:newHead,parents:{nodes:[{oid:head}]}}}}})
  }
  assert.equal(q.operationName,'ManualAssignmentVerify');assert.equal(q.variables.state,newHead+':runs/'+run+'/state.json');
- return Response.json({data:{repository:{...identity,commit:{oid:newHead,parents:{nodes:[{oid:head}]}},state:blob(verifyWrong?stateText:written),status:null}}})
+ return Response.json({data:{repository:{...identity,commit:{oid:newHead,parents:{nodes:[{oid:head}]}},state:blob(verifyWrong?stateText:written),status:statusText?blob(writtenStatus):null}}})
 };
 const env={DB:db,WORKFLOW_DB:portal,GITHUB_TOKEN:'github_pat_fixture_'+'a'.repeat(40),MANUAL_HANDOFF_AUTH_SECRET:'cd'.repeat(32),ORCHESTRATION_OWNER_ACCOUNT_ID:'fixture-identity'};
 const source=await readLivePlanSource(db,run),review=await manualSourceReview(source);
@@ -80,6 +81,30 @@ d=hashlib.sha256(json.dumps(s,sort_keys=True,separators=(",",":"),ensure_ascii=F
 assert d==ev["state_sha256"]
 assert isinstance(s["minutes"],float)
 `],{input:written,encoding:'utf8'});assert.equal(parity.status,0,parity.stderr);
+// Batch intent: one state journal advance / guarded GraphQL commit for all
+// changes, including an unchanged selection, with individual signed receipts.
+const batchChoice=changes=>({changes,expected_source_revision:1,expected_source_review:review,confirmed:true});
+const batchRows=[{assignment_id:ids[0],agent_id:'Gemini'},{assignment_id:ids[1],agent_id:'Claude'},{assignment_id:ids[2],agent_id:null}];
+const batch=body=>canonicalManualAssign(env,run,body,auth,fake);
+operations=[];r=await batch(batchChoice(batchRows));assert.equal(r.status,200,await r.clone().text());
+assert.deepEqual(await r.json(),{ok:true,publication:'committed',changes:batchRows.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id})),source_head:newHead,source_revision:2,execution_authorized:false});
+assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+const firstBatchText=written,multi=JSON.parse(written);assert.equal(multi.revision,2);assert.equal(multi.revision_log.length,2);assert.equal(multi.assignment_log.length,2);assert.equal(multi.manual_assignments[ids[0]].agent,'Gemini');assert.equal(multi.manual_assignments[ids[1]].agent,'Claude');assert.equal(multi.manual_assignments[ids[2]],null);
+assert.equal(multi.manual_assignments[ids[0]].source_revision,1);assert.equal(multi.manual_assignments[ids[1]].source_revision,1);
+assert.notEqual(multi.manual_assignments[ids[0]].receipt_sha256,multi.manual_assignments[ids[1]].receipt_sha256);
+const batchParity=spawnSync('python3',['-c',`import sys,json,hashlib
+s=json.load(sys.stdin)
+event=s.pop('revision_log')[-1]
+assert hashlib.sha256(json.dumps(s,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()==event['state_sha256']
+assert s['revision']==2
+`],{input:written,encoding:'utf8'});assert.equal(batchParity.status,0,batchParity.stderr);
+operations=[];r=await batch(batchChoice([{assignment_id:ids[0],agent_id:null},{assignment_id:ids[1],agent_id:null}]));assert.equal(r.status,200);assert.equal((await r.json()).publication,'unchanged');assert.deepEqual(operations,['ManualAssignmentSource']);
+for(const changes of [[],[batchRows[0],batchRows[0]],[{assignment_id:ids[0],agent_id:'Unknown'}],[{...batchRows[0],unexpected:true}]]){operations=[];r=await batch(batchChoice(changes));assert.equal(r.status,400);assert.deepEqual(operations,[])}
+operations=[];r=await batch(batchChoice([batchRows[0],{assignment_id:'03-hooks',agent_id:'Gemini'}]));assert.equal(r.status,409);assert.deepEqual(operations,[]);
+operations=[];mutationFail=true;r=await batch(batchChoice(batchRows));assert.equal(r.status,409);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit']);mutationFail=false;
+operations=[];verifyWrong=true;r=await batch(batchChoice(batchRows));assert.equal(r.status,503);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);verifyWrong=false;
+operations=[];let authCalls=0;r=await canonicalManualAssign(env,run,batchChoice(batchRows),{accountId:'fixture-account',recheck:async()=>++authCalls===1},fake);assert.equal(r.status,403);assert.deepEqual(operations,['ManualAssignmentSource']);
+
 const req=(origin,agent)=>new Request(origin+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(choice(agent))});
 const oldFetch=globalThis.fetch;globalThis.fetch=fake;
 try{
@@ -93,6 +118,32 @@ try{
  operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
  portal.sql.exec("UPDATE portal_accounts SET access='none'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
  portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'ChatGPT');
+ const batchReq=origin=>new Request(origin+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(batchChoice(batchRows))});
+ operations=[];r=await consoleManualAssignment(batchReq('https://console.example.test'),env,actor,batchChoice(batchRows),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).changes.length,3);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+ operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,403);assert.deepEqual(operations,[]);
+ operations=[];portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,200,await r.clone().text());assert.deepEqual((await r.json()).changes,batchRows.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id})));assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+
 }finally{globalThis.fetch=oldFetch}
+// A subsequent observed exact committed head can clear and switch two existing
+// signed manual assignments in one transaction, while preserving other rows.
+stateText=firstBatchText;head=newHead;newHead='c'.repeat(40);
+const secondState=JSON.parse(stateText),freshStamp=new Date().toISOString();
+for(const [id,value] of [['workflow',{runs:[{...secondState,artifacts:JSON.parse(artsText).artifacts}],eventEpochs:{[run]:1}}],['github_observation',{sha:head,observedAt:freshStamp,source:'action',runs:[{run,revision:2}]}],['github_action_observation',{head,observedAt:freshStamp,sequence:2}]])db.sql.prepare('UPDATE workspace SET payload=?,updated=? WHERE id=?').run(JSON.stringify(value),freshStamp,id);
+const secondSource=await readLivePlanSource(db,run),secondReview=await manualSourceReview(secondSource);
+const secondChanges=[{assignment_id:ids[0],agent_id:null},{assignment_id:ids[1],agent_id:'ChatGPT'}];
+statusText=['- Revision: 2','| '+ids[0]+' | Gemini | Pending |','| '+ids[1]+' | Claude | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n');
+
+operations=[];r=await batch({changes:secondChanges,expected_source_revision:2,expected_source_review:secondReview,confirmed:true});assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).source_revision,3);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+const second=JSON.parse(written);assert.equal(second.revision,3);assert.equal(second.manual_assignments[ids[0]],null);assert.equal(second.manual_assignments[ids[1]].agent,'ChatGPT');assert.deepEqual(second.assignment_log.slice(-2).map(x=>[x.from,x.to]),[['Gemini',null],['Claude','ChatGPT']]);assert.equal(second.revision_log.length,3);
+assert.equal(writtenStatus,['- Revision: 3','| '+ids[0]+' | Unassigned | Pending |','| '+ids[1]+' | ChatGPT | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n'));
+const records=spawnSync('python3',['-c',`import sys,json
+sys.path.insert(0,'../scripts')
+import assignment_policy as a
+s=json.load(sys.stdin)
+roster=['Gemini','ChatGPT','Claude','Muse/Subhajit']
+assert a.assignment_record(s,'01-reference',roster) is None
+assert a.assignment_record(s,'02-research',roster)['agent']=='ChatGPT'
+`],{input:written,encoding:'utf8'});assert.equal(records.status,0,records.stderr);
+
 console.log('PASS: exact manual canonical GitHub source+branch CAS+readback, Python journal float parity, no-op, source/role/credential/repo conflicts, no provider proof, actual Console/Portal gateway Full/Read-only/None');
 
