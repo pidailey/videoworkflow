@@ -572,6 +572,29 @@ body{background:var(--bg);color:var(--text)}
 @media(max-width:760px){#workflow-shell .monitor-overview{grid-template-columns:1fr;padding:14px}#workflow-shell .monitor-overview .cf-actions{justify-content:flex-start}#workflow-shell .monitor-overview h2{font-size:21px}#workflow-shell .monitor-card{padding:13px}#workflow-shell .monitor-card h2{font-size:16px}#workflow-shell .monitor-card .performance-plot{padding:8px}#workflow-shell .monitor-card .performance-plot svg{min-height:100px}#workflow-shell .monitor-card .performance-list{grid-template-columns:repeat(2,minmax(0,1fr))}#workflow-shell .monitor-card :is(.stat,.quota-item){padding:11px}}
 @media(max-width:360px){#workflow-shell .monitor-card .performance-list,#workflow-shell .monitor-card :is(.stat-grid,.cf-metrics,.quota-grid){grid-template-columns:minmax(0,1fr)}#workflow-shell .monitor-card{padding:10px}}
 
+/* Consistent, quiet OLED card surfaces; keep existing grids and navigation intact. */
+#workflow-shell :is(.card,.monitor-card,.inspect-panel,.canvas){border-color:#303030;border-radius:12px;background:#000;box-shadow:none}
+#workflow-shell :is(.stat,.quota-item,.performance-item,.tile,.file,.assignment-row.task,.monitor-card .performance-plot,.monitor-card .infra-table){border-color:#303030;border-radius:10px;background:#000;box-shadow:none}
+#workflow-shell .card h2{letter-spacing:-.025em;font-weight:650}
+#workflow-shell .account-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 0}
+#workflow-shell .account-count{font-size:13px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+#workflow-shell .account-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#workflow-shell .account-list{margin-top:8px;border-top:1px solid #303030}
+#workflow-shell .account-row{padding:15px 0;border-bottom:1px solid #303030;min-width:0;overflow-wrap:anywhere}
+#workflow-shell .account-row:last-child{border-bottom:0;padding-bottom:4px}
+#workflow-shell .account-row .rule{display:none}
+#workflow-shell .account-row .small,#workflow-shell .account-row .source{margin:5px 0}
+#workflow-shell .account-row :is(select,button),#workflow-shell .account-tools button{min-height:38px;border-radius:8px;max-width:100%}
+#workflow-shell .account-row select{min-width:min(150px,100%)}
+#workflow-shell .account-row [data-portal-action="approve"],#workflow-shell .account-row [data-portal-action="access"]{background:#ffdf43;color:#080808;border-color:#ffdf43;font-weight:600}
+#workflow-shell .account-row [data-portal-action="approve"]:disabled,#workflow-shell .account-row [data-portal-action="access"]:disabled{opacity:.55}
+#workflow-shell .account-row [data-portal-action="approve"]:not(:disabled):hover,#workflow-shell .account-row [data-portal-action="access"]:not(:disabled):hover{background:#ffe66b}
+
+#workflow-shell .account-link{background:transparent;border-color:transparent;color:var(--accent);padding-inline:9px}
+#workflow-shell .account-link:not(:disabled):hover{background:#121212;border-color:#303030}
+#workflow-shell .account-list .empty{background:transparent;border:0;padding:20px 0;color:var(--muted)}
+@media(max-width:480px){#workflow-shell .account-tools{align-items:flex-start}#workflow-shell .account-row .account-actions select{flex:1 1 100%}#workflow-shell .account-row{padding:12px 0}}
+
 `;
 
 export {css};

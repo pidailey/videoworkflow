@@ -16,6 +16,7 @@ vm.runInContext(portal+'\n'+monitor,ctx);
 const run=code=>vm.runInContext(code,ctx);
 await run('refreshPortalAccounts()');
 let html=run('portalApprovalCard()');
+assert(html.includes('Pending approvals'));assert(html.includes('Manage accounts'));assert(!html.includes('>Pending requests</button>'));assert(!html.includes('>All accounts</button>'));
 for(const s of ['Full access','Read-only','None','Approve account','value="none" selected','1 pending request'])assert(html.includes(s),s);
 allow=false;selected='full';await run('changePortalAccess("'+id+'","approve")');assert.equal(calls.length,1);
 allow=true;selected='bogus';await run('changePortalAccess("'+id+'","approve")');assert.equal(calls.length,1);
@@ -26,7 +27,7 @@ selected='full';await run('changePortalAccess("'+id+'","access")');assert.equal(
 selected='none';await run('changePortalAccess("'+id+'","access")');assert.equal(account.access,'none');
 await run('changePortalAccess("'+id+'","revoke")');assert.equal(account.status,'revoked');
 assert.equal(JSON.parse(calls.at(-2)[1].body).access,undefined);
-ctx.accessMode='drive';ctx.data={access:'drive'};assert(run('portalApprovalCard()').includes('Pidailey Workflow account approvals'));let n=calls.length;role='read_only';assert.equal(run('portalApprovalCard()'),'');await run('changePortalAccess("'+id+'","approve")');assert.equal(calls.length,n);role='none';assert.equal(run('portalApprovalCard()'),'');role='full';account={...account,status:'pending',access:'none'};clock+=31000;await run('refreshPortalAccounts()');assert.equal(calls.length,n+1);assert(run('portalApprovalCard()').includes('1 pending request'));
+ctx.accessMode='drive';ctx.data={access:'drive'};assert(run('portalApprovalCard()').includes('Accounts'));let n=calls.length;role='read_only';assert.equal(run('portalApprovalCard()'),'');await run('changePortalAccess("'+id+'","approve")');assert.equal(calls.length,n);role='none';assert.equal(run('portalApprovalCard()'),'');role='full';account={...account,status:'pending',access:'none'};clock+=31000;await run('refreshPortalAccounts()');assert.equal(calls.length,n+1);assert(run('portalApprovalCard()').includes('1 pending request'));
 ctx.accessMode='owner';ctx.data={access:'owner'};account={...account,status:'approved',access:'invalid'};await run('refreshPortalAccounts(null,true)');assert(run('portalApprovalCard()').includes('Invalid portal account list'));
 account={...account,status:'pending',access:'full'};await run('refreshPortalAccounts(null,true)');assert(run('portalApprovalCard()').includes('Invalid portal account list'));
 let stale=run('monitorPermissionControl("'+id+'")');assert(stale.includes('disabled'));assert(stale.includes('Unverified'));assert(!stale.includes('data-monitor-apply'));for(const s of ['Full access','Read-only','None'])assert(stale.includes(s));

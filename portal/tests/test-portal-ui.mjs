@@ -425,7 +425,7 @@ assert.match(adminArea.textContent,/0 pending requests/);
 assert(!adminArea.textContent.includes(member.email));
 const approved={...member,status:'approved',access:'full',revision:2};
 fullUsers.setUsers({status:200,json:{accounts:[approved],next:null,pendingCount:0}});
-byText(adminArea,'All accounts').onclick();await flush();
+assert(!byText(adminArea,'Pending requests'));assert(!byText(adminArea,'All accounts'));assert.match(adminArea.textContent,/Pending approvals/);byText(adminArea,'Manage accounts').onclick();await flush();
 assert(fullUsers.requests.some(([p])=>p==='/api/users?status=all'));
 const change=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');
 change.value='read_only';change.onchange();byText(adminArea,'Apply access').onclick();
