@@ -327,7 +327,7 @@
   }
  },
  "minutes": null,
- "revision": 19,
+ "revision": 20,
  "revision_log": [
   {
    "action": "init",
@@ -461,6 +461,13 @@
    "at": "2026-12-28T05:10:30+00:00",
    "state_sha256": "12f2ae2ecfdd4e91148c7dcc1adbbe178eba003f75e61bd4732425e8f7842890",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 20,
+   "action": "complete",
+   "at": "2026-12-28T05:14:10+00:00",
+   "state_sha256": "bd210824d95c4adb391c7b88dc253e26352a048948f8c495a5ef51a810fef40f",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "2026-12-28-earth-stopped-spinning",
@@ -491,10 +498,17 @@
    "report_sha256": "c1575b29104e2eac4d7ce864787656718366c7f756a0d73e902de29f84e18a10"
   },
   "03-hooks": {
-   "state": "claimed",
+   "state": "done",
    "agent": "ChatGPT",
    "claimed_at": "2026-12-28T05:10:30+00:00",
-   "updated": "2026-12-28T05:10:30+00:00"
+   "updated": "2026-12-28T05:14:10+00:00",
+   "creative": {
+    "Audience": "Curious general science Shorts viewers; immediate personal stakes without sensational promises.",
+    "Hook": "Earth stops spinning. But you keep moving.",
+    "Emotion": "Surprise → curiosity → grounded explanation; contrast sudden momentum with gradual change."
+   },
+   "note": "Owner selected hook 2; actual heuristic score 91/100. No measured retention claimed.",
+   "report_sha256": "86b6defede9c6f59aa92a74c6e8a3fa8c224d788b2f101db23ea85d71feba839"
   },
   "04-script": {
    "state": "pending"
