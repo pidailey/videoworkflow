@@ -51,6 +51,4 @@ Recovery of 05 clears the style and topic confirmation for re-review, never
 silently selects old controls. Existing v5 runs without the intake marker,
 and v2–v4 historical runs, keep their previous state and graph.
 
-Provider/receipt issuer remains unconfigured; explicit verified manual
-assignment and genuine provider capability are still needed. Synthetic tests
-validate order/integrity only, not Rea analysis or actual rendering.
+A persisted canonical manual external assignment lets the selected chat prepare and explicitly claim after the verified gates. It is not an automated provider capability. The provider/receipt issuer for automatic execution remains unconfigured; automated work still requires its separate genuine capability proof. Synthetic tests validate order/integrity only, not Rea analysis or actual rendering.

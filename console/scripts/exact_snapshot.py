@@ -177,6 +177,7 @@ def project_creative(value):
 
 V5_AGENTS = {"Gemini", "ChatGPT", "Claude", "Muse/Subhajit"}
 V5_RECORD = ("agent","source_head","source_revision","selection_revision","input_digest","capability_digest","receipt_sha256","owner_quote_sha256","iat","exp","at")
+V5_MANUAL_RECORD = tuple(k for k in V5_RECORD if k != "capability_digest") + ("mode",)
 V5_LOG = ("step","policy","to","source_revision","receipt_sha256","at")
 
 def v5_hex(v, n, nonzero=False):
@@ -241,19 +242,25 @@ def project_v5(run):
         if not STEP.fullmatch(sid) or not isinstance(s,dict) or not isinstance(s.get("state"),str) or s["state"] not in STATES: creative_error()
         a=assignments[sid]; step={"state":s["state"]}
         if a is not None:
-            if (not exact_keys(a,V5_RECORD) or not isinstance(a["agent"],str) or a["agent"] not in V5_AGENTS or not v5_hex(a["source_head"],40)
-                or not all(v5_hex(a[k],64) for k in ("input_digest","capability_digest","receipt_sha256","owner_quote_sha256"))
+            external = isinstance(a,dict) and a.get("mode") == "manual_external"
+            fields = V5_MANUAL_RECORD if external else V5_RECORD
+            digests = ("input_digest","receipt_sha256","owner_quote_sha256") + (() if external else ("capability_digest",))
+            if (not exact_keys(a,fields) or not isinstance(a["agent"],str) or a["agent"] not in V5_AGENTS or not v5_hex(a["source_head"],40)
+                or not all(v5_hex(a[k],64) for k in digests)
                 or not v5_int(a["source_revision"],1) or a["source_revision"]>run["revision"] or not v5_int(a["selection_revision"],1)
                 or not v5_int(a["iat"]) or not v5_int(a["exp"]) or not 0<a["exp"]-a["iat"]<=300 or not v5_stamp(a["at"])):
                 creative_error()
+            confirmation = f"Full Access confirmed manual handoff of {sid} to {a['agent']} at revision {a['source_revision']}"
+            if external and (a["source_revision"]>=run["revision"] or hashlib.sha256(confirmation.encode("utf-8")).hexdigest()!=a["owner_quote_sha256"]): creative_error()
             log=next((x for x in reversed(logs) if x.get("step")==sid),None)
-            if (not log or log.get("policy")!="manual-v5" or log.get("to")!=a["agent"] or log.get("source_revision")!=a["source_revision"]
+            if (not log or log.get("policy")!=("manual-external-v5" if external else "manual-v5") or log.get("to")!=a["agent"] or log.get("source_revision")!=a["source_revision"]
                 or log.get("receipt_sha256")!=a["receipt_sha256"] or log.get("at")!=a["at"]):
                 creative_error()
             if "quote" in log:
                 if not isinstance(log["quote"],str) or not log["quote"].strip() or hashlib.sha256(log["quote"].encode("utf-8")).hexdigest()!=a["owner_quote_sha256"]: creative_error()
+                if external and log["quote"] != confirmation: creative_error()
             elif not exact_keys(log,V5_LOG): creative_error()
-            out["manual_assignments"][sid]={k:a[k] for k in V5_RECORD}
+            out["manual_assignments"][sid]={k:a[k] for k in fields}
             out["assignment_log"].append({k:log[k] for k in V5_LOG})
         else: out["manual_assignments"][sid]=None
         if s["state"] in ("claimed","done","blocked") and a is None: creative_error()

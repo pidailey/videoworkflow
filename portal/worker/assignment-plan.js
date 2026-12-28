@@ -1,5 +1,5 @@
 // Portal account-scoped shadow plan bridge. No browser token or provider dispatch.
-import {currentAccount} from './auth.js';
+import {currentAccount,readCookie,sessionHash} from './auth.js';
 const enc=new TextEncoder(), dec=new TextDecoder();
 const BOUNDS=131072;
 const scopeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
@@ -92,8 +92,33 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
    if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
    if(!await recheck()||!await authorizedRun(env,run))return err(403,'Access denied');
    if(source&&!sameLiveSource(source,await liveSource(env,run)))return err(409,'Plan source changed. Refresh and review.');
-   return status(200,projected);
+   let manual_available=false;if(source&&account.access==='full'&&typeof env.CONSOLE_SHARED?.manualAssignmentStatus==='function'){try{manual_available=(await env.CONSOLE_SHARED.manualAssignmentStatus())?.available===true}catch{}}
+   if(!await recheck())return err(403,'Access denied');
+   return status(200,{...projected,...(source?{manual_available}:{})});
   }catch{return err(503,'Assignment planning unavailable')}
  }
 }
 export const assignmentPlan=createAssignmentPlanHandler();
+
+export async function portalManualAssignment(req,env){
+ const u=new URL(req.url),run=u.searchParams.get('run');
+ if(req.method!=='POST'||u.origin!==env.WORKFLOW_ORIGIN||req.headers.get('origin')!==u.origin||!scopeId(run)||draftId(run)||u.searchParams.getAll('run').length!==1||[...u.searchParams.keys()].some(k=>k!=='run')||req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return err(400,'Invalid manual assignment');
+ let body;try{body=await limitedJson(req,2048)}catch{return err(400,'Invalid manual assignment')}
+ if(!body||Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_source_review,expected_source_revision'||body.confirmed!==true||!assignmentId(body.assignment_id)||!(body.agent_id===null||agentId(body.agent_id))||!validRev(body.expected_source_revision)||!reviewToken(body.expected_source_review))return err(400,'Invalid manual assignment');
+ try{
+  const account=await currentAccount(req,env),cookie=readCookie(req);
+  if(!account||!cookie)return err(401,'Sign in required');if(!approved(account,true))return err(403,'Access denied');
+  const recheck=async()=>sameAccount(account,await currentAccount(req,env),true);
+  if(!await authorizedRun(env,run)||!await recheck())return err(403,'Access denied');
+  if(typeof env.CONSOLE_SHARED?.publishManualAssignment!=='function')return err(503,'Manual assignment unavailable');
+  // Private service rechecks exact current account and session in its own
+  // trusted binding immediately before the one guarded canonical Git write.
+  const r=await env.CONSOLE_SHARED.publishManualAssignment(run,body,{id:account.id,revision:account.revision,sessionHash:sessionHash(env,cookie)});
+  if(!await recheck())return err(403,'Access denied');
+  if(!r||![200,400,403,409,503].includes(r.status))return err(503,'Manual assignment unavailable');
+  if(r.status!==200)return err(r.status,r.status===409?'Exact source changed. Refresh and review.':r.status===403?'Access denied.':r.status===400?'Invalid manual assignment.':'Manual assignment unavailable or outcome unconfirmed. Refresh before another attempt.');
+  const j=r.body;
+  if(!j||j.ok!==true||!['committed','unchanged'].includes(j.publication)||j.assignment_id!==body.assignment_id||j.canonical_agent!==body.agent_id||!/^([a-f0-9]{40})$/.test(j.source_head||'')||j.execution_authorized!==false||j.source_revision!==body.expected_source_revision+(j.publication==='committed'?1:0))return err(503,'Manual assignment outcome unconfirmed');
+  return status(200,{ok:true,publication:j.publication,assignment_id:j.assignment_id,canonical_agent:j.canonical_agent,source_head:j.source_head,source_revision:j.source_revision,execution_authorized:false})
+ }catch{return err(503,'Manual assignment unavailable or outcome unconfirmed. Refresh before another attempt.')}
+}

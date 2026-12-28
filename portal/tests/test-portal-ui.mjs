@@ -154,7 +154,7 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
@@ -163,6 +163,7 @@ function makeHarness(html,path,ready){
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
   else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
   else if(path.startsWith('/api/assignment-plan?run='))r=opts.method==='POST'?await assignmentWrite:await assignmentResult;
+  else if(path.startsWith('/api/manual-assignment?run='))r=await manualWrite;
   else if(path.startsWith('/api/assignment-blueprint?format='))r=await blueprintResult;
   else if(path.startsWith('/api/users?status='))r=await userResult;
   else if(path==='/api/users'&&opts.method==='POST')r=await userWrite;
@@ -175,7 +176,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async(due=false)=>{if(due)new Script("scheduled.invalidate('assignment',{scope:assignmentScope()})").runInContext(context);return new Script('schedulePortalAssignments()').runInContext(context)},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async(due=false)=>{if(due)new Script("scheduled.invalidate('assignment',{scope:assignmentScope()})").runInContext(context);return new Script('schedulePortalAssignments()').runInContext(context)},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -473,37 +474,32 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
 console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held and unknown nonzero semantics, role/visibility and late logout guards; no extra resource/profile/provider requests');
 
 
-// A verified private projection of an existing live run is actionable without
-// account-wide sync or implicit mutation; explicit removal uses null CAS.
+// Live manual publication is one explicit canonical POST; private drafts remain separate.
 {
  const live=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
  const run={name:'verified-live-run',format:'short',revision:11,steps:[{id:'05-reference',state:'pending',agent:'Unassigned'},{id:'01-research',state:'pending',agent:'Unassigned'}]};
  live.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',runs:[run]}});
- const livePlan=(agent,rev)=>({...planFixture(run.name,agent,rev,11),source_review:'a'.repeat(64)});
- live.setAssignment({status:200,json:livePlan(null,0)});await live.open('refresh');await live.open('nav-assignments');await flush();
- const area=live.nodes['workspace-content'];let picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');
- assert(picker&&!picker.disabled);assert(picker.children.some(o=>o.value==='Gemini'&&!o.disabled));assert(picker.children.some(o=>o.value==='Claude'&&!o.disabled));assert(picker.children.find(o=>o.value==='Unverified').disabled);
- let count=live.requests.length;assert.equal((await live.pollAssignments()).status,'waiting');assert.equal(live.requests.length,count);
- let apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');picker.value='Gemini';picker.onchange();assert(!apply.disabled);assert.equal(live.requests.length,count,'opening and choosing never mutate');
- // Saved read with identical plan does not replace the live mobile picker.
- await live.pollAssignments(true);assert.strictEqual(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis'),picker);assert.equal(picker.value,'Gemini');
- live.setAssignmentWrite({status:200,json:livePlan('Gemini',1)});count=live.requests.length;await apply.onclick();await flush();
- assert.deepEqual(live.requests.slice(count).map(([path,o])=>[path,o.method]),[['/api/assignment-plan?run=verified-live-run','POST']]);assert.equal(JSON.parse(live.requests.at(-1)[1].body).expected_source_review,'a'.repeat(64));assert.match(area.textContent,/Assignment choice saved/);assert.match(area.textContent,/Saved choice · not dispatched/);
- picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');assert.equal(picker.value,'Gemini');assert(!picker.children.find(o=>o.value==='').disabled);
- picker.value='';picker.onchange();let remove=find(area,e=>e.tagName==='button'&&e.textContent==='Remove assignment');assert(remove&&!remove.disabled);
- live.setAssignmentWrite({status:200,json:livePlan(null,2)});count=live.requests.length;await remove.onclick();await flush();
- assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:null,expected_plan_revision:1,expected_source_revision:11,expected_source_review:'a'.repeat(64),confirmed:true});assert.equal(live.requests.length,count+1);assert.match(area.textContent,/Assignment removed/);
- picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');assert.equal(picker.value,'');assert(!picker.disabled);
- // Start a GET before the POST. A late GET cannot overwrite the confirmed choice.
- let release;live.setAssignment(new Promise(r=>release=r));const late=live.pollAssignments(true);await flush();
- picker.value='Claude';picker.onchange();apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');live.setAssignmentWrite({status:200,json:livePlan('Claude',3)});count=live.requests.length;await apply.onclick();await flush();assert.equal(live.requests.length,count+1);
- release({status:200,json:livePlan(null,2)});await late;assert.equal(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Claude');
- // Failed/mismatched POST never shows a successful change.
- picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');picker.value='Gemini';picker.onchange();apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');
- live.setAssignmentWrite({status:200,json:livePlan('Claude',4)});await apply.onclick();await flush();assert.match(area.textContent,/Assignment change not confirmed/);assert(!area.textContent.includes('Assignment choice saved'));
- live.setAssignment({status:200,json:livePlan('Claude',4)});await live.pollAssignments(true);assert.equal(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Claude');
+ const plan=(agent,source=11,head='a')=>{let p={...planFixture(run.name,null,0,source),source_review:'b'.repeat(64),source_head:head.repeat(40),manual_available:true};p.layers[0].assignments[0].canonical_agent=agent;return p};
+ const proof=(agent,source,head)=>({ok:true,publication:'committed',assignment_id:'reference-analysis',canonical_agent:agent,source_head:head.repeat(40),source_revision:source,execution_authorized:false});
+ live.setAssignment({status:200,json:{...plan(null),fresh:false}});await live.open('refresh');await live.open('nav-assignments');await flush();
+ const area=live.nodes['workspace-content'],pick=()=>find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis'),button=label=>find(area,e=>e.tagName==='button'&&e.textContent===label);
+ let picker=pick();assert(picker&&!picker.disabled,'long-idle saved source remains manually editable when writer is available');assert(!area.textContent.includes('Plan source not verified'));assert(picker.children.some(o=>o.value==='Gemini'&&!o.disabled));assert(picker.children.some(o=>o.value==='Claude'&&!o.disabled));assert(picker.children.find(o=>o.value==='Unverified').disabled);
+ let count=live.requests.length;assert.equal((await live.pollAssignments(true)).status,'idle');assert.equal(live.requests.length,count);
+ picker.value='Gemini';picker.onchange();let apply=button('Apply assignment');assert(!apply.disabled);assert.equal(live.requests.length,count);
+ live.setManualWrite({status:200,json:proof('Gemini',12,'c')});await apply.onclick();await flush();
+ assert.deepEqual(live.requests.slice(count).map(([path,o])=>[path,o.method]),[['/api/manual-assignment?run=verified-live-run','POST']]);assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:'Gemini',expected_source_revision:11,expected_source_review:'b'.repeat(64),confirmed:true});
+ assert.match(area.textContent,/Manual assignment published/);assert.match(area.textContent,/GitHub revision 12/);assert.match(area.textContent,/Recorded agent: Gemini/);assert.match(area.textContent,/No automatic agent dispatch/);assert(pick().disabled);
+ count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);
+ // Older asynchronous source cannot erase a confirmed record.
+ live.setAssignment({status:200,json:plan(null)});await button('Refresh plan').onclick();await flush();assert.match(area.textContent,/Recorded agent: Gemini/);assert.match(area.textContent,/Waiting for the confirmed GitHub revision/);
+ live.setAssignment({status:200,json:plan('Gemini',12,'c')});await button('Refresh plan').onclick();await flush();
+ picker=pick();assert.equal(picker.value,'Gemini');assert(!picker.disabled);picker.value='';picker.onchange();let remove=button('Remove assignment');assert(!remove.disabled);
+ count=live.requests.length;live.setManualWrite({status:200,json:proof(null,13,'d')});await remove.onclick();await flush();assert.equal(live.requests.length,count+1);assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:null,expected_source_revision:12,expected_source_review:'b'.repeat(64),confirmed:true});assert.match(area.textContent,/Manual assignment removed/);assert(!area.textContent.includes('Recorded agent: Gemini'));
+ live.setAssignment({status:200,json:plan(null,13,'d')});await button('Refresh plan').onclick();await flush();picker=pick();picker.value='Claude';picker.onchange();
+ live.setManualWrite({status:200,json:proof('Gemini',14,'e')});await button('Apply assignment').onclick();await flush();assert.match(area.textContent,/Publication not confirmed/);assert(!area.textContent.includes('Manual assignment published'));assert(pick().disabled);
+ live.setAssignment({status:200,json:plan(null,13,'d')});await button('Refresh plan').onclick();await flush();picker=pick();picker.value='Claude';picker.onchange();live.setManualWrite({status:409,json:{error:'stale'}});count=live.requests.length;await button('Apply assignment').onclick();await flush();assert.equal(live.requests.length,count+1);assert.match(area.textContent,/Assignment source changed/);
  await live.open('nav-runs');count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);
  await live.open('nav-assignments');await flush();live.visibility('hidden');count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);live.visibility('visible');await flush();
- live.setAssignment({status:403,json:{error:'denied'}});await live.pollAssignments(true);assert.match(area.textContent,/Assignment-plan access changed/);assert(!find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment'));
+ live.setAssignment({status:403,json:{error:'denied'}});await button('Refresh plan').onclick();await flush();assert.match(area.textContent,/Assignment-plan access changed/);assert(!button('Apply assignment'));
 }
-console.log('PASS: live account plan opens selectable options, explicit assign/remove one POST each, no fake confirmation, no late GET overwrite, hidden/inactive pause and 403 controls removed');
+console.log('PASS: canonical manual assign/remove one explicit POST each, exact revision proof, failed publication locked, no idle API reads, older source cannot erase confirmed record');

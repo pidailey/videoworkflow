@@ -45,7 +45,12 @@ canonical authorization before execution. Without the trusted signed receipt pat
 supply or infer that selection. In particular, legacy controller defaults and assignment-log
 receipts are not user choices in a different account. Existing live runs and
 assignments remain untouched. Availability remains `unknown` and capabilities
-unverified; no provider is substituted or automatically leased.
+unverified; no provider is substituted or automatically leased. A canonical
+`manual_external` handoff is only for the explicitly chosen agent's own chat.
+It is never a shadow selection or provider job: even a matching private
+selection receipt leaves `agent:null,selection_authorized:false,ready:false`
+with reason `manual_external_handoff`. The queue rejects scheduling claims
+bearing that marker.
 
 Owner approval requires the canonical recorded review quote, revision, and
 scope digest, with no synthesized or replayed receipt. The raw quote, report

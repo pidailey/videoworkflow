@@ -365,7 +365,10 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
                 **({"intake":run.state.get("intake")} if getattr(run,"intake",lambda:False)() else {}),
                 "reference": run.state.get("reference") if sid == "05-reference" else None,
                 "controller_blocked": bool(other_blockers)})
-            controller_ready[sid] = bool(state == "pending" and evidence_ok and gate_state in {"not_required","approved"} and not controller_blockers)
+            external = getattr(run,"manual",lambda:False)() and wf.manual_policy.external_step(run,sid)
+            # A manual external handoff may be ready for the human/agent chat,
+            # but can never be eligible for a provider-backed shadow job.
+            controller_ready[sid] = bool(not external and state == "pending" and evidence_ok and gate_state in {"not_required","approved"} and not controller_blockers)
             ready = False  # Set only after an authenticated signed receipt verifies.
             item = {"step_id": sid, "agent": None, "canonical_agent": canonical_agent,
                     "selection_revision": None, "selection_authorized": False,
@@ -373,7 +376,8 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
                     "gate_state": gate_state, "evidence_verified": evidence_ok, "ready": ready,
                     "input_digest": input_digest}
             if not ready and state in {"pending", "claimed", "blocked", "failed"}:
-                reason = ("canonical_assignment_unverified" if not assignment_ok else
+                reason = ("manual_external_handoff" if external else
+                          "canonical_assignment_unverified" if not assignment_ok else
                           "dependencies_incomplete" if not dependencies_ok else
                           "report_or_producer_unverified" if not reports_ok else
                           "artifact_sha_unverified" if not artifacts_ok else
@@ -392,7 +396,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
             selections = selection_verifier.verify(selection_receipts, run, steps, assignment_valid)
             for item in steps:
                 selected = selections.get(item["step_id"])
-                if selected is None:
+                if selected is None or item.get("blocked_reason") == "manual_external_handoff":
                     continue
                 item.update(agent=selected["agent_id"], selection_revision=selected["selection_revision"],
                             selection_authorized=True, ready=controller_ready[item["step_id"]])

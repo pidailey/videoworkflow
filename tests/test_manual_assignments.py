@@ -184,6 +184,125 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertTrue(all(s["agent"] is None for s in result["steps"] if s["step_id"]!="01-research"))
         self.assertEqual(before,(r.dir/"state.json").read_bytes())
 
+    def manual_intent(self,head,agent="Gemini",step="01-research"):
+        revision=self.run_obj().state["revision"]
+        quote=wf.manual_policy.manual_confirmation(step,None if agent=="Unassigned" else agent,revision)
+        self.assertEqual(self.invoke("assignment-intent","--mode","manual_external","--step",step,"--agent",agent,
+            "--expect-head",head,"--expect-revision",str(revision),"--owner-authorized","--quote",quote),0,self.error)
+        return json.loads(self.output),quote
+
+    def sign_manual(self,intent,**changes):
+        claim={**intent,"aud":wf.manual_policy.MANUAL_AUDIENCE,"account_id":ACCOUNT,
+               "selection_revision":1,"iat":1000,"exp":1200}
+        claim.update(changes)
+        encoded=base64.urlsafe_b64encode(json.dumps(claim,separators=(",",":")).encode()).rstrip(b"=")
+        sig=base64.urlsafe_b64encode(hmac.digest(bytes.fromhex("cd"*32),encoded,"sha256")).rstrip(b"=")
+        self.receipt.write_bytes(encoded+b"."+sig)
+        return self.receipt.read_text()
+
+    def assign_manual(self,head,agent,quote,*,step="01-research",env=None,stamp=1000):
+        with patch.dict(os.environ,{"MANUAL_HANDOFF_AUTH_SECRET":"cd"*32,"ORCHESTRATION_AUTH_SECRET":SECRET,
+                                    "ORCHESTRATION_ACCOUNT_ID":ACCOUNT,**(env or {})}),patch("scripts.assignment_policy.time.time",return_value=stamp):
+            return self.invoke("assign","--mode","manual_external","--step",step,"--agent",agent,
+                "--expect-head",head,"--expect-revision",str(self.run_obj().state["revision"]),
+                "--owner-authorized","--quote",quote,"--receipt-file",str(self.receipt))
+
+    def commit_again(self):
+        self.git("add",".");self.git("commit","-m","synthetic current handoff")
+        return self.git("rev-parse","HEAD").decode().strip()
+
+    def test_manual_external_is_durable_distinct_and_never_automatically_dispatched(self):
+        self.init();head=self.commit()
+        intent,quote=self.manual_intent(head)
+        token=self.sign_manual(intent)
+        # A valid manual receipt cannot be used as a capability receipt.
+        self.assertEqual(self.assign(head,agent="Gemini",quote=quote),2)
+        self.assertEqual(self.assign_manual(head,"Gemini",quote),0,self.error)
+        r=self.run_obj()
+        a=r.state["manual_assignments"]["01-research"]
+        self.assertEqual(a["mode"],"manual_external")
+        self.assertNotIn("capability_digest",a)
+        self.assertEqual(r.st("01-research")["state"],"pending")
+        self.assertEqual(r.state["assignment_log"][-1]["policy"],"manual-external-v5")
+        for marker in (token,"cd"*32,ACCOUNT):
+            self.assertNotIn(marker,json.dumps(r.state))
+        head=self.commit_again()
+        r=self.run_obj();r.head=head
+        r.tree={line.split("\t",1)[1]:line.split()[2] for line in self.git("ls-tree","-r","HEAD").decode().splitlines()}
+        class Session:
+            @contextlib.contextmanager
+            def snapshot(self,name): yield r
+        with patch("scripts.assignment_policy.time.time",return_value=999999),patch("pidailey.operations.discover",side_effect=AssertionError("unexpected provider probe")),patch("pidailey.operations.adapter",side_effect=AssertionError("unexpected provider call")):
+            self.assertTrue(wf.manual_policy.assignment_current(a))
+            self.assertFalse(wf.manual_policy.capability_current(a))
+            self.assertEqual([s["id"] for s in r.available()],["01-research"])
+            self.assertEqual(operations.dispatch(Session(),SimpleNamespace(channel="synthetic"),{"channel":"synthetic"},r.name,True),[])
+            preview=snapshot_from_run(r)
+            row=next(s for s in preview["steps"] if s["step_id"]=="01-research")
+            self.assertEqual(row["canonical_agent"],"Gemini")
+            self.assertTrue(row["evidence_verified"])
+            self.assertFalse(row["ready"])
+            self.assertEqual(row["blocked_reason"],"manual_external_handoff")
+            selection={"aud":"pidailey-assignment-selection-v1","account_id":ACCOUNT,"run_id":r.name,
+                       "assignment_id":"01-research","agent_id":"Gemini","selection_revision":1,
+                       "source_head":head,"source_revision":r.state["revision"],"input_digest":row["input_digest"],
+                       "iat":999999,"exp":1000100}
+            enc=base64.urlsafe_b64encode(json.dumps(selection,separators=(",",":")).encode()).rstrip(b"=")
+            sig=base64.urlsafe_b64encode(hmac.digest(bytes.fromhex(SECRET),enc,"sha256")).rstrip(b"=")
+            bridged=snapshot_from_run(r,selection_receipts=[(enc+b"."+sig).decode()],
+                    selection_verifier=TrustedSelectionVerifier(account_id=ACCOUNT,secret=SECRET))
+            selected=next(s for s in bridged["steps"] if s["step_id"]=="01-research")
+            self.assertFalse(selected["selection_authorized"])
+            self.assertIsNone(selected["agent"])
+            self.assertFalse(selected["ready"])
+            rev=str(r.state["revision"])
+            self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),2)
+            self.assertEqual(self.invoke("claim","--step","01","--agent","Gemini","--expect-revision","1"),2)
+            self.assertEqual(self.invoke("claim","--step","01","--agent","Gemini","--expect-revision",rev),0,self.error)
+        self.assertEqual(self.run_obj().st("01-research")["state"],"claimed")
+        self.commit_again()
+        # No silent active-claim override or clear, even though receipt is only a selection.
+        r=self.run_obj();head=self.git("rev-parse","HEAD").decode().strip()
+        quote=wf.manual_policy.manual_confirmation("01-research",None,r.state["revision"])
+        self.assertEqual(self.invoke("assignment-intent","--mode","manual_external","--step","01","--agent","Unassigned",
+            "--expect-head",head,"--expect-revision",str(r.state["revision"]),"--owner-authorized","--quote",quote),2)
+        self.assertEqual(self.invoke("release","--step","01","--expect-revision",str(r.state["revision"])),2)
+        self.assertEqual(self.invoke("release","--step","01","--expect-revision",str(r.state["revision"]),"--owner-authorized","--force"),0,self.error)
+        head=self.commit_again()
+        intent,quote=self.manual_intent(head,"Unassigned");self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"Unassigned",quote),0,self.error)
+        cleared=self.run_obj()
+        self.assertIsNone(cleared.state["manual_assignments"]["01-research"])
+        self.assertIsNone(cleared.state["assignment_log"][-1]["to"])
+        self.assertEqual(cleared.st("01-research")["state"],"pending")
+        self.assertEqual(cleared.available(),[])
+
+    def test_manual_external_receipt_scope_expiry_and_configured_roster(self):
+        self.init();head=self.commit()
+        before=self.run_obj().state
+        intent,quote=self.manual_intent(head,"Gemini")
+        for change in ({"aud":wf.manual_policy.AUDIENCE},{"account_id":"other"},{"agent_id":"Claude"},
+                       {"assignment_id":"03-script"},{"source_head":"e"*40},{"source_revision":2},
+                       {"input_digest":"e"*64},{"owner_quote_sha256":"e"*64},{"selection_revision":True},
+                       {"iat":600,"exp":900},{"iat":1000,"exp":1400},{"capability_verified":True},{"capability_digest":"e"*64}):
+            with self.subTest(change=change):
+                self.sign_manual(intent,**change)
+                self.assertEqual(self.assign_manual(head,"Gemini",quote),2)
+                self.assertEqual(self.run_obj().state,before)
+        self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"Gemini",quote,env={"MANUAL_HANDOFF_AUTH_SECRET":SECRET}),2)
+        self.assertEqual(self.assign_manual(head,"Gemini","Different quote"),2)
+        self.assertEqual(self.assign_manual(head,"Gemini",quote,stamp=1201),2)
+        # Every configured candidate is selectable and can be explicitly changed
+        # while pending, with fresh independent review/receipt for each mutation.
+        for agent in ("Gemini","Claude","ChatGPT","Muse/Subhajit","Unassigned"):
+            intent,quote=self.manual_intent(head,agent)
+            self.sign_manual(intent)
+            self.assertEqual(self.assign_manual(head,agent,quote),0,self.error)
+            self.assertEqual(self.run_obj().steps["01-research"]["agent"],None if agent=="Unassigned" else agent)
+            self.assertEqual(self.run_obj().st("01-research")["state"],"pending")
+            head=self.commit_again()
+
     def test_modified_source_checkout_cannot_issue_current_assignment_intent(self):
         self.init();head=self.commit()
         self.sign(self.intent(head))

@@ -13,9 +13,9 @@ Legacy v2–v4 default steps: 02-hooks, 04-critic, 10-package. For v5, only your
 ## Your setup (only yours)
 - GitHub connector for this repo. Standalone video analysis also requires the Codevideo setup.
 
-New v5 run: no layer has a default agent. Create only on explicit owner instruction with `workflow.py init --run <run> --format <format> --owner-authorized --quote "<exact owner words>"` and the chosen direction/reference flags (no --agent). Await a verified account-scoped manual assignment and capability receipt via the native controller before any claim. The historical lanes below are v2–v4 defaults only; follow the assigned role file and packet for v5.
+New v5 run: no layer has a default agent. Create only on explicit owner instruction with `workflow.py init --run <run> --format <format> --owner-authorized --quote "<exact owner words>"` and the chosen direction/reference flags (no --agent). Await an explicit canonical assignment. A persisted manual_external assignment is a handoff to your own chat, not an API capability or automatic claim; no separate provider receipt is needed. For an automated route only, a fresh trusted capability receipt is required. Fetch current main/state before every claim (v5 --expect-revision from the reviewed state). The historical lanes below are v2–v4 defaults only; follow the assigned role file and packet for v5.
 
-New intake recommendations (Short/Video, suggestions only): 02-hooks, 03-script, 10-package. All layers start Unassigned; never claim on advice alone. Claude suggestions limited to 04 critic and optional 11 QA. Confirm actual capabilities; use the assigned role, not a historical lane.
+New intake recommendations (Short/Video, suggestions only): 02-hooks, 03-script, 10-package. All layers start Unassigned; never claim on advice alone. Claude suggestions limited to 04 critic and optional 11 QA. Verify actual tools and evidence for your assigned role; a manual external handoff does not prove automated capability. Use the assigned role, not a historical lane.
 
 ## Tools (use from the start)
 - Use Composio from your first action: `COMPOSIO_MULTI_EXECUTE_TOOL` for GitHub reads and writes, `COMPOSIO_REMOTE_BASH_TOOL` to run commands and scripts. Do not wait to be told.

@@ -163,6 +163,9 @@ class Run:
                 raise Err("v5 controller revision journal mismatch")
             if set(self.state.get("steps",{}))!=set(self.steps): raise Err("v5 step graph differs from state")
             for sid,v in self.state["steps"].items():
+                record=self.state["manual_assignments"][sid]
+                if manual_policy.external(record) and record["source_revision"] >= self.state["revision"]:
+                    raise Err("manual external record must follow its reviewed revision")
                 if v["state"] in ("claimed","done"): check_agent(self.steps[sid],v.get("agent"))
                 if v["state"]=="blocked" and not self.steps[sid].get("agent"): raise Err("unassigned v5 layer cannot be blocked by an agent")
         return self
@@ -262,7 +265,7 @@ class Run:
             record=self.state["manual_assignments"][s["id"]]
             if not s.get("agent") or record is None:
                 out.insert(0,"manual agent assignment required")
-            elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.capability_current(record):
+            elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.assignment_current(record):
                 out.insert(0,"fresh verified agent capability required")
         if self.intake() and s["id"] != "05-reference":
             if not self.state["intake"].get("topic_confirmed") or not self.state.get("topic"):
@@ -933,9 +936,11 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     cmds["reassign"].add_argument("--quote", required=True, help="owner's exact approval words or delegated Console receipt")
     cmds["init"].add_argument("--quote", default="", help="exact owner authorization for new v5 run")
     for name in ("assign","assignment-intent"):
-        cmds[name].add_argument("--quote", required=True, help="owner's exact authorization of selected agent")
+        cmds[name].add_argument("--quote", required=True, help="exact owner or structured Full Access authorization")
         cmds[name].add_argument("--expect-head", required=True, help="exact reviewed canonical source SHA")
-    cmds["assign"].add_argument("--receipt-file", required=True, help="private signed capability receipt outside repository")
+        cmds[name].add_argument("--mode", choices=(manual_policy.CAPABILITY,manual_policy.MANUAL_EXTERNAL),
+                                default=manual_policy.CAPABILITY, help="manual_external never authorizes automatic dispatch; use --agent Unassigned only in this mode")
+    cmds["assign"].add_argument("--receipt-file", required=True, help="private signed receipt for the selected mode, outside repository")
     cmds["reject"].add_argument("--reason", required=True)
     a = cmds["artifact"]; a.add_argument("action", choices=["add", "verify"]); a.add_argument("--agent", required=True); a.add_argument("--id", required=True)
     a.add_argument("--type"); a.add_argument("--file"); a.add_argument("--location"); a.add_argument("--source", default=""); a.add_argument("--license", default="")
@@ -1187,13 +1192,16 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if not x.owner_authorized or not x.quote.strip() or rev is None: raise Err("exact owner authorization and --expect-revision required")
                 s=r.step(x.step);sid=s["id"];quote=x.quote.strip()
                 head=manual_policy.checkout_head(r.root,x.expect_head,r.name)
-                intent_sha=manual_policy.intent(r,sid,x.agent,head,quote)
+                external=x.mode==manual_policy.MANUAL_EXTERNAL
+                agent=None if external and x.agent=="Unassigned" else x.agent
+                intent_sha=manual_policy.intent(r,sid,agent,head,quote,x.mode)
                 if x.cmd=="assignment-intent":
-                    print(json.dumps({"run_id":r.name,"assignment_id":sid,"agent_id":x.agent,"source_head":head,"source_revision":rev,"input_digest":intent_sha}));return 0
-                record=manual_policy.verify_file(r,sid,x.agent,head,quote,x.receipt_file)
+                    print(json.dumps({"run_id":r.name,"assignment_id":sid,"agent_id":agent,"source_head":head,"source_revision":rev,"input_digest":intent_sha,
+                                      **({"owner_quote_sha256":manual_policy.hash_text(quote)} if external else {})}));return 0
+                record=manual_policy.verify_file(r,sid,agent,head,quote,x.receipt_file,x.mode)
                 record["at"]=stamp
-                r.state["manual_assignments"][sid]=record
-                r.state.setdefault("assignment_log",[]).append({"step":sid,"from":s["agent"],"to":x.agent,"quote":quote,"at":stamp,"policy":"manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
+                r.state["manual_assignments"][sid]=record if agent is not None else None
+                r.state.setdefault("assignment_log",[]).append({"step":sid,"from":s["agent"],"to":agent,"quote":quote,"at":stamp,"policy":manual_policy.MANUAL_LOG_POLICY if external else "manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
                 r.use(r.state.get("format","short"));r.save();print(handoff(r))
             elif x.cmd == "reassign":
                 if r.manual(): raise Err("v5 reassignment requires fresh signed manual assign command")

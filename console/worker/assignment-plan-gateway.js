@@ -1,6 +1,7 @@
 // Same-origin Console three-role private plan bridge. No public fallback.
 import {MONITOR_SESSION_FROM,MONITOR_SESSION_WHERE,monitorSessionBindings,driveRosterBounds} from './monitor.js';
 import {readLivePlanSource,sameLiveSource} from './live-plan-source.js';
+import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 const enc=new TextEncoder(), dec=new TextDecoder();
 const BOUNDS=131072;
 const scopeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
@@ -13,7 +14,7 @@ const status=(code,body)=>Response.json(body,{status:code,headers:{'cache-contro
 const err=(code,message)=>status(code,{ok:false,error:message});
 const b64url=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const hashHex=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
-async function planPrincipal(env,actor){
+export async function planPrincipal(env,actor){
  if(actor?.scope==='owner'&&actor.role==='full'&&actor.profile===null){
   if(!scopeId(env.ORCHESTRATION_OWNER_ACCOUNT_ID))return null;
   const account='console-master-'+await hashHex(env.ORCHESTRATION_OWNER_ACCOUNT_ID);return {account,role:'planner'}
@@ -71,6 +72,14 @@ export async function assignmentPlanGateway(req,env,actor,body,recheck){
   if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
   if(!await recheck())return err(403,'Access denied');
   if(source&&!sameLiveSource(source,await readLivePlanSource(env.DB,run)))return err(409,'Plan source changed. Refresh and review.');
-  return status(200,projected);
+  return status(200,{...projected,...(source?{manual_available:actor.role==='full'&&manualAssignmentAvailable(env)}:{})});
  }catch{return err(503,'Assignment planning unavailable')}
+}
+
+export async function consoleManualAssignment(req,env,actor,body,recheck){
+ const u=new URL(req.url),run=u.searchParams.get('run');
+ if(req.method!=='POST'||req.headers.get('origin')!==u.origin||!scopeId(run)||u.searchParams.getAll('run').length!==1||[...u.searchParams.keys()].some(k=>k!=='run'))return err(400,'Invalid manual assignment');
+ if(!actor||actor.role!=='full'||!['owner','drive'].includes(actor.scope)||typeof recheck!=='function'||!await recheck())return err(403,'Access denied');
+ const principal=await planPrincipal(env,actor);if(!principal||principal.role!=='planner')return err(403,'Access denied');
+ return canonicalManualAssign(env,run,body,{accountId:principal.account,recheck})
 }

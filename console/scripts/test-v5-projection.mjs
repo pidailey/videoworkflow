@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {projectRunCreative} from '../worker/creative-projection.js';
+import {manualAssignment,manualReady} from '../worker/manual-assignment.js';
 const sha=v=>createHash('sha256').update(v).digest('hex'),canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
 const stamp='2026-01-01T00:00:00+00:00',privateQuote='PRIVATE synthetic owner quote',report='b'.repeat(64);
 const rec={agent:'Muse/Subhajit',source_head:'a'.repeat(40),source_revision:1,selection_revision:1,input_digest:'c'.repeat(64),capability_digest:'d'.repeat(64),receipt_sha256:'e'.repeat(64),owner_quote_sha256:sha(privateQuote),iat:1,exp:300,at:stamp};
@@ -13,6 +14,24 @@ const selected=structuredClone(base);selected.manual_assignments['05-reference']
 p=projectRunCreative(selected);assert.equal(p.steps['05-reference'].agent,'Muse/Subhajit');assert.equal(p.creative.style_manifest.digest,selected.creative.style_manifest.digest);assert.equal(p.assignment_log[0].quote,undefined);assert.deepEqual(projectRunCreative(p),p);
 for(const change of [r=>r.assignment_log[0].quote='mismatched',r=>r.creative.style_manifest.digest='9'.repeat(64),r=>r.creative.style_manifest.records.style.path='PRIVATE',r=>delete r.creative.style_manifest,r=>r.steps['05-reference'].report_sha256='f'.repeat(64),r=>r.manual_assignments['05-reference']=null,r=>r.manual_assignments['05-reference'].exp=999,r=>r.steps['05-reference'].agent='Claude',r=>r.manual_assignments['extra']=null]){
  const r=structuredClone(selected);change(r);assert.throws(()=>projectRunCreative(r),/Invalid creative run projection/);
+}
+// The distinct external mode is durable after the signing window, never
+// contains a capability claim, and still requires a matching authorization.
+const ext=structuredClone(base),extQuote='Full Access confirmed manual handoff of 05-reference to Gemini at revision 1';
+const {capability_digest,...rest}=rec;const external={...rest,agent:'Gemini',mode:'manual_external',owner_quote_sha256:sha(extQuote)};
+ext.manual_assignments['05-reference']=external;
+ext.assignment_log=[{step:'05-reference',from:null,to:'Gemini',quote:extQuote,at:stamp,policy:'manual-external-v5',source_revision:1,receipt_sha256:external.receipt_sha256}];
+const ep=projectRunCreative(ext);
+assert.equal(ep.manual_assignments['05-reference'].mode,'manual_external');
+assert.equal(ep.manual_assignments['05-reference'].capability_digest,undefined);
+assert.equal(ep.assignment_log[0].quote,undefined);
+assert.equal(ep.steps['05-reference'].state,'pending');
+assert.equal(manualAssignment(ep,'05-reference').agent,'Gemini');
+assert.equal(manualReady(ep,'05-reference',999999),true);
+assert.deepEqual(projectRunCreative(ep),ep);
+for(const change of [r=>r.assignment_log[0].policy='manual-v5',r=>r.manual_assignments['05-reference'].capability_digest=capability_digest,
+ r=>r.manual_assignments['05-reference'].mode='unknown',r=>r.assignment_log[0].quote='Wrong',r=>r.manual_assignments['05-reference'].exp=999]){
+ const r=structuredClone(ext);change(r);assert.throws(()=>projectRunCreative(r),/Invalid creative run projection/);
 }
 const v4={...base,version:4,creative:{mode:'reference'}};assert.deepEqual(projectRunCreative(v4).creative,{mode:'reference'});
 console.log('PASS v5 safe projection: all unassigned, private field redaction, exact manual authorization+style digest, alias, idempotence, malformed rejection, legacy v4');

@@ -32,7 +32,7 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
   if(!states.has(s.state)||typeof s.id!=='string'||!/^\d\d-[a-z0-9-]{1,40}$/.test(s.id)||!Array.isArray(s.deps))throw Error('Invalid canonical step');
   const record=manualAssignment(r,s.id),canonical_agent=known.has(record?.agent)?record.agent:null;
   // A record is informational. A display plan never issues or refreshes proof.
-  return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
+  return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
  });
  // The actual v5 graph comes from the same statusFor used by the Console.
  return {run_id:run,source_head:o.sha,source_revision:r.revision,generation:life.generation,observed_at:stamp,steps};

@@ -23,7 +23,7 @@ assert(html.includes('Ask Subhajit for an Encryption Key.'));
 assert(html.includes('src="/logo.png"'));assert(html.includes('background:#000'));
 assert(html.includes('data-tab="assignments"'));assert(html.includes('data-tab="live"'));
 assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'));
-assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,LIVE_POLL_MS=30000'));assert(app.includes('ASSIGNMENT_POLL_MS=3000,ASSIGNMENT_BACKOFF_MS=30000'));
+assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,LIVE_POLL_MS=30000'));assert(app.includes('ASSIGNMENT_REVIEW_MS=30000,ASSIGNMENT_BACKOFF_MS=30000'));
 assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
 const statsCode=app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
@@ -144,7 +144,7 @@ await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches
 await vm.runInContext('refreshInfra(false)',statsContext);assert.equal(apiFetches.length,1);statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,1);statsContext.data.role=statsContext.data.monitorAccess='read_only';await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,2);statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.tab='cloudflare';
 
 
-// Polling gates: no API reads while hidden/offline; normal dashboard uses 30 seconds, independent private-plan reads use 3 seconds.
+// Polling gates: no API reads while hidden/offline; normal dashboard uses 30 seconds, assignment review reads only occur explicitly.
 const timingCode=app.slice(app.indexOf('const POLL_MS='),app.indexOf('let data=null'));
 const timing=vm.createContext({navigator:{onLine:true},document:{visibilityState:'visible'},tab:'dashboard',data:{requests:[]},pollError:false});
 vm.runInContext(timingCode,timing);
@@ -554,9 +554,9 @@ relayVisible=true;
 let releaseRelay;
 rctx.window.studioFetch=()=>new Promise(resolve=>releaseRelay=resolve);
 const lateRelay=vm.runInContext('readOwnerMaintenance(true)',rctx);
-rctx.$=()=>null;rctx.clearAssignmentPlan=()=>{};rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';rctx.data.role='none';vm.runInContext('clearPrivateDesk()',rctx);
+rctx.$=()=>null;rctx.clearAssignmentPlan=()=>{};rctx.manualResults=new Map([['fixture',{canonical_agent:'Claude'}]]);rctx.manualResultScope='fixture';rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';rctx.data.role='none';vm.runInContext('clearPrivateDesk()',rctx);
 releaseRelay({ok:true,json:async()=>relayFixture});await lateRelay;
-assert.equal(vm.runInContext('relay',rctx),null);assert.equal(vm.runInContext('rotationStatus',rctx),null);
+assert.equal(rctx.manualResults.size,0);assert.equal(rctx.manualResultScope,'');assert.equal(vm.runInContext('relay',rctx),null);assert.equal(vm.runInContext('rotationStatus',rctx),null);
 assert.equal(vm.runInContext('relayAt',rctx),0);assert.equal(vm.runInContext('rotationAt',rctx),0);
 rctx.accessMode='owner';rctx.data.role='full';rctx.Date=Date;
 console.log('PASS: Users/Recovery-only saved maintenance polling, no provider-health tab, truthful freshness, independent rotation status, owner-epoch late response rejection.');

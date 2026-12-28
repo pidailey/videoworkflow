@@ -193,6 +193,24 @@ class ExactSnapshotTests(unittest.TestCase):
         self.assertEqual(p["intake"],{"version":1,"topic_confirmed":False,"direction_authorized":True})
         self.assertNotIn(b"PRIVATE",encoded);self.assertNotIn(b"example.test",encoded)
         self.assertEqual(project_creative_run(p),p)
+        # Manual external is durable and distinctly projected without
+        # exposing the structured confirmation or pretending capability.
+        ext_quote = "Full Access confirmed manual handoff of 05-reference to Gemini at revision 1"
+        del rec["capability_digest"]
+        rec.update(mode="manual_external", agent="Gemini",
+                   owner_quote_sha256=hashlib.sha256(ext_quote.encode()).hexdigest())
+        state["assignment_log"][0].update(policy="manual-external-v5", to="Gemini", quote=ext_quote)
+        (d/"state.json").write_text(json.dumps(state))
+        out,encoded=build(self.root,self.commit());m=out["snapshot"]["runs"][0]
+        self.assertEqual(m["manual_assignments"]["05-reference"]["mode"],"manual_external")
+        self.assertNotIn("capability_digest",m["manual_assignments"]["05-reference"])
+        self.assertEqual(m["steps"]["05-reference"]["state"],"pending")
+        self.assertNotIn(ext_quote.encode(),encoded)
+        self.assertEqual(project_creative_run(m),m)
+        state["assignment_log"][0]["policy"]="manual-v5"
+        (d/"state.json").write_text(json.dumps(state))
+        with self.assertRaises(SnapshotError): build(self.root,self.commit())
+        state["assignment_log"][0]["policy"]="manual-external-v5"
         state["assignment_log"][0]["quote"]="mismatch"
         (d/"state.json").write_text(json.dumps(state))
         with self.assertRaises(SnapshotError): build(self.root,self.commit())

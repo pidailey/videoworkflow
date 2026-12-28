@@ -33,6 +33,9 @@ def execute_live(a, session, j, cfg, data):
         return session.brief(a.run)
     if t == "prepare":
         def check_step(current, step):
+            if wf.manual_policy.external_step(current,step["id"]):
+                return dict(mode=wf.manual_policy.MANUAL_EXTERNAL,errors=current.blockers(step),model=None,
+                            eligible_cover_for_owner_review=[])
             def probe(item):
                 return operations.adapter(cfg, "artifact", {"run": a.run, "artifact": item})
 
@@ -142,6 +145,8 @@ def execute_live(a, session, j, cfg, data):
                 ):
                     return row
             raise ValueError("no intact checkpoint for current claim and revision")
+        if t == "preflight" and wf.manual_policy.external_step(run,run.step(a.step)["id"]):
+            return operations.preflight(run,a.step,cfg,[],[],j.dir)
         health = operations.check_health(
             run, lambda item: operations.adapter(cfg, "artifact", {"run": a.run, "artifact": item}),
             kinds=None if t == "health" else run.step(a.step).get("needs", []),

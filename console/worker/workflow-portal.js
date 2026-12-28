@@ -4,13 +4,14 @@ import {projectCloudflare} from './monitor.js';
 import {manualV5,manualAssignment,manualReady} from './manual-assignment.js';
 import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
+import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 const agents=new Set(['Gemini','ChatGPT','Muse','Claude','Unassigned']);
 // Canonical workflow step assignments, matching studio.statusFor (including clip-specific assignments).
 const defaultAgents=Object.freeze({'01-research':'Gemini','02-hooks':'ChatGPT','03-script':'Gemini','04-critic':'ChatGPT','05-reference':'Muse','06-art':'Claude','07-voice':'Gemini','08-motion':'Muse','09-render-qa':'Muse','10-package':'ChatGPT','11-quality-check':'Muse','12-upload':'Claude'});
 function assignedAgent(r,id,s){
- if(manualV5(r))return {agent:manualAssignment(r,id)?.agent||"Unassigned"};
+ if(manualV5(r)){const a=manualAssignment(r,id);return {agent:a?.agent||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}};
  const v=s.agent||r.agent_overrides?.[id]||(r.format==='clip'&&['01-research','03-script'].includes(id)?'Muse':Object.hasOwn(defaultAgents,id)?defaultAgents[id]:'Unassigned');
  return agents.has(v)?{agent:v}:{};
 }
@@ -21,7 +22,7 @@ const response=(body,status=200)=>new Response(JSON.stringify(body),{status,head
 export function projectSharedRuns(payload){
  if(typeof payload!=='string'||payload.length>500000)return null;let data;try{data=JSON.parse(payload)}catch{return null}
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
- const runs=[];for(const r of data.runs){if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',steps})}
+ const runs=[];for(const r of data.runs){if(!safeName(r?.run)||!r.steps||typeof r.steps!=='object'||Array.isArray(r.steps))continue;const steps=Object.entries(r.steps).slice(0,30).flatMap(([id,s])=>/^[a-z0-9-]{1,50}$/.test(id)&&stepStates.has(s?.state)?[{id,state:manualV5(r)&&s.state==="ready"&&!manualReady(r,id)?"pending":s.state,...assignedAgent(r,id,s)}]:[]);runs.push({name:r.run,format:['short','video','clip'].includes(r.format)?r.format:'workflow',...(Number.isSafeInteger(r.version)&&r.version>=2&&r.version<=5?{version:r.version}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps})}
  return {runs};
 }
 // Remove private resource-level details from the already validated monitor snapshot.
@@ -41,6 +42,14 @@ export function projectSharedResources(row){
 export class WorkflowSharedRuns extends WorkerEntrypoint {
  async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const safe=projectSharedRuns(row?.payload);if(!safe)return null;return {...safe,runFreshness:await runFreshness(this.env.DB,JSON.parse(row.payload).runs)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
+ async manualAssignmentStatus(){return {available:manualAssignmentAvailable(this.env)}}
+ async publishManualAssignment(run,body,auth){
+  // Private named service-binding RPC, independent of public browser routes.
+  // Only the hashed session verifier is forwarded, never cookie/password.
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{ok:false,error:'Access denied.'}};
+  const recheck=async()=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id};
+  const r=await canonicalManualAssign(this.env,run,body,{accountId:'portal-'+auth.id,recheck});return {status:r.status,body:await r.json()}
+ }
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
 }
 // Both master-key and verified Drive Full sessions map to the same logical Full role.

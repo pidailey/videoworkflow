@@ -24,10 +24,72 @@ agent. Do not pass `--agent` during v5 initialization. The step set remains
 unassigned until individually authorized; the optional reference layer is
 skipped by the existing rules when there is no reference.
 
-## Explicit per-layer assignment
+## Explicit manual external handoff (Full Access live-run control)
+
+The configured trusted publisher accepts a **confirmed** Full-account action on a
+pending layer of an actual current v5 run. It verifies the current canonical Git
+head/revision, native state and configured candidate roster. A successful write
+is a single exact-head commit to main, which makes the shared assignment
+visible to every approved reader on refresh. Private drafts remain separate.
+No account identity, credential or raw receipt is published.
+
+The canonical manual external record has `mode: "manual_external"`, a source
+head/revision, intent and confirmation/receipt digests, selection revision,
+issue/expiry and recorded time. It has **no capability_digest**. Its matching
+audit log has `policy: "manual-external-v5"` and the structured confirmation
+`Full Access confirmed manual handoff of STEP to AGENT at revision N`
+(not a fabricated literal owner statement). The private proof has separate
+audience `pidailey-controller-manual-handoff-v1` and separate
+`MANUAL_HANDOFF_AUTH_SECRET` HMAC key. Only the trusted server may sign it; the
+private `ORCHESTRATION_ACCOUNT_ID` is not stored in Git. The exact claims
+are `aud, account_id, run_id, assignment_id, agent_id, selection_revision,
+source_head, source_revision, input_digest, owner_quote_sha256, iat, exp`.
+The intent digest binds the exact head, raw state, artifact registry, configured
+policy, selected step/agent, revision, confirmation hash and manual mode. The
+receipt expires within five minutes **before consumption**; after committed,
+the assignment survives that expiry until explicitly changed. It is not a
+provider availability or capability proof.
+
+When using the native controller with a separately trusted manual publisher
+receipt, use the existing commands with `--mode manual_external`:
+
+```sh
+python scripts/workflow.py assignment-intent --mode manual_external \
+  --run RUN --step STEP --agent AGENT --owner-authorized \
+  --quote 'Full Access confirmed manual handoff of STEP to AGENT at revision N' \
+  --expect-head SHA --expect-revision N
+python scripts/workflow.py assign --mode manual_external \
+  --run RUN --step STEP --agent AGENT --owner-authorized \
+  --quote 'Full Access confirmed manual handoff of STEP to AGENT at revision N' \
+  --expect-head SHA --expect-revision N --receipt-file /private/manual-receipt
+```
+
+Use exact configured candidate names. All configured agents may be explicitly
+selected, never automatically. To clear a pending assignment use
+`--agent Unassigned` and the matching confirmation, which binds a null target.
+It records a new revision and a clear event; no prior receipt is replayed.
+Claimed, done, blocked and skipped steps cannot be changed by the pending
+assignment control. Release/recovery of a claimed or blocked step requires the
+existing explicit owner procedure, then a fresh separate manual choice.
+
+A manual external assignment **does not claim the step or dispatch any job**.
+Open the selected agent's actual chat and have it read fresh canonical state
+and registry, prepare the assigned packet, verify evidence and all independent
+gates, then explicitly claim with `--expect-revision N` and an exact fresh
+source commit/expected-head write. Use the actual configured agent, never
+impersonate another chat. Report/artifact verification, approvals, render
+provenance and publication rules remain unchanged. Do not infer actual provider
+activity, results or entitlement from the assignment. If an agent lacks tools
+needed for its assigned task, report the genuine blocker.
+
+The manual publisher must be configured with the dedicated credential and
+receipt key; without them the action is unavailable, not a private-planning
+success or an automatic-provider fallback.
+
+## Automated capability assignment (separate existing mode)
 
 An authenticated account's manual selection in the shadow coordinator is not
-an assignment in the public production controller. For v5, the owner must
+an assignment in the public production controller. For capability-backed v5 work, the owner must
 authorize the selected configured agent for the precise pending step, on the
 fresh current revision and committed canonical main SHA, and a trusted issuer
 must verify that agent's actual capability for the step.
@@ -75,8 +137,7 @@ verify source HEAD/revision in its claim transaction.
 **Current integration boundary:** the shadow coordinator issues signed
 account-scoped planning receipts; the genuine controller assignment/capability
 issuer is not yet connected. The [private issuer helper](ISSUER.md) has tested code only and requires a real account-specific provider adapter and trusted current administrative/selection resolver. No test receipt, inferred provider availability,
-or planning receipt is a production capability proof. New v5 layers correctly
-remain blocked until a trusted issuer is available. The synthetic tests verify
+or planning receipt is a production capability proof. New v5 layers cannot use the automated path until a trusted provider issuer is available. Manual external handoffs use the separate trusted publisher described above, not this capability gate. The synthetic tests verify
 the native enforcement, not any deployed provider integration or actual
 capability. Do not manually edit the public state to bypass this boundary.
 

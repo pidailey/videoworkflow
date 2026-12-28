@@ -74,6 +74,7 @@ assert.equal((await call('POST','/v1/runs/snapshot','owner',undefined,snapshot))
 assert.equal((await ingest({...snapshot,steps:[...initial.slice(0,1),authorized(initial[1],'Gemini',1),initial[2]]})).status,400,'dependency cannot be bypassed');
 assert.equal((await ingest({...snapshot,steps:[{...initial[0],deps:['02-hooks']},...initial.slice(1)]})).status,400,'cycle rejected');
 assert.equal((await ingest({...snapshot,steps:[authorized(initial[0],'Muse/Subhajit',1),...initial.slice(1)]})).status,409,'trusted snapshot alone cannot invent manual selection');
+assert.equal((await ingest({...snapshot,steps:[{...authorized(initial[0],'Muse/Subhajit',1),blocked_reason:'manual_external_handoff'},...initial.slice(1)]})).status,400,'manual external handoff can never be a scheduling proof');
 const first=await ingest(snapshot);assert.equal(first.status,200,JSON.stringify(first));assert.equal(first.data.queued,0);
 assert.equal((await ingest(snapshot)).data.unchanged,true);
 assert.equal((await ingest({...snapshot,state_digest:'c'.repeat(64),observed_at:t+1})).status,409);

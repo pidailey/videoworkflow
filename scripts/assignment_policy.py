@@ -16,12 +16,33 @@ import subprocess
 import time
 
 VERSION = 5
+MANUAL_EXTERNAL = "manual_external"
+CAPABILITY = "capability"
+MANUAL_AUDIENCE = "pidailey-controller-manual-handoff-v1"
+MANUAL_LOG_POLICY = "manual-external-v5"
 AUDIENCE = "pidailey-controller-assignment-v1"
 FIELDS = {"aud","account_id","run_id","assignment_id","agent_id","selection_revision",
           "source_head","source_revision","input_digest","capability_verified",
           "capability_digest","iat","exp"}
+MANUAL_FIELDS = (FIELDS - {"capability_verified", "capability_digest"}) | {"owner_quote_sha256"}
 RECORD_FIELDS = {"agent","source_head","source_revision","selection_revision","input_digest",
                  "capability_digest","receipt_sha256","owner_quote_sha256","iat","exp","at"}
+
+
+MANUAL_RECORD_FIELDS = (RECORD_FIELDS - {"capability_digest"}) | {"mode"}
+
+
+def external(record):
+    return isinstance(record, dict) and record.get("mode") == MANUAL_EXTERNAL
+
+
+def external_step(run, sid):
+    return run.manual() and external(run.state["manual_assignments"][sid])
+
+
+def manual_confirmation(sid, agent, revision):
+    """Structured proof of an explicit Full Access confirmation, not a literal quote."""
+    return f"Full Access confirmed manual handoff of {sid} to {agent or 'Unassigned'} at revision {revision}"
 
 
 def digest(value):
@@ -55,10 +76,12 @@ def assignment_record(state, sid, roster):
     record = assignments[sid]
     if record is None:
         return None
-    if not isinstance(record,dict) or set(record)!=RECORD_FIELDS or record["agent"] not in roster:
+    is_external = external(record)
+    fields = MANUAL_RECORD_FIELDS if is_external else RECORD_FIELDS
+    if not isinstance(record,dict) or set(record)!=fields or record["agent"] not in roster:
         raise ValueError("invalid manual assignment record")
     if not hex_value(record["source_head"],40) or any(not hex_value(record[k],64) for k in (
-            "input_digest","capability_digest","receipt_sha256","owner_quote_sha256")):
+            "input_digest","receipt_sha256","owner_quote_sha256") + (() if is_external else ("capability_digest",))):
         raise ValueError("invalid manual assignment digest")
     if any(type(record[k]) is not int for k in ("source_revision","selection_revision","iat","exp")) or not (
         1<=record["source_revision"]<=state["revision"] and record["selection_revision"]>=1 and
@@ -66,17 +89,24 @@ def assignment_record(state, sid, roster):
         raise ValueError("invalid manual assignment freshness record")
     log=[e for e in state.get("assignment_log",[]) if e.get("step")==sid]
     entry=log[-1] if log else {}
-    if (entry.get("policy")!="manual-v5" or entry.get("to")!=record["agent"]
+    if (entry.get("policy")!=(MANUAL_LOG_POLICY if is_external else "manual-v5") or entry.get("to")!=record["agent"]
             or entry.get("source_revision")!=record["source_revision"] or entry.get("at")!=record["at"]
             or entry.get("receipt_sha256")!=record["receipt_sha256"]
             or not isinstance(entry.get("quote"),str) or not entry["quote"].strip()
-            or hash_text(entry["quote"])!=record["owner_quote_sha256"]):
+            or hash_text(entry["quote"])!=record["owner_quote_sha256"]
+            or (is_external and entry["quote"]!=manual_confirmation(sid,record["agent"],record["source_revision"]))):
         raise ValueError("manual assignment lacks matching owner authorization record")
     return record
 
 
 def capability_current(record):
-    return bool(record and record["exp"] > int(time.time()))
+    return bool(record and not external(record) and record["exp"] > int(time.time()))
+
+
+def assignment_current(record):
+    """External handoff authority persists once committed; receipt TTL was
+    already enforced at publication. It confers no provider capability."""
+    return bool(external(record) or capability_current(record))
 
 
 def checkout_head(root, expected_head, run_name):
@@ -110,17 +140,34 @@ def checkout_head(root, expected_head, run_name):
     return expected_head
 
 
-def intent(run, sid, agent, head, quote):
+def intent(run, sid, agent, head, quote, mode=CAPABILITY):
     if not run.manual() or run.st(sid)["state"]!="pending":
         raise ValueError("only a pending v5 layer may be manually assigned")
-    if agent not in configured(run.wf):
+    if mode not in (CAPABILITY, MANUAL_EXTERNAL):
+        raise ValueError("invalid assignment mode")
+    roster = configured(run.wf)
+    if agent not in roster and not (mode == MANUAL_EXTERNAL and agent is None):
         raise ValueError("agent is not in configured manual roster")
     if not isinstance(quote,str) or not quote.strip():
         raise ValueError("exact owner authorization words required")
-    return digest({"run":run.name,"step":sid,"agent":agent,"head":head,
-                   "revision":run.state["revision"],"state":run.state,"artifacts":run.arts,
-                   "spec":run.steps[sid],"policy":run.wf["manual_assignment_policy"],
-                   "owner_quote_sha256":hash_text(quote)})
+    scope = {"run":run.name,"step":sid,"agent":agent,"head":head,
+             "revision":run.state["revision"],"state":run.state,"artifacts":run.arts,
+             "policy":run.wf["manual_assignment_policy"],"owner_quote_sha256":hash_text(quote)}
+    if mode == MANUAL_EXTERNAL:
+        if quote != manual_confirmation(sid,agent,run.state["revision"]):
+            raise ValueError("exact current Full Access manual confirmation required")
+        previous = run.state["manual_assignments"][sid]
+        if previous is None and agent is None:
+            raise ValueError("layer is already unassigned")
+        if external(previous) and previous["agent"] == agent:
+            raise ValueError("layer already has this manual handoff")
+        # Exact source head already binds the workflow graph and controller.
+        # Keep this intent interoperable with the atomic web publisher; never
+        # change the existing capability-mode digest or receipt semantics.
+        scope["mode"] = MANUAL_EXTERNAL
+    else:
+        scope["spec"] = run.steps[sid]
+    return digest(scope)
 
 
 def _decode(part):
@@ -144,9 +191,10 @@ def _pairs(items):
     return result
 
 
-def verify_file(run, sid, agent, head, quote, receipt_file):
-    """Read a private receipt file and verify exact owner intent/capability."""
-    secret=os.environ.get("ORCHESTRATION_AUTH_SECRET","")
+def verify_file(run, sid, agent, head, quote, receipt_file, mode=CAPABILITY):
+    """Verify exact intent with a dedicated key and audience for each mode."""
+    is_external = mode == MANUAL_EXTERNAL
+    secret=os.environ.get("MANUAL_HANDOFF_AUTH_SECRET" if is_external else "ORCHESTRATION_AUTH_SECRET","")
     account=os.environ.get("ORCHESTRATION_ACCOUNT_ID","")
     if not re.fullmatch(r"[0-9a-fA-F]{64}",secret) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",account):
         raise ValueError("trusted controller assignment verifier unavailable")
@@ -166,17 +214,18 @@ def verify_file(run, sid, agent, head, quote, receipt_file):
     except (UnicodeError,ValueError,TypeError):
         raise ValueError("invalid controller assignment receipt") from None
     now=int(time.time())
-    if not isinstance(claim,dict) or set(claim)!=FIELDS or claim["aud"]!=AUDIENCE or claim["account_id"]!=account:
+    if not isinstance(claim,dict) or set(claim)!=(MANUAL_FIELDS if is_external else FIELDS) or claim["aud"]!=(MANUAL_AUDIENCE if is_external else AUDIENCE) or claim["account_id"]!=account:
         raise ValueError("controller assignment receipt scope invalid")
     if (claim["run_id"]!=run.name or claim["assignment_id"]!=sid or claim["agent_id"]!=agent
             or claim["source_head"]!=head or type(claim["source_revision"]) is not int
-            or claim["source_revision"]!=run.state["revision"] or claim["input_digest"]!=intent(run,sid,agent,head,quote)
-            or claim["capability_verified"] is not True or not hex_value(claim["capability_digest"],64)
+            or claim["source_revision"]!=run.state["revision"] or claim["input_digest"]!=intent(run,sid,agent,head,quote,mode)
+            or (is_external and claim["owner_quote_sha256"]!=hash_text(quote))
+            or (not is_external and (claim["capability_verified"] is not True or not hex_value(claim["capability_digest"],64)))
             or type(claim["selection_revision"]) is not int or claim["selection_revision"]<1
             or type(claim["iat"]) is not int or type(claim["exp"]) is not int
             or not 0<claim["exp"]-claim["iat"]<=300 or claim["iat"]>now+5 or claim["exp"]<=now):
-        raise ValueError("controller assignment receipt stale or capability unverified")
+        raise ValueError("controller assignment receipt stale or authorization unverified" if is_external else "controller assignment receipt stale or capability unverified")
     return {"agent":agent,"source_head":head,"source_revision":claim["source_revision"],
             "selection_revision":claim["selection_revision"],"input_digest":claim["input_digest"],
-            "capability_digest":claim["capability_digest"],"receipt_sha256":hash_text(token),
+            **({"mode":MANUAL_EXTERNAL} if is_external else {"capability_digest":claim["capability_digest"]}),"receipt_sha256":hash_text(token),
             "owner_quote_sha256":hash_text(quote),"iat":claim["iat"],"exp":claim["exp"]}

@@ -2,7 +2,10 @@
 
 `orchestrator/issuer.py` is a server-side integration helper, not a service,
 CLI, API endpoint or provider connection. The native v5 controller is the
-canonical authority. New layers always start Unassigned. The legacy
+canonical authority. This helper is exclusively for the separate automated
+capability mode; manual external handoffs use the trusted publisher described
+in [native assignment](NATIVE_ASSIGNMENT.md), never this provider proof.
+New layers always start Unassigned. The legacy
 `--owner-authorized` flag is the controller's exact administrative
 authorization evidence; it is not a separate portal user role. Current Full,
 approved access is necessary to authorize a selection, but is not itself a

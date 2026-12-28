@@ -61,7 +61,7 @@ private key file, updates the one-way verifier only after file integrity
 verification, and revokes prior sessions. Intermediate recovery journals store
 only hashes, never raw keys. Do not retrieve or display key material.
 
-The Console never auto-publishes or confers native approval. Private planner panels save proposals for review; canonical v5 assignment requires a genuine owner-authorized receipt, never a Console role alone.
+The Console never auto-publishes or confers native approval. Private drafts save proposals for review. For a pending shared v5 run, an explicit verified Full-account manual handoff commits the exact reviewed revision using the dedicated trusted publisher. A role alone does not authorize a write; automatic provider execution still requires its separate capability verification.
 Provider-dependent operations require already configured authorized sources.
 The free-tier reference and observed quota counters are not a billing plan
 verification. Unapproved costs must not be incurred.
@@ -105,7 +105,9 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | GET /api/workflow-portal/users | Pending/all portal accounts | No | No |
 | POST /api/workflow-portal/users | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
-| POST /api/assignment-plan | Own account only, confirmed | No | No |
+| POST /api/assignment-plan | Own private draft/plan only, confirmed | No | No |
+| POST /api/manual-assignment | Explicit pending live v5 handoff or clear, exact source review/revision | No | No |
+| GET /api/manual-assignment/readiness | Explicit authenticated credential metadata check; never proves write | No | No |
 | POST /api/assignment-blueprint?format=short\|video\|clip | Create/open own unassigned pre-run plan, `{confirmed:true}` | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
 | GET /api/reliability/checkpoint | Yes | No | No |
@@ -431,3 +433,7 @@ entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
 Console Assignments supports private plans for existing verified runs and explicit Full-only pre-run creation (`POST /api/assignment-blueprint?format=short|video|clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual authenticated device/approval testing remains outstanding.
+
+### Canonical manual handoff setup
+
+The Console Worker alone holds the GitHub write credential `GITHUB_TOKEN` (fine-grained token restricted preferably to this repository, Contents read/write and Metadata read) and an independent 32-byte lowercase-hex secret `MANUAL_HANDOFF_AUTH_SECRET`. Neither is stored in Git, browser code, the Portal, logs or a response. Never reuse a webhook, snapshot, orchestration or provider key. The supported Portal private service binding forwards the already confirmed scoped action; Console independently rechecks the session. A live Full-account Edit/Apply or Remove action verifies the current repository identity, head, revision, native state and explicit choice; GitHub atomic expected-head commit is read back before success. Identical persisted choice is a no-op. No recurring assignment poll, write or capability probe; ordinary visible workflow sync stays 30 seconds. Manual handoffs remain durable until manually changed; pending-only, not automatic claim or dispatch. Missing credential, changed source, permissions or unresolved publication fails closed. Readiness is a read-only metadata check, not write permission verification.

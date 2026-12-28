@@ -2,7 +2,7 @@
 // Synchronous so the same immutable projection also validates stored D1 data.
 const SHA256_K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
 const rr=(x,n)=>(x>>>n)|(x<<(32-n));
-function publicDigest(text){
+export function publicDigest(text){
  const src=new TextEncoder().encode(text);if(src.length>500000)fail();
  const bytes=new Uint8Array(Math.ceil((src.length+9)/64)*64);bytes.set(src);bytes[src.length]=128;
  const dv=new DataView(bytes.buffer);dv.setUint32(bytes.length-4,src.length*8);
@@ -25,6 +25,7 @@ const v5Agents=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
 const v5States=new Set(['pending','claimed','done','blocked','skipped']);
 const v5Step=/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/;
 const recFields=['agent','source_head','source_revision','selection_revision','input_digest','capability_digest','receipt_sha256','owner_quote_sha256','iat','exp','at'];
+const manualRecFields=[...recFields.filter(k=>k!=='capability_digest'),'mode'];
 const logFields=['step','policy','to','source_revision','receipt_sha256','at'];
 function pinnedManifest(v,presets,step){
  if(!exact(v,['version','revision','catalog_sha256','records','reference_report_sha256','digest'])||v.version!==1||!nonzero(v.revision,40)||!['catalog_sha256','reference_report_sha256','digest'].every(k=>nonzero(v[k],64))||step?.state!=='done'||step.report_sha256!==v.reference_report_sha256||!exact(v.records,['style','motion']))fail();
@@ -49,11 +50,14 @@ function projectV5(run){
   if(!validID(id,v5Step)||!plain(s)||!v5States.has(s.state))fail();
   const a=run.manual_assignments[id],step={state:s.state};
   if(a!==null){
-   if(!exact(a,recFields)||!v5Agents.has(a.agent)||!hex(a.source_head,40)||!['input_digest','capability_digest','receipt_sha256','owner_quote_sha256'].every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
+   const external=a?.mode==='manual_external',fields=external?manualRecFields:recFields,digests=['input_digest','receipt_sha256','owner_quote_sha256',...(external?[]:['capability_digest'])];
+   if(!exact(a,fields)||!v5Agents.has(a.agent)||!hex(a.source_head,40)||!digests.every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
+   const confirmation='Full Access confirmed manual handoff of '+id+' to '+a.agent+' at revision '+a.source_revision;
+   if(external&&(a.source_revision>=run.revision||publicDigest(confirmation)!==a.owner_quote_sha256))fail();
    const log=logs.findLast(x=>x.step===id);
-   if(!log||log.policy!=='manual-v5'||log.to!==a.agent||log.source_revision!==a.source_revision||log.receipt_sha256!==a.receipt_sha256||log.at!==a.at)fail();
-   if(own(log,'quote')){if(typeof log.quote!=='string'||!log.quote.trim()||publicDigest(log.quote)!==a.owner_quote_sha256)fail()}else if(!exact(log,logFields))fail();
-   out.manual_assignments[id]=Object.fromEntries(recFields.map(k=>[k,a[k]]));
+   if(!log||log.policy!==(external?'manual-external-v5':'manual-v5')||log.to!==a.agent||log.source_revision!==a.source_revision||log.receipt_sha256!==a.receipt_sha256||log.at!==a.at)fail();
+   if(own(log,'quote')){if(typeof log.quote!=='string'||!log.quote.trim()||publicDigest(log.quote)!==a.owner_quote_sha256||(external&&log.quote!==confirmation))fail()}else if(!exact(log,logFields))fail();
+   out.manual_assignments[id]=Object.fromEntries(fields.map(k=>[k,a[k]]));
    out.assignment_log.push(Object.fromEntries(logFields.map(k=>[k,log[k]])));
   }else out.manual_assignments[id]=null;
   if(['claimed','done','blocked'].includes(s.state)&&a===null)fail();

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {statusFor} from '../worker/studio.js';
 import {projectSharedRuns} from '../worker/workflow-portal.js';
 const now=Math.floor(Date.now()/1000),at=new Date().toISOString(),hex='a'.repeat(64);
@@ -12,5 +13,15 @@ assert.equal(view(v5).agent,'Unassigned','without matching audit event projectio
 v5.assignment_log.push({step:'01-research',from:null,to:a.agent,quote:'PRIVATE_OWNER_QUOTE',at,policy:'manual-v5',source_revision:1,receipt_sha256:hex});
 assert.equal(view(v5).agent,'Muse/Subhajit');assert.equal(view(v5).ready,true);assert.equal(shared(v5).agent,'Muse/Subhajit');assert(!JSON.stringify(shared(v5)).includes('PRIVATE_OWNER_QUOTE')&&!JSON.stringify(shared(v5)).includes(hex));
 a.exp=now-1;assert.equal(view(v5).ready,false);assert.equal(view(v5).agent,'Muse/Subhajit');v5.steps['01-research'].state='ready';assert.equal(shared(v5).state,'pending');
+const m=structuredClone(v5);
+m.steps['01-research'].state='pending';m.manual_assignments['01-research']={...a,mode:'manual_external'};
+delete m.manual_assignments['01-research'].capability_digest;
+m.assignment_log[0].policy='manual-external-v5';
+m.assignment_log[0].quote='Full Access confirmed manual handoff of 01-research to Muse/Subhajit at revision 1';
+m.manual_assignments['01-research'].owner_quote_sha256=createHash('sha256').update(m.assignment_log[0].quote).digest('hex');
+assert.equal(view(m).agent,'Muse/Subhajit');assert.equal(view(m).ready,true,'manual handoff durable beyond receipt consumption TTL');
+assert.equal(shared(m).agent,'Muse/Subhajit');assert.equal(shared(m).state,'pending');
+m.manual_assignments['01-research'].capability_digest=hex;
+assert.equal(view(m).agent,'Unassigned','mixed manual and capability record rejected');
 a.agent='unknown-agent';assert.equal(view(v5).agent,'Unassigned');assert.equal(shared(v5).agent,'Unassigned');
 console.log('Native v5 projection: no legacy defaults, verified manual record and log, expired readiness blocked, legacy v4 unchanged, portal audit data redacted');
