@@ -105,13 +105,13 @@ def _secret(prompt):
         raise _SecureInputUnavailable() from None
 
 
-def _password():
-    """The requested visible entry, without retaining it in CLI history."""
-    hide = os.environ.get("PIDAILEY_HIDE_PASSWORD", "").strip().lower() in (
+def _visible_credential(prompt, hide_flag):
+    """Visible entry, without retaining the credential in CLI history."""
+    hide = os.environ.get(hide_flag, "").strip().lower() in (
         "1", "true", "yes", "on")
-    if hide or not _tty_input():
-        return _secret("Password: ")
-    # Python's input can add the line to GNU readline history if it is loaded.
+    if hide:
+        return _secret(prompt)
+    # Python input can add the line to GNU readline history if loaded.
     # Remove any history entries created by this specific prompt.
     history = sys.modules.get("readline")
     previous = None
@@ -121,7 +121,7 @@ def _password():
         except (AttributeError, OSError, ValueError):
             pass
     try:
-        return input("Password (visible): ")
+        return input(prompt)
     finally:
         if history is not None and previous is not None:
             try:
@@ -132,6 +132,14 @@ def _password():
                 pass
 
 
+def _password():
+    return _visible_credential("Password: ", "PIDAILEY_HIDE_PASSWORD")
+
+
+def _verification_code():
+    return _visible_credential("CODE: ", "PIDAILEY_HIDE_CODE")
+
+
 def _authenticate(client):
     email = input("Email: ").strip()
     password = _password()
@@ -139,7 +147,7 @@ def _authenticate(client):
         challenge = _spinner(client.begin_login, email, password, label="Requesting verification code")
     finally:
         del password
-    code = _secret("CODE: ").strip()
+    code = _verification_code().strip()
     try:
         _spinner(client.verify, challenge, code, label="Verifying sign-in")
     finally:

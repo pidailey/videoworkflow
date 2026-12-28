@@ -33,11 +33,11 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.4.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.4.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
-Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a larger golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
+Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
 open an existing run by number, see assigned agents, or explore any of the 21
 workflows. Explicit commands still work unchanged, including all reviewed
 revision and approval gates. Interactive cards show real progress and agents;
@@ -89,10 +89,10 @@ python -m pidailey_workflow login
 
 On first sign-in, enter your email, password and the emailed six-digit code.
 The owner or a Full administrator must approve the account before protected
-operations are available. Password entry is visible by default as requested; use a
-private terminal because anyone looking at the screen can see it. Set
-`PIDAILEY_HIDE_PASSWORD=1` to hide the password. Verification codes stay hidden
-on compatible interactive terminals, and authentication shows animated status.
+operations are available. Passwords and verification codes are visible while typing by default; use
+a private terminal because anyone looking at the screen can see them. Set
+`PIDAILEY_HIDE_PASSWORD=1` or `PIDAILEY_HIDE_CODE=1` to hide either on
+compatible terminals. Authentication shows animated status.
 Non-interactive input remains supported without animation for existing scripts.
 Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
 `INCORRECT_PASSWORD` for an incorrect password on an active account. Other

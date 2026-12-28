@@ -201,19 +201,19 @@ class TerminalUITests(unittest.TestCase):
             clean = ANSI.sub("", f)
             self.assertEqual(len(clean.splitlines()), 7)
             # All frames keep the p exactly left-aligned, and the circle never
-            # overlaps the original mark, even at a half-cell vertical step.
+            # overlaps the original mark through any of the curved entry steps.
             for row, original in zip(clean.splitlines(), ui._LOGO):
                 self.assertTrue(row.startswith(original), (row,original))
-            gold = re.findall(r"\x1b\[1;33m([█▀▄])\x1b\[0m", f)
-            self.assertEqual(sum(2 if g=="█" else 1 for g in gold), 8)
+            gold = re.findall(r"\x1b\[1;33m(⬤)\x1b\[0m", f)
+            self.assertEqual(gold, ["⬤"])
             self.assertTrue(all(len(row) < 80 for row in clean.splitlines()))
         final = ANSI.sub("", frames[-1])
-        self.assertTrue(final.splitlines()[0].startswith("▄▄▄ ▄▄▄▄   ▄█▄"))
-        self.assertTrue(final.splitlines()[1].startswith("████▀▀███▄ ▀█▀"))
+        self.assertTrue(final.splitlines()[0].startswith("▄▄▄ ▄▄▄▄   ⬤"))
+        self.assertTrue(final.splitlines()[1].startswith("████▀▀███▄"))
         self.assertNotIn("·", final)
         self.assertNotIn("\x1b[2J", raw)
         self.assertNotIn("\x1b[?25", raw)
-        self.assertTrue(any(y%2 for x,y in ui._LOGO_PATH))
+        self.assertEqual(final.count("⬤"), 1)
         self.assertTrue(all(abs(a[0]-b[0])<=1 and abs(a[1]-b[1])<=1
                             for a,b in zip(ui._LOGO_PATH, ui._LOGO_PATH[1:])))
 
@@ -226,13 +226,14 @@ class TerminalUITests(unittest.TestCase):
                     patch.object(ui.time, "sleep") as sleep:
                 ui.startup_logo(stream=stream)
             clean = ANSI.sub("", stream.getvalue())
-            self.assertTrue(clean.startswith("▄▄▄ ▄▄▄▄   ▄█▄"))
+            self.assertTrue(clean.startswith("▄▄▄ ▄▄▄▄   ⬤"))
             self.assertEqual(len(clean.splitlines()), 7)
             self.assertNotIn("\x1b[7A", stream.getvalue())
             sleep.assert_not_called()
             if "NO_COLOR" in options or "TERM" in options:
                 self.assertNotIn("\x1b", stream.getvalue())
         stream = ASCIITTY()
+        self.assertEqual(ui._round_logo_dot(ui.Terminal(stream)), "*")
         with patch.dict(os.environ, {"NO_COLOR":"1", "COLUMNS":"16"}):
             ui.startup_logo(stream=stream)
             self.assertEqual(stream.getvalue(), "p *\n")

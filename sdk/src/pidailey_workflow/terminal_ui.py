@@ -208,7 +208,7 @@ def banner(text, *, stream=None):
 
 # Seven-row raster of the white lowercase p from assets/Pidailey-logo.png.b64.
 # The terminal foreground (rather than forced white) remains readable on light
-# and dark themes. The orange-gold circle uses four subcell pixel rows.
+# and dark themes. The golden dot is a single genuinely round text glyph.
 _LOGO = (
     "▄▄▄ ▄▄▄▄",
     "████▀▀███▄",
@@ -220,38 +220,35 @@ _LOGO = (
 )
 _LOGO_WIDTH = 24
 _LOGO_HEIGHT = len(_LOGO)
-_DOT_MASK = (" # ", "###", "###", " # ")
-# A curved entry, fractional (half-cell) vertical steps, eased landing and a
-# tiny settling bounce. All positions stay clear of the fixed brand silhouette.
-_LOGO_PATH = ((21, 9), (21, 8), (20, 7), (20, 6), (19, 5), (18, 4),
-              (17, 3), (16, 2), (15, 1), (14, 0), (13, 0),
+# Unicode BLACK LARGE CIRCLE is a text glyph (not a colored emoji). Terminals
+# with legacy encodings use the ordinary circle, and ASCII has a small fallback.
+_LOGO_DOT = "⬤"
+# A curved entry and eased landing with a tiny settling bounce. The single
+# circular glyph is never assembled from rectangular cells.
+_LOGO_PATH = ((21, 6), (21, 5), (20, 5), (20, 4), (19, 3), (18, 2),
+              (17, 2), (16, 1), (15, 0), (14, 0), (13, 0),
               (12, 0), (11, 1), (11, 0))
 _LOGO_DELAYS = (0.021, 0.022, 0.022, 0.023, 0.024, 0.025, 0.026,
                 0.029, 0.032, 0.035, 0.040, 0.047, 0.054)
 
 
+def _round_logo_dot(out):
+    try:
+        _LOGO_DOT.encode(out.encoding)
+        return _LOGO_DOT
+    except (UnicodeError, LookupError):
+        return out.glyph("●", "*")
+
+
 def _logo_frame(out, dot, trail=None, *, animated=False):
-    """Compose the larger dot at half-row precision, with no mixed-color cells."""
-    width = _LOGO_WIDTH if animated else dot[0] + len(_DOT_MASK[0])
+    width = _LOGO_WIDTH if animated else dot[0] + 2
     rows = [list(row.ljust(width)) for row in _LOGO]
-    subpixels = [[False] * width for _ in range(_LOGO_HEIGHT * 2)]
     x, y = dot
-    for dy, mask in enumerate(_DOT_MASK):
-        for dx, pixel in enumerate(mask):
-            if pixel == "#":
-                subpixels[y + dy][x + dx] = True
-    for row in range(_LOGO_HEIGHT):
-        for col in range(width):
-            top, bottom = subpixels[2 * row][col], subpixels[2 * row + 1][col]
-            if top or bottom:
-                # Dot cells are outside the logo across the entire trajectory.
-                glyph = "█" if top and bottom else "▀" if top else "▄"
-                rows[row][col] = out.paint(glyph, "brand")
     if trail is not None:
         tx, ty = trail
-        row, col = (ty + 2) // 2, tx + 1
-        if rows[row][col] == " ":
-            rows[row][col] = out.paint("·", "warning")
+        if rows[ty][tx] == " ":
+            rows[ty][tx] = out.paint("·", "warning")
+    rows[y][x] = out.paint(_round_logo_dot(out), "brand")
     return "\n".join("".join(row) for row in rows)
 
 
