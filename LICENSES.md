@@ -9,7 +9,7 @@ references) and the original skills `short` and `clip` are the owner's.
 | `yt_*` (4) | Jakeschincariol/youtube-agent-skill | MIT |
 | `vyral_*` (4) | vyralcontent/content-skills | MIT (modified: promotional text removed) |
 | `ffmpeg_skill` | kajisho5/ffmpeg-skill | MIT |
-| `short` | Owner original (B2 watercolor model) | Owner — audio is mixed: CC0 and CC BY 4.0 (e.g. Kevin MacLeod; credit required). Check `assets/b-audio-library/CREDITS.md` (fetched by `scripts/fetch-assets.sh`) per track |
+| `short` | Owner original (B2 watercolor model) | Owner — audio is mixed: CC0 and CC BY 4.0 (e.g. Kevin MacLeod; credit required). Check `skills/short/assets/b-audio-library/CREDITS.md` (restored by `scripts/fetch-assets.sh`; music not auto-fetched) per track |
 
 External tools referenced but **not** bundled (install locally, own licenses apply):
 rea-video (JuneYaooo/rea-video),

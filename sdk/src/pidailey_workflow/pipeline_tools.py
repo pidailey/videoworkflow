@@ -7,9 +7,14 @@ from .account_tools import HEAD, MANUAL_AGENTS, canonical_agent, integer, matche
 from .errors import ProtocolError
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}")
-CUSTOM = re.compile(r"custom-[a-z0-9][a-z0-9-]{0,48}")
+RUN = SLUG
+CUSTOM = re.compile(r"custom-[a-z0-9-]{1,57}")
 HASH = re.compile(r"[a-f0-9]{64}")
+MAX_LABEL = 2000
+MAX_STAGE_TEXT = 4000
+MAX_TEXT = 12000
+MAX_REPORT = 65536
+MAX_STAGES = 24
 IDS = frozenset("builder software research projects orchestration data-analysis security knowledge design business-intelligence marketing documents game-development support social-media audio education seo localization productivity".split())
 
 
@@ -19,7 +24,12 @@ def _check(ok):
 
 
 def _text(v, limit, required=True):
-    return isinstance(v, str) and (not required or bool(v.strip())) and len(v.encode("utf-8", errors="replace")) <= limit
+    if not isinstance(v, str) or "\0" in v or (not v.strip() and (required or v != "")):
+        return False
+    try:
+        return len(v.encode("utf-8")) <= limit
+    except UnicodeEncodeError:
+        return False
 
 
 def _id(pattern, value):
@@ -36,26 +46,40 @@ def _definition(d, pipeline):
     _check(isinstance(d, dict))
     custom = pipeline == "builder" and matches(CUSTOM, d.get("id"))
     _check(d.get("id") == pipeline or custom)
-    _check(all(_text(d.get(k), n) for k, n in (("label", 200), ("description", 3000), ("objectiveLabel", 200))))
+    _check(all(_text(d.get(k), n) for k, n in (("label", MAX_LABEL), ("description", MAX_LABEL), ("objectiveLabel", MAX_LABEL))))
     stages, fields, metrics = d.get("stages"), d.get("inputFields"), d.get("metrics")
-    _check(isinstance(stages, list) and 1 <= len(stages) <= 32 and isinstance(fields, list) and len(fields) <= 32 and isinstance(metrics, list) and len(metrics) <= 16)
+    _check(isinstance(stages, list) and 1 <= len(stages) <= MAX_STAGES and isinstance(fields, list) and len(fields) <= MAX_STAGES and isinstance(metrics, list) and len(metrics) <= MAX_STAGES)
     seen, projected = set(), []
     for s in stages:
         _check(isinstance(s, dict) and _id(SLUG, s.get("id")) and s["id"] not in seen)
-        _check(all(_text(s.get(k), n) for k, n in (("label", 200), ("role", 200), ("deliverable", 3000))))
+        _check(all(_text(s.get(k), n) for k, n in (("label", MAX_STAGE_TEXT), ("role", MAX_STAGE_TEXT), ("deliverable", MAX_STAGE_TEXT))))
         deps = s.get("dependsOn")
-        _check(isinstance(deps, list) and all(isinstance(x, str) and x in seen for x in deps) and len(set(deps)) == len(deps))
+        _check(isinstance(deps, list) and all(_id(SLUG, x) for x in deps) and len(set(deps)) == len(deps))
         _check(type(s.get("approvalRequired")) is bool and (not custom or s["approvalRequired"]))
         seen.add(s["id"])
         projected.append({k: s[k] for k in ("id", "label", "role", "deliverable", "dependsOn", "approvalRequired")})
+    # A canonical DAG need not list its dependencies before dependent stages.
+    graph = {s["id"]: s["dependsOn"] for s in projected}
+    active, done = set(), set()
+    def visit(sid):
+        if sid in done:
+            return
+        _check(sid in graph and sid not in active)
+        active.add(sid)
+        for dep in graph[sid]:
+            visit(dep)
+        active.remove(sid)
+        done.add(sid)
+    for sid in graph:
+        visit(sid)
     inputs, seen = [], set()
     for f in fields:
-        _check(isinstance(f, dict) and _id(SLUG, f.get("id")) and f["id"] not in seen and _text(f.get("label"), 200) and type(f.get("required")) is bool and f.get("type") in ("text", "textarea", "url"))
+        _check(isinstance(f, dict) and _id(SLUG, f.get("id")) and f["id"] not in seen and _text(f.get("label"), MAX_LABEL) and type(f.get("required")) is bool and f.get("type") in ("text", "textarea", "url"))
         seen.add(f["id"])
         inputs.append({k: f[k] for k in ("id", "label", "required", "type")})
     safe_metrics, seen = [], set()
     for m in metrics:
-        _check(isinstance(m, dict) and _id(SLUG, m.get("key")) and m["key"] not in seen and _text(m.get("label"), 200))
+        _check(isinstance(m, dict) and _id(SLUG, m.get("key")) and m["key"] not in seen and _text(m.get("label"), MAX_LABEL))
         seen.add(m["key"])
         safe_metrics.append({k: m[k] for k in ("key", "label")})
     out = {k: d[k] for k in ("id", "label", "description", "objectiveLabel")}
@@ -73,12 +97,12 @@ def _input(fields, inputs):
         value = inputs.get(f["id"])
         if value is None and not f["required"] and f["id"] not in inputs:
             continue
-        if not _text(value, 8000, f["required"]):
+        if not _text(value, MAX_TEXT, f["required"]):
             return False
         if f["type"] == "url" and value.strip():
             try:
                 u = urlsplit(value)
-                if u.scheme != "https" or not u.hostname or u.username is not None or u.password is not None:
+                if u.scheme not in ("http", "https") or not u.hostname or u.username is not None or u.password is not None:
                     return False
             except ValueError:
                 return False
@@ -86,7 +110,7 @@ def _input(fields, inputs):
 
 
 def _state(s, pipeline, run):
-    _check(isinstance(s, dict) and type(s.get("schema")) is int and s["schema"] == 1 and s.get("pipeline") == pipeline and s.get("run") == run and integer(s.get("revision"), 1) and s["revision"] <= 1000 and _text(s.get("objective"), 12000))
+    _check(isinstance(s, dict) and type(s.get("schema")) is int and s["schema"] == 1 and s.get("pipeline") == pipeline and s.get("run") == run and integer(s.get("revision"), 1) and s["revision"] <= 1000 and _text(s.get("objective"), MAX_TEXT))
     definition = _definition(s.get("definition"), pipeline)
     digest = hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
     _check(s.get("definition_sha256") == digest and _input(definition["inputFields"], s.get("inputs")))
@@ -108,7 +132,7 @@ def _state(s, pipeline, run):
             _check(all(safe_steps[x]["state"] == "done" for x in d["dependsOn"]) and (not d["approvalRequired"] or sid in approvals))
         if sid in approvals:
             a = approvals[sid]
-            _check(isinstance(a, dict) and d["approvalRequired"] and v["agent"] is not None and canonical_agent(a.get("agent")) == v["agent"] and integer(a.get("revision"), 1) and a["revision"] <= s["revision"] and _text(a.get("quote"), 3000))
+            _check(isinstance(a, dict) and d["approvalRequired"] and v["agent"] is not None and canonical_agent(a.get("agent")) == v["agent"] and integer(a.get("revision"), 1) and a["revision"] <= s["revision"] and _text(a.get("quote"), MAX_STAGE_TEXT))
             # Deliberately redact the quote from operational status output.
             safe_approvals[sid] = {"agent": canonical_agent(a["agent"]), "revision": a["revision"]}
     _check(isinstance(events, list) and len(events) == s["revision"])
@@ -184,7 +208,7 @@ class PipelineOperations:
 
     def create_pipeline_run(self, pipeline, run, objective, inputs, quote, *, definition=None, public_safe=False, confirmed=False):
         """Create a manual run. Only explicitly confirmed public-safe data goes into Git."""
-        if public_safe is not True or not _text(objective, 12000) or not _text(quote, 3000) or not isinstance(inputs, dict) or any(not _id(SLUG,k) or not _text(v,8000,False) for k,v in inputs.items()):
+        if public_safe is not True or not _text(objective, MAX_TEXT) or not _text(quote, MAX_STAGE_TEXT) or not isinstance(inputs, dict) or any(not _id(SLUG,k) or not _text(v, MAX_TEXT, False) for k,v in inputs.items()):
             raise ValueError("Public-safe, sanitized objective, inputs and approval quote required")
         fields = dict(objective=objective, inputs=inputs, quote=quote, public_safe=True)
         if definition is not None:
@@ -201,7 +225,7 @@ class PipelineOperations:
 
     def assign_pipeline_agents(self, pipeline, run, changes, *, expected_revision, confirmed=False):
         """Atomically record a batch of manual assignments; agent=None clears."""
-        if not isinstance(changes, list) or not 1 <= len(changes) <= 32:
+        if not isinstance(changes, list) or not 1 <= len(changes) <= MAX_STAGES:
             raise ValueError("Invalid assignment batch")
         seen = set()
         for c in changes:
@@ -218,12 +242,12 @@ class PipelineOperations:
 
     def complete_pipeline_step(self, pipeline, run, step, agent, report, *, expected_revision, public_safe=False, confirmed=False):
         agent = canonical_agent(agent)
-        if public_safe is not True or not _id(SLUG, step) or agent not in MANUAL_AGENTS or not _text(report, 64000):
+        if public_safe is not True or not _id(SLUG, step) or agent not in MANUAL_AGENTS or not _text(report, MAX_REPORT):
             raise ValueError("Valid step, agent and public-safe report required")
         return self._pipeline_write(pipeline, run, "complete", expected_revision, dict(step=step, agent=agent, report=report, public_safe=True), confirmed)
 
     def approve_pipeline_step(self, pipeline, run, step, quote, *, expected_revision, public_safe=False, confirmed=False):
-        if public_safe is not True or not _id(SLUG, step) or not _text(quote, 3000):
+        if public_safe is not True or not _id(SLUG, step) or not _text(quote, MAX_STAGE_TEXT):
             raise ValueError("Valid step and public-safe exact approval quote required")
         return self._pipeline_write(pipeline, run, "approve", expected_revision, dict(step=step, quote=quote, public_safe=True), confirmed)
 
@@ -252,7 +276,7 @@ class PipelineOperations:
         self._approved_workspace()
         data, _ = self._request("GET", path + "/reports/" + step, 200, authenticated=True)
         _check(data.get("pipeline")==pipeline and data.get("run")==run and data.get("step")==step and integer(data.get("revision"),1) and data["revision"]<=1000)
-        _check(_text(data.get("report"),65536) and matches(HASH,data.get("sha256")) and hashlib.sha256(data["report"].encode("utf-8")).hexdigest()==data["sha256"])
+        _check(_text(data.get("report"), MAX_REPORT) and matches(HASH,data.get("sha256")) and hashlib.sha256(data["report"].encode("utf-8")).hexdigest()==data["sha256"])
         return {"pipeline":pipeline,"run":run,"step":step,"revision":data["revision"],"source_head":_source(data),"report":data["report"],"sha256":data["sha256"]}
 
 
@@ -306,7 +330,7 @@ def _event(item):
 
 def _criterion(item):
     d=_record(item)
-    _check(_text(d.get("deliverable"),3000) and _text(d.get("role"),200))
+    _check(_text(d.get("deliverable"), MAX_STAGE_TEXT) and _text(d.get("role"), MAX_STAGE_TEXT))
     return {"step":_sid(d.get("step")),"deliverable":d["deliverable"],"role":d["role"]}
 
 def _handoff_event(item):

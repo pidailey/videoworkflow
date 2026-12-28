@@ -4,7 +4,7 @@
 (async()=>{
  const current=new URL(location.href), q=current.searchParams;
  const target=new URL(q.get('module')==='gng-house'
-   ? 'https://pidailey.github.io/birthday/' : 'https://console.pidailey.workers.dev/');
+   ? 'https://pidailey.github.io/the-gng-house/' : 'https://console.pidailey.workers.dev/');
  if(target.hostname==='console.pidailey.workers.dev'){
    const app=q.getAll('app'),view=q.getAll('view');
    if(app.length===1&&app[0]==='pidailey') target.searchParams.set('app','pidailey');

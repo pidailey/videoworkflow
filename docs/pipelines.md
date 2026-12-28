@@ -1,6 +1,6 @@
 # Unified pipelines
 
-Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has nine domain-specific views; API Monitor, Resources and Users remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
+Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has nine domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
 
 ## Domains
 
@@ -29,7 +29,7 @@ Video retains its native controller and existing run/artifact paths. The other 2
 
 ## Framework navigation
 
-Both Console and Workflow use the same nine-view structure for all 21 frameworks. The view names use the selected domain's terminology; the framework label identifies its domain above the title. All nine entries remain available when there is no run: show an honest empty state, with creation where applicable and no fabricated metrics, tasks, reports or approvals. The former generic Controls route is a compatibility link, not a second submenu.
+Both Console and Workflow use the same nine-view structure for all 21 frameworks. Console retains its existing navigation. The approved Workflow portal starts without a selection; open the header chevrons or the matching empty-state icon to select/switch a framework. Only its nine links appear (Video starts at Runs; others at Dashboard). Refresh retains selection, reload/sign-out clears it. With a framework selected but no run, all nine links remain available with honest empty states. The former generic Controls route is compatibility only.
 
 | Video equivalent | Other framework function |
 |---|---|
@@ -43,7 +43,7 @@ Both Console and Workflow use the same nine-view structure for all 21 frameworks
 | Review | Inspect revision/event history and actual approval gates; explicit approvals only. |
 | Analytics | Derive counts and progress from canonical run states; provider-specific telemetry is unavailable without verified configuration. |
 
-Each framework owns its run views, not its own Users or API/Resource monitors. These remain single global tabs. Video retains its native pipeline controller, existing run paths, artifacts and domain-specific operations. Cross-domain records never substitute for the selected run. A run does not activate any external provider or grant a new capability.
+Each framework owns its run views, not account, Users or API/Resource monitor controls. These remain global and role-filtered; the Portal Resource monitor includes API usage. Help & support is in the Portal Account menu. Video retains its native pipeline controller, existing run paths, artifacts and domain-specific operations. Cross-domain records never substitute for the selected run. A run does not activate any external provider or grant a new capability.
 
 ## Run and assignment controls
 
@@ -77,7 +77,7 @@ A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":
 
 ## Builder custom definitions
 
-For a custom definition, use `python scripts/pipelines.py validate-definition --file FILE`. The definition must have a `custom-` ID, a valid dependency DAG, and explicit approval gates for every custom stage. Initialize a Builder run with `--definition FILE` and `--public-safe` and owner confirmation to pin that definition in the run. Its tasks use the same revision, access and approval controls. Validation alone neither registers a live run nor changes the catalog.
+For a custom definition, use `python scripts/pipelines.py validate-definition --file FILE`. The definition must have a `custom-` ID, an acyclic dependency graph (forward references allowed), and explicit approval gates for every custom stage. Up to 24 stages, input fields and metrics each; lowercase domain/run IDs up to 64 characters. UTF-8 byte limits: definition labels/descriptions 2,000, stage text/approval quotes 4,000, individual inputs/objective 12,000, report 65,536. URL input is inert HTTP(S) with no embedded credentials; it does not fetch or authorize external access. Initialize a Builder run with `--definition FILE` and `--public-safe` and owner confirmation to pin that definition in the run. Its tasks use the same revision, access and approval controls. Validation alone neither registers a live run nor changes the catalog.
 
 ## SDK
 
@@ -96,8 +96,8 @@ For a selected run, GET `/api/pipelines/<pipeline>/<run>/<view>` supports `agent
 
 Do not interpret a run, assignment, approval or report as blanket authorization for external spending, sending, posting, deployments, provider operation or accessing private records. Every consequential action remains separately authorized. Defensive security reviews require explicit scope; do not operate on third-party targets without permission. Audio/media must be original, public domain or supplied/authorized for the intended use. Provider connections are not simulated.
 
-Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 9 Console/Portal view routes (both empty and populated states), domain heading and label parity, mobile/desktop navigation, global tab uniqueness, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
+Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 9 Console/Portal view routes (both empty and populated states), heading/label parity, Portal initial empty selection, switching, refresh/reload, desktop/mobile navigation, global role-filtered controls, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
 
 ### CI and isolation
 
-A proven exact-parent commit containing only canonical universal run files uses the focused run validator, not the full development suite. Mixed, malformed, rewritten or unproved changes run full CI. The signed video snapshot remains current for the shared GitHub head.
+A proven exact-parent commit containing only canonical universal run files uses the focused run validator, not the full development suite. Mixed, malformed, rewritten or unproved changes run full CI. The validator groups exact tree paths once per run and reads the immutable head catalog once per creation batch; definitions remain pinned and old/new state/report checks unchanged. The signed Video snapshot remains current for the shared GitHub head.

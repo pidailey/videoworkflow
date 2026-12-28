@@ -38,7 +38,7 @@ zero-delay fixed redirect and fallback link to the canonical Console, no
 script, no referrer, no credential or browser-storage access, and no
 copied authenticated frontend. It does not read incoming query selectors or
 fragments, clear local sessions, or revoke old bearers. Use the canonical
-Modules launcher or the existing direct https://pidailey.github.io/birthday/
+Modules launcher or the existing direct https://pidailey.github.io/the-gng-house/
 link for the separate game. Do not redeploy the old selector/key scripts to
 the restored root.
 

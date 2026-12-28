@@ -4,9 +4,7 @@ Start with local processing and no paid calls. Follow the user's actual request.
 
 ## Find trends
 
-Research whatever topic the owner asks for (any subject, not only tech). Use `browser.search` for live web search, with the `news` vertical when it fits, and open original sources to verify claims. If no count or date window is given, default to five stories from the last 48 hours in India time. Cross-check claims, edited quotes, rumours and humour. Cite original sources, distinguish claims from facts and avoid inventing view counts, clearance, timestamps or historical trends. Label any expansion beyond the requested dates.
-
-Check event date separately from upload date. Look for an original event recording, interview, press release or creator post. Cross-check claims, especially product specifications, edited quotes, rumours and humour. Cite original sources, distinguish claims from facts and avoid inventing view counts, clearance, timestamps or historical trends. Label any expansion beyond the requested dates.
+Research the owner’s topic using live web/news search and original sources. Default to five stories from the past 48 hours in India time if no count or dates are specified; label any expansion. Check event date separately from upload date and seek original event recordings, interviews, releases or creator posts. Cross-check product specs, edited quotes, rumours and humour; cite original sources, distinguish claims from facts, and never invent views, clearance, timestamps or trends.
 
 Rank by freshness, strength of the visible moment, audience relevance, source reliability and availability of permitted footage. For each return a numbered idea, link, date, hook, what the viewer learns and any footage limitation. Keep this order so “make 1 and 3” refers to this list. For competitor checks compare similar-aged uploads and separate observable edits from guesses about tools. Run on request. Set up recurring discovery only if requested and supported by a scheduling tool.
 
@@ -69,6 +67,4 @@ Use vidIQ only if the user requests it or approves a fallback. Discover the curr
 
 ## Available connectors
 
-- Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
-
-- If nothing here fits, look on the web for a maintained API or MCP server and set it up with [Custom Connectors and MCPs](/opt/muse/skills/custom-connector-setup/SKILL.md), or build a custom connector.
+Use available connector and skill discovery. If none fits, verify a maintained API or MCP and obtain approval before configuring access. Never assume a connection or bypass restrictions.

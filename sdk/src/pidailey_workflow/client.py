@@ -204,7 +204,9 @@ class WorkflowClient(PipelineOperations):
         data = None
         if body is not None:
             try:
-                data = json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+                # Pipeline fields are bounded in UTF-8 bytes by the server.
+                # ASCII escaping can inflate valid non-ASCII reports past its body cap.
+                data = json.dumps(body, ensure_ascii=not path.startswith("/api/pipelines/"), separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("Invalid request fields") from None
             if len(data) > (131072 if path.startswith("/api/pipelines/") else 4096):

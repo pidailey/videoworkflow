@@ -5,10 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from pipelines import initialize, mutation, PipelineError
+import validate_pipeline_runs as validator
 from validate_pipeline_runs import validate
 
 D = {"id": "research", "label": "Research", "description": "Fixture",
@@ -65,6 +67,19 @@ class ValidatePipelineRunsTests(unittest.TestCase):
             self.assertEqual(validate(self.root, new, h), 1)
             h = new
         return h
+
+    def test_batch_creation_reads_identical_pinned_catalog_once(self):
+        for i in range(12):
+            name = f"batch-{i}"
+            item = initialize(D, name, "Objective", {}, "Owner authorized")
+            self.write(f"pipeline-runs/research/{name}/state.json", json.dumps(item))
+        head = self.commit()
+        with patch.object(validator, "git", wraps=validator.git) as instrumented:
+            self.assertEqual(validate(self.root, head, self.base), 12)
+        catalog_reads = [c for c in instrumented.call_args_list
+                         if c.args[1:2] == ("show",) and c.args[2].endswith(":pipelines/catalog.json")]
+        self.assertEqual(len(catalog_reads), 1)
+        self.assertEqual(validate(self.root, head, all_runs=True), 12)
 
     def test_release_replay_and_scope_rejection(self):
         h = self.save()

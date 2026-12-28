@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 from pipelines import (initialize, mutation, validate_state, PipelineError,
-                       MAX_REPORT, SLUG)
+                       MAX_REPORT)
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 PATH = re.compile(r"pipeline-runs/([a-z0-9][a-z0-9-]{0,63})/([a-z0-9][a-z0-9-]{0,63})/(state\.json|reports/([a-z0-9][a-z0-9-]{0,63})\.md)\Z")
@@ -74,9 +74,17 @@ def exact_json(data):
     return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid)
 
 
-def verify_run(root, pipeline, run, entries):
+def group_runs(entries):
+    """Index immutable tree paths once, not once per run validation."""
+    grouped = {}
+    for path, oid in entries.items():
+        pipeline, run, relative = parts(path)
+        grouped.setdefault((pipeline, run), {})[relative] = oid
+    return grouped
+
+
+def verify_run(root, pipeline, run, subset):
     base = f"pipeline-runs/{pipeline}/{run}/"
-    subset = {p[len(base):]: oid for p, oid in entries.items() if p.startswith(base)}
     if not subset:
         return None
     if "state.json" not in subset:
@@ -126,12 +134,11 @@ def validate(root, head, before=None, all_runs=False):
         raise PipelineError("Expected full head SHA")
     if git(root, "rev-parse", "--verify", "HEAD").strip().decode() != head:
         raise PipelineError("Checkout does not match reviewed head")
-    current = tree(root, head)
+    current = group_runs(tree(root, head))
     if all_runs:
-        runs = sorted({parts(p)[:2] for p in current})
-        for pipeline, run in runs:
-            verify_run(root, pipeline, run, current)
-        return len(runs)
+        for (pipeline, run), subset in sorted(current.items()):
+            verify_run(root, pipeline, run, subset)
+        return len(current)
     if not isinstance(before, str) or not SHA.fullmatch(before) or before == head:
         raise PipelineError("Expected exact previous commit SHA")
     if git(root, "rev-list", "--parents", "-n", "1", head).split() != [head.encode(), before.encode()]:
@@ -141,17 +148,20 @@ def validate(root, head, before=None, all_runs=False):
     if not paths or len(paths) > 1000:
         raise PipelineError("Unexpected narrow changed paths")
     runs = sorted({parts(p)[:2] for p in paths})
-    previous = tree(root, before)
+    previous = group_runs(tree(root, before))
+    definitions = None
     for pipeline, run in runs:
         # Full deletion is allowed, but prior state and reports must be valid.
-        old = verify_run(root, pipeline, run, previous)
-        new = verify_run(root, pipeline, run, current)
+        old = verify_run(root, pipeline, run, previous.get((pipeline, run)))
+        new = verify_run(root, pipeline, run, current.get((pipeline, run)))
         if old is None:
             if new is None or new["revision"] != 1:
                 raise PipelineError("Creation must begin at revision 1")
             if new["definition"]["id"] == pipeline:
-                data = exact_json(git(root, "show", head + ":pipelines/catalog.json"))
-                definitions = data if isinstance(data, list) else data["pipelines"]
+                # The catalog is pinned to the exact immutable reviewed head.
+                if definitions is None:
+                    data = exact_json(git(root, "show", head + ":pipelines/catalog.json"))
+                    definitions = data if isinstance(data, list) else data["pipelines"]
                 matches = [d for d in definitions if d["id"] == pipeline]
                 if len(matches) != 1 or matches[0] != new["definition"]:
                     raise PipelineError("New built-in run must pin current catalog definition")

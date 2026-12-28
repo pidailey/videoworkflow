@@ -793,7 +793,7 @@ async function mailDeliveryStatus(db){
 async function reliabilityStatus(env,actor){
  const db=env.DB,counts={pending:0,processing:0,done:0,failed:0};
  for(const x of (await db.prepare("SELECT status,COUNT(*) n FROM sync_inbox GROUP BY status").all()).results)if(Object.hasOwn(counts,x.status))counts[x.status]=x.n;
- const recent=(await db.prepare("SELECT id,status,attempts,updated,next_attempt,result,failure_kind FROM sync_inbox ORDER BY updated DESC LIMIT 40").all()).results;
+ const recent=(await db.prepare("SELECT id,status,attempts,updated,next_attempt,failure_kind FROM sync_inbox ORDER BY updated DESC LIMIT 40").all()).results;
  const projection=x=>({id:x.id.startsWith('native:')||x.id.startsWith('github:')?x.id.slice(0,120):'coordinator',source:cleanSource(x.id),status:x.status,attempts:x.attempts,updated:x.updated,nextAttempt:x.next_attempt,failureKind:x.failure_kind,error:x.failure_kind?failureMessage(x.failure_kind):null});
  const owner=await db.prepare('SELECT COUNT(*) n FROM owner_sessions WHERE expires>?').bind(now()).first();
  const ds=(await db.prepare('SELECT s.profile,COUNT(*) n FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND p.active=1 AND lower(p.email)=s.email WHERE s.expires>? GROUP BY s.profile').bind(now()).all()).results;

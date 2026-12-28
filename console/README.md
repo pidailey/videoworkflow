@@ -8,7 +8,7 @@ The framework views share the authenticated shell and global API Monitor, Resour
 Use the current Git blob hashes and open only the files for the requested change.
 - Canonical Console, legacy redirect and retired Pages fixtures: [pages-alias/README.md](pages-alias/README.md).
 - Sign-in, Drive key picker, session or API access: `worker/index.js`, `scripts/test-access.mjs` and `scripts/test-ui.mjs`; `scripts/build-pages.mjs` for the static lock page.
-- Authenticated Console browser behavior: `worker/studio-client.js`; layout and style: `worker/studio-page.js` and `worker/studio-style.js`; static brand assets: `worker/studio-assets.js` (do not read huge asset literals for ordinary UI tasks). Use `worker/studio.js` only for its server routes, workspace data projection and push/MCP logic, with relevant `scripts/test-app.mjs` / `scripts/test-ui.mjs`. For Modules navigation or external launch, also inspect `scripts/build-pages.mjs` and the launch section in [sync/access docs](../docs/console-sync.md). The owner chose the direct birthday link. The new Console hostname is distinct from the birthday origin; historical GitHub browser credentials may remain on devices; the restored redirect does not inspect or revoke them. Preserve the fixed link, no opener/referrer or credential parameters. See the linked docs.
+- Authenticated Console browser behavior: `worker/studio-client.js`; layout and style: `worker/studio-page.js` and `worker/studio-style.js`; static brand assets: `worker/studio-assets.js` (do not read huge asset literals for ordinary UI tasks). Use `worker/studio.js` only for its server routes, workspace data projection and push/MCP logic, with relevant `scripts/test-app.mjs` / `scripts/test-ui.mjs`. For Modules navigation or external launch, also inspect `scripts/build-pages.mjs` and the launch section in [sync/access docs](../docs/console-sync.md). The fixed game link is https://pidailey.github.io/the-gng-house/. Console uses a separate origin; historical GitHub browser credentials may remain on devices; the restored redirect does not inspect or revoke them. Preserve the fixed link, no opener/referrer or credential parameters. See the linked docs.
 - Account provisioning or rotation: `scripts/drive_onboarding.py` or `scripts/drive_rotation.py`, matching Python tests, and [sync/access docs](../docs/console-sync.md). The canonical managed filename is `auth.subhajitkey`; .txt remains rejected.
 - Native sync, reliability or mail: `worker/native-sync.js`, relevant `scripts/test-native-sync.mjs` / `scripts/test-reliability.mjs`, or `scripts/project_mail*.py` and its tests. Use [email docs](../docs/email-notifications.md) only for mail changes.
 - Read run data only if required to reproduce the specific console issue; never claim or alter a production step during maintenance.
@@ -136,7 +136,7 @@ canonical master push subscriptions without a session association are paused
 without deleting their rows/history. New Full opt-in is session-bound;
 only the exact inactive prior endpoint and matching subscription keys can
 rebind after explicit opt-in, with its undelivered old queue retired. Private
-Site subscription actors remain unchanged.
+Site subscription actors remain unchanged. Migration `0016_sync_inbox_recent.sql` adds only a descending updated-time index for bounded recent inbox queries; existing data is unchanged.
 
 ### Fresh confirmation for delegated Full
 

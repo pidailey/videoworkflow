@@ -9,11 +9,12 @@ import {WorkflowSharedRuns,projectSharedRuns,portalAdminApi} from '../../console
 import {sendCode} from '../worker/mail.js';
 import {currentRun} from '../../console/scripts/current-run-fixture.mjs';
 import {hashPassword,PASSWORD_ITERATIONS} from '../worker/crypto.js';
+await import('./test-auth-retries.mjs');
 assert.equal(PASSWORD_ITERATIONS,600000);
 assert.equal(await hashPassword('Synthetic-password-012345','0123456789abcdef0123456789abcdef','a'.repeat(64)),'f5b4c8363c09dd525f6bf4dc32d92e1e73d032dddc3c01253462be37e7373ecb','six sequential native stages match independent vector');
 const origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev';
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{let out=[];for(let s of stmts)out.push(s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
-const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0003_portal_access.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0005_portal_access_audit.sql',import.meta.url),'utf8'));const pDB=binding(praw);
+const praw=new DatabaseSync(':memory:');praw.exec(readFileSync(new URL('../migrations/0001_portal.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0003_portal_access.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0005_portal_access_audit.sql',import.meta.url),'utf8'));praw.exec(readFileSync(new URL('../migrations/0007_signup_attempts.sql',import.meta.url),'utf8'));const pDB=binding(praw);
 const craw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())craw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));const cDB=binding(craw);
 const now=()=>Math.floor(Date.now()/1000),sha=x=>createHash('sha256').update(x).digest('hex');
 const master=Buffer.alloc(32,17).toString('base64url'),ownerId=sha(master),owner={scope:'owner',id:ownerId,role:'full',profile:null};craw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,now()+3600);
@@ -135,7 +136,7 @@ try{
  assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);
  assert.equal((await call('/api/users','GET',undefined,freshCookie)).status,403);
 
- praw.prepare('DELETE FROM portal_limits').run();r=await call('/api/auth/signup','POST',{email:'other@example.test',password:pass});let other=await r.json();let wrong=sends.at(-1).code==='111111'?'222222':'111111';for(let i=0;i<5;i++)assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:wrong})).status,400);assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:sends.at(-1).code})).status,400);
+ praw.prepare('DELETE FROM portal_limits').run();r=await call('/api/auth/signup','POST',{email:'other@example.test',password:pass});let other=await r.json();let wrong=sends.at(-1).code==='111111'?'222222':'111111';for(let i=0;i<10;i++)assert.equal((await call('/api/auth/verify','POST',{challenge:other.challenge,code:wrong})).status,400);const exhausted=await call('/api/auth/verify','POST',{challenge:other.challenge,code:sends.at(-1).code});assert.equal(exhausted.status,429);assert.equal(exhausted.headers.get('retry-after'),'600');
  sender='wrong@example.test';await assert.rejects(sendCode(env,'target@example.test','123456','signup'),/Sender identity/);sender='youtube.pidailey@gmail.com';
  console.log('PASS: isolated portal signup + login OTP, fail closed when unconfigured, verified sender, password hash, no pre-approval runs, Full-role approval, redaction, bounded attempts, replay/race, revocation and scope isolation.');
 }finally{globalThis.fetch=realFetch;praw.close();craw.close()}

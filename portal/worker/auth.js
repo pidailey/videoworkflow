@@ -2,10 +2,12 @@ import {randomToken,randomSalt,sixDigitCode,validToken,safeEqual,secretReady,mac
 import {mailReady,sendCode} from './mail.js';
 const COOKIE='__Host-pidailey_workflow';
 export const TTL=7*86400;
-const CODE_TTL=600, MAX_ATTEMPTS=5;
+const CODE_TTL=600, SIGNUP_ATTEMPTS=10, LOGIN_ATTEMPTS=5;
+const codeAttempts=purpose=>purpose==='signup'?SIGNUP_ATTEMPTS:LOGIN_ATTEMPTS;
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 export const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,...extra}});
 const invalid=()=>json({error:'The code is invalid or expired. Reload the page to request a new code.'},400);
+const limited=()=>json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'});
 const unavailable=()=>json({error:'Workflow authentication is temporarily unavailable.'},503);
 const now=()=>Math.floor(Date.now()/1000);
 export const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;
@@ -20,6 +22,14 @@ async function body(req,keys){
 export async function limit(db,bucket,seconds,max,t){
  const window=Math.floor(t/seconds)*seconds;
  const r=await db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,window,max).run();return r.meta?.changes===1;
+}
+// All well-formed challenge tokens, including synthetic and expired tokens,
+// share this opaque per-token guard. Anchor the window to its first attempt
+// so a live ten-minute OTP cannot gain a fresh quota at a clock boundary.
+async function limitChallenge(db,id,t){
+ const bucket='verify-challenge:'+id;
+ const r=await db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,COALESCE((SELECT MAX(window) FROM portal_limits WHERE bucket=? AND window>?),?),1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,bucket,t-CODE_TTL,t,SIGNUP_ATTEMPTS).run();
+ return r.meta?.changes===1;
 }
 export function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown').slice(0,80)}
 const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'challenge',id);
@@ -36,7 +46,10 @@ export async function begin(req,env,purpose,ctx,send=sendCode){
  const b=await body(req,'email,password'),email=normalizeEmail(b?.email),password=b?.password;
  if(!email||!validPassword(password))return json({error:'Enter a valid email and a password of at least 12 characters.'},400);
  const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),mail=mac(env.WORKFLOW_AUTH_SECRET,'email',email);
- if(!await limit(db,'start-ip:'+ip,600,8,t)||!await limit(db,'start-email:'+mail,900,3,t))return json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'});
+ // Signup and login retain shared IP/email buckets. Legitimate signup gets
+ // ten attempts; password login keeps its stricter existing thresholds.
+ const signup=purpose==='signup';
+ if(!await limit(db,'start-ip:'+ip,600,signup?SIGNUP_ATTEMPTS:8,t)||!await limit(db,'start-email:'+mail,900,signup?SIGNUP_ATTEMPTS:3,t))return limited();
  const strictLogin=purpose==='login'&&req.headers.get('x-pidailey-login-mode')==='strict';
  const challenge=randomToken(),id=challengeHash(env,challenge);
  const account=await db.prepare('SELECT id,salt,password_hash,status FROM portal_accounts WHERE email=?').bind(email).first();
@@ -54,7 +67,7 @@ export async function begin(req,env,purpose,ctx,send=sendCode){
  if(purpose==='signup'&&account)return generic(challenge);
  // Limit public email volume regardless of account/IP rotation: 30/day UTC.
  // This is a hard cap, not a target or a billing guarantee.
- if(!await limit(db,'global-mail',86400,30,t))return strictLogin?json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'}):generic(challenge);
+ if(!await limit(db,'global-mail',86400,30,t))return strictLogin?limited():generic(challenge);
  const accountId=purpose==='signup'?randomToken(16):account.id,code=sixDigitCode();
  await db.prepare("INSERT INTO portal_challenges(id,account_id,email,purpose,salt,password_hash,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sending',?,?)").bind(id,accountId,email,purpose,purpose==='signup'?salt:null,purpose==='signup'?hashed:null,otpHash(env,id,purpose,code),t+CODE_TTL,t).run();
  const deliver=async()=>{try{await send(env,email,code,purpose);await db.prepare("UPDATE portal_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(id,now()).run()}
@@ -67,17 +80,18 @@ export async function begin(req,env,purpose,ctx,send=sendCode){
 export async function verify(req,env){
  if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
  const b=await body(req,'challenge,code');if(!validToken(b?.challenge)||typeof b?.code!=='string'||!/^\d{6}$/.test(b.code))return invalid();
- const t=now(),db=env.WORKFLOW_DB,ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req));if(!await limit(db,'verify-ip:'+ip,600,30,t))return json({error:'Too many attempts. Try again later.'},429,{'retry-after':'600'});
- const id=challengeHash(env,b.challenge),row=await db.prepare('SELECT purpose,code_hash,status,attempts,consumed_nonce,expires FROM portal_challenges WHERE id=?').bind(id).first();
- if(!row||row.status!=='sent'||row.attempts>=MAX_ATTEMPTS||row.consumed_nonce||row.expires<=t)return invalid();
+ const t=now(),db=env.WORKFLOW_DB,ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req));if(!await limit(db,'verify-ip:'+ip,600,30,t))return limited();
+ const id=challengeHash(env,b.challenge);if(!await limitChallenge(db,id,t))return limited();
+ const row=await db.prepare('SELECT purpose,code_hash,status,attempts,consumed_nonce,expires FROM portal_challenges WHERE id=?').bind(id).first(),maxAttempts=codeAttempts(row?.purpose);
+ if(!row||row.status!=='sent'||row.attempts>=maxAttempts||row.consumed_nonce||row.expires<=t)return invalid();
  const supplied=otpHash(env,id,row.purpose,b.code);
- if(!safeEqual(supplied,row.code_hash)){await db.prepare("UPDATE portal_challenges SET attempts=attempts+1 WHERE id=? AND status='sent' AND consumed_nonce IS NULL AND attempts<? AND expires>?").bind(id,MAX_ATTEMPTS,t).run();return invalid()}
+ if(!safeEqual(supplied,row.code_hash)){await db.prepare("UPDATE portal_challenges SET attempts=attempts+1 WHERE id=? AND status='sent' AND consumed_nonce IS NULL AND attempts<? AND expires>?").bind(id,maxAttempts,t).run();return invalid()}
  const nonce=randomToken(16),session=randomToken();
  // A unique non-secret claim nonce and one DB transaction bind creation and
  // login to precisely one consumed, unexpired challenge. Another verifier
  // cannot create a session or replace an existing account by racing it.
  const result=await db.batch([
-  db.prepare("UPDATE portal_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,MAX_ATTEMPTS),
+  db.prepare("UPDATE portal_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,maxAttempts),
   db.prepare("INSERT INTO portal_accounts(id,email,salt,password_hash,status,revision,created,updated) SELECT account_id,email,salt,password_hash,'pending',1,?,? FROM portal_challenges WHERE id=? AND consumed_nonce=? AND purpose='signup' ON CONFLICT(email) DO NOTHING").bind(t,t,id,nonce),
   db.prepare("INSERT INTO portal_sessions(id,account_id,expires,created) SELECT ?,a.id,?,? FROM portal_challenges c JOIN portal_accounts a ON a.id=c.account_id AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sessionHash(env,session),t+TTL,t,id,nonce),
   db.prepare('UPDATE portal_challenges SET salt=NULL,password_hash=NULL WHERE id=? AND consumed_nonce=?').bind(id,nonce)

@@ -97,7 +97,7 @@ assert.match(login,/<button id="account-select"/);
 assert.doesNotMatch(login,/id="workspace-email"/);
 assert.doesNotMatch(css,/\.brand-divider\{|\.brand-sub\{|\.top-link\{/);
 assert.match(login,/<input id="nav-search"[^>]*aria-label="Quick search navigation"/);
-for(const id of ['help-toggle','notifications-toggle','account-toggle','open-settings','logout-top','nav-assignments','nav-resources'])assert.match(login,new RegExp('id="'+id+'"'));
+for(const id of ['workflow-select-toggle','notifications-toggle','account-toggle','open-settings','logout-top','nav-assignments','nav-resources'])assert.match(login,new RegExp('id="'+id+'"'));
 assert.match(login,/<span id="notification-badge"[^>]*hidden>/,'no fabricated notification count');
 assert.match(css,/width:min\(67vw,302px\)/,'reference mobile drawer width');
 assert.match(css,/body\.signed-in \.dashboard\{grid-template-columns:260px/);
@@ -237,6 +237,20 @@ assert.equal(n['workspace-content'].motion?.opts.duration,240);
 assert(!n['workspace-content'].textContent.includes('DO_NOT_SHOW'));
 h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[{name:'sample-run',format:'short',steps:[{id:'stage-one',state:'done',agent:'Gemini'}]}]}});
 await h.open('refresh');
+assert.match(n['workspace-content'].textContent,/Please select a workflow/);
+assert.match(n['workspace-content'].textContent,/Please click this icon to select a workflow/);
+assert(n['video-pipeline-folder'].hidden&&n['universal-folders'].hidden&&n['nav-runs'].hidden&&n['nav-assignments'].hidden);
+assert(!n['workspace-content'].textContent.includes('sample-run'));
+assert(!h.requests.some(([path])=>path==='/api/pipelines'));
+await h.open('workflow-select-toggle');assert.equal(n['workflow-select-panel'].hidden,false);
+const workflowOptions=n['workflow-select-options'].children;
+assert.equal(workflowOptions.length,21);assert.equal(new Set(workflowOptions.map(x=>x.dataset.workflow)).size,21);
+assert(workflowOptions.every(x=>x.getAttribute('aria-pressed')==='false'));
+workflowOptions.find(x=>x.dataset.workflow==='video').onclick();
+assert(n['workflow-select-panel'].hidden);assert(!n['video-pipeline-folder'].hidden);assert(n['universal-folders'].hidden);
+assert.equal(n['video-pipeline-extra'].children.length,7);
+assert.equal(workflowOptions.filter(x=>x.getAttribute('aria-pressed')==='true').length,1);
+await h.open('refresh');assert(!n['video-pipeline-folder'].hidden&&!n['nav-runs'].hidden);assert.equal(workflowOptions.find(x=>x.dataset.workflow==='video').getAttribute('aria-pressed'),'true','explicit refresh retains selection');
 assert.match(n['workspace-content'].textContent,/sample-run/);
 function find(el,predicate){if(predicate(el))return el;for(const child of el.children??[]){if(typeof child==='object'){const node=find(child,predicate);if(node)return node}}}
 const search=find(n['workspace-content'],el=>el.type==='search');
@@ -257,8 +271,8 @@ assert.equal(n['nav-runs'].hidden,false);assert.equal(n['nav-overview'].hidden,t
 n['nav-search'].value='not-a-section';n['nav-search'].oninput();assert.equal(n['nav-no-results'].hidden,false);
 n['nav-search'].value='';n['nav-search'].oninput();
 await h.open('notifications-toggle');assert.equal(n['notifications-popover'].hidden,false);assert.equal(n['notification-badge'].hidden,true);
-await h.open('help-toggle');assert.equal(n['notifications-popover'].hidden,true);assert.equal(n['help-popover'].hidden,false);
-await h.open('account-toggle');assert.equal(n['help-popover'].hidden,true);assert.equal(n['account-popover'].hidden,false);
+await h.open('workflow-select-toggle');assert.equal(n['notifications-popover'].hidden,true);assert.equal(n['workflow-select-panel'].hidden,false);
+await h.open('account-toggle');assert.equal(n['workflow-select-panel'].hidden,true);assert.equal(n['account-popover'].hidden,false);
 await h.open('open-settings');assert.equal(n['account-popover'].hidden,true);
 assert.match(n['workspace-content'].textContent,/Profile settings/);
 const nameField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-username');
@@ -464,7 +478,7 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
 {
  const poll=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:[]});await flush();
  const base={status:'approved',email:'fixture@example.test',access:'full',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
- poll.setWorkspace({status:200,json:base});await poll.open('refresh');await flush();
+ poll.setWorkspace({status:200,json:base});await poll.open('refresh');await poll.open('nav-overview');await flush();
  let area=poll.nodes['workspace-content'];assert(area.textContent.includes('Current shared run status is not verified'));assert(!area.textContent.includes('No shared runs are currently available.'));assert(area.textContent.includes('—'));
  let n=poll.requests.length;await poll.workflowPoll();assert.equal(poll.requests.length,n);assert(poll.workflowDue()>0&&poll.workflowDue()<=30000);
  const run={name:'pending-manual-run',format:'short',steps:Array.from({length:12},(_,i)=>({id:String(i+1).padStart(2,'0')+'-step',state:i===4?'skipped':'pending',agent:'Unassigned'}))};
@@ -524,7 +538,7 @@ console.log('PASS: staged multiple roles with one POST, verified exact revision,
  const ui=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
  const fixture={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
  ui.setWorkspace({status:200,json:fixture});ui.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:true}});ui.setResources({status:200,json:{status:'pending'}});
- await ui.open('refresh');await flush();const top=ui.nodes['top-avatar'],menu=ui.nodes['menu-avatar'];
+ await ui.open('refresh');await ui.open('nav-overview');await flush();const top=ui.nodes['top-avatar'],menu=ui.nodes['menu-avatar'];
  assert.equal(top.srcWrites,1);assert.equal(menu.getAttribute('src'),null);
  const resourceReads=()=>ui.requests.filter(([p])=>p==='/api/resources').length;
  const at=resourceReads();await ui.open('nav-resources');await ui.open('nav-resources');await ui.open('nav-runs');await ui.open('nav-resources');await flush();
@@ -543,7 +557,7 @@ console.log('PASS: current visible resource cadence, idempotent avatar sources, 
  const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
  const snapshot={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});qa.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:false}});qa.setResources({status:200,json:{status:'pending'}});
- await qa.open('refresh');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
+ await qa.open('refresh');await qa.open('nav-overview');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
  await qa.pollAssignments();assert.equal(qa.requests.length,before,'no due visible request before deadline');
  qa.setWorkspace({status:304,etag:'"sample-current"'});await qa.workflowPoll(true);assert.equal(qa.requests.length,before+1);assert.equal(qa.requests.at(-1)[1].headers['if-none-match'],'"sample-current"');assert.match(qa.nodes['workspace-content'].textContent,/Live/);
  // Static account panel has no normal timer or network reads.
@@ -568,7 +582,7 @@ console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, 
  const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
  const run={name:'private-current-run',format:'short',revision:4,steps:[{id:'02-research',state:'pending',agent:'Gemini'}]};
  const snapshot={status:'approved',access:'read_only',email:'fixture@example.test',runs:[run],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
- const tag='"'+ 'a'.repeat(64)+'"';qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.open('refresh');await flush();
+ const tag='"'+ 'a'.repeat(64)+'"';qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.open('refresh');await qa.open('nav-overview');await flush();
  const area=qa.nodes['workspace-content'];assert.match(area.textContent,/private-current-run/);
  for(const echo of ['"'+ 'b'.repeat(64)+'"',null]){
   qa.setWorkspace({status:304,etag:echo});await qa.workflowPoll(true);assert.equal(qa.requests.at(-1)[1].headers['if-none-match'],tag);assert(!area.textContent.includes('private-current-run'));assert.match(area.textContent,/Workflow refresh unavailable/);assert(qa.workflowDue()<=0);

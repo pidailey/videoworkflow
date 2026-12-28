@@ -1,6 +1,6 @@
 # Pidailey Workflow
 
-One workspace, 21 pipeline domains. The existing Video pipeline retains its production controller; the 20 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each framework has nine domain-specific views (pipeline, live state, handoffs, assignments, recovery, quality, agents, review and analytics), available even before a run exists. API Monitor, Resources and Users remain global. [View functions](docs/pipelines.md#framework-navigation).
+One workspace, 21 pipeline domains. The existing Video pipeline retains its production controller; the 20 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each framework has nine domain-specific views, available even before a run exists. The Workflow portal starts with no selection; use its header chevrons to choose or switch frameworks. Only the chosen workflow’s links appear; account, resource/API and user controls stay global. [View functions](docs/pipelines.md#framework-navigation).
 
 ## Agents: start here
 
@@ -60,7 +60,7 @@ Read **only your assigned role** (the controller packet determines current forma
 
 ## Studio toolkit and console
 
-[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
+[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. Source SDK 1.3.3 matches the canonical pipeline contract. Portal signup permits ten starts and ten OTP attempts within its documented abuse limits. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
 
 [Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration; [Google Colab](docs/colab.md) uses the owner-run notebook and authorized Drive round trip. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
 

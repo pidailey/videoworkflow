@@ -33,7 +33,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Version 1.3.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.3.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## Module help
 
@@ -66,7 +66,7 @@ pidailey education complete RUN REVISION STEP AGENT REPORT --public-safe
 pidailey education approve RUN REVISION STEP QUOTE --public-safe
 ```
 
-Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
+Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
 
 ## Video and account commands
 
@@ -82,8 +82,8 @@ terminals; use a private terminal and avoid sharing the screen. Press Return
 to submit; an ASCII spinner appears during authentication requests in
 interactive TTYs. Non-TTY input is supported without animation. Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
 `INCORRECT_PASSWORD` for an incorrect password on an active account. Other
-rejections remain `INVALID_CREDENTIALS`. Requests are rate-limited; browser
-login retains its generic challenge behavior. A verification challenge does
+rejections remain `INVALID_CREDENTIALS`. Login retains its bounded request and five-attempt OTP limits; browser
+login retains generic challenge behavior. Signup uses the website's separate ten-attempt policy. A verification challenge does
 not guarantee mail delivery. The package
 does not print, save, or accept credentials as command-line arguments; sessions
 remain in memory.

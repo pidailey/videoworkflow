@@ -26,7 +26,7 @@ assert.deepEqual(r.navigations,['https://console.pidailey.workers.dev/?app=pidai
 r=await run('https://pidailey.github.io/?view=api&view=evil',null,null);
 assert.deepEqual(r.navigations,['https://console.pidailey.workers.dev/']);
 r=await run('https://pidailey.github.io/?module=gng-house&ref=SECRET',sample,other,{reject:true});
-assert.deepEqual(r.navigations,['https://pidailey.github.io/birthday/']);assert.equal(r.calls.length,2);
+assert.deepEqual(r.navigations,['https://pidailey.github.io/the-gng-house/']);assert.equal(r.calls.length,2);
 r=await run('https://pidailey.github.io/?app=evil&next=https://evil.example#x','bad',null);
 assert.deepEqual(r.navigations,['https://console.pidailey.workers.dev/']);assert.equal(r.calls.length,0);assert.equal(r.timers.length,0);
 r=await run('https://pidailey.github.io/?view=cloudflare',sample,null,{hang:true});
