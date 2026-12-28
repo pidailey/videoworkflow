@@ -1,0 +1,84 @@
+{
+  "id": "design",
+  "label": "UI/UX Design",
+  "description": "Design accessible interfaces and working prototypes.",
+  "objectiveLabel": "Design brief",
+  "stages": [
+    {
+      "id": "brief",
+      "label": "Discover requirements",
+      "role": "UX Researcher",
+      "deliverable": "Document users, flows and accessibility criteria",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "wireframe",
+      "label": "Wireframe",
+      "role": "UX Designer",
+      "deliverable": "Create flow and layout concepts",
+      "dependsOn": [
+        "brief"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "prototype",
+      "label": "Build prototype",
+      "role": "UI Designer",
+      "deliverable": "Produce interactive prototype and design tokens",
+      "dependsOn": [
+        "wireframe"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "test",
+      "label": "Test usability",
+      "role": "UX Tester",
+      "deliverable": "Record keyboard, contrast and responsive checks",
+      "dependsOn": [
+        "prototype"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Design approval",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve prototype for handoff; no deployment without authorization",
+      "dependsOn": [
+        "test"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Screen flows"
+    },
+    {
+      "key": "completed",
+      "label": "Tested prototypes"
+    },
+    {
+      "key": "approvals",
+      "label": "Accepted designs"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Product and audience",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Constraints and design system",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

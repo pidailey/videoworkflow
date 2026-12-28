@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {createPipelineDesk} from '../worker/pipeline-ui.js';
+const stages=[{id:'a',label:'Research',role:'Analyst',deliverable:'Report',dependsOn:[],approvalRequired:false},{id:'b',label:'Review',role:'Reviewer',deliverable:'Review proof',dependsOn:['a'],approvalRequired:true}];
+const catalog={schemaVersion:1,pipelines:[{id:'research',label:'Deep Research',description:'Source evidence',objectiveLabel:'Question',stages,metrics:[{key:'citations',label:'Citations'}],inputFields:[]}]};
+let state={pipeline:'research',run:'r',objective:'A question',revision:1,steps:{a:{state:'pending',agent:null},b:{state:'pending',agent:null}},approvals:{}},tab='pipeline:research:assignments',writes=0,reads=0,conflict=false,allow=true,who=1;
+global.confirm=()=>true;global.prompt=()=>null;
+global.fetch=async (u,o)=>{if(o.method==='POST'){writes++;const p=JSON.parse(o.body);assert.equal(p.expected_revision,state.revision);assert.equal(p.confirmed,true);if(conflict)return {ok:false,status:409,json:async()=>({error:'State changed'})};assert.equal(p.action,'assign');assert.equal(p.changes.length,2);for(const c of p.changes)state.steps[c.step].agent=c.agent;state.revision++;return {ok:true,json:async()=>({state,publication:'committed'})}}reads++;return {ok:true,json:async()=>u==='/api/pipelines'?{catalog,runs:[{pipeline:'research',run:'r'}]}:{state:structuredClone(state)}}};
+const desk=createPipelineDesk({esc:String,card:(a,b)=>a+b,toast(){},readable:()=>allow,writable:()=>allow,scope:()=>who,eligible:()=>true,tab:()=>tab,paint(){}});
+desk.enter(tab);await new Promise(r=>setTimeout(r,1));assert(desk.render().includes('Deep Research'));await desk.change({target:{id:'universalRun',value:'r',dataset:{}}});assert(desk.render().includes('Agent assignments'));
+await desk.change({target:{dataset:{universalAgent:'a'},value:'Claude'}});await desk.change({target:{dataset:{universalAgent:'b'},value:'Gemini'}});assert.equal(writes,0);assert(desk.render().includes('Commit (2)'));
+conflict=true;await desk.click({dataset:{universalAction:'assign'}});assert.equal(writes,1);assert(desk.render().includes('Refresh before retrying'));assert(desk.render().includes('Commit (2)'));
+await desk.click({dataset:{universalAction:'assign'}});assert.equal(writes,1);await desk.click({dataset:{universalAction:'refresh'}});conflict=false;await desk.click({dataset:{universalAction:'assign'}});assert.equal(writes,2);assert.equal(state.revision,2);assert.equal(state.steps.a.agent,'Claude');assert.equal(state.steps.b.agent,'Gemini');
+allow=false;desk.clear();assert(desk.render().includes('Access unavailable'));await desk.click({dataset:{universalAction:'assign'}});assert.equal(writes,2);
+console.log('PASS catalog domain, local batch, one verified mutation, conflict preservation, read access guard');

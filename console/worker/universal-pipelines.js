@@ -1,0 +1,135 @@
+// General pipeline state: independent canonical namespace, manual agent handoff only.
+import catalog from './pipeline-catalog.js';
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
+const ids=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(x)&&!['__proto__','constructor'].includes(x);
+const runs=ids;
+const agents=['ChatGPT','Gemini','Claude','Muse/Subhajit'],hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
+const keyed=(a,ks)=>obj(a)&&Object.keys(a).sort().join(',')===ks.slice().sort().join(',');
+const txt=(s,n)=>typeof s==='string'&&!!s.trim()&&!s.includes('\0')&&enc.encode(s).length<=n;
+const json=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+class Issue extends Error{constructor(status){super('Pipeline operation failed');this.status=status}}
+function fail(s){throw new Issue(s)}
+const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,enc.encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
+const canonical=v=>v===null||typeof v==='string'||typeof v==='boolean'||Number.isSafeInteger(v)?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':obj(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':fail(400);
+const definitions=new Map(catalog.pipelines.map(d=>[d.id,d]));
+export const pipelineRoute=p=>p==='/api/pipelines'||p.startsWith('/api/pipelines/');
+function pathParts(path){let m=/^\/api\/pipelines\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(path);if(!m||!ids(m[1])||!runs(m[2])||!definitions.has(m[1]))fail(404);return [m[1],m[2]]}
+const repoOk=r=>r?.nameWithOwner==='pidailey/videoworkflow'&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
+const repoFields='nameWithOwner databaseId owner{... on User{databaseId}}';
+const wrap=s=>'repository(owner:"pidailey",name:"videoworkflow"){'+repoFields+' '+s+'}';
+const HEAD='query PipelineHead{'+wrap('ref(qualifiedName:"refs/heads/main"){target{oid}}')+'}';
+const LIST='query PipelineList($tree:String!){'+wrap('root:object(expression:$tree){... on Tree{entries{name mode type object{... on Tree{entries{name mode type}}}}}}')+'}';
+const DETAIL='query PipelineDetail($tree:String!,$state:String!){'+wrap('runTree:object(expression:$tree){... on Tree{entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
+const COMMIT='mutation PipelineCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}';
+const VERIFY='query PipelineVerify($state:String!,$report:String!,$commit:String!){'+wrap('commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} report:object(expression:$report){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
+async function graph(env,fetcher,operationName,query,variables={},write=false){
+ if(typeof env.GITHUB_TOKEN!=='string'||!/^github_pat_[A-Za-z0-9_]{20,250}$/.test(env.GITHUB_TOKEN))fail(503);
+ let r;try{r=await fetcher('https://api.github.com/graphql',{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(write?12000:8000),headers:{authorization:'Bearer '+env.GITHUB_TOKEN,'content-type':'application/json','user-agent':'Pidailey-Pipelines/1.0'},body:JSON.stringify({operationName,query,variables})})}catch{fail(503)}
+ if(!r.ok)fail(r.status===409?409:503);
+ let d;try{const rd=r.body.getReader();let length=0,parts=[];while(true){let {done,value}=await rd.read();if(done)break;length+=value.length;if(length>2000000){await rd.cancel();fail(503)}parts.push(value)}let all=new Uint8Array(length),offset=0;for(let p of parts){all.set(p,offset);offset+=p.length}d=JSON.parse(dec.decode(all))}catch{fail(503)}
+ if(d.errors?.length)fail(write&&d.errors.some(x=>['STALE_DATA','EXPECTED_HEAD_OID_MISMATCH'].includes(x.type))?409:503);
+ if(!obj(d.data))fail(503);return d.data
+}
+async function blob(b,max=500000){
+ if(!b||!hex(b.oid,40)||b.isBinary!==false||b.isTruncated!==false||typeof b.text!=='string'||!Number.isSafeInteger(b.byteSize)||b.byteSize<0||b.byteSize>max||enc.encode(b.text).length!==b.byteSize||await hash('blob '+b.byteSize+'\0'+b.text,'SHA-1')!==b.oid)fail(503);return b.text
+}
+function validateDefinition(d,pipeline){
+ const custom=pipeline==='builder'&&ids(d?.id)&&d.id.startsWith('custom-')&&d.id.length>7;
+ if(!keyed(d,['id','label','description','objectiveLabel','stages','metrics','inputFields'])||!custom&&d.id!==pipeline||!txt(d.label,2000)||!txt(d.description,2000)||!txt(d.objectiveLabel,2000)||!Array.isArray(d.stages)||d.stages.length<1||d.stages.length>24||!Array.isArray(d.inputFields)||d.inputFields.length>24||!Array.isArray(d.metrics)||d.metrics.length>24)fail(503);
+ const map=new Map();
+ for(const s of d.stages){if(!keyed(s,['id','label','role','deliverable','dependsOn','approvalRequired'])||!ids(s.id)||map.has(s.id)||!txt(s.label,4000)||!txt(s.role,4000)||!txt(s.deliverable,4000)||!Array.isArray(s.dependsOn)||s.dependsOn.some(x=>!ids(x))||new Set(s.dependsOn).size!==s.dependsOn.length||typeof s.approvalRequired!=='boolean'||custom&&!s.approvalRequired)fail(503);map.set(s.id,s.dependsOn)}
+ const active=new Set(),done=new Set();function visit(id){if(done.has(id))return;if(active.has(id)||!map.has(id))fail(503);active.add(id);for(const dep of map.get(id))visit(dep);active.delete(id);done.add(id)}for(const id of map.keys())visit(id)
+ const fields=new Set();for(const f of d.inputFields){if(!keyed(f,['id','label','required','type'])||!ids(f.id)||fields.has(f.id)||!txt(f.label,2000)||!['text','textarea','url'].includes(f.type)||typeof f.required!=='boolean')fail(503);fields.add(f.id)}
+ const metrics=new Set();for(const m of d.metrics){if(!keyed(m,['key','label'])||!ids(m.key)||metrics.has(m.key)||!txt(m.label,2000))fail(503);metrics.add(m.key)}
+}
+function validateInputs(def,inputs){if(!obj(inputs))fail(400);const fields=new Map(def.inputFields.map(f=>[f.id,f]));for(const [k,v] of Object.entries(inputs)){const f=fields.get(k);if(!f||typeof v!=='string'||enc.encode(v).length>12000||v!==''&&!txt(v,12000)||f.required&&!v.trim())fail(400);if(f.type==='url'&&v.trim()){let u;try{u=new URL(v)}catch{fail(400)}if(!['https:','http:'].includes(u.protocol)||u.username||u.password)fail(400)}}for(const f of fields.values())if(f.required&&!txt(inputs[f.id],12000))fail(400)}
+async function checkState(s,pipeline,run){
+ if(!keyed(s,['schema','pipeline','run','objective','inputs','revision','definition','definition_sha256','steps','approvals','events'])||s.schema!==1||s.pipeline!==pipeline||s.run!==run||!txt(s.objective,12000)||!Number.isSafeInteger(s.revision)||s.revision<1||s.revision>1000||!obj(s.steps)||!obj(s.approvals)||!Array.isArray(s.events)||s.events.length!==s.revision)fail(503);
+ validateDefinition(s.definition,pipeline);if(await hash(canonical(s.definition))!==s.definition_sha256)fail(503);
+ validateInputs(s.definition,s.inputs);
+ const defs=new Map(s.definition.stages.map(d=>[d.id,d]));if(Object.keys(s.steps).length!==defs.size||Object.keys(s.steps).some(k=>!defs.has(k))||Object.keys(s.approvals).some(k=>!defs.has(k)))fail(503);
+ for(const [k,v] of Object.entries(s.steps)){
+  if(!keyed(v,v?.state==='done'?['state','agent','report_sha256']:['state','agent'])||!['pending','claimed','done'].includes(v.state)||(v.agent!==null&&!agents.includes(v.agent))||v.state!=='pending'&&v.agent===null||v.state==='done'&&!hex(v.report_sha256,64))fail(503);
+  if(v.state!=='pending'&&defs.get(k).dependsOn.some(x=>s.steps[x].state!=='done'))fail(503);
+  if(v.state!=='pending'&&defs.get(k).approvalRequired&&!obj(s.approvals[k]))fail(503);
+  if(Object.hasOwn(s.approvals,k)){let a=s.approvals[k];if(!defs.get(k).approvalRequired||!keyed(a,['quote','revision','agent'])||!txt(a.quote,4000)||!Number.isSafeInteger(a.revision)||a.revision<2||a.revision>s.revision||a.agent!==v.agent||v.agent===null)fail(503)}
+ }
+ if(s.events.some((e,i)=>!obj(e)||e.revision!==i+1||!['create','assign','claim','approve','complete'].includes(e.action))||s.events[0].action!=='create')fail(503);
+ for(const e of s.events){const base=['revision','action'];if(e.action==='create'){if(!keyed(e,[...base,'quote'])||!txt(e.quote,4000))fail(503)}else if(e.action==='assign'){if(!keyed(e,[...base,'changes'])||!Array.isArray(e.changes)||e.changes.length<1||e.changes.length>defs.size||e.changes.some(x=>!keyed(x,['step','agent'])||!defs.has(x.step)||x.agent!==null&&!agents.includes(x.agent)))fail(503)}else if(e.action==='approve'){if(!keyed(e,[...base,'step','quote'])||!defs.has(e.step)||!txt(e.quote,4000))fail(503)}else if(!keyed(e,[...base,'step','agent',...(e.action==='complete'?['report_sha256']:[])])||!defs.has(e.step)||!agents.includes(e.agent)||e.action==='complete'&&!hex(e.report_sha256,64))fail(503)}
+ 
+ return s
+}
+async function head(env,fetcher){const r=(await graph(env,fetcher,'PipelineHead',HEAD)).repository;if(!repoOk(r)||!hex(r.ref?.target?.oid,40))fail(503);return r.ref.target.oid}
+async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+pipeline+'/'+run;const r=(await graph(env,fetcher,'PipelineDetail',DETAIL,{tree:h+':'+prefix,state:h+':'+prefix+'/state.json'})).repository;if(!repoOk(r))fail(503);
+ if(r.state===null&&r.runTree===null)return {state:null,prefix};
+ if(!r.state||!Array.isArray(r.runTree?.entries)||r.runTree.entries.length>64||r.runTree.entries.filter(e=>e.name==='state.json'&&e.type==='blob'&&e.mode===33188&&e.object?.oid===r.state.oid).length!==1)fail(503);
+ let s;try{s=JSON.parse(await blob(r.state))}catch{fail(503)}return {state:await checkState(s,pipeline,run),prefix}
+}
+async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
+ const done=state?Object.entries(state.steps).filter(([,v])=>v.state==='done'):[],targets=done.map(([id,v])=>({id,digest:v.report_sha256}));
+ if(extraStep&&!targets.some(x=>x.id===extraStep))targets.push({id:extraStep,digest:null});
+ if(!targets.length)return;
+ const args=Object.fromEntries(targets.map((x,i)=>['p'+i,h+':'+prefix+'/reports/'+x.id+'.md']));
+ const query='query PipelineEvidence('+targets.map((_,i)=>'$p'+i+':String!').join(',')+'){'+wrap(targets.map((_,i)=>'r'+i+':object(expression:$p'+i+'){... on Blob{oid text byteSize isBinary isTruncated}}').join(' '))+'}';
+ const r=(await graph(env,fetcher,'PipelineEvidence',query,args)).repository;if(!repoOk(r))fail(503);
+ for(let i=0;i<targets.length;i++){let t=targets[i],b=r['r'+i];if(t.digest===null){if(b!==null)fail(409)}else if(await hash(await blob(b,65536))!==t.digest)fail(409)}
+}
+async function list(env,fetcher){
+ const h=await head(env,fetcher),r=(await graph(env,fetcher,'PipelineList',LIST,{tree:h+':pipeline-runs'})).repository;if(!repoOk(r))fail(503);
+ if(r.root===null)return {catalog,runs:[],source_head:h};if(!Array.isArray(r.root?.entries)||r.root.entries.length>1000)fail(503);
+ const out=[];for(const p of r.root.entries){if(!definitions.has(p.name))continue;if(p.type!=='tree'||p.mode!==16384||!Array.isArray(p.object?.entries)||p.object.entries.length>1000)fail(503);for(const run of p.object.entries)if(run.type==='tree'&&run.mode===16384&&runs(run.name)){if(out.length>=1000)fail(503);out.push({pipeline:p.name,run:run.name})}}
+ return {catalog,runs:out,source_head:h}
+}
+function to64(s){const bytes=enc.encode(s);let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(raw)}
+export async function pipelineTransition(state,pipeline,run,b){
+ if(!obj(b)||b.confirmed!==true||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<0)fail(400);
+ const action=b.action,base=['action','confirmed','expected_revision'];
+ if(['create','complete','approve'].includes(action)){if(b.public_safe!==true)fail(400);base.push('public_safe')}
+ if(action==='create'){
+  if(!(keyed(b,[...base,'objective','inputs','quote'])||pipeline==='builder'&&keyed(b,[...base,'objective','inputs','quote','definition']))||!txt(b.objective,12000)||!txt(b.quote,4000))fail(400);
+  if(state||b.expected_revision!==0)fail(409);const definition=structuredClone(b.definition??definitions.get(pipeline));if(Object.hasOwn(b,'definition')&&(!obj(b.definition)||!ids(b.definition.id)||!b.definition.id.startsWith('custom-')||b.definition.id.length<=7))fail(400);try{validateDefinition(definition,pipeline)}catch{fail(Object.hasOwn(b,'definition')?400:503)}validateInputs(definition,b.inputs);
+  return {state:{schema:1,pipeline,run,objective:b.objective,inputs:b.inputs,revision:1,definition,definition_sha256:await hash(canonical(definition)),steps:Object.fromEntries(definition.stages.map(s=>[s.id,{state:'pending',agent:null}])),approvals:{},events:[{revision:1,action:'create',quote:b.quote}]}}
+ }
+ if(!state||state.revision!==b.expected_revision||state.revision>=1000)fail(409);const s=structuredClone(state),rev=s.revision+1;let event={revision:rev,action},report;
+ if(action==='assign'){
+  if(!keyed(b,[...base,'changes'])||!Array.isArray(b.changes)||b.changes.length<1||b.changes.length>Object.keys(s.steps).length||new Set(b.changes.map(x=>x?.step)).size!==b.changes.length||b.changes.some(x=>!keyed(x,['step','agent'])||!ids(x.step)||x.agent!==null&&!agents.includes(x.agent)))fail(400);
+  if(b.changes.some(x=>!Object.hasOwn(s.steps,x.step)||s.steps[x.step]?.state!=='pending'))fail(409);
+  let changes=b.changes.filter(x=>s.steps[x.step].agent!==x.agent);if(!changes.length)return {state,unchanged:true};
+  for(const x of changes){s.steps[x.step].agent=x.agent;delete s.approvals[x.step]}event.changes=changes;
+ }else{
+  if(!ids(b.step)||!Object.hasOwn(s.steps,b.step))fail(400);const step=s.steps[b.step],d=s.definition.stages.find(x=>x.id===b.step);
+  if(step.agent===null||d.dependsOn.some(x=>s.steps[x].state!=='done'))fail(409);
+  event.step=b.step;
+  if(action==='approve'){
+   if(!keyed(b,[...base,'step','quote'])||!txt(b.quote,4000))fail(400);if(!d.approvalRequired||step.state!=='pending')fail(409);
+   s.approvals[b.step]={quote:b.quote,revision:rev,agent:step.agent};event.quote=b.quote;
+  }else if(action==='claim'){
+   if(!keyed(b,[...base,'step','agent'])||!agents.includes(b.agent))fail(400);if(b.agent!==step.agent||step.state!=='pending'||d.approvalRequired&&s.approvals[b.step]?.agent!==step.agent)fail(409);event.agent=step.agent;step.state='claimed'
+  }else if(action==='complete'){
+   if(!keyed(b,[...base,'step','agent','report'])||!agents.includes(b.agent)||!txt(b.report,65536))fail(400);if(step.state!=='claimed'||b.agent!==step.agent)fail(409);
+   event.agent=step.agent;step.state='done';step.report_sha256=await hash(b.report);event.report_sha256=step.report_sha256;report={path:'reports/'+b.step+'.md',text:b.report}
+  }else fail(400)
+ }
+ s.revision=rev;s.events.push(event);await checkState(s,pipeline,run);return {state:s,report}
+}
+export async function universalPipelines(env,path,method,body,auth,fetcher=fetch){
+ try{
+  const write=method==='POST';if(!['GET','POST'].includes(method)||typeof auth?.recheck!=='function'||!await auth.recheck(write))fail(403);
+  if(path==='/api/pipelines'&&method==='GET'){const v=await list(env,fetcher);if(!await auth.recheck(false))fail(403);return json(v)}
+  const [pipeline,run]=pathParts(path),h=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
+  if(!write){if(!state)fail(404);await verifyEvidence(env,fetcher,h,prefix,state);if(!await auth.recheck(false))fail(403);return json({state,source_head:h})}
+  const q=await pipelineTransition(state,pipeline,run,body);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
+  if(!await auth.recheck(true))fail(403);
+  if(q.unchanged)return json({state,publication:'unchanged',source_head:h,execution_authorized:false});
+  const stateText=canonical(q.state)+'\n';if(enc.encode(stateText).length>500000)fail(400);
+  const additions=[{path:prefix+'/state.json',contents:to64(stateText)}];
+  if(q.report)additions.push({path:prefix+'/'+q.report.path,contents:to64(q.report.text)});
+  const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:'pidailey/videoworkflow',branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
+  if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
+  const verify=(await graph(env,fetcher,'PipelineVerify',VERIFY,{commit:c.oid,state:c.oid+':'+prefix+'/state.json',report:c.oid+':'+prefix+'/'+(q.report?.path||'state.json')})).repository;
+  if(!repoOk(verify)||verify.commit?.oid!==c.oid||verify.commit.parents?.nodes?.length!==1||verify.commit.parents.nodes[0].oid!==h||await blob(verify.state)!==stateText||q.report&&await blob(verify.report,65536)!==q.report.text)fail(503);
+  if(!await auth.recheck(true))fail(403);return json({state:q.state,publication:'committed',source_head:c.oid,execution_authorized:false});
+ }catch(e){const s=e instanceof Issue?e.status:503;return json({error:s===409?'Exact state changed or action unavailable; refresh.':s===403?'Access denied.':s===404?'Pipeline or run not found.':s===400?'Invalid pipeline action.':'Pipeline unavailable or write outcome unconfirmed; refresh before retry.'},s)}
+}
+

@@ -1,0 +1,148 @@
+import copy
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("pipeline_cli", ROOT / "scripts/pipelines.py")
+p = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+CATALOG = ROOT / "pipelines/catalog.json"
+DEFS = json.loads(CATALOG.read_text())["pipelines"]
+
+
+def sample(definition):
+    return {f["id"]: ("https://example.test/input" if f["type"] == "url" else "Synthetic test input") for f in definition["inputFields"]}
+
+
+class UniversalWorkflowTests(unittest.TestCase):
+    def make(self, d=None):
+        d = d or DEFS[0]
+        return p.initialize(d, "test-run", "Test objective", sample(d), "Owner confirms synthetic test")
+
+    def action(self, s, action, **kw):
+        return p.mutation(s, action, s["revision"], **kw)
+
+    def test_all_twenty_domains(self):
+        self.assertEqual(len(DEFS), 20)
+        for d in DEFS:
+            with self.subTest(pipeline=d["id"]):
+                s = self.make(d)
+                changes = [{"step": v["id"], "agent": p.AGENTS[i % len(p.AGENTS)]} for i, v in enumerate(d["stages"])]
+                s = self.action(s, "assign", changes=changes)
+                self.assertEqual(s["revision"], 2)
+                self.assertEqual(self.action(s, "assign", changes=changes), s)
+                pending = {v["id"]: v for v in d["stages"]}
+                while pending:
+                    id, spec = next((id, spec) for id, spec in pending.items() if all(s["steps"][dep]["state"] == "done" for dep in spec["dependsOn"]))
+                    agent = s["steps"][id]["agent"]
+                    if spec["approvalRequired"]:
+                        with self.assertRaises(p.PipelineError):
+                            self.action(s, "claim", step=id, agent=agent)
+                        s = self.action(s, "approve", step=id, quote="Owner approves this scoped stage")
+                    s = self.action(s, "claim", step=id, agent=agent)
+                    report = "Synthetic evidence for " + id
+                    s = self.action(s, "complete", step=id, agent=agent, report=report)
+                    self.assertEqual(s["steps"][id]["report_sha256"], hashlib.sha256(report.encode()).hexdigest())
+                    pending.pop(id)
+                self.assertTrue(all(v["state"] == "done" for v in s["steps"].values()))
+
+    def test_invalid_batch_atomic_and_revision(self):
+        s = self.make()
+        id = next(iter(s["steps"]))
+        original = copy.deepcopy(s)
+        for changes in (
+            [{"step": id, "agent": "ChatGPT"}, {"step": "missing", "agent": "Claude"}],
+            [{"step": id, "agent": "ChatGPT"}, {"step": id, "agent": "Claude"}],
+            [{"step": id, "agent": "Unknown"}],
+        ):
+            with self.assertRaises(p.PipelineError):
+                self.action(s, "assign", changes=changes)
+            self.assertEqual(s, original)
+        with self.assertRaises(p.PipelineError):
+            p.mutation(s, "assign", 0, changes=[{"step": id, "agent": "ChatGPT"}])
+        with self.assertRaises(p.PipelineError):
+            self.action(s, "claim", step=id, agent="ChatGPT")
+
+    def test_gates_assignment_and_digest(self):
+        d = copy.deepcopy(DEFS[0])
+        d["stages"][0]["approvalRequired"] = True
+        s = self.make(d)
+        id = d["stages"][0]["id"]
+        s = self.action(s, "assign", changes=[{"step": id, "agent": "ChatGPT"}])
+        with self.assertRaises(p.PipelineError): self.action(s, "claim", step=id, agent="ChatGPT")
+        s = self.action(s, "approve", step=id, quote="Approved")
+        s = self.action(s, "assign", changes=[{"step": id, "agent": "Claude"}])
+        self.assertNotIn(id, s["approvals"])
+        with self.assertRaises(p.PipelineError): self.action(s, "claim", step=id, agent="Claude")
+        s = self.action(s, "approve", step=id, quote="Reapproved")
+        with self.assertRaises(p.PipelineError): self.action(s, "claim", step=id, agent="ChatGPT")
+        s = self.action(s, "claim", step=id, agent="Claude")
+        with self.assertRaises(p.PipelineError): self.action(s, "assign", changes=[{"step": id, "agent": None}])
+        with self.assertRaises(p.PipelineError): self.action(s, "complete", step=id, agent="Claude", report="")
+        t = copy.deepcopy(s)
+        t["definition"]["label"] = "Tampered"
+        with self.assertRaises(p.PipelineError): p.validate_state(t)
+        with self.assertRaises(p.PipelineError):
+            p.initialize(d, "../escape", "Objective", sample(d), "Approved")
+
+    def test_invalid_custom_definition(self):
+        d = copy.deepcopy(DEFS[0])
+        d["stages"][0]["dependsOn"] = [d["stages"][-1]["id"]]
+        with self.assertRaises(p.PipelineError):
+            p.validate_definition(d)
+
+    def test_entrypoint_persistence_report_and_path(self):
+        d = DEFS[0]
+        id = d["stages"][0]["id"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pipelines").mkdir()
+            (root / "pipelines/catalog.json").write_bytes(CATALOG.read_bytes())
+            cli = [sys.executable, str(ROOT / "scripts/pipelines.py"), "--root", tmp]
+            scope = ["--pipeline", d["id"], "--run", "fixture-run"]
+            def run(*args, ok=True):
+                r = subprocess.run(cli + list(args), text=True, capture_output=True)
+                if ok:
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    return json.loads(r.stdout)
+                self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertEqual(len(run("list")), 20)
+            run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", ok=False)
+            run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", "--confirmed", ok=False)
+            run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", "--confirmed", "--public-safe")
+            run("assign", *scope, "--expect-revision", "1", "--confirmed", "--changes", json.dumps([{"step": id, "agent": "ChatGPT"}]))
+            run("claim", *scope, "--expect-revision", "2", "--confirmed", "--step", id, "--agent", "ChatGPT")
+            report = root / "draft.md"
+            report.write_text("Verified synthetic fixture\n", encoding="utf-8")
+            run("complete", *scope, "--expect-revision", "3", "--confirmed", "--step", id, "--agent", "ChatGPT", "--report", str(report), "--public-safe")
+            s = run("status", *scope)
+            self.assertEqual(s["revision"], 4)
+            stored = root / "pipeline-runs" / d["id"] / "fixture-run" / "reports" / (id + ".md")
+            self.assertEqual(stored.read_bytes(), report.read_bytes())
+            stored.write_text("tampered")
+            run("status", *scope, ok=False)
+            run("status", "--pipeline", "../video", "--run", "fixture-run", ok=False)
+            c = copy.deepcopy(d); c["id"] = "custom-example"
+            for stage in c["stages"]: stage["approvalRequired"] = True
+            custom = root / "custom.json"; custom.write_text(json.dumps(c))
+            self.assertFalse(run("validate-definition", "--file", str(custom))["registered"])
+            custom_scope = ["--pipeline", "builder", "--run", "custom-fixture"]
+            custom_state = run("init", *custom_scope, "--objective", "Custom task", "--inputs", json.dumps(sample(c)), "--definition", str(custom), "--quote", "Owner confirms custom", "--confirmed", "--public-safe")
+            self.assertEqual(custom_state["pipeline"], "builder")
+            self.assertEqual(custom_state["definition"]["id"], "custom-example")
+            run("assign", *custom_scope, "--expect-revision", "1", "--confirmed", "--changes", json.dumps([{"step": id, "agent": "ChatGPT"}]))
+            run("claim", *custom_scope, "--expect-revision", "2", "--confirmed", "--step", id, "--agent", "ChatGPT", ok=False)
+            run("approve", *custom_scope, "--expect-revision", "2", "--confirmed", "--step", id, "--quote", "Owner approved stage", "--public-safe")
+            run("claim", *custom_scope, "--expect-revision", "3", "--confirmed", "--step", id, "--agent", "ChatGPT")
+            run("complete", *custom_scope, "--expect-revision", "4", "--confirmed", "--step", id, "--agent", "ChatGPT", "--report", str(report), "--public-safe")
+            self.assertEqual(run("status", *custom_scope)["steps"][id]["state"], "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

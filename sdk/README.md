@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.2.2`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.3.0`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -27,7 +27,23 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Version 1.2.2 supports the current reference-first workflow. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Version 1.3.0 supports the reference-first video workflow and universal pipeline commands. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+
+## Generic pipeline domains
+
+The universal client in this checkout supports the 20 non-video domains alongside the existing Video commands. Use the matching published SDK release when it is verified, or install the reviewed source with `python -m pip install ./sdk`. Installation does not grant access or permit automatic agent dispatch. See [generic agent work](../docs/pipelines.md#agent-work).
+
+```text
+pidailey pipelines
+pidailey pipeline-run PIPELINE RUN
+pidailey pipeline-create PIPELINE RUN OBJECTIVE INPUTS_JSON QUOTE --public-safe [--definition-json JSON]
+pidailey pipeline-assign PIPELINE RUN REVISION CHANGES_JSON
+pidailey pipeline-claim PIPELINE RUN REVISION STEP AGENT
+pidailey pipeline-complete PIPELINE RUN REVISION STEP AGENT REPORT --public-safe
+pidailey pipeline-approve PIPELINE RUN REVISION STEP QUOTE --public-safe
+```
+
+Run these commands in the authenticated session using exact IDs and revisions. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. The corresponding client methods are `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
 
 ## Commands
 

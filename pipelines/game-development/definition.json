@@ -1,0 +1,84 @@
+{
+  "id": "game-development",
+  "label": "Game Development",
+  "description": "Coordinate features, assets and playable QA.",
+  "objectiveLabel": "Game feature",
+  "stages": [
+    {
+      "id": "concept",
+      "label": "Define feature",
+      "role": "Game Designer",
+      "deliverable": "Write scope, gameplay and acceptance criteria",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "build",
+      "label": "Develop feature",
+      "role": "Game Developer",
+      "deliverable": "Implement isolated feature or asset changes",
+      "dependsOn": [
+        "concept"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "optimize",
+      "label": "Optimize runtime",
+      "role": "Performance Engineer",
+      "deliverable": "Measure resource use and preserve visual requirements",
+      "dependsOn": [
+        "build"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "test",
+      "label": "Playtest and QA",
+      "role": "Game Tester",
+      "deliverable": "Record gameplay, platform and regression evidence",
+      "dependsOn": [
+        "optimize"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "release",
+      "label": "Release approval",
+      "role": "Owner Reviewer",
+      "deliverable": "Review exact build; no deployment without approval",
+      "dependsOn": [
+        "test"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Features"
+    },
+    {
+      "key": "completed",
+      "label": "Verified tests"
+    },
+    {
+      "key": "approvals",
+      "label": "Reviewed builds"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Repository and feature",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Platform and performance goals",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

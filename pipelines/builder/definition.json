@@ -1,0 +1,74 @@
+{
+  "id": "builder",
+  "label": "Universal Workflow Builder",
+  "description": "Design and validate reusable pipeline definitions.",
+  "objectiveLabel": "Pipeline specification",
+  "stages": [
+    {
+      "id": "discovery",
+      "label": "Discover requirements",
+      "role": "Workflow Analyst",
+      "deliverable": "Document workflow goal, responsible roles, inputs, outputs and constraints",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "design",
+      "label": "Design DAG",
+      "role": "Workflow Architect",
+      "deliverable": "Create proposed definition matching catalog schema and explicit dependency graph",
+      "dependsOn": [
+        "discovery"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "validate",
+      "label": "Validate definition",
+      "role": "QA Engineer",
+      "deliverable": "Provide machine-readable custom pipeline JSON; prove schema, dependency and approval validation",
+      "dependsOn": [
+        "design"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Approve template",
+      "role": "Owner Reviewer",
+      "deliverable": "Review sensitive permissions, scope and template registration",
+      "dependsOn": [
+        "validate"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Objectives"
+    },
+    {
+      "key": "completed",
+      "label": "Validated stages"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved templates"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Use case",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Success criteria",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

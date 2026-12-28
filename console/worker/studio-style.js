@@ -641,6 +641,21 @@ body{background:var(--bg);color:var(--text)}
 
 
 #workflow-shell .pill.good{color:#64cf93;border-color:#35694a;background:#14281d}#workflow-shell .pill.warn{color:#e8c66a;border-color:#786338;background:#302818}#workflow-shell .pill.bad{color:#f08a8a;border-color:#834949;background:#301a1a}#workflow-shell .node.ready .dot,#workflow-shell .dot.ready{background:#64cf93}#workflow-shell .node.ready{border-color:#35694a;border-style:solid}#workflow-shell .node.ready .node-status{color:#64cf93}#workflow-shell .node.paused .node-status{color:#e8c66a}#workflow-shell .node.paused .dot{background:#e8c66a}#workflow-shell .node.blocked .node-status{color:#f08a8a}#workflow-shell .node.blocked .dot,#workflow-shell .dot.blocked{background:#f08a8a}
+
+#workflow-shell .sidebar #section-nav{flex:1 1 0%;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin;padding-bottom:6px}
+#workflow-shell .sidebar #section-nav>.pipeline-folder,#workflow-shell .sidebar #section-nav>.nav-group{flex:0 0 auto;min-width:0}
+#workflow-shell .sidebar>.foot{flex:0 0 auto;margin-top:0}
+#workflow-shell .pipeline-folder{border-bottom:1px solid var(--line);padding:3px 0}
+#workflow-shell .pipeline-folder summary{cursor:pointer;color:#ececec;padding:7px 9px;font-size:14px;font-weight:600;min-height:36px;overflow-wrap:anywhere}
+#workflow-shell .pipeline-folder:not([open])>button{display:none}
+#workflow-shell .pipeline-folder[open]>button{padding-left:24px}
+#workflow-shell .pipeline-folder summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.universal-view{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px;width:100%}
+.universal-form{display:grid;gap:12px}.universal-form label,.universal-label{display:grid;gap:5px;width:100%;min-width:0}
+.universal-form input,.universal-form textarea,.universal-stage textarea{width:100%;font:inherit;color:var(--text);background:#121212;border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
+.universal-stage{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0;min-width:0}
+.universal-stage>div{min-width:0;overflow-wrap:anywhere}.universal-stage select{max-width:50%;min-width:100px}.universal-stage.control{flex-wrap:wrap;align-items:flex-start}.universal-stage.control label{display:grid;gap:6px;width:100%}
+@media(max-width:760px){.universal-stage{align-items:flex-start}.universal-stage select{max-width:50%}}
 `;
 
 export {css};

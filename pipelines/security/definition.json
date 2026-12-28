@@ -1,0 +1,84 @@
+{
+  "id": "security",
+  "label": "Defensive Security Audit",
+  "description": "Review only explicitly authorized systems for defensive remediation.",
+  "objectiveLabel": "Authorized defensive audit",
+  "stages": [
+    {
+      "id": "scope",
+      "label": "Confirm authorized scope",
+      "role": "Security Lead",
+      "deliverable": "Record exact owner-approved systems and defensive boundaries",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Verify authorization",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve lawful scope; prohibit unauthorized access or exploitation",
+      "dependsOn": [
+        "scope"
+      ],
+      "approvalRequired": true
+    },
+    {
+      "id": "audit",
+      "label": "Defensive review",
+      "role": "Security Analyst",
+      "deliverable": "Review configuration, dependencies and non-invasive evidence",
+      "dependsOn": [
+        "approve"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "remediate",
+      "label": "Plan remediation",
+      "role": "Security Engineer",
+      "deliverable": "Produce prioritized patches and safe validation plan",
+      "dependsOn": [
+        "audit"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "verify",
+      "label": "Verify mitigations",
+      "role": "Security Reviewer",
+      "deliverable": "Document defensive checks and remaining risks",
+      "dependsOn": [
+        "remediate"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Reviewed controls"
+    },
+    {
+      "key": "completed",
+      "label": "Verified findings"
+    },
+    {
+      "key": "approvals",
+      "label": "Remediations"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Authorized assets and boundaries",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Authorization evidence and constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

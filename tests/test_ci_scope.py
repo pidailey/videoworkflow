@@ -138,6 +138,40 @@ class CIScopeTests(unittest.TestCase):
         head = self.commit()
         self.assertEqual(classify(self.root, self.env(head, before=next_head)), "full")
 
+    def test_universal_run_exact_parent_and_mixed_fail_closed(self):
+        self.write("pipeline-runs/research/run-a/state.json", "{}")
+        self.write("pipeline-runs/research/run-a/reports/outline.md", "report")
+        head = self.commit()
+        self.assertEqual(classify(self.root, self.env(head)), "universal_run")
+        self.write("pipeline-runs/research/run-a/state.json", '{"revision":2}')
+        self.write("runs/fixture/state.json", "new video state")
+        mixed = self.commit()
+        self.assertEqual(classify(self.root, self.env(mixed, before=head)), "full")
+        self.write("pipeline-runs/research/run-a/reports/outline.md", "changed")
+        self.write("pipeline-runs/research/run-a/execute.py", "not a report")
+        malformed = self.commit()
+        self.assertEqual(classify(self.root, self.env(malformed, before=mixed)), "full")
+        self.write("pipeline-runs/research/run-a/state.json", "latest")
+        self.write("scripts/workflow.py", "code changed")
+        code = self.commit()
+        self.assertEqual(classify(self.root, self.env(code, before=malformed)), "full")
+        self.write("pipeline-runs/research/run-a/reports/outline.md", "latest")
+        path = self.root / "pipeline-runs/research/run-a/reports/outline.md"
+        path.chmod(0o755)
+        self.assertEqual(classify(self.root, self.env(self.commit(), before=code)), "full")
+
+    def test_universal_run_bad_identifier_and_delete_scope(self):
+        self.write("pipeline-runs/research/run-a/state.json", "{}")
+        head = self.commit()
+        (self.root / "pipeline-runs/research/run-a/state.json").unlink()
+        removed = self.commit()
+        self.assertEqual(classify(self.root, self.env(removed, before=head)), "universal_run")
+        self.write("pipeline-runs/research/constructor/state.json", "{}")
+        bad = self.commit()
+        self.assertEqual(classify(self.root, self.env(bad, before=removed)), "full")
+        self.write("pipeline-runs/research/UPPER/state.json", "{}")
+        self.assertEqual(classify(self.root, self.env(self.commit(), before=bad)), "full")
+
     def test_manual_full_and_ambiguous_narrow_context(self):
         self.write("portal/worker/page.js", "new ui")
         head = self.commit()

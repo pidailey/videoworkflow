@@ -1,0 +1,84 @@
+{
+  "id": "education",
+  "label": "Education",
+  "description": "Create lessons with formative assessment and accessibility.",
+  "objectiveLabel": "Learning objective",
+  "stages": [
+    {
+      "id": "assess",
+      "label": "Assess learning goals",
+      "role": "Instructional Designer",
+      "deliverable": "Define scope, prerequisites and learning outcomes",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "plan",
+      "label": "Plan lesson",
+      "role": "Curriculum Writer",
+      "deliverable": "Prepare lesson sequence and learning activities",
+      "dependsOn": [
+        "assess"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "create",
+      "label": "Create materials",
+      "role": "Educator",
+      "deliverable": "Produce learning resources and practice exercises",
+      "dependsOn": [
+        "plan"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "evaluate",
+      "label": "Evaluate learning",
+      "role": "Assessment Designer",
+      "deliverable": "Create answer key, rubric and formative questions",
+      "dependsOn": [
+        "create"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Review learning package",
+      "role": "Education Reviewer",
+      "deliverable": "Check factual accuracy, accessibility and age suitability",
+      "dependsOn": [
+        "evaluate"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Learning units"
+    },
+    {
+      "key": "completed",
+      "label": "Reviewed lessons"
+    },
+    {
+      "key": "approvals",
+      "label": "Assessments"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Learner group",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Learning standards and accessibility",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "id": "documents",
+  "label": "Document Generation",
+  "description": "Create polished, sourced documents and presentation packages.",
+  "objectiveLabel": "Document purpose",
+  "stages": [
+    {
+      "id": "brief",
+      "label": "Gather requirements",
+      "role": "Document Planner",
+      "deliverable": "Identify audience, type and required sections",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "draft",
+      "label": "Draft content",
+      "role": "Writer",
+      "deliverable": "Produce source-linked draft and structured sections",
+      "dependsOn": [
+        "brief"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "format",
+      "label": "Format deliverable",
+      "role": "Designer",
+      "deliverable": "Produce requested document file or layout",
+      "dependsOn": [
+        "draft"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Proofread and verify",
+      "role": "Editor",
+      "deliverable": "Verify facts, style and accessibility",
+      "dependsOn": [
+        "format"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Approve distribution",
+      "role": "Owner Reviewer",
+      "deliverable": "Review final document and explicit sharing scope",
+      "dependsOn": [
+        "review"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Sections"
+    },
+    {
+      "key": "completed",
+      "label": "Checked documents"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved deliverables"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Audience and format",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Source material and requirements",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

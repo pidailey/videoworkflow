@@ -38,3 +38,6 @@ skills/clip/assets/
 runs/*/STATUS.md
 runs/*/render/*.png
 .ipynb_checkpoints/
+
+# Local universal pipeline transaction lock
+pipeline-runs/**/.pipeline.lock

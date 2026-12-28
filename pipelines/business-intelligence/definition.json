@@ -1,0 +1,84 @@
+{
+  "id": "business-intelligence",
+  "label": "Business Intelligence",
+  "description": "Build trusted KPI definitions and decision-ready reporting.",
+  "objectiveLabel": "Business question",
+  "stages": [
+    {
+      "id": "define",
+      "label": "Define KPIs",
+      "role": "BI Analyst",
+      "deliverable": "Document metrics, owners, units and definitions",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "prepare",
+      "label": "Prepare sources",
+      "role": "Data Engineer",
+      "deliverable": "Validate authorized source joins and time grain",
+      "dependsOn": [
+        "define"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "model",
+      "label": "Model KPIs",
+      "role": "Analytics Engineer",
+      "deliverable": "Create reproducible metric calculations and quality checks",
+      "dependsOn": [
+        "prepare"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "dashboard",
+      "label": "Build dashboard",
+      "role": "BI Developer",
+      "deliverable": "Prepare chart and filter specification or working dashboard",
+      "dependsOn": [
+        "model"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "verify",
+      "label": "Verify dashboard",
+      "role": "BI Reviewer",
+      "deliverable": "Reconcile numbers against source data and document gaps",
+      "dependsOn": [
+        "dashboard"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Defined KPIs"
+    },
+    {
+      "key": "completed",
+      "label": "Reconciled metrics"
+    },
+    {
+      "key": "approvals",
+      "label": "Reports"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Metric sources",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Reporting audience",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 # Pidailey Workflow
 
+One workspace, 21 pipeline domains. The existing Video pipeline retains its production controller; the 20 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each pipeline has its own dashboard, assignments and controls; API Monitor, Resources and Users are global, not duplicated.
+
 ## Agents: start here
 
-Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**, then the [exact step packet](docs/mcp.md#step-packets). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop.
+Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the Video [exact step packet](docs/mcp.md#step-packets). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop.
 
 [Gemini](agents/gemini.md) · [ChatGPT](agents/chatgpt.md) · [Claude](agents/claude.md) · [Muse/Subhajit](agents/muse.md)
 
@@ -11,11 +13,11 @@ Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role*
 Only your capability setup: [Gemini](agents/gemini.md#your-setup-only-yours) · [ChatGPT](agents/chatgpt.md#your-setup-only-yours) · [Claude](agents/claude.md#your-setup-only-yours) · [Muse](agents/muse.md#your-setup-only-yours).
 
 - Checkout: [setup](docs/setup.md), [dependency checker](scripts/setup.py), [versions](VERSIONS.md), [dependencies](scripts/deps.json).
-- Connector without checkout: [Composio procedure](docs/mcp.md). Keep credentials private.
+- Connector without checkout: [Composio procedure](docs/mcp.md). Generic pipeline work: [checkout, commands and GitHub CAS](docs/pipelines.md#agent-work). Keep credentials private.
 - Production assets: [requirements](docs/production.md), [manifest](references/assets-manifest.md), [restore assets](scripts/fetch-assets.sh), [fonts](codevideo/assets/font.py).
 - Standalone analysis: [Rea Video](references/rea-video.md), [Codevideo setup](codevideo/README.md#setup), [learn/verify](codevideo/presets/README.md). Any agent may study authorized video; production intake (01) requires assignment.
 
-## Production workflow
+## Video production workflow
 
 [01 Intake](orchestrator/INTAKE.md): format first (short, landscape video ≤20m, rights-cleared clip), then topic or YouTube link. Intake is required, with real Rea Video analysis and verified controls for animation references, rights/source checks for clip footage. No automatic assignment.
 

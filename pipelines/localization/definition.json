@@ -1,0 +1,84 @@
+{
+  "id": "localization",
+  "label": "Translation & Localization",
+  "description": "Translate and adapt materials with terminology and QA.",
+  "objectiveLabel": "Localization objective",
+  "stages": [
+    {
+      "id": "scope",
+      "label": "Define localization brief",
+      "role": "Localization Lead",
+      "deliverable": "Identify locales, terminology, audience and rights",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "translate",
+      "label": "Translate content",
+      "role": "Translator",
+      "deliverable": "Produce faithful localized draft",
+      "dependsOn": [
+        "scope"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "adapt",
+      "label": "Review localization",
+      "role": "Localization Editor",
+      "deliverable": "Adapt language and formatting while preserving meaning",
+      "dependsOn": [
+        "translate"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "qa",
+      "label": "Language QA",
+      "role": "Language Reviewer",
+      "deliverable": "Check terminology, numbers, links and context",
+      "dependsOn": [
+        "adapt"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Approve localized deliverable",
+      "role": "Owner Reviewer",
+      "deliverable": "Confirm final audience and release scope",
+      "dependsOn": [
+        "qa"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Locales"
+    },
+    {
+      "key": "completed",
+      "label": "Reviewed segments"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved versions"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Source material",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Target locale and tone",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

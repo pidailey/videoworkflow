@@ -1,0 +1,84 @@
+{
+  "id": "orchestration",
+  "label": "Agent Orchestration",
+  "description": "Coordinate manual agent handoffs and evidence; automate only real configured providers.",
+  "objectiveLabel": "Orchestration goal",
+  "stages": [
+    {
+      "id": "decompose",
+      "label": "Decompose tasks",
+      "role": "Orchestrator",
+      "deliverable": "Define task DAG, inputs and assigned roles",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "schedule",
+      "label": "Schedule handoffs",
+      "role": "Coordinator",
+      "deliverable": "Prepare explicit agent assignments; record actual provider capability",
+      "dependsOn": [
+        "decompose"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "authorize",
+      "label": "Authorize execution",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve exact scope and any external effects",
+      "dependsOn": [
+        "schedule"
+      ],
+      "approvalRequired": true
+    },
+    {
+      "id": "verify",
+      "label": "Verify receipts",
+      "role": "Verifier",
+      "deliverable": "Record genuine manual handoff or configured execution receipts; no simulated provider success",
+      "dependsOn": [
+        "authorize"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "collect",
+      "label": "Collect outputs",
+      "role": "Integrator",
+      "deliverable": "Integrate completed task evidence and report failures",
+      "dependsOn": [
+        "verify"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Tasks"
+    },
+    {
+      "key": "completed",
+      "label": "Recorded receipts"
+    },
+    {
+      "key": "approvals",
+      "label": "Verified outputs"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Task objective",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Provider and permission constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

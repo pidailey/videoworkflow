@@ -1,0 +1,84 @@
+{
+  "id": "support",
+  "label": "Customer Support",
+  "description": "Triage support issues and prepare authorized resolutions.",
+  "objectiveLabel": "Support case",
+  "stages": [
+    {
+      "id": "triage",
+      "label": "Triage case",
+      "role": "Support Agent",
+      "deliverable": "Summarize case and permitted data access",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "diagnose",
+      "label": "Diagnose issue",
+      "role": "Technical Support",
+      "deliverable": "Reproduce issue and identify remedy",
+      "dependsOn": [
+        "triage"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "draft",
+      "label": "Draft resolution",
+      "role": "Support Writer",
+      "deliverable": "Prepare solution and reply draft",
+      "dependsOn": [
+        "diagnose"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Review send or escalation",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve exact recipient/message; no external communication automatically",
+      "dependsOn": [
+        "draft"
+      ],
+      "approvalRequired": true
+    },
+    {
+      "id": "record",
+      "label": "Record outcome",
+      "role": "Case Reviewer",
+      "deliverable": "Record verified resolution and follow-up state",
+      "dependsOn": [
+        "review"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Cases"
+    },
+    {
+      "key": "completed",
+      "label": "Verified solutions"
+    },
+    {
+      "key": "approvals",
+      "label": "Reviewed replies"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Issue and context",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Customer communication constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

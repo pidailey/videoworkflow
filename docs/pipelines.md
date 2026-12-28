@@ -1,0 +1,77 @@
+# Unified pipelines
+
+Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each folder has its own Dashboard, Assignments and Controls; global API Monitor, Resources and Users are single tabs. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
+
+## Domains
+
+| Pipeline ID | Purpose |
+|---|---|
+| builder | Design, validate and review workflow definitions |
+| software | Requirements, implementation, testing and deployment review |
+| research | Research questions, evidence and synthesis |
+| projects | Scope, schedule, risks and status |
+| orchestration | Task decomposition, assignments and integration |
+| data-analysis | Data provenance, analysis and verification |
+| security | Authorized defensive review and remediation |
+| knowledge | Inventory, classification and retrieval |
+| design | Brief, alternatives, prototype and evaluation |
+| business-intelligence | Metric definition, data-quality checks and reports |
+| marketing | Audience, strategy, campaign assets and review |
+| documents | Brief, draft, factual review and delivery |
+| game-development | Design, implementation, performance and QA |
+| support | Triage, proposed solution and reviewed response |
+| social-media | Calendar, drafts and publication review |
+| audio | Brief, original or authorized audio and QA |
+| education | Learning objectives, lesson, practice and assessment |
+| seo | Search intent, audit, recommendations and validation |
+| localization | Translation, terminology, adaptation and review |
+| productivity | Planning, prioritization, execution checks and review |
+
+## Run and assignment controls
+
+Use a pipeline-specific, non-sensitive run ID and objective. Full users explicitly create a run; it starts with all stages pending and Unassigned. Stage multiple pending assignment edits locally and press Commit once. A single revision-bound batch persists only changed selections; no-op selections do not write. Invalid or stale changes are rejected as a whole; refresh and review the latest source before retrying.
+
+Read-only users may inspect authorized runs. None, pending or revoked users cannot access them. The selected agent may claim an eligible stage only after dependencies and its required approval are complete. Completion requires that same claimed agent and actual deliverable report. A completed stage is not proof of external execution unless evidence establishes it. Approvals require the owner's exact words at the reviewed revision, never a generated quote. A global Full account is not an all-provider execution capability.
+
+## Agent work
+
+1. Read [AGENTS.md](../AGENTS.md), your own card, and confirm the explicitly assigned domain/run/stage. Do not scan unrelated pipelines, reports or agents. Fetch latest canonical `main`, its exact commit SHA, the selected `pipeline-runs/<pipeline>/<run>/state.json`, and only the pinned definition and necessary dependency reports. The run's definition snapshot is authoritative; template updates do not rewrite old runs.
+2. In a reviewed, pinned checkout, use the standard-library [controller](../scripts/pipelines.py). It performs local validation and file writes, not an automatic remote push. Connector-only agents can fetch the required files and execute the same controller in their sandbox. Maintain the exact original blob SHA and reviewed head for the eventual GitHub CAS.
+3. Inspect status, then claim your assigned ready stage. Verify any required evidence and owner gate before local claim. Canonically persist the state with exact-head CAS before work, re-read and verify the claim. Do the distinct stage's actual work and record its deliverable plus source, tests or measured evidence. Finish locally, then atomically commit only its report and updated state at the exact reviewed current head, verify hashes, and re-read main for the next assignment.
+4. The canonical repository is public. Create, approve and complete require an explicit `--public-safe` acknowledgment (API `public_safe:true`). Do not include private inputs, customer/client records, credentials, tokens, PII, raw private metrics, unpublished assets, copyrighted source media or confidential evidence in public Git. Store sanitized findings/digests and opaque, authorized public-safe references only; preserve private evidence in a permitted private location. If required access, capability or scope is missing, stop and report the specific blocker. Do not infer an agent, approval, permission, paid provider, or dispatch.
+
+Examples: replace placeholders with actual reviewed values. `--confirmed` and `--quote` reflect an actual owner confirmation, not a convenience flag or invented authority.
+
+```sh
+python scripts/pipelines.py list
+python scripts/pipelines.py status --pipeline software --run RUN
+python scripts/pipelines.py init --pipeline software --run RUN --objective OBJECTIVE --inputs JSON --confirmed --public-safe --quote OWNER_QUOTE
+python scripts/pipelines.py assign --pipeline software --run RUN --expect-revision N --confirmed --changes JSON
+python scripts/pipelines.py approve --pipeline software --run RUN --expect-revision N --confirmed --public-safe --step STEP --quote OWNER_QUOTE
+python scripts/pipelines.py claim --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT
+python scripts/pipelines.py complete --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT --report FILE --public-safe
+```
+
+A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":"ChatGPT"}` entries; use a JSON null agent only to clear a pending assignment. Valid identities are ChatGPT, Claude, Gemini and Muse/Subhajit. Always use the actual recorded identity, not its recommendation.
+
+## Builder custom definitions
+
+For a custom definition, use `python scripts/pipelines.py validate-definition --file FILE`. The definition must have a `custom-` ID, a valid dependency DAG, and explicit approval gates for every custom stage. Initialize a Builder run with `--definition FILE` and `--public-safe` and owner confirmation to pin that definition in the run. Its tasks use the same revision, access and approval controls. Validation alone neither registers a live run nor changes the catalog.
+
+## SDK
+
+Use the matching [Python SDK commands](../sdk/README.md#generic-pipeline-domains) after authenticated sign-in, or the source controller above for isolated connector work. The GitHub run remains authoritative.
+
+## Website API
+
+The same role-checked Console/Workflow API uses GET `/api/pipelines` for the catalog and run summaries, GET `/api/pipelines/<pipeline>/<run>` for an authorized run, and POST to that run route with a confirmed action. Mutations carry the reviewed revision, except initial creation which must prove absence. Create, approve and complete additionally require `public_safe:true` and only safe content. Action fields: create (objective, inputs, exact quote, optional custom definition for Builder), assign (changes), claim (step and agent), complete (step, agent and report), approve (step and exact quote). The server publishes one GitHub commit using exact-head compare-and-swap. Never send a stale revision or retry an ambiguous result blindly; read latest state first.
+
+## Safety and verification
+
+Do not interpret a run, assignment, approval or report as blanket authorization for external spending, sending, posting, deployments, provider operation or accessing private records. Every consequential action remains separately authorized. Defensive security reviews require explicit scope; do not operate on third-party targets without permission. Audio/media must be original, public domain or supplied/authorized for the intended use. Provider connections are not simulated.
+
+Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, Console/Portal mobile and desktop navigation, global tab uniqueness, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
+
+### CI and isolation
+
+A proven exact-parent commit containing only canonical universal run files uses the focused run validator, not the full development suite. Mixed, malformed, rewritten or unproved changes run full CI. The signed video snapshot remains current for the shared GitHub head.

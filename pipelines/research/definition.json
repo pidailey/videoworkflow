@@ -1,0 +1,84 @@
+{
+  "id": "research",
+  "label": "Deep Research",
+  "description": "Produce traceable findings with independent verification.",
+  "objectiveLabel": "Research question",
+  "stages": [
+    {
+      "id": "scope",
+      "label": "Research scope",
+      "role": "Lead Researcher",
+      "deliverable": "Define questions, assumptions and evidence criteria",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "collect",
+      "label": "Collect sources",
+      "role": "Researcher",
+      "deliverable": "Gather authorized sources and citations",
+      "dependsOn": [
+        "scope"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "analyze",
+      "label": "Analyze evidence",
+      "role": "Analyst",
+      "deliverable": "Compare findings, confidence and gaps",
+      "dependsOn": [
+        "collect"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "verify",
+      "label": "Independent verification",
+      "role": "Fact Checker",
+      "deliverable": "Check sources, quotations and contradictions",
+      "dependsOn": [
+        "analyze"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "synthesize",
+      "label": "Synthesize report",
+      "role": "Editor",
+      "deliverable": "Produce evidence-linked report",
+      "dependsOn": [
+        "verify"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Research questions"
+    },
+    {
+      "key": "completed",
+      "label": "Verified evidence"
+    },
+    {
+      "key": "approvals",
+      "label": "Completed reports"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Question",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Source restrictions",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

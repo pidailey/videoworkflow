@@ -1,0 +1,84 @@
+{
+  "id": "social-media",
+  "label": "Social Media",
+  "description": "Plan and review original social posts and scheduling proposals.",
+  "objectiveLabel": "Content campaign",
+  "stages": [
+    {
+      "id": "plan",
+      "label": "Plan content",
+      "role": "Social Strategist",
+      "deliverable": "Create editorial goals and calendar",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "produce",
+      "label": "Produce content",
+      "role": "Content Creator",
+      "deliverable": "Prepare original approved-media drafts",
+      "dependsOn": [
+        "plan"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Review content",
+      "role": "Brand Reviewer",
+      "deliverable": "Verify claims, rights and channel constraints",
+      "dependsOn": [
+        "produce"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Approve publication",
+      "role": "Owner Reviewer",
+      "deliverable": "Confirm exact posts/schedule; no automatic publishing",
+      "dependsOn": [
+        "review"
+      ],
+      "approvalRequired": true
+    },
+    {
+      "id": "measure",
+      "label": "Measure results",
+      "role": "Analyst",
+      "deliverable": "Report genuine metrics where authorized, or documented gaps",
+      "dependsOn": [
+        "approve"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Planned posts"
+    },
+    {
+      "key": "completed",
+      "label": "Reviewed content"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved posts"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Channels and audience",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Publication and rights constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

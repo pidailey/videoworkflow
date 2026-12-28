@@ -1,0 +1,84 @@
+{
+  "id": "marketing",
+  "label": "Marketing Campaigns",
+  "description": "Plan evidence-based campaigns and reviewed creative assets.",
+  "objectiveLabel": "Campaign goal",
+  "stages": [
+    {
+      "id": "strategy",
+      "label": "Develop strategy",
+      "role": "Marketing Strategist",
+      "deliverable": "Document audience, objective and channels",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "creative",
+      "label": "Prepare creative",
+      "role": "Copywriter",
+      "deliverable": "Draft assets, messaging and rights checks",
+      "dependsOn": [
+        "strategy"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "measure",
+      "label": "Design measurement",
+      "role": "Marketing Analyst",
+      "deliverable": "Define metrics, baselines and tracking plan",
+      "dependsOn": [
+        "creative"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Review campaign",
+      "role": "Brand Reviewer",
+      "deliverable": "Check claims, permissions and brand consistency",
+      "dependsOn": [
+        "measure"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "launch",
+      "label": "Launch approval",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve exact publications/spend; no sending or paid action automatically",
+      "dependsOn": [
+        "review"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Campaign items"
+    },
+    {
+      "key": "completed",
+      "label": "Reviewed assets"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved launches"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Audience and brand brief",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Budget and restrictions",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

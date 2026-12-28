@@ -1,0 +1,84 @@
+{
+  "id": "projects",
+  "label": "Project Management",
+  "description": "Manage a project from requirements to delivery review.",
+  "objectiveLabel": "Project goal",
+  "stages": [
+    {
+      "id": "scope",
+      "label": "Scope project",
+      "role": "Project Manager",
+      "deliverable": "Define requirements, milestones and accountable owners",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "plan",
+      "label": "Plan work",
+      "role": "Planner",
+      "deliverable": "Produce dependency chart, schedule and resources",
+      "dependsOn": [
+        "scope"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "execute",
+      "label": "Coordinate delivery",
+      "role": "Coordinator",
+      "deliverable": "Track actual progress and unresolved blockers",
+      "dependsOn": [
+        "plan"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "review",
+      "label": "Review evidence",
+      "role": "QA Reviewer",
+      "deliverable": "Verify milestones and deliverables",
+      "dependsOn": [
+        "execute"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "accept",
+      "label": "Accept handoff",
+      "role": "Owner Reviewer",
+      "deliverable": "Confirm acceptance and open follow-up work",
+      "dependsOn": [
+        "review"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Milestones"
+    },
+    {
+      "key": "completed",
+      "label": "Verified deliverables"
+    },
+    {
+      "key": "approvals",
+      "label": "Accepted projects"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Project scope",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Deadline and constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "id": "software",
+  "label": "Software Engineering",
+  "description": "Implement scoped changes, tests and release evidence.",
+  "objectiveLabel": "Engineering change",
+  "stages": [
+    {
+      "id": "triage",
+      "label": "Triage change",
+      "role": "Technical Lead",
+      "deliverable": "State exact repository scope, reproduction and acceptance criteria",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "design",
+      "label": "Design solution",
+      "role": "Software Architect",
+      "deliverable": "Provide plan, dependencies and risk analysis",
+      "dependsOn": [
+        "triage"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "implement",
+      "label": "Implement change",
+      "role": "Developer",
+      "deliverable": "Deliver isolated source changes without deployment",
+      "dependsOn": [
+        "design"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "test",
+      "label": "Test and review",
+      "role": "QA Engineer",
+      "deliverable": "Provide test results, review and regression evidence",
+      "dependsOn": [
+        "implement"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "release",
+      "label": "Release approval",
+      "role": "Owner Reviewer",
+      "deliverable": "Review exact diff and release plan; no deployment without authorization",
+      "dependsOn": [
+        "test"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Changes"
+    },
+    {
+      "key": "completed",
+      "label": "Verified tests"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved releases"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Repository and scope",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Acceptance criteria",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import threading
 from itertools import cycle
 
 from .client import WorkflowClient
+from . import pipeline_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -19,11 +20,11 @@ _COMMANDS = ("Commands: workspace | list-runs | status RUN | assignments [RUN] |
              "resources | draft FORMAT | assign RUN STEP AGENT PLAN_REV SOURCE_REV | "
              "assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW | "
              "users [pending|all] [CURSOR] | approve-user ID REV ROLE | set-user-access ID REV ROLE | "
-             "revoke-user ID REV | logout | help")
+             "revoke-user ID REV | logout | help | pipelines | pipeline-run | pipeline-create | pipeline-assign | pipeline-claim | pipeline-complete | pipeline-approve")
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user"))
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user"))
-_SCOPED_READS = frozenset(("resources", "plan", "users"))
+                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS
+_SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS
 _END_SESSION = 2
 _EXAMPLES = """Examples:
   pidailey-workflow help
@@ -44,6 +45,8 @@ _EXAMPLES = """Examples:
   pidailey-workflow approve-user ACCOUNT_ID REVISION read_only
   pidailey-workflow set-user-access ACCOUNT_ID REVISION full
   pidailey-workflow revoke-user ACCOUNT_ID REVISION
+  pidailey-workflow pipelines
+  pidailey-workflow pipeline-run research example-run
   pidailey-workflow logout
 
 Operational commands require email/password, emailed code and account approval
@@ -106,6 +109,7 @@ def _parser():
         action.add_argument("revision", type=int, metavar="REVISION")
         if name != "revoke-user":
             action.add_argument("access", choices=("full", "read_only", "none"))
+    pipeline_cli.register(sub)
     sub.add_parser("logout", help="Explain how to end an interactive session.")
     return parser
 
@@ -255,6 +259,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
+    if command in pipeline_cli.COMMANDS:
+        return pipeline_cli.execute(client, command, options, _confirm, _json)
     if command == "workspace":
         _json({"status": workspace["status"], "access": workspace["access"], "runs": workspace["runs"]})
     elif command == "list-runs":

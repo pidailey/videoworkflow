@@ -1,0 +1,84 @@
+{
+  "id": "data-analysis",
+  "label": "Data Analysis",
+  "description": "Analyze authorized datasets with reproducible transformations.",
+  "objectiveLabel": "Analysis question",
+  "stages": [
+    {
+      "id": "inventory",
+      "label": "Inventory data",
+      "role": "Data Steward",
+      "deliverable": "Document authorized dataset schema, quality and privacy restrictions",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "prepare",
+      "label": "Prepare data",
+      "role": "Data Engineer",
+      "deliverable": "Produce transformations and integrity checks",
+      "dependsOn": [
+        "inventory"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "analyze",
+      "label": "Analyze dataset",
+      "role": "Data Analyst",
+      "deliverable": "Provide reproducible calculations and uncertainty",
+      "dependsOn": [
+        "prepare"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "verify",
+      "label": "Validate results",
+      "role": "Statistical Reviewer",
+      "deliverable": "Review methodology, outliers and leakage",
+      "dependsOn": [
+        "analyze"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "report",
+      "label": "Report insights",
+      "role": "Technical Writer",
+      "deliverable": "Deliver findings with reproducible scripts and charts",
+      "dependsOn": [
+        "verify"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Datasets"
+    },
+    {
+      "key": "completed",
+      "label": "Validated findings"
+    },
+    {
+      "key": "approvals",
+      "label": "Reports"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Dataset reference",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Analysis requirements",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

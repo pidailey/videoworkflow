@@ -1,0 +1,84 @@
+{
+  "id": "productivity",
+  "label": "Personal Productivity",
+  "description": "Plan and coordinate personal tasks without unauthorized external effects.",
+  "objectiveLabel": "Productivity goal",
+  "stages": [
+    {
+      "id": "capture",
+      "label": "Capture work",
+      "role": "Task Coordinator",
+      "deliverable": "Identify tasks and constraints without unnecessary personal data",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "prioritize",
+      "label": "Prioritize tasks",
+      "role": "Planner",
+      "deliverable": "Define priorities, dependencies and time blocks",
+      "dependsOn": [
+        "capture"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "prepare",
+      "label": "Prepare next actions",
+      "role": "Assistant",
+      "deliverable": "Draft actionable steps, files or reminders",
+      "dependsOn": [
+        "prioritize"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Review external actions",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve exact external communications or irreversible actions",
+      "dependsOn": [
+        "prepare"
+      ],
+      "approvalRequired": true
+    },
+    {
+      "id": "review",
+      "label": "Review progress",
+      "role": "Coordinator",
+      "deliverable": "Record verified completed tasks and follow-up needs",
+      "dependsOn": [
+        "approve"
+      ],
+      "approvalRequired": false
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Tasks"
+    },
+    {
+      "key": "completed",
+      "label": "Prepared actions"
+    },
+    {
+      "key": "approvals",
+      "label": "Reviewed outcomes"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Goals and tasks",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Time and privacy constraints",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

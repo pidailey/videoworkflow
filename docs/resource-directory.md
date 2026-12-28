@@ -76,6 +76,13 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [docs/setup.md](../docs/setup.md)
 - [docs/studio-tools.md](../docs/studio-tools.md)
 
+## Generic pipelines
+
+- [Domain catalog](../pipelines/catalog.json)
+- [Agent workflow and API](../docs/pipelines.md)
+- [Shared controller](../scripts/pipelines.py)
+- [Catalog generator](../scripts/generate-pipeline-catalog.py)
+
 ## memory
 - [memory/benchmarks.json](../memory/benchmarks.json)
 - [memory/retention-lessons.md](../memory/retention-lessons.md)
@@ -211,3 +218,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 ## tests
 - [tests/](../tests/)
 - [tests/test_pidailey.py](../tests/test_pidailey.py)
+
+- [Universal run CI validator](../scripts/validate_pipeline_runs.py)
+
+- [Universal run storage](../pipeline-runs/README.md)

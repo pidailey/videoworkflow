@@ -11,6 +11,7 @@ import subprocess
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 RUN_FILE = re.compile(rb"runs/[A-Za-z0-9][A-Za-z0-9._-]{0,119}/(?:state\.json|artifacts\.json|STATUS\.md|(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}\.md)\Z")
+UNIVERSAL_RUN_FILE = re.compile(rb"pipeline-runs/[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}/(?:state\.json|reports/[a-z0-9][a-z0-9-]{0,63}\.md)\Z")
 RAW = re.compile(rb":(000000|100644) (000000|100644) ([a-f0-9]{40}) ([a-f0-9]{40}) ([AMD])\Z")
 ZERO = b"0" * 40
 
@@ -77,6 +78,8 @@ def classify(repo, env):
                 return "full"
             if RUN_FILE.fullmatch(path):
                 areas.add("run")
+            elif UNIVERSAL_RUN_FILE.fullmatch(path) and b"constructor" not in path.split(b"/") and not path.endswith(b"/constructor.md"):
+                areas.add("universal_run")
             elif status != b"M":  # non-run additions/deletions may introduce dependencies
                 return "full"
             elif SDK_FILE.fullmatch(path):

@@ -13,6 +13,7 @@ from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
+from .pipeline_tools import PipelineOperations
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
     ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, REVIEW, FULL_STEPS, RUN_SCHEMA, graph, draft_format,
@@ -168,7 +169,7 @@ def _resource_summary(payload):
     return result
 
 
-class WorkflowClient:
+class WorkflowClient(PipelineOperations):
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
@@ -206,7 +207,7 @@ class WorkflowClient:
                 data = json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("Invalid request fields") from None
-            if len(data) > 4096:
+            if len(data) > (131072 if path.startswith("/api/pipelines/") else 4096):
                 raise ValueError("Request exceeds the portal size limit")
             headers["Content-Type"] = "application/json"
         elif method == "POST":

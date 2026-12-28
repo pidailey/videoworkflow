@@ -46,7 +46,7 @@ jobs:
           ffmpeg -version >/dev/null
           ffprobe -version >/dev/null
       - name: Report optional media test availability
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         run: |
           if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
             echo 'Media tools available; media integration tests included.'
@@ -54,15 +54,28 @@ jobs:
             echo 'Media tools absent; only explicitly tool-dependent tests skip. Run CI manually with media_checks=true for full media integration.'
           fi
       - run: python -m unittest discover -s tests -v
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - name: Documentation checks for isolated docs-only commit
         if: ${{ needs.classify.outputs.scope == 'docs' }}
         run: python -m unittest discover -s tests -p test_readme.py -v && python -m unittest discover -s tests -p test_tools.py -v
       - run: python scripts/workflow.py validate
+        if: ${{ needs.classify.outputs.scope != 'universal_run' }}
+      - name: Validate exact universal run-only transition
+        if: ${{ needs.classify.outputs.scope == 'universal_run' }}
+        env:
+          PIDAILEY_PREVIOUS_HEAD: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          python scripts/validate_pipeline_runs.py --before "$PIDAILEY_PREVIOUS_HEAD" --head "$GITHUB_SHA"
+      - name: Validate universal catalog parity and current runs
+        if: ${{ needs.classify.outputs.scope == 'full' }}
+        run: |
+          python scripts/generate-pipeline-catalog.py --check
+          python scripts/validate_pipeline_runs.py --all --head "$GITHUB_SHA"
       - run: for f in scripts/*.sh; do bash -n "$f"; done
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: python -m compileall -q scripts skills/yt_package skills/yt_script skills/yt_retention tests
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
   sdk:
     needs: classify
     runs-on: ubuntu-latest
@@ -71,16 +84,16 @@ jobs:
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
-        if: ${{ !contains(fromJSON('["run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - uses: actions/setup-python@v5
-        if: ${{ !contains(fromJSON('["run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         with: {python-version: "${{ matrix.python-version }}"}
       - run: python -m pip install ./sdk
-        if: ${{ !contains(fromJSON('["run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: python -m unittest discover -s sdk/tests -v
-        if: ${{ !contains(fromJSON('["run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - name: SDK source unchanged
-        if: ${{ contains(fromJSON('["run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ contains(fromJSON('["run","universal_run","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         run: echo 'Exact isolated change; SDK source unchanged.'
   console:
     needs: classify
@@ -88,14 +101,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        if: ${{ !contains(fromJSON('["run","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
         with: {node-version: "22"}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python console/scripts/exact_snapshot.py --repo . --commit "$GITHUB_SHA"
+        if: ${{ needs.classify.outputs.scope != 'universal_run' }}
       - run: python console/scripts/test_exact_snapshot.py
+        if: ${{ needs.classify.outputs.scope != 'universal_run' }}
       - run: npm test
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         working-directory: console
       - name: Cross-gateway canonical assignment checks for isolated SDK/UI changes
         if: ${{ contains(fromJSON('["sdk","portal_ui","console_ui","frontend_ui"]'), needs.classify.outputs.scope) }}
@@ -113,37 +128,46 @@ jobs:
         if: ${{ contains(fromJSON('["portal_ui","console_ui","frontend_ui"]'), needs.classify.outputs.scope) }}
         run: node --test console/scripts/test-scoped-poll.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
-        if: ${{ !contains(fromJSON('["run","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
+      - name: Universal canonical backend lifecycle and access isolation
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-universal-pipelines.mjs
+      - name: Universal Console workspace UI
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-pipeline-ui.mjs
+      - name: Universal Portal workspace UI
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-universal-portal.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","console_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","console_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-agent-icons.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-release-packages.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-static-assets.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-retired-schema.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node portal/tests/test-assignment-plan.mjs
-        if: ${{ !contains(fromJSON('["run","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
       - run: node portal/tests/test-assignment-orchestrator.mjs
-        if: ${{ !contains(fromJSON('["run","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
       - run: node --experimental-sqlite orchestrator/tests/test-stale-selection-receipt.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node --experimental-sqlite orchestrator/tests/test-queue.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-full-access-admin.mjs
-        if: ${{ !contains(fromJSON('["run","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
       - run: node console/scripts/test-portal-access-ui.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node console/scripts/test-console-motion.mjs
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: python scripts/test_drive_onboarding.py
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         working-directory: console
       - run: python scripts/test_drive_rotation.py
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         working-directory: console
       - run: python scripts/test_project_mail.py && python scripts/test_project_mail_delivery.py && python scripts/test_project_mail_events.py
-        if: ${{ !contains(fromJSON('["run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
         working-directory: console

@@ -6,6 +6,7 @@ import {projectRunCreative} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
+import {universalPipelines} from './universal-pipelines.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:a?.agent||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
@@ -59,6 +60,11 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{ok:false,error:'Access denied.'}};
   const recheck=async()=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id};
   const r=await canonicalManualAssign(this.env,run,body,{accountId:'portal-'+auth.id,recheck});return {status:r.status,body:await r.json()}
+ }
+ async pipelineRequest(path,method,body,auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{error:'Access denied.'}};
+  const recheck=async write=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id,a.access FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id&&(write?a.access==='full':['full','read_only'].includes(a.access))};
+  const r=await universalPipelines(this.env,path,method,body,{recheck});return {status:r.status,body:await r.json()}
  }
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
 }

@@ -1,0 +1,84 @@
+{
+  "id": "audio",
+  "label": "Audio Production",
+  "description": "Produce original or owner-authorized audio with artifact QA.",
+  "objectiveLabel": "Audio production brief",
+  "stages": [
+    {
+      "id": "brief",
+      "label": "Plan audio",
+      "role": "Audio Producer",
+      "deliverable": "Define script, length and authorized sources; do not reproduce protected music",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "record",
+      "label": "Create audio",
+      "role": "Voice and Sound Producer",
+      "deliverable": "Produce original sound or user-authorized edited material",
+      "dependsOn": [
+        "brief"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "edit",
+      "label": "Edit and mix",
+      "role": "Audio Engineer",
+      "deliverable": "Deliver edited mix with levels and rights evidence",
+      "dependsOn": [
+        "record"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "qa",
+      "label": "Quality check",
+      "role": "Audio Reviewer",
+      "deliverable": "Verify duration, loudness and intelligibility",
+      "dependsOn": [
+        "edit"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Approve delivery",
+      "role": "Owner Reviewer",
+      "deliverable": "Approve final distribution; no external publish automatically",
+      "dependsOn": [
+        "qa"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Audio assets"
+    },
+    {
+      "key": "completed",
+      "label": "Verified mixes"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved masters"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Format and creative brief",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Authorized source material",
+      "required": true,
+      "type": "textarea"
+    }
+  ]
+}

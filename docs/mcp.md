@@ -4,6 +4,10 @@ Use the approved Composio GitHub account and exact repo; re-fetch live state and
 
 Use the controller for evidence-bound state mutations. Steps start Unassigned; [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md) requires an explicit canonical assignment through the trusted publisher or genuine separate capability receipt. A durable manual_external assignment is a handoff to the selected chat; re-fetch and claim only when its gates/evidence are ready. It does not authorize automatic dispatch. The automated provider issuer is unconfigured; no fake receipts, defaults or direct hand-editing.
 
+## Generic pipelines
+
+For non-video work, use the explicitly selected run and [generic agent procedure](pipelines.md#agent-work); do not reuse Video report paths, claims or approval gates. Read and pin canonical main, fetch the selected state and actual dependency reports, use the generic controller in an isolated checkout, and publish only the resulting state/report at the exact reviewed head.
+
 ## Step packets
 
 1. Use [live runner](production-tools.md#live-work) if configured. Otherwise sync fresh run state, workflow.json, scripts needed by the controller and exact source commit.

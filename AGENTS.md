@@ -2,13 +2,18 @@
 
 ## Choose the task first
 
-- **Production:** one actual assigned step, not the whole repo. [Fresh install](README.md#fresh-install) only for setup; [resource index](docs/resource-directory.md) lookup-only.
+- **Generic pipeline:** one actual assigned step in an explicit non-video pipeline and run. [Agent work and safety](docs/pipelines.md#agent-work).
+- **Video production:** one actual assigned step, not the whole repo. [Fresh install](README.md#fresh-install) only for setup; [resource index](docs/resource-directory.md) lookup-only.
 - **Maintenance:** inspect only task-owned code/docs/tests; no production claim. Regenerate cards with `python scripts/cards.py`. Console: [source guide](console/README.md).
 - **Standalone video study:** [reference studies](#reference-studies); never a production claim.
 
 Canonical GitHub: `pidailey/videoworkflow`, owner ID 316597086, repo ID 1510420184. Verify authenticated identity when needed. Public Git: no secrets, private metrics, video IDs, emails, Drive inventory, studio URLs or raw private data. No invented results/assets/analytics. Stop on request; verify authorized deletions.
 
-## Production runs
+## Generic runs
+
+Use [the shared pipeline controller](docs/pipelines.md) for non-video work; the rules below apply to Video. Read fresh canonical main and only the selected run state, pinned definition and dependency reports. New runs and all mutations need Full access, explicit confirmation and exact reviewed revision; only the selected agent works an eligible claimed step. Publish only validated state and that step’s report via an atomic exact-head commit, verify the resulting commit and reread before handoff. Public Git creation/approval/completion requires explicit public-safe confirmation; only sanitized findings and opaque safe references, no credentials, PII, private customer/client data, raw private metrics or unpublished assets. Do not infer approvals, auto-dispatch or claim provider capability. Stage assignment choices locally; submit the entire batch once. No assignment means stop.
+
+## Video production runs
 
 **Read narrowly, cache safely.** On every state-dependent check, read current main and exact `runs/<run>/state.json` and `artifacts.json` (sole registry). Read only your own card, the actual assigned role, current format and that step's packet; never other cards, steps, complete inventories or generated data packs. Use `workflow.py context --run R --step S --files-only`, fetch only listed files, then context without that flag, or [live runner](docs/production-tools.md#live-work). Reuse immutable unchanged files by verified Git blob SHA, not mutable run state/registry; pin reads to one commit. Pass `--known-policy SHA` only when the complete matching policy was actually read. [Connector steps](docs/mcp.md#step-packets). Missing evidence blocks work.
 
