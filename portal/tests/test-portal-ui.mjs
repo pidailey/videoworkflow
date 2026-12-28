@@ -26,6 +26,13 @@ for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch
 assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
 assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
 assert.notEqual(login,signup);
+for(const html of [login,signup]){
+ const field=html.match(/<input[^>]*id="code"[^>]*>/)?.[0];
+ assert(field);assert.doesNotMatch(field,/\bplaceholder=/);
+ assert.match(field,/autocomplete="one-time-code"/);
+ assert.match(field,/maxlength="6"/);assert.match(field,/pattern="\[0-9\]\{6\}"/);
+ assert.match(field,/\brequired\b/);
+}
 assert.equal((await worker('/')).status,200);
 assert.equal((await worker('/login?oauth=failed')).status,404);
 assert.equal((await worker('/signup?unexpected=1')).status,404);
