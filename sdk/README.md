@@ -33,11 +33,11 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.4.0 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.4.1 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
-Run `pidailey` to open the guided home on a real terminal. Choose your workspace,
+Run `pidailey` to open the guided home on a real terminal. The original Pidailey mark appears with a brief golden-dot entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
 open an existing run by number, see assigned agents, or explore any of the 21
 workflows. Explicit commands still work unchanged, including all reviewed
 revision and approval gates. Interactive cards show real progress and agents;

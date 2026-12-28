@@ -184,6 +184,62 @@ class TerminalUITests(unittest.TestCase):
         fake.workspace.assert_called_once_with()
         fake.logout.assert_called_once_with()
 
+    def test_startup_logo_motion_and_final_frame(self):
+        stream = TTY()
+        size = os.terminal_size((80, 30))
+        with patch.object(ui.os, "get_terminal_size", return_value=size), \
+                patch.object(stream, "fileno", return_value=1), \
+                patch.object(ui.time, "sleep") as sleep:
+            ui.startup_logo(stream=stream)
+        raw = stream.getvalue()
+        frames = raw.split("\x1b[9A\r")
+        self.assertEqual(len(frames), len(ui._LOGO_PATH))
+        self.assertEqual(sleep.call_count, len(frames)-1)
+        for f in frames:
+            clean = ANSI.sub("", f)
+            self.assertEqual(len(clean.splitlines()), 9)
+            self.assertEqual(clean.count("●"), 1)
+            self.assertTrue(all(len(row) < 80 for row in clean.splitlines()))
+        final = ANSI.sub("", frames[-1])
+        self.assertIn("●", final.splitlines()[0])
+        self.assertNotIn("·", final)
+        self.assertIn("████", final)
+        self.assertNotIn("\x1b[2J", raw)
+        self.assertNotIn("\x1b[?25", raw)
+
+    def test_startup_logo_static_and_compatibility(self):
+        for options in ({"PIDAILEY_REDUCED_MOTION":"1"}, {"NO_COLOR":"1"}, {"TERM":"dumb"}):
+            stream = TTY()
+            with patch.dict(os.environ, options), \
+                    patch.object(ui.os, "get_terminal_size", return_value=os.terminal_size((80, 30))), \
+                    patch.object(stream, "fileno", return_value=1), \
+                    patch.object(ui.time, "sleep") as sleep:
+                ui.startup_logo(stream=stream)
+            self.assertEqual(stream.getvalue().count("●"), 1)
+            self.assertNotIn("\x1b[9A", stream.getvalue())
+            sleep.assert_not_called()
+            if "NO_COLOR" in options or "TERM" in options:
+                self.assertNotIn("\x1b", stream.getvalue())
+        stream = ASCIITTY()
+        with patch.dict(os.environ, {"NO_COLOR":"1", "COLUMNS":"16"}):
+            ui.startup_logo(stream=stream)
+            self.assertEqual(stream.getvalue(), "p *\n")
+        for stream in (io.StringIO(), TTY()):
+            with patch.dict(os.environ, {"PIDAILEY_OUTPUT":"json"}):
+                ui.startup_logo(stream=stream)
+                self.assertEqual(stream.getvalue(), "")
+
+    def test_startup_resize_stops_without_cursor_rewind(self):
+        stream = TTY()
+        size = os.terminal_size((80, 30))
+        smaller = os.terminal_size((20, 10))
+        with patch.object(stream, "fileno", return_value=1), \
+                patch.object(ui.os, "get_terminal_size", side_effect=[size,size,smaller,smaller]), \
+                patch.object(ui.time, "sleep"):
+            ui.startup_logo(stream=stream)
+        self.assertNotIn("\x1b[9A", stream.getvalue())
+        self.assertTrue(ANSI.sub("", stream.getvalue()).endswith("p ●\n"))
+
     def test_menu_plain_prompt_and_terminal_injection(self):
         stream = TTY()
         ui.menu("Choose a workflow", [(1, "Video", "No changes"),

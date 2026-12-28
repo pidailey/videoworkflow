@@ -6,8 +6,9 @@ from pidailey_workflow import guided_cli, module_cli
 
 class GuidedMenuTests(unittest.TestCase):
     def test_launch_defaults_to_workspace_but_does_not_authenticate(self):
-        with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value=""):
+        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "startup_logo") as logo, patch("builtins.input", return_value=""):
             self.assertEqual(guided_cli.launch(), ("login",))
+            logo.assert_called_once_with()
         with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="2"):
             self.assertEqual(guided_cli.launch(), ("help",))
         with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="0"):

@@ -37,6 +37,7 @@ def _pick(title, entries, *, hint, default=None):
 
 def launch():
     """Return a command tuple chosen from the local landing menu."""
+    terminal_ui.startup_logo()
     entries = [
         ("Open workspace", "Sign in once, then explore your runs.", ("login",)),
         ("Explore workflows", "Browse available frameworks and commands.", ("help",)),

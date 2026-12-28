@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 MODULES = frozenset(("__init__", "__main__", "account_tools", "cli", "client", "errors",
                      "module_cli", "pipeline_cli", "pipeline_resolver", "pipeline_tools", "guided_cli", "terminal_ui", "session_store"))
 
-def verify(path, version="1.4.0"):
+def verify(path, version="1.4.1"):
     root=f"pidailey-{version}.dist-info"
     with zipfile.ZipFile(path) as wheel:
         names=wheel.namelist()

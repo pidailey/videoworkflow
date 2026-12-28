@@ -5,6 +5,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 import unicodedata
 from itertools import cycle
 
@@ -203,6 +204,85 @@ def banner(text, *, stream=None):
         out.put(item)
     out.put("Next: pidailey help  /  pidailey login", role="active")
     out.put()
+
+
+# A compact hand-checked terminal raster of assets/Pidailey-logo.png.b64.
+# The original white lowercase p and yellow dot are retained. Default terminal
+# foreground makes the mark legible on either a dark or light color scheme.
+_LOGO = (
+    "▄▄▄▄ ▄▄▄▄▄",
+    "████████████",
+    "████▀   ▀████",
+    "████     ████",
+    "████     ████",
+    "█████▄▄▄████",
+    "████ ▀███▀▀",
+    "████",
+    "████",
+)
+_LOGO_WIDTH = 23
+# Travel upwards around the right edge and settle at the original dot position.
+# Every position is outside the white glyph; the last position is the asset dot.
+_LOGO_PATH = ((22, 6), (21, 5), (20, 4), (19, 3), (18, 2),
+              (17, 1), (16, 0), (15, 0), (14, 0))
+
+
+def _logo_frame(out, dot, trail=None):
+    rows = [list(row.ljust(_LOGO_WIDTH)) for row in _LOGO]
+    x, y = dot
+    if trail is not None:
+        tx, ty = trail
+        if rows[ty][tx] == " ":
+            rows[ty][tx] = out.paint("·", "warning")
+    rows[y][x] = out.paint("●", "brand")
+    margin = " " * max(0, min((out.width - 15) // 2, out.width - _LOGO_WIDTH - 1))
+    return "\n".join(margin + "".join(row) for row in rows)
+
+
+def startup_logo(*, stream=None):
+    """One short signature on guided launch; never emit a splash to scripts.
+
+    Static for no-color, reduced-motion, legacy/unknown terminals and small
+    viewports. No terminal mode changes, cursor hiding, or screen clearing.
+    """
+    out = Terminal(stream)
+    if not out.human:
+        return
+    try:
+        "█▀▄●·".encode(out.encoding)
+        rich = out.unicode
+    except (UnicodeError, LookupError):
+        rich = False
+    try:
+        size = os.get_terminal_size(out.stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        size = None
+    # Reserve a column to avoid wrap, and room for the mark and following menu.
+    if not rich or out.width < 25 or (size is not None and size.lines < 13):
+        out.put("p " + out.glyph("●", "*"), role="brand")
+        return
+    animate = (out.animate and out.ansi and size is not None and
+               size.columns >= 32 and size.lines >= 13)
+    if not animate:
+        print(_logo_frame(out, _LOGO_PATH[-1]), file=out.stream, flush=True)
+        return
+    for i, dot in enumerate(_LOGO_PATH):
+        if i:
+            # Do not reposition a changed viewport. Use a compact static mark
+            # below the previous one if a resize happens during the splash.
+            try:
+                unchanged = os.get_terminal_size(out.stream.fileno()) == size
+            except (AttributeError, OSError, ValueError):
+                unchanged = False
+            if not unchanged:
+                out = Terminal(out.stream)
+                out.put("p " + out.glyph("●", "*"), role="brand")
+                return
+            out.stream.write("\x1b[9A\r")
+        trail = _LOGO_PATH[i - 1] if i and i < len(_LOGO_PATH) - 1 else None
+        print(_logo_frame(out, dot, trail), file=out.stream, flush=True)
+        if i < len(_LOGO_PATH) - 1:
+            time.sleep(0.035)
 
 
 def welcome(*, stream=None):
