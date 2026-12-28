@@ -1,0 +1,289 @@
+{
+  "style": "pidailey-ink-v1",
+  "format": "short",
+  "topic": "What if Earth stopped spinning?",
+  "presets": {
+    "motion": "motion-0708975ed38fb9b0",
+    "style": "style-8eac53b09642abad"
+  },
+  "captionPreset": "style-8eac53b09642abad",
+  "palette": [
+    "#101010",
+    "#501030",
+    "#901030",
+    "#705050",
+    "#B09070",
+    "#F0F0F0"
+  ],
+  "character": "Small round-headed ink figure in a burgundy coat, long scarf trailing east, wide eyes; slides, leans, blinks, stands firm.",
+  "environment": "Dark ink void with an oblate Earth, equator ring, burgundy air ribbons, ocean crest, Sun orbit arc and polar seas; caption-safe lower band.",
+  "caption": {
+    "baseline": 0.766,
+    "letterHeight": 0.025,
+    "protectedLowerBand": true
+  },
+  "thumbnail": "thumbnail.svg",
+  "assets": {
+    "background": {
+      "file": "background.svg",
+      "plane": "far",
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    "globe": {
+      "file": "globe.svg",
+      "plane": "subject",
+      "pivot": [
+        0.5,
+        0.5
+      ]
+    },
+    "figure": {
+      "file": "figure.svg",
+      "plane": "subject",
+      "pivot": [
+        0.5,
+        1
+      ]
+    },
+    "wind": {
+      "file": "wind.svg",
+      "plane": "fx",
+      "pivot": [
+        0,
+        0.5
+      ]
+    },
+    "ocean": {
+      "file": "ocean.svg",
+      "plane": "prop",
+      "pivot": [
+        0.5,
+        1
+      ]
+    },
+    "sun-orbit": {
+      "file": "sun-orbit.svg",
+      "plane": "far",
+      "pivot": [
+        0.5,
+        0.5
+      ]
+    },
+    "polar-seas": {
+      "file": "polar-seas.svg",
+      "plane": "subject",
+      "pivot": [
+        0.5,
+        0.5
+      ]
+    },
+    "thumbnail": {
+      "file": "thumbnail.svg",
+      "plane": "near",
+      "pivot": [
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "beats": [
+    {
+      "id": "b01",
+      "scriptBeat": "B01",
+      "first": {
+        "word": "Earth"
+      },
+      "action": {
+        "word": "moving"
+      },
+      "caption": "BUT YOU KEEP MOVING",
+      "composition": "Wide vertical; locked globe centre, figure sliding east past fixed marker",
+      "change": "Globe locks hard on stops; figure and scarf keep sliding east",
+      "reaction": "Eyes widen, arms windmill",
+      "layers": [
+        "background",
+        "globe",
+        "figure",
+        "wind"
+      ]
+    },
+    {
+      "id": "b02",
+      "scriptBeat": "B02",
+      "first": {
+        "word": "At"
+      },
+      "action": {
+        "word": "1,670"
+      },
+      "caption": "~1,670 KM/H EAST",
+      "composition": "Push-in on equator ring, speed arc upper third",
+      "change": "Equator ring spins, speed ticks climb to 1,670",
+      "reaction": "Figure leans into the carry",
+      "layers": [
+        "background",
+        "globe",
+        "figure"
+      ]
+    },
+    {
+      "id": "b03",
+      "scriptBeat": "B03",
+      "first": {
+        "word": "In"
+      },
+      "action": {
+        "word": "going"
+      },
+      "caption": "THOUGHT EXPERIMENT",
+      "composition": "Cutaway globe centre, brake ring clamps rock",
+      "change": "Air and ocean layers peel east off paused rock",
+      "reaction": "Figure braces as layers shear past",
+      "layers": [
+        "background",
+        "globe",
+        "wind",
+        "ocean"
+      ]
+    },
+    {
+      "id": "b04",
+      "scriptBeat": "B04",
+      "first": {
+        "word": "Near"
+      },
+      "action": {
+        "word": "surge"
+      },
+      "caption": "EQUATOR: AIR + OCEANS",
+      "composition": "Low coastline, ribbons and crest sweeping east",
+      "change": "Supersonic ribbons rip east; ocean crest surges over land",
+      "reaction": "Scarf streams horizontal, coat flaps",
+      "layers": [
+        "background",
+        "figure",
+        "wind",
+        "ocean"
+      ]
+    },
+    {
+      "id": "b05",
+      "scriptBeat": "B05",
+      "first": {
+        "word": "Near"
+      },
+      "action": {
+        "word": "registers"
+      },
+      "caption": "POLES \u2248 0 KM/H",
+      "composition": "Latitude diagram: equator, mid, pole figures stacked",
+      "change": "East arrows shrink toward the pole",
+      "reaction": "Pole figure only blinks",
+      "layers": [
+        "background",
+        "globe",
+        "figure"
+      ]
+    },
+    {
+      "id": "b06",
+      "scriptBeat": "B06",
+      "first": {
+        "word": "And"
+      },
+      "action": {
+        "word": "gravity"
+      },
+      "caption": "GRAVITY STAYS ON",
+      "composition": "Figure grounded centre, big downward arrow",
+      "change": "Tiny 0.3% wedge peels off solid gravity arrow",
+      "reaction": "Figure drops firmly, relieved grin",
+      "layers": [
+        "background",
+        "figure",
+        "globe"
+      ]
+    },
+    {
+      "id": "b07",
+      "scriptBeat": "B07",
+      "first": {
+        "word": "Now"
+      },
+      "action": {
+        "word": "sideways"
+      },
+      "caption": "GRADUAL STOP",
+      "composition": "Split clears; slowing dial beside upright buildings",
+      "change": "Dial settles smoothly; nothing flies",
+      "reaction": "Figure stands calm, scarf settles",
+      "layers": [
+        "background",
+        "globe",
+        "figure"
+      ]
+    },
+    {
+      "id": "b08",
+      "scriptBeat": "B08",
+      "first": {
+        "word": "But"
+      },
+      "action": {
+        "word": "west"
+      },
+      "caption": "~6 MO DAY / ~6 MO NIGHT",
+      "composition": "Top-down Sun orbit, Earth gliding without rotating",
+      "change": "Hemisphere shifts daylight to night; W compass ticks",
+      "reaction": "Figure watches sunrise marker flip west",
+      "layers": [
+        "background",
+        "sun-orbit",
+        "figure"
+      ]
+    },
+    {
+      "id": "b09",
+      "scriptBeat": "B09",
+      "first": {
+        "word": "If"
+      },
+      "action": {
+        "word": "seas"
+      },
+      "caption": "MODELED: POLAR OCEANS",
+      "composition": "Side-view oblate globe, MODELED label legible",
+      "change": "Only water drains from equator band to both poles; solid stays oblate",
+      "reaction": "Figure points at dry equatorial band",
+      "layers": [
+        "background",
+        "polar-seas",
+        "figure"
+      ]
+    },
+    {
+      "id": "b10",
+      "scriptBeat": "B10",
+      "first": {
+        "word": "Which"
+      },
+      "action": {
+        "word": "before"
+      },
+      "caption": "WHICH IS WORSE?",
+      "composition": "Split sudden-wind vs Sun dial, snap to b01 frame",
+      "change": "Split holds, then snaps to locked globe opening frame",
+      "reaction": "Figure looks to camera, deciding",
+      "layers": [
+        "background",
+        "globe",
+        "figure",
+        "wind",
+        "sun-orbit"
+      ]
+    }
+  ]
+}

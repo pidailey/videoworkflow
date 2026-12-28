@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 760" width="900" height="760">
+<ellipse cx="450" cy="380" rx="410" ry="330" fill="#241016" stroke="#F0F0F0" stroke-width="10"/>
+<path d="M150 190 Q450 90 750 190 Q650 300 450 285 Q250 300 150 190Z" fill="#501030"/>
+<path d="M150 570 Q450 670 750 570 Q650 465 450 480 Q250 465 150 570Z" fill="#501030"/>
+<rect x="80" y="345" width="740" height="70" fill="#B09070" opacity="0.9"/>
+<text x="450" y="395" text-anchor="middle" font-family="Open Sans, sans-serif" font-weight="800" font-size="44" fill="#101010">MODELED</text></svg>

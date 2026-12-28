@@ -1,3 +1,21 @@
 {
- "artifacts": []
+ "artifacts": [
+  {
+   "id": "thumbnail",
+   "type": "thumbnail",
+   "file": "thumbnail.svg",
+   "location": "runs/2026-12-28-earth-stopped-spinning/art/thumbnail.svg",
+   "size": 6706,
+   "sha256": "9a6af3712de6cb66b9353e4aaee5f8f670fea9b74b8ac45ab8580c4eefcfaaf1",
+   "duration": null,
+   "source": "",
+   "license": "",
+   "generated": true,
+   "stored": true,
+   "accessible": true,
+   "verified": true,
+   "verified_by": "Muse/Subhajit",
+   "verified_at": "2026-12-28T05:30:31+00:00"
+  }
+ ]
 }
