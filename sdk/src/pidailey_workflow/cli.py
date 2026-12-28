@@ -8,6 +8,7 @@ import threading
 from itertools import cycle
 
 from .client import WorkflowClient
+from .account_tools import MANUAL_AGENTS, assignment_rows
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
@@ -16,11 +17,13 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = ("Commands: workspace | list-runs | status RUN | assignments [RUN] | plan RUN | "
              "resources | draft FORMAT | assign RUN STEP AGENT PLAN_REV SOURCE_REV | "
+             "assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW | "
              "users [pending|all] [CURSOR] | approve-user ID REV ROLE | set-user-access ID REV ROLE | "
              "revoke-user ID REV | logout | help")
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "users", "approve-user", "set-user-access", "revoke-user"))
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "users", "approve-user", "set-user-access", "revoke-user"))
+                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user"))
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user"))
+_SCOPED_READS = frozenset(("resources", "plan", "users"))
 _END_SESSION = 2
 _EXAMPLES = """Examples:
   pidailey-workflow help
@@ -36,6 +39,7 @@ _EXAMPLES = """Examples:
   pidailey-workflow plan draft-short
   pidailey-workflow draft short
   pidailey-workflow assign draft-short 01-research Gemini 0 0
+  pidailey-workflow assign-live example-run 01-research Gemini SOURCE_REV SOURCE_REVIEW
   pidailey-workflow users pending
   pidailey-workflow approve-user ACCOUNT_ID REVISION read_only
   pidailey-workflow set-user-access ACCOUNT_ID REVISION full
@@ -46,9 +50,10 @@ Operational commands require email/password, emailed code and account approval
 (owner approval or approval by a Full administrator).
 Password and code input are visible. Use a private terminal; do not share your screen.
 Read only and Full can view runs, recorded assignments and their own shadow plans.
-Full can view resources, create account-only drafts, save plan choices and manage
-portal accounts. Every mutation requires explicit CONFIRM and fresh revisions where
-applicable. None and pending are locked. Plans do not launch agents or canonical runs.
+Full can view resources, create drafts, save private choices, record explicit
+canonical live manual handoffs and manage portal accounts. Every mutation requires
+CONFIRM and fresh reviewed revisions where applicable. None and pending are locked.
+Neither private choices nor canonical manual handoffs launch or dispatch agents.
 No credentials or sessions are saved; logout within login ends that session.
 The public readiness command reports service health only.
 Use python -m pidailey_workflow in place of pidailey-workflow if preferred.
@@ -71,7 +76,7 @@ def _parser():
     assignments = sub.add_parser("assignments", help="Show recorded AI assignments (Read only or Full).")
     assignments.add_argument("run", metavar="RUN", nargs="?")
     sub.add_parser("resources", help="Show safe resource usage summary (Full access only).")
-    plan = sub.add_parser("plan", help="Read your account-only shadow plan (Read only or Full).")
+    plan = sub.add_parser("plan", help="Read your plan and live-source review (Read only or Full).")
     plan.add_argument("run", metavar="RUN")
     draft = sub.add_parser("draft", help="Create or refresh an unassigned account draft (Full; confirm).")
     draft.add_argument("format", choices=("short", "video", "clip"))
@@ -81,6 +86,13 @@ def _parser():
     assign.add_argument("agent", metavar="AGENT")
     assign.add_argument("plan_revision", type=int, metavar="PLAN_REV")
     assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
+    assign.add_argument("--source-review", metavar="SOURCE_REVIEW", help="Exact live source review for a private choice.")
+    live_assign = sub.add_parser("assign-live", help="Record or clear one canonical manual handoff (Full; confirm, no dispatch).")
+    live_assign.add_argument("run", metavar="RUN")
+    live_assign.add_argument("step", metavar="STEP")
+    live_assign.add_argument("agent", choices=(*MANUAL_AGENTS, "Unassigned"), metavar="AGENT")
+    live_assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
+    live_assign.add_argument("source_review", metavar="SOURCE_REVIEW")
     users = sub.add_parser("users", help="List one page of portal accounts (Full only).")
     users.add_argument("status", nargs="?", choices=("pending", "all"), default="pending")
     users.add_argument("after", nargs="?", metavar="CURSOR")
@@ -234,9 +246,12 @@ def _after_user_change(client):
 
 
 def _action(client, command, run=None, *, workspace=None, options=None):
-    if workspace is None:
+    # These public client methods already read and recheck current workspace
+    # before their scoped GET. Do not duplicate the preflight in interactive
+    # mode. Initial authentication and post-confirmation mutation checks remain.
+    if workspace is None and command not in _SCOPED_READS:
         workspace = _approved_workspace(client)
-    if command in _FULL_COMMANDS and workspace["access"] != "full":
+    if workspace is not None and command in _FULL_COMMANDS and workspace["access"] != "full":
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
@@ -251,11 +266,7 @@ def _action(client, command, run=None, *, workspace=None, options=None):
             return 1
         _json(summary)
     elif command == "assignments":
-        _json([
-            {"run": row["name"], "step": step["id"], "state": step["state"], "agent": step["agent"]}
-            for row in workspace["runs"] if run is None or row["name"] == run
-            for step in row["steps"] if "agent" in step
-        ])
+        _json(assignment_rows(workspace, run))
     elif command == "resources":
         _json(client.resources())
     elif command == "plan":
@@ -270,7 +281,24 @@ def _action(client, command, run=None, *, workspace=None, options=None):
             return 1
         _json(client.assign_agent(options.run, options.step, options.agent,
                                  expected_plan_revision=options.plan_revision,
-                                 expected_source_revision=options.source_revision, confirmed=True))
+                                 expected_source_revision=options.source_revision,
+                                 **({"expected_source_review": options.source_review} if options.source_review else {}),
+                                 confirmed=True))
+    elif command == "assign-live":
+        agent = None if options.agent == "Unassigned" else options.agent
+        selection = f"to {agent}" if agent is not None else "as Unassigned"
+        if not _confirm(f"Record canonical manual handoff of {options.run}/{options.step} {selection} "
+                        f"(source revision {options.source_revision})? No agent is dispatched."):
+            return 1
+        try:
+            result = client.assign_live_agent(options.run, options.step, agent,
+                                              expected_source_revision=options.source_revision,
+                                              expected_source_review=options.source_review, confirmed=True)
+        except (TransportError, ProtocolError, HTTPStatusError) as exc:
+            if isinstance(exc, (TransportError, ProtocolError)) or exc.status >= 500:
+                print("Manual assignment outcome unconfirmed. Review a fresh plan before any retry.", file=sys.stderr)
+            raise
+        _json(result)
     elif command == "users":
         _json(client.list_users(options.status, after=options.after))
     elif command in ("approve-user", "set-user-access", "revoke-user"):
@@ -286,7 +314,7 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     return 0
 
 
-def _interactive(client, workspace):
+def _interactive(client):
     print("AUTHORIZED\nTo get started, use command: pidailey help", flush=True)
     while True:
         try:
@@ -337,7 +365,7 @@ def _authenticated_command(client, args):
         authenticated = True
         workspace = _spinner(_approved_workspace, client)
         if args.command == "login":
-            result = _interactive(client, workspace)
+            result = _interactive(client)
         else:
             result = _action(client, args.command, getattr(args, "run", None), workspace=workspace, options=args)
             if result == _END_SESSION:

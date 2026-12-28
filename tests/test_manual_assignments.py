@@ -303,6 +303,104 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertEqual(self.run_obj().st("01-research")["state"],"pending")
             head=self.commit_again()
 
+    def test_handoff_uses_latest_canonical_reassignment_and_unassigned_frontier(self):
+        self.init();head=self.commit()
+        for sid,agent in (("01-research","ChatGPT"),("03-script","Claude"),("03-script","Gemini")):
+            intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
+            self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
+            head=self.commit_again()
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),0,self.error)
+        report=self.parent/"research.md"
+        report.write_text("Synthetic findings\n## Handoff\n- Decision: synthetic | Reason: fixture")
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("complete","--step","01","--agent","ChatGPT","--expect-revision",rev,"--report",str(report)),0,self.error)
+        self.assertIn("Owner picks the topic",self.output)
+        self.assertIn("After approval: Please go to Gemini for Scriptwriter (run fixture, step 03-script).",self.output)
+        self.assertNotIn("Please go to Claude",self.output)
+        self.assertNotIn("Please go to Muse",self.output)
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("approve","--gate","topic","--owner-authorized","--quote","Synthetic approved","--expect-revision",rev),0,self.error)
+        self.assertEqual(self.output.strip(),"Please go to Gemini for Scriptwriter (run fixture, step 03-script).")
+        head=self.commit_again()
+        intent,quote=self.manual_intent(head,"Unassigned","03-script");self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"Unassigned",quote,step="03-script"),0,self.error)
+        rev=self.run_obj().state["revision"]
+        self.assertEqual(self.invoke("handoff","--expect-revision",str(rev-1)),2)
+        self.assertEqual(self.invoke("handoff","--expect-revision",str(rev)),0,self.error)
+        self.assertEqual(self.output.strip(),"Owner assignment required for Scriptwriter (run fixture, step 03-script).")
+
+    def test_live_completion_refetches_assignment_published_after_completion_commit(self):
+        from pidailey.live import Git, Session
+        self.init();head=self.commit()
+        for sid,agent in (("01-research","ChatGPT"),("03-script","Claude")):
+            intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
+            self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
+            head=self.commit_again()
+        rev=str(self.run_obj().state["revision"])
+        self.assertEqual(self.invoke("claim","--step","01","--agent","ChatGPT","--expect-revision",rev),0,self.error)
+        head=self.commit_again()
+        remote=self.parent/"fixture.git"
+        self.git("init","--bare",str(remote));self.git("remote","add","origin",str(remote))
+        self.git("push","origin","main")
+        source=Git(self.root);session=Session(source,self.parent/"cache")
+        publish=source.publish
+        reviewer=self.parent/"reviewer"
+
+        def publish_and_reassign(expected,files,message):
+            completed=publish(expected,files,message)
+            subprocess.run(["git","clone","--branch","main",str(remote),str(reviewer)],check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            def git(*args):
+                return subprocess.check_output(["git",*args],cwd=reviewer,stderr=subprocess.PIPE)
+            git("config","user.name","Synthetic Full Account");git("config","user.email","fixture@example.invalid")
+            current=wf.Run(reviewer,"fixture").load()
+            rev=current.state["revision"];sid="03-script";agent="Gemini"
+            quote=wf.manual_policy.manual_confirmation(sid,agent,rev)
+            intent={"run_id":"fixture","assignment_id":sid,"agent_id":agent,"source_head":completed,"source_revision":rev,
+                    "input_digest":wf.manual_policy.intent(current,sid,agent,completed,quote,wf.manual_policy.MANUAL_EXTERNAL),
+                    "owner_quote_sha256":wf.manual_policy.hash_text(quote)}
+            self.sign_manual(intent)
+            with patch.dict(os.environ,{"MANUAL_HANDOFF_AUTH_SECRET":"cd"*32,"ORCHESTRATION_ACCOUNT_ID":ACCOUNT}),patch("scripts.assignment_policy.time.time",return_value=1000),contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(wf.main(["--root",str(reviewer),"assign","--mode","manual_external","--run","fixture","--step",sid,"--agent",agent,
+                        "--expect-head",completed,"--expect-revision",str(rev),"--owner-authorized","--quote",quote,"--receipt-file",str(self.receipt)]),0,err.getvalue())
+            git("add","runs/fixture/state.json","runs/fixture/STATUS.md");git("commit","-m","Synthetic website reassign");git("push","origin","main")
+            return completed
+
+        report=self.parent/"research.md";report.write_text("Synthetic result\n## Handoff\n- Decision: test | Reason: fixture")
+        with patch.object(source,"publish",side_effect=publish_and_reassign):
+            result=session.transact("fixture","01","ChatGPT",self.run_obj().state["revision"],head,report=report)
+        self.assertTrue(result["handoff_verified"])
+        self.assertNotEqual(result["handoff_head"],result["commit"])
+        self.assertEqual(result["handoff_head"],source.current())
+        self.assertIn("Please go to Gemini for Scriptwriter",result["handoff"])
+        self.assertNotIn("Please go to Claude",result["handoff"])
+
+    def test_handoff_lists_only_independent_ready_steps(self):
+        p=self.root/"workflow.json";cfg=wf.jload(p)
+        cfg["formats"]["clip"]["steps"]["03-script"].update(deps=[],gate=None,inputs=[])
+        wf.jdump(p,cfg)
+        self.init();head=self.commit()
+        for sid,agent in (("01-research","Claude"),("03-script","Gemini")):
+            intent,quote=self.manual_intent(head,agent,sid);self.sign_manual(intent)
+            self.assertEqual(self.assign_manual(head,agent,quote,step=sid),0,self.error)
+            head=self.commit_again()
+        self.assertEqual(self.invoke("next","--expect-revision",str(self.run_obj().state["revision"])),0,self.error)
+        self.assertEqual(self.output.strip().splitlines(),[
+            "Please go to Claude for Researcher (run fixture, step 01-research).",
+            "Please go to Gemini for Scriptwriter (run fixture, step 03-script)."])
+
+    def test_clip_packet_format_note_does_not_override_v5_assignee(self):
+        for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+        self.init();head=self.commit()
+        intent,quote=self.manual_intent(head,"ChatGPT");self.sign_manual(intent)
+        self.assertEqual(self.assign_manual(head,"ChatGPT",quote),0,self.error)
+        self.assertEqual(self.invoke("context","--step","01"),0,self.error)
+        self.assertIn("01-research (ChatGPT)",self.output)
+        self.assertIn("Follow the current canonical assignment for your step.",self.output)
+        self.assertNotIn("Muse owns everything up to packaging.",self.output)
+
     def test_modified_source_checkout_cannot_issue_current_assignment_intent(self):
         self.init();head=self.commit()
         self.sign(self.intent(head))
@@ -317,6 +415,10 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertFalse(r.manual())
         self.assertNotIn("manual_assignments",r.state)
         self.assertEqual(r.steps["01-research"]["agent"],"Muse/Subhajit")
+        for name in ("roles/01-researcher.md","skills/clip/SKILL.md"):
+            dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+        self.assertEqual(self.invoke("context","--step","01"),0,self.error)
+        self.assertIn("Muse owns everything up to packaging.",self.output)
         self.assertEqual(self.invoke("claim","--step","01","--agent","Muse"),0,self.error)
 
 

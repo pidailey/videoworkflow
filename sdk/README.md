@@ -12,7 +12,7 @@ pidailey
 ```
 
 The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.1.0`, and adds the `pidailey` command without duplicating
+`pidailey-workflow==1.2.0`, and adds the `pidailey` command without duplicating
 runtime modules. Existing `pidailey-workflow` installations and
 `python -m pidailey_workflow` remain supported.
 
@@ -27,7 +27,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`.
+`python -m pip install ./sdk`. The 1.2.0 implementation adds the explicit live-manual assignment method and command. Existing 1.1.0 installs can upgrade after the matching public release.
 
 ## Commands
 
@@ -60,9 +60,10 @@ already have reached the server; wait for email before retrying.
 - `status RUN`: one eligible run and its recorded step states.
 - `assignments [RUN]`: recorded AI agent assignments and step states.
 - `resources`: authorized aggregate resource monitor (Full access only).
-- `plan RUN`: read your own account-scoped shadow plan (Read only or Full).
+- `plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
 - `draft FORMAT`: create/refresh your unassigned short, video or clip draft (Full; confirm).
-- `assign RUN STEP AGENT PLAN_REV SOURCE_REV`: save a reviewed shadow choice (Full; confirm).
+- `assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
+- `assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending v5 shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
 - `users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
 - `approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
 - `set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
@@ -71,15 +72,19 @@ already have reached the server; wait for email before retrying.
 
 Read-only accounts can inspect shared runs, recorded assignments and their own
 account-scoped plan. Full access adds the server-authorized aggregate resource
-monitor, own shadow planning and portal account administration. None, pending
+monitor, own shadow planning, explicitly confirmed canonical manual handoffs,
+and portal account administration. None, pending
 and revoked accounts cannot access operational data. Every change requires an
 explicit selection and confirmation, fresh server role checks and the reviewed
 plan/account revision where applicable. A conflict requires refreshing and
 reviewing; the package never retries a mutation automatically.
 
 The shadow planner does not start production runs, dispatch agents, grant
-canonical approvals, access artifacts, or make native assignments. The
-separate private Console retains its existing master/Drive authentication.
+canonical approvals, access artifacts, or make native assignments. A separate
+canonical manual handoff records the explicitly chosen agent in the shared run;
+it never claims a layer or enables paid provider execution. A genuine current
+GitHub publication is required before the method reports success. The separate
+private Console retains its existing master/Drive authentication.
 
 ### Plan and user management
 
@@ -95,6 +100,26 @@ assign draft-short 01-research Gemini 0 0
 Only use the displayed revisions; the example is not a default selection.
 Planned choices need separate canonical review and may be unverified. No agent
 is dispatched. The CLI asks for exact `CONFIRM` before a draft or assignment change.
+
+For an existing v5 shared run, `plan RUN` returns its current
+`source_revision`, `source_review`, recorded `canonical_agent`, and
+`manual_available` when the server has the required GitHub publication capability.
+Review the pending layer and its exact source. Only then use:
+
+```text
+assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW
+```
+
+Replace all placeholders with the displayed run, pending step, chosen configured
+agent (ChatGPT, Claude, Gemini, or Muse/Subhajit), and actual review fields; use
+`Unassigned` only to explicitly clear a pending choice. Do not use a draft or
+reuse stale review data. The canonical handoff requires `CONFIRM`, fresh Full
+access, and the server's exact-head write guard. A failed, unavailable or
+ambiguous result requires a fresh plan review; no automatic retry. A confirmed
+response explicitly says `execution_authorized: false`. Private shadow choices
+against a live plan still use `assign ... --source-review REVIEW`, not
+`assign-live`. Neither operation starts an AI model, purchases API credits,
+or substitutes a different agent.
 
 Full portal administrators can use `users pending`, or `users all` and the
 returned `next` cursor for another page. Copy the intended account ID and its
@@ -127,11 +152,17 @@ finally:
 
 The methods `assignment_plan(run)`, `create_assignment_draft(format, confirmed=True)`,
 `assign_agent(run, assignment_id, agent_id, expected_plan_revision=...,
-expected_source_revision=..., confirmed=True)`, `list_users(status, after=...)` and
+expected_source_revision=..., expected_source_review=..., confirmed=True)`
+(the source review is only supplied for a live private plan),
+`assign_live_agent(run, assignment_id, agent_id, expected_source_revision=...,
+expected_source_review=..., confirmed=True)` (use `None` to explicitly clear),
+`list_users(status, after=...)` and
 `update_user(account_id, revision=..., action=..., access=..., confirmed=True)`
 use the same role-scoped portal routes. Review the exact account or plan before
 passing literal `confirmed=True`; omit `access` for revoke. The server remains
 authoritative and independently validates roles, revision and account scope.
+For `assign_live_agent`, copy both review fields directly from the reviewed
+`assignment_plan(run)`; never guess or regenerate them.
 
 `begin_signup(email,password)` requests account registration; verification
 alone does not approve access. All operations use the existing approved portal,

@@ -7,7 +7,6 @@ and an idempotent delivery journal. Never read raw Drive access keys.
 import datetime as dt
 import html
 import re
-from urllib.parse import urlparse
 
 STUDIO="https://console.pidailey.workers.dev/"
 LOGO="https://console.pidailey.workers.dev/logo.png"

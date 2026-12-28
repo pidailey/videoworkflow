@@ -21,6 +21,15 @@ r=await handler(post('/api/assignment-plan?run=draft-short',body),env);assert.eq
 account={id:'b'.repeat(22),status:'approved',access:'full',revision:1};assert.equal((await handler(get(),env)).status,404);r=await handler(blueprint(),env);assert.equal(r.status,200);assert.equal((await r.json()).layers[0].assignments[0].planned_agent,null);
 account.access='read_only';assert.equal((await handler(get(),env)).status,200);let n=captures.length;assert.equal((await handler(blueprint(),env)).status,403);assert.equal((await handler(post('/api/assignment-plan?run=draft-short',body),env)).status,403);assert.equal(captures.length,n);
 account.access='none';assert.equal((await handler(get(),env)).status,403);account.access='full';account.status='pending';assert.equal((await handler(get(),env)).status,403);account.status='revoked';assert.equal((await handler(get(),env)).status,403);account.status='approved';assert.equal((await handler(get('secret-run'),env)).status,404);assert.equal((await handler(get('draft-short','https://evil.example.test'),env)).status,403);assert.equal((await handler(post('/api/assignment-blueprint?format=short',{confirmed:true,account_id:'attacker'}),env)).status,400);assert.equal((await handler(post('/api/assignment-plan?run=draft-short',{...body,account_id:'attacker'}),env)).status,400);assert.equal((await handler(get(),{...env,ORCHESTRATION_PORTAL_AUTH_SECRET:undefined})).status,503);
+// Legacy private plan still requires the shared run listing both before and
+// after upstream work; a missing/malformed native source cannot grant scope.
+let legacyLists=0;const legacyEnv={...env,CONSOLE_SHARED:{listSharedRuns:async()=>{legacyLists++;return {runs:[{name:'shared'}]}}}};
+plans.set('portal-'+account.id+':shared',makePlan('shared'));
+assert.equal((await handler(get('shared'),legacyEnv)).status,200);assert.equal(legacyLists,2);
+let oldCaptures=captures.length;
+assert.equal((await handler(get('missing'),legacyEnv)).status,404);assert.equal(captures.length,oldCaptures);
+const wrongSource={...legacyEnv,CONSOLE_SHARED:{...legacyEnv.CONSOLE_SHARED,livePlanSource:async()=>({run_id:'other'})}};
+assert.equal((await handler(get('shared'),wrongSource)).status,503);assert.equal(captures.length,oldCaptures);
 handler=createAssignmentPlanHandler(async()=>null);assert.equal((await handler(get(),env)).status,401);
 let rechecks=0;handler=createAssignmentPlanHandler(async()=>++rechecks<3?account:null);assert.equal((await handler(get(),env)).status,403);
 assert(captures.some(([c])=>c.role==='viewer'));console.log('Portal private blueprint/plan: independent account defaults, signed planner/viewer scope, role/revision isolation, unconfigured-key fail-closed, CSRF and session recheck passed');

@@ -363,6 +363,35 @@ class ModernWorkflowTests(unittest.TestCase):
         self.assertEqual(clip["verify_only"], ["runs/r1/09-render-qa.md"])
         self.assertNotIn("presets", W.context_files(r, "09"))
 
+    def test_context_limits_visible_history_and_artifacts_without_mutating_evidence(self):
+        self.finish("01-research","Gemini")
+        r=self.state()
+        r.state["approval_log"]=[
+            {"gate":"topic","quote":"SUPERSEDED_TOPIC_QUOTE","at":"old"},
+            {"gate":"final","quote":"UNRELATED_FINAL_QUOTE","at":"other"},
+            {"gate":"topic","quote":"CURRENT_TOPIC_QUOTE","at":"current"}]
+        r.state["approvals"]["topic"]="approved"
+        r.arts["artifacts"]=[
+            {"id":"n","type":"narration","file":"private-other-role.wav","location":"https://example.invalid/voice","verified":True},
+            {"id":"v","type":"final_video","file":"verified-result.mp4","location":"https://example.invalid/result","verified":True}]
+        state_before=json.dumps(r.state,sort_keys=True)
+        arts_before=json.dumps(r.arts,sort_keys=True)
+        section=W.context(r,"02-hooks")
+        self.assertIn("CURRENT_TOPIC_QUOTE",section)
+        self.assertNotIn("SUPERSEDED_TOPIC_QUOTE",section)
+        self.assertNotIn("UNRELATED_FINAL_QUOTE",section)
+        self.assertNotIn("private-other-role.wav",section)
+        self.assertNotIn("verified-result.mp4",section)
+        self.assertIn("## From 01-research",section)
+        # QA/uploader retain all registered evidence and latest relevant gates.
+        qa=W.context(r,"11-quality-check")
+        self.assertIn("verified-result.mp4",qa)
+        self.assertIn("private-other-role.wav",qa)
+        self.assertIn("CURRENT_TOPIC_QUOTE",qa)
+        self.assertNotIn("SUPERSEDED_TOPIC_QUOTE",qa)
+        self.assertEqual(json.dumps(r.state,sort_keys=True),state_before)
+        self.assertEqual(json.dumps(r.arts,sort_keys=True),arts_before)
+
     def test_cached_policy_only_removes_exact_duplicate(self):
         self.finish("01-research", "Gemini")
         self.approve("topic")

@@ -769,16 +769,59 @@ def context_files(r, sid):
     files["verify_only"] = sorted(evidence.difference(inputs))
     return files
 
+def context_approval_evidence(r, s):
+    """Latest relevant gate records for the visible packet, not authority."""
+    relevant, visited, pending = set(), set(), [s["id"]]
+    while pending:
+        sid = pending.pop()
+        if sid in visited:
+            continue
+        visited.add(sid)
+        spec = r.steps[sid]
+        if spec.get("gate"):
+            relevant.add(spec["gate"])
+        pending.extend(spec["deps"])
+        pending.extend(i.split(":",1)[0] for i in spec["inputs"])
+    seen, out = set(), []
+    for entry in reversed(r.state.get("approval_log", [])):
+        gate = entry.get("gate")
+        if gate in relevant and gate not in seen:
+            seen.add(gate)
+            out.append(entry)
+    return list(reversed(out))
+
+
+def context_artifacts(r, s):
+    """Show only the selected role's media; keep full registry for checks."""
+    if s["id"] in ("11-quality-check","12-upload"):
+        # QA and uploader need the complete registered production evidence.
+        return r.arts["artifacts"]
+    kinds=set(s.get("needs",[]))|set(s.get("produces",[]))
+    if s["id"]=="10-package":
+        kinds.update(("thumbnail","final_video"))
+    return [a for a in r.arts["artifacts"] if a["type"] in kinds]
+
+
 def context(r, sid, known_policy=None):
     s = r.step(sid); R = r.root
     if not s.get("agent"): raise Err("Blocked / approval needed: manual agent assignment required")
     policy = R / "AGENTS.md"
+    raw_policy = policy.read_bytes()
+    policy_sha = hashlib.sha1(b"blob %d\0" % len(raw_policy) + raw_policy).hexdigest()
     policy_text = (f"Using previously read AGENTS.md ({known_policy})."
-                   if known_policy and known_policy == git_blob(policy)
-                   else policy.read_text(encoding="utf-8"))
+                   if known_policy and known_policy == policy_sha
+                   else raw_policy.decode("utf-8"))
+    approval_evidence = context_approval_evidence(r,s)
+    fmt = r.state.get("format","short")
+    format_note = r.wf["formats"][fmt]["note"]
+    if r.manual() and fmt == "clip":
+        # The legacy clip format note must not override an explicit native v5
+        # assignment. Keep the historical config and its old display intact.
+        format_note = format_note.replace("Muse owns everything up to packaging.",
+                                          "Follow the current canonical assignment for your step.")
     out = [f"# Task packet: {r.name} / {s['id']} ({s['agent']})", f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
-           f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.steps['09-render-qa']['gate'] else 'internal (clip)'}\n{'Approval evidence' if any(e.get('authorization_scope') == DELEGATED_SCOPE for e in r.state.get('approval_log', [])) else 'Owner words'}: {json.dumps(r.state.get('approval_log', []), ensure_ascii=False)}",
-           policy_text, f"## Format\n{r.wf['formats'][r.state.get('format', 'short')]['note']} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
+           f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.steps['09-render-qa']['gate'] else 'internal (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
+           policy_text, f"## Format\n{format_note} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
     if r.state.get("creative"):
         out.insert(3, creative_brief(r))
         if s["id"] in ("10-package", "11-quality-check", "12-upload"):
@@ -806,7 +849,7 @@ def context(r, sid, known_policy=None):
         t = p.read_text(encoding="utf-8")
         body = t if mode == "full" else section(t) or t
         out.append(f"## From {dep}\n{body.strip()}")
-    arts = [a for a in r.arts["artifacts"]]
+    arts = context_artifacts(r, s)
     if arts: out.append("## Artifacts\n" + "\n".join(f"- {a['type']} {a['file']} verified={a.get('verified',False)} duration={a.get('duration')} at {a.get('location')}" for a in arts))
     if s["skills"]:
         out.append("## Skills (load on demand; cache by SHA)\n" + "\n".join(f"- skills/{k}/SKILL.md {git_blob(R/'skills'/k/'SKILL.md')[:12]}" for k in s["skills"]))
@@ -816,24 +859,90 @@ def context(r, sid, known_policy=None):
         if hits: out.append("## Recent lessons\n" + "\n".join(hits))
     return "\n\n".join(out) + "\n"
 
+def handoff_line(r, s):
+    # The effective spec was resolved from the current validated run state.
+    # Never substitute a recommendation, historical default or completing agent.
+    if not s.get("agent"): raise Err("No verified agent assignment for handoff")
+    return f'Please go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}).'
+
+
+def owner_assignment_line(r, s):
+    return f'Owner assignment required for {s["role"]} (run {r.name}, step {s["id"]}).'
+
+
+def manual_handoff_blockers(r):
+    """Only the immediate frontier, not a wall of downstream dependencies."""
+    lines = []
+    for s in r.steps.values():
+        sid = s["id"]
+        if r.st(sid)["state"] != "pending" or not all(r.satisfied(d) for d in s["deps"]):
+            continue
+        if not s.get("agent"):
+            lines.append(owner_assignment_line(r, s))
+            continue
+        blockers = r.blockers(s)
+        gate_waiting = s["gate"] and not r.gate_approved(s)
+        other = [b for b in blockers if not b.startswith("owner approval '")]
+        if gate_waiting and not other:
+            # Render and upload agents must obtain their actual owner gate
+            # before claiming. Preserve this special handoff (not readiness).
+            if sid == "09-render-qa":
+                lines.append(handoff_line(r, s) + " Owner must choose Internal Hardware or Better Colab MCP before claim/render.")
+            elif sid == "12-upload":
+                lines.append(handoff_line(r, s) + " Final approval is asked there.")
+            else:
+                lines.append(f"Blocked / approval needed: {r.wf['gates'][s['gate']]}.")
+                lines.append("After approval: " + handoff_line(r, s))
+        elif blockers:
+            lines.append(f"Blocked: {s['role']} ({sid}, assigned to {s['agent']}): " + "; ".join(blockers))
+    if lines:
+        return "\n".join(lines)
+    active = []
+    for sid, s in r.steps.items():
+        step = r.st(sid)
+        if step["state"] == "claimed":
+            active.append(f"In progress: {s['agent']} — {s['role']} ({sid}).")
+        elif step["state"] == "blocked":
+            active.append(f"Blocked: {s['role']} ({sid}, assigned to {s['agent']}).")
+    if active:
+        return "\n".join(active)
+    # A valid DAG normally has a ready or blocked frontier; report its first
+    # actual unresolved dependency rather than fabricate a next agent.
+    for s in r.steps.values():
+        if r.st(s["id"])["state"] == "pending":
+            return f"Blocked: {s['id']}: " + "; ".join(r.blockers(s))
+    return None
+
+
 def handoff(r):
     if r.intake() and r.satisfied("05-reference") and not r.state["intake"].get("topic_confirmed"):
         if r.reference_intake():
             try: r.pinned_style()
             except Err as exc: return "Blocked: "+str(exc)
-        return "Muse intake: ask for the explicit topic; confirm it before Gemini research (manual assignment still required)."
-    lines = [f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}).' for s in r.available()]
+        prompt = "Blocked / approval needed: ask for the explicit topic; confirm it after direction/reference review."
+        research = r.step("01-research")
+        if not research.get("agent"):
+            return prompt + "\n" + owner_assignment_line(r, research)
+        other = [b for b in r.blockers(research) if not b.startswith("explicit topic confirmation required")]
+        if r.st(research["id"])["state"] != "pending" or other:
+            return prompt + f"\n{research['agent']} is assigned to {research['role']}; " + ("; ".join(other) if other else "review current step state") + "."
+        return prompt + "\nAfter topic confirmation: " + handoff_line(r, research)
+    lines = [handoff_line(r, s) for s in r.available()]
     if lines: return "\n".join(lines)
-    for s in r.steps.values():
-        if r.st(s["id"])["state"] == "pending" and r.manual() and not s.get("agent") and all(r.satisfied(d) for d in s["deps"]):
-            return "Blocked / approval needed: manual agent assignment for "+s["id"]
-        if r.st(s["id"])["state"] == "pending" and s.get("agent") and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
-            if s["id"] == "09-render-qa": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Owner must choose Internal Hardware or Better Colab MCP before claim/render.'
-            if s["id"] == "12-upload": return f'Done, go to {s["agent"]} for {s["role"]} (run {r.name}, step {s["id"]}). Final approval is asked there.'
-            return f"Blocked / approval needed: {r.wf['gates'][s['gate']]}"
-    pending = [f"{s['id']}: {', '.join(r.blockers(s))}" for s in r.steps.values() if r.st(s["id"])["state"] == "pending"]
-    active = [f"{k}: {v['state']}" for k, v in r.state["steps"].items() if v["state"] in ("claimed", "blocked")]
-    if active or pending: return "\n".join(active+pending)
+    if r.manual():
+        blocked = manual_handoff_blockers(r)
+        if blocked: return blocked
+    else:
+        # Historical graph, recorded defaults/covers and approval handoffs
+        # remain intact; only the wording of the named handoff is updated.
+        for s in r.steps.values():
+            if r.st(s["id"])["state"] == "pending" and s.get("agent") and s["gate"] and not r.gate_approved(s) and all(r.satisfied(d) for d in s["deps"]):
+                if s["id"] == "09-render-qa": return handoff_line(r,s) + " Owner must choose Internal Hardware or Better Colab MCP before claim/render."
+                if s["id"] == "12-upload": return handoff_line(r,s) + " Final approval is asked there."
+                return f"Blocked / approval needed: {r.wf['gates'][s['gate']]}"
+        pending = [f"{s['id']}: {', '.join(r.blockers(s))}" for s in r.steps.values() if r.st(s["id"])["state"] == "pending"]
+        active = [f"{k}: {v['state']}" for k,v in r.state["steps"].items() if v["state"] in ("claimed","blocked")]
+        if active or pending: return "\n".join(active+pending)
     if r.modern() and r.st("12-upload")["state"]=="done" and not r.gate_approved(r.step("12")):
         return "Upload recorded; final approval evidence changed. Reconcile the actual channel result before finishing; never post again."
     return "Run complete." if r.gate_approved(r.step("12")) else f"Blocked / approval needed: {r.wf['gates']['final']}"
@@ -903,7 +1012,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
         if n != "validate": c.add_argument("--run", required=True)
         if n in ("claim", "complete", "block", "context", "release", "reassign", "assign", "assignment-intent", "recover"): c.add_argument("--step", required=True)
         if n in ("claim", "complete", "block", "reassign", "assign", "assignment-intent"): c.add_argument("--agent", required=True)
-        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish", "select-topic"): c.add_argument("--expect-revision", type=int)
+        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish", "select-topic", "next", "handoff"): c.add_argument("--expect-revision", type=int)
         if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint", "select-topic"): c.add_argument("--owner-authorized", action="store_true")
     cmds["init"].add_argument("--format", default="short", choices=["short", "clip", "video"]); cmds["init"].add_argument("--minutes", type=float); cmds["init"].add_argument("--topic", default=""); cmds["init"].add_argument("--brief", default=""); cmds["init"].add_argument("--agent", default="")
     packet = cmds["context"].add_mutually_exclusive_group()

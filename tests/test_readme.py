@@ -7,12 +7,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+INDEX = (ROOT / "docs/resource-directory.md").read_text(encoding="utf-8")
 LINKS = set(re.findall(r"\]\(([^)\n]+)\)", README))
+INDEX_LINKS = {url.removeprefix("../") for url in re.findall(r"\]\(([^)\n]+)\)", INDEX)}
+RESOURCE_LINKS = LINKS | INDEX_LINKS
 
 
 class ReadmeTests(unittest.TestCase):
     def test_local_files_and_sections(self):
-        for url in sorted(LINKS):
+        for url in sorted(RESOURCE_LINKS):
             if url.startswith("https://"):
                 continue
             with self.subTest(link=url):
@@ -65,6 +68,6 @@ class ReadmeTests(unittest.TestCase):
         required.update(
             index["presets"][key]["path"] for key in index["defaults"].values()
         )
-        self.assertEqual(sorted(required - LINKS), [])
+        self.assertEqual(sorted(required - RESOURCE_LINKS), [])
         for path in [ROOT / "AGENTS.md", *ROOT.glob("agents/*.md")]:
             self.assertIn("README.md#fresh-install", path.read_text(), path.name)

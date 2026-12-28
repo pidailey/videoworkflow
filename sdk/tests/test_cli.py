@@ -6,7 +6,9 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from pidailey_workflow import cli
+from pidailey_workflow import cli, WorkflowClient
+from test_client import MockOpener, Response, DEFAULT_ORIGIN, SET_COOKIE
+from test_account_tools import plan
 from pidailey_workflow.errors import (
     AuthenticationError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
 )
@@ -125,17 +127,67 @@ class CLITests(unittest.TestCase):
         client.logout.assert_called_once_with()
 
     def test_interactive_full_to_read_only_denies_resources(self):
-        client = Mock()
-        client.begin_login.return_value = CHALLENGE
-        client.workspace.side_effect = [FULL, APPROVED, APPROVED]
+        opener = MockOpener(Response({"ok": True, "challenge": CHALLENGE}, 202),
+                            Response({"ok": True}, cookie=SET_COOKIE), Response(FULL),
+                            Response(APPROVED), Response(APPROVED), Response({"ok": True}))
+        client = WorkflowClient(_opener=opener)
         rc, out, err, *_ = self.invoke(
             ["login"], client, [EMAIL, "resources", "assignments", "logout"], [PASSWORD, OTP]
         )
         self.assertEqual(rc, 0)
         self.assertIn("Full access is required", err)
         self.assertIn('"agent": "Gemini"', out)
-        client.resources.assert_not_called()
-        client.logout.assert_called_once_with()
+        self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
+                         ("/api/auth/login", "/api/auth/verify", "/api/workspace", "/api/workspace",
+                          "/api/workspace", "/api/auth/logout")])
+
+    def test_interactive_scoped_reads_avoid_duplicate_workspace_fetches(self):
+        opener = MockOpener(Response({"ok": True, "challenge": CHALLENGE}, 202),
+                            Response({"ok": True}, cookie=SET_COOKIE), Response(FULL),
+                            Response(FULL), Response({"status": "pending"}),
+                            Response(FULL), Response(plan("demo")),
+                            Response(FULL), Response({"accounts": [], "next": None, "pendingCount": 0}),
+                            Response({"ok": True}))
+        client = WorkflowClient(_opener=opener)
+        rc, _, err, *_ = self.invoke(["login"], client,
+                         [EMAIL, "resources", "plan demo", "users", "logout"], [PASSWORD, OTP])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
+                         ("/api/auth/login", "/api/auth/verify", "/api/workspace",
+                          "/api/workspace", "/api/resources", "/api/workspace", "/api/assignment-plan?run=demo",
+                          "/api/workspace", "/api/users?status=pending", "/api/auth/logout")])
+
+    def test_live_assignment_cli_confirmation_and_explicit_clear(self):
+        for text, selected in (("Gemini", "Gemini"), ("Muse/Subhajit", "Muse/Subhajit"), ("Unassigned", None)):
+            client = Mock()
+            client.begin_login.return_value = CHALLENGE
+            client.workspace.return_value = FULL
+            client.assign_live_agent.return_value = {"ok": True, "execution_authorized": False}
+            args = ["assign-live", "demo", "01-research", text, "4", "b" * 64]
+            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [PASSWORD, OTP])
+            self.assertEqual(rc, 1)
+            self.assertIn("Cancelled without changes.", out)
+            client.assign_live_agent.assert_not_called()
+            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
+            self.assertEqual((rc, err), (0, ""))
+            client.assign_live_agent.assert_called_once_with("demo", "01-research", selected,
+                expected_source_revision=4, expected_source_review="b" * 64, confirmed=True)
+            self.assertIn("No agent is dispatched.", out)
+            client.assign_agent.assert_not_called()
+
+    def test_live_assignment_ambiguous_outcome_requires_fresh_review(self):
+        from pidailey_workflow.errors import HTTPStatusError
+        for error in (HTTPStatusError(503), RequestTimeoutError("private")):
+            client = Mock()
+            client.begin_login.return_value = CHALLENGE
+            client.workspace.return_value = FULL
+            client.assign_live_agent.side_effect = error
+            rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-research", "Gemini", "4", "b"*64],
+                                          client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
+            self.assertEqual(rc, 1)
+            self.assertIn("outcome unconfirmed. Review a fresh plan", err)
+            self.assertNotIn("private", err)
+            client.assign_live_agent.assert_called_once()
 
     def test_readiness_without_credentials(self):
         client = Mock()
@@ -354,6 +406,7 @@ class CLITests(unittest.TestCase):
         for args, method in (
             (["draft", "short"], "create_assignment_draft"),
             (["assign", "draft-short", "01-research", "Gemini", "0", "0"], "assign_agent"),
+            (["assign-live", "demo", "01-research", "Gemini", "4", "b"*64], "assign_live_agent"),
             (["approve-user", account, "2", "full"], "update_user"),
             (["set-user-access", account, "2", "read_only"], "update_user"),
             (["revoke-user", account, "2"], "update_user"),
@@ -377,7 +430,8 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
-        for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"]):
+        for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"],
+                     ["assign-live", "demo", "01-research", "Gemini", "4", "b"*64]):
             rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertEqual(prompt.call_count, 3)
@@ -385,6 +439,7 @@ class CLITests(unittest.TestCase):
         client.list_users.assert_not_called()
         client.create_assignment_draft.assert_not_called()
         client.update_user.assert_not_called()
+        client.assign_live_agent.assert_not_called()
 
     def test_user_self_revocation_ends_session_after_saved_confirmation(self):
         client = Mock()

@@ -1,7 +1,6 @@
 """Derive and deliver only owner-approved, verified project notification events."""
 import datetime as dt
 import hashlib
-import re
 try:
     send_verified_event
 except NameError:

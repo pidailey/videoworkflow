@@ -20,13 +20,14 @@ def parser():
     p.add_argument("--channel", default="default")
     sub = p.add_subparsers(dest="task", required=True)
     for name in (
-        "prepare status impact review claim complete dispatch preflight health tick "
+        "prepare status handoff impact review claim complete dispatch preflight health tick "
         "blueprint activate record report editorial media render learn desk lint resume checkpoint reserve-upload"
     ).split():
         c = sub.add_parser(name)
         if name in {
             "prepare",
             "status",
+            "handoff",
             "impact",
             "review",
             "claim",

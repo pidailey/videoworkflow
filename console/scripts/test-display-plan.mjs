@@ -41,7 +41,13 @@ const cenv={DB:canonical,ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_OWNER_AC
 let account={id:'a'.repeat(22),status:'approved',access:'full',revision:1};
 const portalHandler=createAssignmentPlanHandler(async()=>account);
 const shared=new WorkflowSharedRuns({}, {DB:canonical});
-const penv={WORKFLOW_ORIGIN:portalOrigin,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_SERVICE:transport,CONSOLE_SHARED:shared};
+let scopedSourceReads=0,broadListReads=0;
+const measuredShared={
+ listSharedRuns:async()=>{broadListReads++;return shared.listSharedRuns()},
+ livePlanSource:async name=>{scopedSourceReads++;return shared.livePlanSource(name)},
+ manualAssignmentStatus:()=>shared.manualAssignmentStatus()
+};
+const penv={WORKFLOW_ORIGIN:portalOrigin,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_SERVICE:transport,CONSOLE_SHARED:measuredShared};
 const req=(origin,method='GET',body=null,path='/api/assignment-plan?run='+run)=>new Request(origin+path,{method,headers:method==='POST'?{'origin':origin,'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
 const row=(plan,id=ids[0])=>plan.layers.flatMap(l=>l.assignments).find(x=>x.assignment_id===id);
 async function c(method='GET',body=null,env=cenv,who=actor){let r=await assignmentPlanGateway(req(consoleOrigin,method,body),env,who,body,async()=>true);return {status:r.status,data:await r.json()}}
@@ -56,9 +62,18 @@ assert.equal((await c('POST',choose('Claude'))).status,409);
 assert.equal((await c('POST',choose('unregistered',1))).status,400);
 p=await c('GET',null,{...cenv,ORCHESTRATION_OWNER_ACCOUNT_ID:'other-account'});assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_plans'),1);
 // Portal Full uses its own private scope, same exact canonical source.
-p=await u();assert.equal(p.status,200,JSON.stringify(p));assert.equal(row(p.data).planned_agent,null);
-let before=calls;p=await u('POST',choose('Claude'));assert.equal(p.status,200,JSON.stringify(p));assert.equal(calls,before+1);assert.equal(row(p.data).planned_agent,'Claude');assert.equal(row((await c()).data).planned_agent,'Gemini');
-account.access='read_only';p=await u();assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,'Claude');assert(row(p.data).eligible_agents.every(a=>!a.selectable));before=calls;assert.equal((await u('POST',choose(null,1))).status,403);assert.equal(calls,before);
+p=await u();assert.equal(p.status,200,JSON.stringify(p));assert.equal(row(p.data).planned_agent,null);assert.equal(scopedSourceReads,2,'exact source read before and after');assert.equal(broadListReads,0,'no broad workspace list for verified native v5 read');
+let before=calls;p=await u('POST',choose('Claude'));assert.equal(p.status,200,JSON.stringify(p));assert.equal(calls,before+1);assert.equal(row(p.data).planned_agent,'Claude');assert.equal(scopedSourceReads,4,'exact source remains twice per change');assert.equal(broadListReads,0,'no broad workspace list for verified native v5 mutation');assert.equal(row((await c()).data).planned_agent,'Gemini');
+// Preserve the second exact source fence despite eliminating broad listing.
+const ordinaryLiveSource=measuredShared.livePlanSource;let raceReads=0;
+measuredShared.livePlanSource=async name=>{const source=await ordinaryLiveSource(name);return ++raceReads===2?{...source,source_head:'e'.repeat(40)}:source};
+assert.equal((await u()).status,409);assert.equal(broadListReads,0);
+measuredShared.livePlanSource=ordinaryLiveSource;
+// A late role downgrade during source recheck must never expose the plan.
+raceReads=0;measuredShared.livePlanSource=async name=>{const source=await ordinaryLiveSource(name);if(++raceReads===2)account.access='none';return source};
+assert.equal((await u()).status,403);assert.equal(broadListReads,0);account.access='full';measuredShared.livePlanSource=ordinaryLiveSource;
+
+account.access='read_only';p=await u();assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,'Claude');assert.equal(broadListReads,0);assert(row(p.data).eligible_agents.every(a=>!a.selectable));before=calls;assert.equal((await u('POST',choose(null,1))).status,403);assert.equal(calls,before);
 account.access='none';assert.equal((await u()).status,403);assert.equal((await u('POST',choose(null,1))).status,403);account.access='full';
 p=await u('POST',choose(null,1));assert.equal(p.status,200);assert.equal(p.data.plan_revision,2);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_selections'),1);
 p=await c('POST',choose(null,1));assert.equal(p.status,200);assert.equal(p.data.plan_revision,2);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_selections'),0);
@@ -68,7 +83,7 @@ assert.equal((await c('POST',choose('ChatGPT',2))).status,200);
 src={...src,revision:2};update({head:'b'.repeat(40),stamp:now+100});
 p=await c();assert.equal(p.status,200);assert.equal(row(p.data).selection_state,'needs_review');reviewed=p.data.source_review;assert.equal((await c('POST',choose('Gemini',3,1))).status,409);assert.equal((await c('POST',choose('Gemini',3,2))).status,200);
 update({head:'c'.repeat(40),stamp:now+200,observedRevision:1});
-assert.equal((await c()).status,503,'mismatched exact observation fails closed');assert.equal((await u()).status,503);
+assert.equal((await c()).status,503,'mismatched exact observation fails closed');assert.equal((await u()).status,503);assert.equal(broadListReads,1,'fallback listing only preserves missing versus invalid status');
 update({head:'b'.repeat(40),stamp:now-71*60000});
 assert.equal((await c()).status,409,'older than last accepted source cannot regress');
 update({head:'b'.repeat(40),stamp:now+300});

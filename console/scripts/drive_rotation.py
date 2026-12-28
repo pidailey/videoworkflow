@@ -3,10 +3,8 @@ Raw replacement keys exist only in memory until written to the owner's auth.subh
 Run alongside normal onboarding, using freshly verified private active roster.
 """
 import base64
-import contextlib
 import datetime
 import hashlib
-import io
 import re
 import secrets
 

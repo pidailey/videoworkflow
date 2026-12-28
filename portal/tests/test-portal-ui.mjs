@@ -121,7 +121,7 @@ class Element {
  replaceChildren(...xs){this._text='';this.children=xs}
  set textContent(v){this._text=String(v);this.children=[]}
  get textContent(){return this._text+this.children.map(x=>typeof x==='string'?x:x.textContent).join('')}
- setAttribute(k,v){this.attrs[k]=String(v);if(k==='href')this.href=String(v)}
+ setAttribute(k,v){if(k==='src')this.srcWrites=(this.srcWrites||0)+1;this.attrs[k]=String(v);if(k==='href')this.href=String(v)}
  getAttribute(k){return this.attrs[k]??null}
  removeAttribute(k){delete this.attrs[k];if(k==='href')this.href=''}
  addEventListener(name,fn){(this.listeners[name]??=[]).push(fn)}
@@ -174,9 +174,9 @@ function makeHarness(html,path,ready){
   else throw Error('Unexpected request '+path);
   return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>r.json};
  }
- let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ let timerTick=null,context=createContext({document,location:loc,setInterval:(fn)=>{timerTick=fn;return 1},window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async(due=false)=>{if(due)new Script("scheduled.invalidate('assignment',{scope:assignmentScope()})").runInContext(context);return new Script('schedulePortalAssignments()').runInContext(context)},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{timerTick?.();await flush()},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -467,7 +467,7 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
  await poll.open('nav-account');n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  await poll.open('nav-overview');poll.setWorkspace({status:503,json:{error:'unavailable'}});await poll.workflowPoll(true);assert(area.textContent.includes('Workflow refresh unavailable'));assert(!area.textContent.includes('pending-manual-run'));assert(poll.workflowDue()>15000);
  poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);assert(area.textContent.includes('pending-manual-run'));
- poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});await poll.workflowPoll(true);assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
+ poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.slice(n).filter(([p])=>p==='/api/workspace').length,1,'role change uses the already authorized response');assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  poll.setWorkspace({status:200,json:fresh});await poll.open('refresh');await flush();assert(area.textContent.includes('pending-manual-run'));
  let resolve;poll.setWorkspace(new Promise(r=>resolve=r));const pending=poll.workflowPoll(true);await flush();await poll.open('logout');resolve({status:200,json:fresh});await pending;assert(!area.textContent.includes('pending-manual-run'));assert(!poll.nodes.auth.hidden);
 }
@@ -484,7 +484,7 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
  live.setAssignment({status:200,json:{...plan(null),fresh:false}});await live.open('refresh');await live.open('nav-assignments');await flush();
  const area=live.nodes['workspace-content'],pick=()=>find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis'),button=label=>find(area,e=>e.tagName==='button'&&e.textContent===label);
  let picker=pick();assert(picker&&!picker.disabled,'long-idle saved source remains manually editable when writer is available');assert(!area.textContent.includes('Plan source not verified'));assert(picker.children.some(o=>o.value==='Gemini'&&!o.disabled));assert(picker.children.some(o=>o.value==='Claude'&&!o.disabled));assert(picker.children.find(o=>o.value==='Unverified').disabled);
- let count=live.requests.length;assert.equal((await live.pollAssignments(true)).status,'idle');assert.equal(live.requests.length,count);
+ let count=live.requests.length;await live.pollAssignments();assert.equal(live.requests.length,count);
  picker.value='Gemini';picker.onchange();let apply=button('Apply assignment');assert(!apply.disabled);assert.equal(live.requests.length,count);
  live.setManualWrite({status:200,json:proof('Gemini',12,'c')});await apply.onclick();await flush();
  assert.deepEqual(live.requests.slice(count).map(([path,o])=>[path,o.method]),[['/api/manual-assignment?run=verified-live-run','POST']]);assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:'Gemini',expected_source_revision:11,expected_source_review:'b'.repeat(64),confirmed:true});
@@ -503,3 +503,22 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
  live.setAssignment({status:403,json:{error:'denied'}});await button('Refresh plan').onclick();await flush();assert.match(area.textContent,/Assignment-plan access changed/);assert(!button('Apply assignment'));
 }
 console.log('PASS: canonical manual assign/remove one explicit POST each, exact revision proof, failed publication locked, no idle API reads, older source cannot erase confirmed record');
+
+// Visible resource lane retains its cadence across same-view/repeated tab navigation.
+// Avatar identity redraws do not repeat identical no-store image sources, and the
+// hidden account-menu image is loaded only upon actual menu use.
+{
+ const ui=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const fixture={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
+ ui.setWorkspace({status:200,json:fixture});ui.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:true}});ui.setResources({status:200,json:{status:'pending'}});
+ await ui.open('refresh');await flush();const top=ui.nodes['top-avatar'],menu=ui.nodes['menu-avatar'];
+ assert.equal(top.srcWrites,1);assert.equal(menu.getAttribute('src'),null);
+ const resourceReads=()=>ui.requests.filter(([p])=>p==='/api/resources').length;
+ const at=resourceReads();await ui.open('nav-resources');await ui.open('nav-resources');await ui.open('nav-runs');await ui.open('nav-resources');await flush();
+ assert.equal(resourceReads(),at,'navigation inside same visible resource cadence does not bypass scheduler');
+ assert.equal(top.srcWrites,1,'identity rerenders keep the exact avatar src');
+ await ui.open('account-toggle');assert.equal(menu.srcWrites,1);await ui.open('account-toggle');await ui.open('account-toggle');assert.equal(menu.srcWrites,1);
+ await ui.open('refresh');await flush();assert(resourceReads()>at,'explicit Refresh still reads current visible resources');
+ await ui.open('logout');assert(top.hidden);assert(menu.hidden);assert.equal(top.getAttribute('src'),null);assert.equal(menu.getAttribute('src'),null);
+}
+console.log('PASS: current visible resource cadence, idempotent avatar sources, lazy menu image, explicit refresh, complete logout privacy');

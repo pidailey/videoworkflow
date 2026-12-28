@@ -106,7 +106,7 @@ const bulk=async(url,opts)=>{
  }
  return gh(url,opts);
 };
-const full=await githubReconcile(DB,githubSnapshot,bulk);assert.equal(full.runs.length,15);assert.equal(bulkCalls,34);
+const full=await githubReconcile(DB,githubSnapshot,bulk);assert.equal(full.runs.length,15);assert.equal(bulkCalls,35,'including final branch fence for disappearance of old run');
 total=16;bulkCalls=0;await assert.rejects(githubReconcile(DB,githubSnapshot,bulk),/too large/);assert.equal(bulkCalls,4);
 
 
@@ -184,6 +184,27 @@ assert.throws(()=>githubTransport({GITHUB_READ_TOKEN:'arbitrary-token'},gh),/cre
 assert.throws(()=>scoped('https://example.test/x'),/Unexpected/);
 assert.equal((await scoped('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/state.json')).status,403);assert.equal(tokenReads,1);
 await assert.rejects(githubReconcile(DB,githubSnapshot,scoped),/HTTP 403/);assert.equal(tokenReads,2);
+// An explicitly provisioned compatibility token is used only if the
+// preferred credential is absent. No retries/switching on denial; no writes,
+// arbitrary repo paths, query injection or authentication to raw hosts.
+const fallbackToken='github_pat_'+'f'.repeat(40),seenTokens=[];
+const fixedFetch=async(url,opts)=>{const u=new URL(url);seenTokens.push({url:u.href,auth:opts.headers.Authorization,method:opts.method});assert.equal(u.origin,'https://api.github.com');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');return fake({},403)};
+const compat=githubTransport({GITHUB_TOKEN:fallbackToken},fixedFetch);
+assert.equal((await compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main')).status,403);
+assert.equal(seenTokens.at(-1).auth,'Bearer '+fallbackToken);
+await assert.rejects(githubReconcile(DB,githubSnapshot,compat),/HTTP 403/);assert.equal(seenTokens.length,2);
+const primary=githubTransport({GITHUB_READ_TOKEN:fixtureToken,GITHUB_TOKEN:fallbackToken},fixedFetch);
+assert.equal((await primary('https://api.github.com/repos/pidailey/videoworkflow/git/commits/'+sha)).status,403);
+assert.equal(seenTokens.at(-1).auth,'Bearer '+fixtureToken);
+assert.throws(()=>githubTransport({GITHUB_READ_TOKEN:'invalid',GITHUB_TOKEN:fallbackToken},fixedFetch),/credentials/);
+assert.throws(()=>githubTransport({GITHUB_TOKEN:'invalid'},fixedFetch),/credentials/);
+for(const url of ['https://api.github.com/repos/pidailey/videoworkflow/git/refs','https://api.github.com/repos/other/videoworkflow/git/ref/heads/main','https://api.github.com/repos/pidailey/videoworkflow/git/trees/'+sha+'?recursive=1','https://api.github.com/repos/pidailey/videoworkflow/contents/runs/example/state.json','https://raw.githubusercontent.com/pidailey/videoworkflow/main/runs/example/state.json'])assert.throws(()=>compat(url),/Unexpected/);
+assert.throws(()=>compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main',{method:'POST'}),/Unexpected/);
+assert.throws(()=>compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main',{body:'x'}),/Unexpected/);
+assert.equal(seenTokens.length,3);
+let anonymous=0;const anon=githubTransport({},async(url,opts)=>{anonymous++;assert.equal(new URL(url).origin,'https://raw.githubusercontent.com');assert(!Object.hasOwn(opts.headers,'authorization')&&!Object.hasOwn(opts.headers,'Authorization'));assert.equal(opts.method,'GET');return fake({})});
+await anon('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/artifacts.json',{headers:{Authorization:'not-forwarded'}});assert.equal(anonymous,1);
+
 // A mismatched saved run revision cannot reuse the proof.
 const oldObservation=obs(),oldMarker={...oldObservation,nativeEvidence:{...oldObservation.nativeEvidence}};
 delete oldMarker.nativeEvidence.creativeProjection;

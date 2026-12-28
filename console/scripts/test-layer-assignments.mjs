@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-import {createScopedPollScheduler} from '../worker/scoped-poll.js';
 const app=fs.readFileSync(new URL('../worker/studio-client.js',import.meta.url),'utf8');
 const graph=app.slice(app.indexOf('const GRAPH_IDS='),app.indexOf('let drafts=new Map()'));
 const assignment=app.slice(app.indexOf('const COVER='),app.indexOf('function recovery()'));
 const row=(id,label,agent,state,deps)=>({id,label,agent,state,deps});
 const run={run:'sample',revision:42,creative:true,view:{done:0,total:4,steps:[row('01-research','Research','Gemini','pending',['05-reference']),row('05-reference','Reference','Muse','pending',[]),row('06-art','Art','Claude','pending',['01-research']),row('08-motion','Motion','Muse/Subhajit','claimed',['01-research'])]}};
 let write=true,read=true,visible=true,confirming=true,editing=false,reqs=[],saved=[],rendered=0,messages=[];
-let now=100000;const scheduled=createScopedPollScheduler({now:()=>now});
+let now=100000;
 const fixture={ok:true,mode:'shadow',run_id:'sample',plan_revision:0,source_revision:42,fresh:true,layers:[{layer_id:'l0',assignments:run.view.steps.map(x=>({assignment_id:x.id,step_id:x.id,effective_agent:null,planned_agent:null,state:x.state,selection_state:'unassigned',requires_canonical_review:false,eligible_agents:[{agent_id:'Muse',availability:'unknown',capability_status:'unknown',selectable:true},{agent_id:'Claude',availability:'unavailable',capability_status:'verified',selectable:false}]}))}]};
 let result=fixture;
-const ctx=vm.createContext({data:{access:'owner',actorProfile:null,workspace:{runs:[run]}},accessMode:'owner',tab:'assignments',assignmentRunId:'',activeRun:()=>run,technicalWrite:()=>write,technicalRead:()=>read,canPoll:()=>visible,render:()=>rendered++,confirm:()=>confirming,toast:m=>messages.push(m),draftUserEditing:()=>editing,draftRefreshPending:false,scheduled,ASSIGNMENT_REVIEW_MS:30000,ASSIGNMENT_BACKOFF_MS:30000,request:(...x)=>reqs.push(x),esc:x=>String(x??''),card:(t,b)=>t+b,pill:(a,b)=>b,requests:()=>'',statusLabel:x=>x.state,
+const ctx=vm.createContext({data:{access:'owner',actorProfile:null,workspace:{runs:[run]}},accessMode:'owner',tab:'assignments',assignmentRunId:'',activeRun:()=>run,technicalWrite:()=>write,technicalRead:()=>read,canPoll:()=>visible,render:()=>rendered++,confirm:()=>confirming,toast:m=>messages.push(m),draftUserEditing:()=>editing,draftRefreshPending:false,request:(...x)=>reqs.push(x),esc:x=>String(x??''),card:(t,b)=>t+b,pill:(a,b)=>b,requests:()=>'',statusLabel:x=>x.state,
  fetch:async(path,opts)=>{saved.push([path,opts]);if(opts.method==='POST'){const b=JSON.parse(opts.body);result=structuredClone(result);result.plan_revision++;result.layers[0].assignments.find(a=>a.assignment_id===b.assignment_id).planned_agent=b.agent_id;}return{ok:true,json:async()=>result}}});
 vm.runInContext(graph+'\n'+assignment,ctx);
 const exec=x=>vm.runInContext(x,ctx);
@@ -115,7 +114,7 @@ const pending=apply();assert.equal(crossWrites,1);exec("clearAssignmentPlan(); a
 // A normal authoritative workflow snapshot is the long-term view, not a
 // fabricated local provider state or a private plan.
 run.revision=canonical.source_revision;run.view.steps[0].agent=canonical.layers[0].assignments.find(a=>a.step_id==='01-research').canonical_agent??'Unassigned';assert(exec('assignments()').includes('Recorded workflow assignment: ChatGPT'));assert.equal(run.view.steps[0].state,'pending');assert.equal(reqs.length,1);
-assert(app.includes('openManualAssignment(b.dataset.openManual)'));assert(app.includes('changeManualChoice(e.target.dataset.manualAgent,e.target.value,e.target.dataset.manualStamp)'));assert(app.includes('applyManualChoice(b.dataset.applyManual,b.dataset.manualStamp)'));assert(app.includes('const POLL_MS=30000,LIVE_POLL_MS=30000'));
+assert(app.includes('openManualAssignment(b.dataset.openManual)'));assert(app.includes('changeManualChoice(e.target.dataset.manualAgent,e.target.value,e.target.dataset.manualStamp)'));assert(app.includes('applyManualChoice(b.dataset.applyManual,b.dataset.manualStamp)'));assert(app.includes('const POLL_MS=30000,ERROR_POLL_MS=120000'));
 console.log('Console live v5: no idle traffic, Full-only direct GitHub assignment/remove, exact fresh-review CAS, one verified mutation, stale/role/visibility/conflict/late-response guards passed');
 
 // Long-idle canonical handoffs remain editable with the saved exact source

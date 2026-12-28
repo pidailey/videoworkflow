@@ -55,25 +55,9 @@ def packet(run, sid, budget=6000, known=None):
     step = run.step(sid)
     plan = wf.context_files(run, sid)
     root = run.root
-    # Use the controller for blockers, approval evidence, role, format and presets.
-    # Keep full inputs intact and replace only the artifact and skill listings.
-    visible = {
-        **run.arts,
-        "artifacts": [
-            a
-            for a in run.arts["artifacts"]
-            if a["type"] in step.get("needs", []) + step.get("produces", [])
-            or step["id"] in ("11-quality-check", "12-upload")
-            or (step["id"] == "10-package" and a["type"] in ("thumbnail", "final_video"))
-        ],
-    }
-    import copy
-
-    scoped = copy.copy(run)
-    scoped.arts = visible
-    # Gate hashes must always be computed against the original registry.
-    scoped.blockers = run.blockers
-    base = wf.context(scoped, sid, known)
+    # One canonical role projection for CLI and live runner. Controller
+    # blockers and approval scopes still use the intact original registry.
+    base = wf.context(run, sid, known)
     card = (root / plan["instructions"][1]).read_text()
     common = re.split(r"(?m)^## (?:Short|Clip|Video) \(", card, 1)[0]
     bundle = dict(

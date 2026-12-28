@@ -31,6 +31,8 @@ def execute_live(a, session, j, cfg, data):
         return result
     if t == "status" and a.brief:
         return session.brief(a.run)
+    if t == "handoff":
+        return session.fresh_handoff(a.run)
     if t == "prepare":
         def check_step(current, step):
             if wf.manual_policy.external_step(current,step["id"]):
@@ -101,6 +103,9 @@ def execute_live(a, session, j, cfg, data):
             data.get("output"),
             data.get("audio"),
         )
+    if t == "review":
+        with session.snapshot(a.run,review_gate=a.gate) as run:
+            return j.review(run,a.gate)
     with session.snapshot(a.run, a.step if t == "preflight" else None) as run:
         if t == "reserve-upload":
             s = run.step("12")
@@ -115,8 +120,6 @@ def execute_live(a, session, j, cfg, data):
             return dict(head=run.head, **operations.timeline(run))
         if t == "impact":
             return packets.impact(run, a.changed)
-        if t == "review":
-            return j.review(run, a.gate)
         if t in ("resume", "checkpoint"):
             s = run.step(a.step)
             wf.check_agent(s, a.agent)

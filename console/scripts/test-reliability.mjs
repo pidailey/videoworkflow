@@ -19,7 +19,7 @@ const queue=(id,payload,at=new Date().toISOString())=>raw.prepare("INSERT INTO s
 const status=id=>raw.prepare('SELECT status,attempts,next_attempt,payload,failure_kind,result FROM sync_inbox WHERE id=?').get(id);
 const workflow=()=>JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload);
 const actualFetch=globalThis.fetch;
-let branch=shaA,listing=['example'],readCount=0,providerCalls=0,httpError=0,retryHeader='300',immutableState={...run},badRunsTree=null;
+let branch=shaA,listing=['example'],readCount=0,providerCalls=0,httpError=0,retryHeader='300',immutableState={...run},badRunsTree=null,flipBranchOnTree=null;
 let rootTree='e'.repeat(40),runsTree='f'.repeat(40);
 const githubFetch=async url=>{
  const u=new URL(url);providerCalls++;
@@ -28,7 +28,7 @@ const githubFetch=async url=>{
   if(u.pathname.endsWith('/git/ref/heads/main'))return Response.json({ref:'refs/heads/main',object:{sha:branch,type:'commit'}});
   if(u.pathname.endsWith('/git/commits/'+branch))return Response.json({sha:branch,tree:{sha:rootTree}});
   if(u.pathname.endsWith('/git/trees/'+rootTree))return Response.json({sha:rootTree,truncated:false,tree:[{type:'tree',mode:'040000',path:'runs',sha:runsTree}]});
-  if(u.pathname.endsWith('/git/trees/'+runsTree))return Response.json(badRunsTree||{sha:runsTree,truncated:false,tree:listing.map(path=>({path,type:'tree',mode:'040000',sha:'1'.repeat(40)}))});
+  if(u.pathname.endsWith('/git/trees/'+runsTree)){const reply=Response.json(badRunsTree||{sha:runsTree,truncated:false,tree:listing.map(path=>({path,type:'tree',mode:'040000',sha:'1'.repeat(40)}))});if(flipBranchOnTree){branch=flipBranchOnTree;flipBranchOnTree=null}return reply}
   throw Error('Unexpected GitHub request');
  }
  assert.equal(u.hostname,'raw.githubusercontent.com');assert(u.pathname.startsWith('/pidailey/videoworkflow/'));assert(u.pathname.includes('/'+branch+'/runs/example/'));readCount++;
@@ -44,7 +44,12 @@ try{
  branch=shaB;badRunsTree={sha:runsTree,truncated:true,tree:[]};
  queue('native:github:truncated-tree',{native:'github'});await processInbox(env);
  assert.equal(status('native:github:truncated-tree').status,'failed');assert.equal(workflow().runs.length,1);
- badRunsTree=null;branch=shaA;
+ // An exact immutable empty tree alone cannot remove a run if main moves
+ // during the native verification. Retain prior lifecycle/state, no writes.
+ badRunsTree=null;branch=shaB;listing=[];flipBranchOnTree=shaC;
+ queue('native:github:removal-head-race',{native:'github'});await processInbox(env);
+ assert.equal(status('native:github:removal-head-race').status,'failed');assert.equal(workflow().runs.length,1);
+ branch=shaA;listing=['example'];
  assert.equal((await req('/api/request','POST',{kind:'render_backend',value:'internal',profile:profile.id,run:run.run,revision:1,confirmed:true},ownerHeaders())).status,200);
  const pending=raw.prepare("SELECT id FROM requests WHERE status='pending'").get().id;
  const eventId=raw.prepare('SELECT id FROM handoffs LIMIT 1').get().id;

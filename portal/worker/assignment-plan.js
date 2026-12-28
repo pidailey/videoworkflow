@@ -75,10 +75,18 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
   const secret=env.ORCHESTRATION_PORTAL_AUTH_SECRET,service=env.ORCHESTRATION_SERVICE,configuredOrigin=env.ORCHESTRATION_ORIGIN;
   let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
   if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||!service||typeof service.fetch!=='function')return err(503,'Assignment planning unavailable');
-  if(!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
   const recheck=async()=>sameAccount(account,await resolve(req,env),write);
   try{
-   const source=blueprint?null:await liveSource(env,run);
+   // The named Console binding's exact native v5 source already checks the
+   // complete saved observation, active lifecycle and current run/revision.
+   // Do not fetch the entire shared-run dashboard twice for a scoped plan.
+   // Missing/invalid source still fails closed; legacy retains listing auth.
+   let source;try{source=blueprint?null:await liveSource(env,run)}catch{
+    if(!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
+    return err(503,'Assignment planning unavailable')
+   }
+   if(source&&source.run_id!==run)return err(503,'Assignment source unavailable');
+   if(!source&&!await authorizedRun(env,run))return err(404,'Plan unavailable for this run');
    if(write&&!blueprint&&(!!source!==Object.hasOwn(body,'expected_source_review')))return err(400,'Invalid source review');
    const accountId='portal-'+account.id,subject='portal-account-'+account.id,role=account.access==='full'?'planner':'viewer';
    const bearer=await sign(secret,run,accountId,subject,role,Math.floor(Date.now()/1000));
@@ -90,8 +98,14 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
    if(!upstream.ok){const allowed=[400,403,404,409,503].includes(upstream.status)?upstream.status:503;return err(allowed,allowed===409?'Plan changed. Refresh and review.':allowed===404?'Plan unavailable.':'Assignment planning unavailable')}
    const projected=safeProjection(await limitedJson(upstream),run);
    if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
-   if(!await recheck()||!await authorizedRun(env,run))return err(403,'Access denied');
-   if(source&&!sameLiveSource(source,await liveSource(env,run)))return err(409,'Plan source changed. Refresh and review.');
+   if(!await recheck())return err(403,'Access denied');
+   if(source){
+    let latest;try{latest=await liveSource(env,run)}catch{
+     if(!await authorizedRun(env,run))return err(403,'Access denied');
+     return err(503,'Assignment planning unavailable')
+    }
+    if(!sameLiveSource(source,latest))return err(409,'Plan source changed. Refresh and review.');
+   }else if(!await authorizedRun(env,run))return err(403,'Access denied');
    let manual_available=false;if(source&&account.access==='full'&&typeof env.CONSOLE_SHARED?.manualAssignmentStatus==='function'){try{manual_available=(await env.CONSOLE_SHARED.manualAssignmentStatus())?.available===true}catch{}}
    if(!await recheck())return err(403,'Access denied');
    return status(200,{...projected,...(source?{manual_available}:{})});

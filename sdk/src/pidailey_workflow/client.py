@@ -15,7 +15,8 @@ from urllib import error, request
 
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, STEP as PLAN_STEP, AGENT as PLAN_AGENT,
-    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, matches, integer, plan_projection,
+    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, REVIEW,
+    matches, integer, plan_projection, manual_assignment_projection, assignment_rows,
     users_projection, user_mutation_projection,
 )
 from .errors import (
@@ -39,7 +40,7 @@ _STATES = frozenset(("pending", "ready", "claimed", "done", "completed",
 _FORMATS = frozenset(("short", "video", "clip", "workflow"))
 _PROVIDERS = frozenset(("google", "github", "apple"))
 _ACCESS = frozenset(("none", "read_only", "full"))
-_AGENTS = frozenset(("ChatGPT", "Gemini", "Claude", "Muse", "Unassigned"))
+_AGENTS = frozenset((*MANUAL_AGENTS, "Muse", "Unassigned"))
 _RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
 _DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
 _MAX_RESPONSE = 512 * 1024
@@ -345,6 +346,10 @@ class WorkflowClient:
                     or not isinstance(fmt, str) or fmt not in _FORMATS
                     or not isinstance(steps, list) or len(steps) > 30):
                 raise ProtocolError("Invalid run summary.")
+            version, revision = row.get("version"), row.get("revision")
+            if ("version" in row and (type(version) is not int or version not in (2, 3, 4, 5))
+                    or "revision" in row and not integer(revision, 1)):
+                raise ProtocolError("Invalid run schema or revision.")
             projected = []
             for step in steps:
                 if not isinstance(step, dict):
@@ -357,8 +362,12 @@ class WorkflowClient:
                 agent = step.get("agent")
                 if isinstance(agent, str) and agent in _AGENTS:
                     item["agent"] = agent
+                    if version == 5 and agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
+                        item["assignment_mode"] = "manual_external"
                 projected.append(item)
-            safe.append({"name": name, "format": fmt, "steps": projected})
+            safe.append({"name": name, "format": fmt, "steps": projected,
+                         **({"version": version} if "version" in row else {}),
+                         **({"revision": revision} if "revision" in row else {})})
         return {"status": status, "access": access, "email": email, "runs": safe}
 
     def _approved_workspace(self, *, full=False):
@@ -377,11 +386,7 @@ class WorkflowClient:
         """Return recorded AI assignments in the current approved run projection."""
         if name is not None and (not isinstance(name, str) or not _RUN.fullmatch(name)):
             raise ValueError("Invalid run name")
-        return [
-            {"run": row["name"], "step": step["id"], "state": step["state"], "agent": step["agent"]}
-            for row in self.list_runs() if name is None or row["name"] == name
-            for step in row["steps"] if "agent" in step
-        ]
+        return assignment_rows(self._approved_workspace(), name)
 
     def run_status(self, name):
         """Return a shared run summary, or None if not in the approved projection."""
@@ -408,7 +413,7 @@ class WorkflowClient:
         return workspace
 
     def assignment_plan(self, run):
-        """Read the current account's own shadow plan (Read only or Full)."""
+        """Read the account's own plan and exact live-source review, if any."""
         workspace = self._plan_workspace(run)
         data, _ = self._request("GET", "/api/assignment-plan?run=" + run, 200, authenticated=True)
         return plan_projection(data, run, full=workspace["access"] == "full")
@@ -423,19 +428,49 @@ class WorkflowClient:
         return plan_projection(data, "draft-" + format, full=True)
 
     def assign_agent(self, run, assignment_id, agent_id, *, expected_plan_revision,
-                     expected_source_revision, confirmed=False):
-        """Save an explicitly confirmed shadow choice using reviewed revisions."""
+                     expected_source_revision, expected_source_review=None, confirmed=False):
+        """Save a reviewed private shadow choice; never change canonical Git state."""
         if (confirmed is not True or not matches(PLAN_STEP, assignment_id) or
                 not matches(PLAN_AGENT, agent_id) or not integer(expected_plan_revision) or
-                not integer(expected_source_revision)):
+                not integer(expected_source_revision) or
+                (expected_source_review is not None and
+                 (run in DRAFTS or not matches(REVIEW, expected_source_review)))):
             raise ValueError("Invalid assignment or missing confirmation/revisions")
         self._plan_workspace(run, full=True)
         body = {"assignment_id": assignment_id, "agent_id": agent_id,
                 "expected_plan_revision": expected_plan_revision,
                 "expected_source_revision": expected_source_revision, "confirmed": True}
+        if expected_source_review is not None:
+            body["expected_source_review"] = expected_source_review
         data, _ = self._request("POST", "/api/assignment-plan?run=" + run, 200,
                                 body=body, authenticated=True)
         return plan_projection(data, run, full=True)
+
+    def assign_live_agent(self, run, assignment_id, agent_id, *, expected_source_revision,
+                          expected_source_review, confirmed=False):
+        """Record or explicitly clear a pending v5 canonical manual handoff.
+
+        Re-use only the exact source revision and review returned by a reviewed
+        assignment_plan. None explicitly clears; never dispatches or authorizes
+        provider execution. Conflicts and unavailable publication are not retried.
+        """
+        if (not matches(PLAN_RUN, run) or run in DRAFTS or
+                confirmed is not True or not matches(PLAN_STEP, assignment_id) or
+                (agent_id is not None and agent_id not in MANUAL_AGENTS) or
+                not integer(expected_source_revision, 1) or not matches(REVIEW, expected_source_review)):
+            raise ValueError("Invalid live assignment or missing exact source review/confirmation")
+        workspace = self._plan_workspace(run, full=True)
+        item = next(r for r in workspace["runs"] if r["name"] == run)
+        if item.get("version") != 5:
+            raise ValueError("Canonical manual handoff requires a version-five shared run")
+        if item.get("revision", 0) > expected_source_revision:
+            raise HTTPStatusError(409)
+        body = {"assignment_id": assignment_id, "agent_id": agent_id, "confirmed": True,
+                "expected_source_revision": expected_source_revision,
+                "expected_source_review": expected_source_review}
+        data, _ = self._request("POST", "/api/manual-assignment?run=" + run, 200,
+                                body=body, authenticated=True)
+        return manual_assignment_projection(data, assignment_id, agent_id, expected_source_revision)
 
     def list_users(self, status="pending", *, after=None):
         """List one bounded page of portal accounts (Full access only)."""

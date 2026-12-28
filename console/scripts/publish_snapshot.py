@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from exact_snapshot import build, SnapshotError
+from exact_snapshot import build
 
 REPOSITORY = "pidailey/videoworkflow"
 REPOSITORY_ID = "1510420184"

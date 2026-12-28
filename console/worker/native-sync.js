@@ -60,16 +60,27 @@ async function matchesNativeEvidence(source,old,sha){
 // Choose the configured transport exactly once per reconciliation. Never
 // alternate credentials/endpoints on a provider denial or cooldown.
 export function githubTransport(env,fetcher=fetch){
- const secret=env?.GITHUB_READ_TOKEN;
- if(secret===undefined||secret==='')return fetcher;
- if(typeof secret!=='string'||!/^github_pat_[A-Za-z0-9_]{30,250}$/.test(secret))throw Error('Provider credentials not configured');
+ // The dedicated read token has precedence; the explicitly configured
+ // compatibility token is considered only when it is absent, never after
+ // a failed read. Source-wide cooldown and queue retries remain unchanged.
+ const preferred=env?.GITHUB_READ_TOKEN;
+ const secret=preferred===undefined||preferred===''?env?.GITHUB_TOKEN:preferred;
+ const authenticated=secret!==undefined&&secret!=='';
+ if(authenticated&&(typeof secret!=='string'||!/^github_pat_[A-Za-z0-9_]{30,250}$/.test(secret)))throw Error('Provider credentials not configured');
  return (url,options={})=>{
-  const u=new URL(url),headers={...options.headers,Authorization:'Bearer '+secret,'X-GitHub-Api-Version':'2022-11-28'};
-  if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)throw Error('Unexpected GitHub source');
-  if(u.origin==='https://api.github.com'&&u.pathname.startsWith('/repos/pidailey/videoworkflow/git/'))return fetcher(url,{...options,headers,redirect:'error'});
+  const u=new URL(url);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||(options.method!==undefined&&options.method!=='GET')||options.body!==undefined)throw Error('Unexpected GitHub source');
+  // Never attach any caller-supplied authorization or send it to the raw host.
+  const headers={};
+  for(const [name,value] of new Headers(options.headers||{}))if(name!=='authorization')headers[name]=value;
+  if(authenticated){headers.Authorization='Bearer '+secret;headers['X-GitHub-Api-Version']='2022-11-28'}
+  const apiPath=/^\/repos\/pidailey\/videoworkflow\/git\/(?:ref\/heads\/main|(?:commits|trees)\/[a-f0-9]{40})$/;
+  if(u.origin==='https://api.github.com'&&apiPath.test(u.pathname))return fetcher(url,{...options,method:'GET',headers,redirect:'error'});
   const m=/^\/pidailey\/videoworkflow\/([a-f0-9]{40})\/runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(state|artifacts)\.json$/.exec(u.pathname);
   if(u.origin!=='https://raw.githubusercontent.com'||!m)throw Error('Unexpected GitHub source');
-  return fetcher(GH+'/contents/runs/'+m[2]+'/'+m[3]+'.json?ref='+m[1],{...options,headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'});
+  if(!authenticated)return fetcher(url,{...options,method:'GET',headers,redirect:'error'});
+  delete headers.accept;
+  return fetcher(GH+'/contents/runs/'+m[2]+'/'+m[3]+'.json?ref='+m[1],{...options,method:'GET',headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'});
  };
 }
 export async function githubReconcile(db,snapshot,fetcher=fetch){
@@ -117,6 +128,15 @@ export async function githubReconcile(db,snapshot,fetcher=fetch){
    if(data.runs.length!==runs.length||new Set(data.runs.map(x=>x.run)).size!==runs.length)throw Error('Incomplete immutable GitHub state');
   }
   }
+ }
+ // A deletion is irreversible in the dashboard's lifecycle projection.
+ // Re-read main only when a previously verified run disappears, after all
+ // immutable tree/blob reads; a moved branch cannot prove current removal.
+ // This adds one bounded GET (at most 35 total) and respects the same source
+ // cooldown; never infer deletion from a signed payload or a failed read.
+ if(Array.isArray(old?.runs)&&old.runs.some(r=>!data.runs.some(x=>x.run===r.run))){
+  const latest=await readJson(GH+'/git/ref/heads/main',{headers},fetcher);
+  if(latest?.ref!=='refs/heads/main'||latest?.object?.type!=='commit'||latest.object.sha!==sha)throw Error('GitHub main changed during removal verification');
  }
  data.runs=data.runs.map(projectRunCreative);
  data.githubHead=sha;data.observedAt=observedAt;

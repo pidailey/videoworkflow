@@ -5,7 +5,6 @@ entitlement proof is intentionally mandatory; GPU presence is NOT permission.
 """
 import asyncio
 import contextlib
-import hashlib
 import hmac
 import json
 import os

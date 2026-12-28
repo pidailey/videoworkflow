@@ -12,7 +12,7 @@ With the configured runner, use one command per task from the project root.
 | Readiness and blockers | `python3 -m pidailey status --run RUN` |
 | Assigned work | `python3 -m pidailey prepare --run RUN --step STEP --agent AGENT` |
 
-Brief status reads fresh state and the artifact registry. It cannot establish readiness or authorize work. For “check” or “continue”, follow your card and complete the ready step. Never act on stale data.
+Brief status reads fresh state and the artifact registry. It cannot establish readiness or authorize work. For “check” or “continue”, follow your card and complete the ready step. Never act on stale data. After verifying completion, read the latest canonical state and use the verified post-publication live runner handoff or `workflow.py handoff --run R --expect-revision N` on that exact reviewed revision. If the fresh read fails, report the need to refresh rather than guessing the next agent. Reply with only useful results and essential links, then `Please go to [actual assigned agent] for [next task].` If unassigned, say owner assignment is required for that task. Keep any real blocker or required approval; never imply a provider was dispatched.
 
 Use the packet for your role, inputs and relevant skill sections. Reuse only unchanged instructions still in context. Keep full evidence for checks. Without the runner use [Composio step packets](mcp.md#step-packets).
 

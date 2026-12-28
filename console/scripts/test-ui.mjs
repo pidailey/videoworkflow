@@ -23,7 +23,7 @@ assert(html.includes('Ask Subhajit for an Encryption Key.'));
 assert(html.includes('src="/logo.png"'));assert(html.includes('background:#000'));
 assert(html.includes('data-tab="assignments"'));assert(html.includes('data-tab="live"'));
 assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'));
-assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,LIVE_POLL_MS=30000'));assert(app.includes('ASSIGNMENT_REVIEW_MS=30000,ASSIGNMENT_BACKOFF_MS=30000'));
+assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,ERROR_POLL_MS=120000'));assert(!app.includes('createScopedPollScheduler'));assert(!app.includes('ASSIGNMENT_REVIEW_MS'));
 assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
 const statsCode=app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
@@ -71,7 +71,7 @@ assert(storageCard.includes('128.0 KiB used'));assert(!storageCard.includes(' / 
 assert(vm.runInContext('storageUsedCard(0)',statsContext).includes('0 B used'));assert(vm.runInContext('storageUsedCard(303104)',statsContext).includes('296.0 KiB used'));
 for(const v of ['undefined','null','NaN','-1']){const html=vm.runInContext('storageUsedCard('+v+')',statsContext);assert(html.includes('Unavailable'));assert(!html.includes(' used'));}
 
-for(const part of ['Resource Monitor','Workers · last 24 hours','42 Requests','12 Studio requests','Request activity','Free-tier quota reference','D1 query activity','0.04%','Cloudflare dashboard','2.4 ms Account CPU p50','6.8 ms Studio CPU p99','CPU time by observed hour','Configured hardware profile','Configured profile','128 GB','NVIDIA RTX PRO 6000 Blackwell Workstation Edition','96 GB GDDR7','Intel Xeon Platinum 8592+','64 cores / 128 threads','12 TB','UTC observation window: 2026-12-25T06:00:00Z','5 Read queries today','128.0 KiB Inventory storage','0.5 ms','Billing plan and quota limits are not independently verified.'])assert(statsHtml.includes(part),part);
+for(const part of ['Resource Monitor','Workers · last 24 hours','42 Requests','12 Studio requests','Request activity','Free-tier quota reference','D1 query activity','0.04%','Cloudflare dashboard','2.4 ms Account CPU p50','6.8 ms Studio CPU p99','CPU time by observed hour','Configured hardware profile','128 GB','NVIDIA RTX PRO 6000 Blackwell Workstation Edition','96 GB GDDR7','Intel Xeon Platinum 8592+','64 cores / 128 threads','12 TB','UTC observation window: 2026-12-25T06:00:00Z','5 Read queries today','128.0 KiB Inventory storage','0.5 ms','Billing plan and quota limits are not independently verified.'])assert(statsHtml.includes(part),part);
 assert.match(html,/<button data-tab="cloudflare" hidden><svg[^>]*>[\s\S]*?<\/svg> <span>Resource Monitor<\/span>/);assert.match(html,/<button data-tab="api" hidden><svg[^>]*>[\s\S]*?<\/svg> <span>API Monitor<\/span>/);assert(app.includes("location.pathname==='/stats'"));
 for(const removed of ['CPU budget used','Active per-request CPU limit not verified','CPU time ÷ verified per-request CPU limit × 100','GPU / VRAM','No GPU telemetry','Hardware availability','CPU utilization / cores','Cloudflare Workers are serverless','local VM telemetry','Not reported by current source'])assert(!statsHtml.includes(removed),removed);assert(statsHtml.includes('CPU execution'));assert(statsHtml.includes('D1 storage'));assert(!statsHtml.includes('89%'));assert(statsHtml.includes('performance-layout'));assert(statsHtml.includes('Latest reported resource values'));assert(statsHtml.includes('plot-grid'));assert(statsHtml.includes('class="plot-trace"'));assert(statsHtml.includes('D1 row activity · observed UTC days'));assert(statsHtml.includes('2026-12-25T00:00:00.000Z'));assert(statsHtml.includes('Exact observations'));assert(css.includes('@media(max-width:760px){.performance-layout{grid-template-columns:1fr}'));
 const gaps=[{time:'2026-12-25T21:00:00Z',cpuP50Ms:2,cpuP99Ms:5},{time:'2026-12-25T22:00:00Z',cpuP50Ms:null,cpuP99Ms:0},{time:'2026-12-26T00:00:00Z',cpuP50Ms:3,cpuP99Ms:7}];
@@ -81,7 +81,7 @@ assert(!statsHtml.includes('aria-label="Workers deployed" aria-valuemin'));asser
 const missing={status:'ok',checkedAt:'not-a-date',workers:{last24h:{requests:0},hourly:[{time:'2026-12-25T22:00Z',cpuP50Ms:null,cpuP99Ms:null}]},d1:{},limits:{}};
 statsContext.missing=missing;vm.runInContext('infra=missing',statsContext);
 const missingHtml=vm.runInContext('cloudflare()',statsContext);
-assert(missingHtml.includes('Snapshot stale or unverified'));assert(missingHtml.includes('No hourly CPU percentile observations returned.'));assert(missingHtml.includes('— Account CPU p99'));assert(missingHtml.includes('— Inventory storage'));assert(!missingHtml.includes('CPU budget used'));assert(!missingHtml.includes('GPU / VRAM'));assert(missingHtml.includes('Configured hardware profile'));assert(missingHtml.includes('Configured profile'));assert(!missingHtml.includes('not live hardware'));assert(!missingHtml.includes('0% Account CPU'));assert(!missingHtml.includes('aria-valuenow="0"'));
+assert(missingHtml.includes('Snapshot stale or unverified'));assert(missingHtml.includes('No hourly CPU percentile observations returned.'));assert(missingHtml.includes('— Account CPU p99'));assert(missingHtml.includes('— Inventory storage'));assert(!missingHtml.includes('CPU budget used'));assert(!missingHtml.includes('GPU / VRAM'));assert(missingHtml.includes('Configured hardware profile'));assert(missingHtml.includes('Configured hardware profile'));assert(!missingHtml.includes('not live hardware'));assert(!missingHtml.includes('0% Account CPU'));assert(!missingHtml.includes('aria-valuenow="0"'));
 assert(!statsHtml.includes('Composio usage & billing'));assert(statsHtml.includes('Open API Monitor'));const emptyApi=vm.runInContext('apiMonitor()',statsContext);assert(emptyApi.includes('No verified Composio billing observation'));assert(emptyApi.includes('Unavailable Wallet balance (USD)'));for(const part of ['Platform calls','Calls by provider','Calls by tool','Calls by connected account','Provider, tool &amp; account breakdown','Provider, tool & account breakdown'])assert(!emptyApi.includes(part),part);
 const billAccount={id:'account-1',observedAt:new Date().toISOString(),toolCallsTotal:733,walletBalanceUsdCents:1265,chargedLast30DaysUsdCents:0,toolCallsPeriod:null,quotaRemaining:null,platform:{plan:'Hobby',monthlyToolCallLimit:9999,last7DaysToolCalls:13},providerBreakdown:null,toolBreakdown:null,connectionBreakdown:null};
 const billingFixture={...fixture,composioUsage:{source:'dashboard_observation',observedAt:new Date().toISOString(),stale:false,accounts:[billAccount]}};
@@ -110,7 +110,7 @@ billingFixture.composioUsage.accounts=null;assert(vm.runInContext('apiMonitor()'
 billingFixture.composioUsage.source='dashboard_observation';billingFixture.composioUsage.accounts=[billAccount];statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};assert(vm.runInContext('apiMonitor()',statsContext).includes('Monitor access is not enabled'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('USD 0.00'));statsContext.data.role=statsContext.data.monitorAccess='read_only';assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));statsContext.data.role=statsContext.data.monitorAccess='full';assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));
 statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};console.log('PASS: owner-only observed Composio billing panel with unknown fallback, true zero charges, source and period labels, staleness, separate plan and no quota arithmetic.');
 statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};vm.runInContext('infra=fixture',statsContext);const resourceDenied=vm.runInContext('cloudflare()',statsContext);assert(resourceDenied.includes('Monitor access is not enabled'));assert(!resourceDenied.includes('synthetic-worker'));assert(!resourceDenied.includes('CPU time by observed hour'));assert(!resourceDenied.includes('Configured hardware profile'));statsContext.data.role=statsContext.data.monitorAccess='read_only';const readOnlyResource=vm.runInContext('cloudflare()',statsContext);assert(readOnlyResource.includes('CPU time by observed hour'));assert(readOnlyResource.includes('Refresh saved metrics'));assert(!readOnlyResource.includes('Sync provider'));statsContext.data.role=statsContext.data.monitorAccess='full';assert(vm.runInContext('cloudflare()',statsContext).includes('Sync provider'));statsContext.data.roster={accessState:'paused'};assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));statsContext.data={role:'full',access:'owner'};assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};vm.runInContext('infra=null',statsContext);const noMetricsWithProfile=vm.runInContext('cloudflare()',statsContext);assert(noMetricsWithProfile.includes('Configured hardware profile'));assert(noMetricsWithProfile.includes('Configured profile'));assert(!noMetricsWithProfile.includes('not live hardware'));assert(noMetricsWithProfile.includes('96 GB GDDR7'));assert(!noMetricsWithProfile.includes('CPU time by observed hour'));vm.runInContext('infra=fixture',statsContext);
+statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};vm.runInContext('infra=null',statsContext);const noMetricsWithProfile=vm.runInContext('cloudflare()',statsContext);assert(noMetricsWithProfile.includes('Configured hardware profile'));assert.equal((noMetricsWithProfile.match(/Configured hardware profile/g)||[]).length,1);assert(!noMetricsWithProfile.includes('not live hardware'));assert(noMetricsWithProfile.includes('96 GB GDDR7'));assert(!noMetricsWithProfile.includes('CPU time by observed hour'));vm.runInContext('infra=fixture',statsContext);
 console.log('PASS: Resource Monitor permissions, measured CPU/traffic/D1, separately labeled static hardware profile, unknown quota and stale observations, legacy authenticated route.');
 
 // Exercise the generated entry script across fresh tab lifecycles; no real key or browser data.
@@ -186,7 +186,7 @@ let reads=0;statsContext.canPoll=()=>false;statsContext.window.studioFetch=async
 await vm.runInContext('readNative(true)',statsContext);await vm.runInContext('refreshInfra(true,true)',statsContext);assert.equal(reads,0);
 statsContext.canPoll=()=>true;await vm.runInContext('readNative(true)',statsContext);assert.equal(reads,1);
 await vm.runInContext('readNative()',statsContext);assert.equal(reads,1);
-assert(app.includes("window.addEventListener('online',resumeVisible)"));assert(app.includes("if(!canPoll())return;if(!loading"));
+assert(app.includes("window.addEventListener('online',resumeVisible)"));assert(app.includes("if(!canPoll())return;updatePulse();if(!loading"));
 console.log('PASS: adaptive visible polling, error backoff, offline/hidden gating, status read throttle and immediate resume.');
 let releaseNative;
 statsContext.window.studioFetch=()=>new Promise(resolve=>releaseNative=resolve);
@@ -228,10 +228,10 @@ for(const stamp of [new Date(Date.now()-71*60000).toISOString(),'invalid-date',n
 nativeFixture.lastSuccessAt=freshNative;nativeFixture.stale=true;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('warn','Last observation stale')));
 nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('up','done')));assert(managed.includes('GitHub reconciled'));
 assert(managed.includes('<div class="task"><div class="row">'));assert(!managed.includes(String.fromCharCode(92,34)));
-assert(managed.includes('<button data-kind="refresh" data-value="">Sync now</button>'));
-statsContext.data.role='read_only';statsContext.data.access='drive';statsContext.accessMode='drive';assert.equal(vm.runInContext('monitorRole()',statsContext),'read_only');assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync now'));
+assert(managed.includes('<button data-kind="refresh" data-value="">Sync all sources</button>'));
+statsContext.data.role='read_only';statsContext.data.access='drive';statsContext.accessMode='drive';assert.equal(vm.runInContext('monitorRole()',statsContext),'read_only');assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync all sources'));
 statsContext.data.role='full';statsContext.data.access='owner';statsContext.accessMode='owner';
-console.log('PASS: native saved cooldown expiry and malformed deadlines, stale success display, exact markup, Full-only Sync now.');
+console.log('PASS: native saved cooldown expiry and malformed deadlines, stale success display, exact markup, Full-only all-source sync.');
 statsContext.data.roster.accessState='paused';managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Roster stale or access paused'));assert(!managed.includes('Roster verified at last check'));
 statsContext.data.roster={accessState:'fresh',syncedAt:new Date(Date.now()-71*60000).toISOString()};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster stale or access paused'));
 statsContext.data.roster={accessState:'unknown'};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster not yet verified'));
@@ -246,7 +246,7 @@ statsContext.pill=(tone,label)=>label;
 console.log('PASS: Drive Composio-only policy and truthful authoritative roster freshness, no misleading Drive setup prompt; unchanged GitHub and Cloudflare status.');
 const roleRequests=[];statsContext.accessMode='drive';statsContext.tab='cloudflare';statsContext.data={access:'drive',role:'full',monitorAccess:'full'};statsContext.setTimeout=()=>1;statsContext.clearTimeout=()=>{};statsContext.refresh=async()=>{};statsContext.render=()=>{};
 statsContext.window.studioFetch=async(path,opts)=>{roleRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:true,json:async()=>path==='/api/native-sync'?(opts.method==='POST'?{jobs:[]}:{sources:[{source:'cloudflare',status:'done'},{source:'drive',status:'done',message:'private-drive-not-authorized'}]}):fixture}};
-await vm.runInContext('readNative(true)',statsContext);assert.equal(roleRequests.length,1);assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Sync now'));
+await vm.runInContext('readNative(true)',statsContext);assert.equal(roleRequests.length,1);assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Sync all sources'));
 await vm.runInContext('sourceSync("cloudflare")',statsContext);assert(roleRequests.some(x=>x[0]==='/api/native-sync'&&x[1]==='POST'&&x[2]==='{"source":"cloudflare"}'));
 await vm.runInContext('sourceSync("all")',statsContext);assert(roleRequests.some(x=>x[1]==='POST'&&x[2]==='{"source":"all"}'));const requestsAfterFull=roleRequests.length;statsContext.data.role=statsContext.data.monitorAccess='read_only';await vm.runInContext('readNative(true)',statsContext);await vm.runInContext('sourceSync("cloudflare")',statsContext);assert.equal(roleRequests.length,requestsAfterFull+1);
 await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(roleRequests.at(-1)[0],'/api/cloudflare-stats');assert.equal(roleRequests.at(-1)[1],'GET');
@@ -405,7 +405,7 @@ assert.equal(statusFor(legacy).steps.find(s=>s.id==='05-reference').gate,'storyl
 console.log('PASS: v4 optional parallel branch, real dependency readiness, skipped terminal states and legacy v3 gate discipline.');
 
 const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
-const toolsCode=renderBackendCode+app.slice(app.indexOf('const WORKFLOW_VIEW_TABS='),app.indexOf('function render(){'));
+const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(){'));
 const techCode=app.slice(app.indexOf('function monitorRole()'),app.indexOf('function monitorNativeAccess()'));
 const techFixture="let monitorPermissions=null;"+techCode;
 const dctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
@@ -902,7 +902,7 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
  const pushCode=app.slice(app.indexOf('function pushActor(){'),app.indexOf('async function disablePush(){')+app.slice(app.indexOf('async function disablePush(){')).indexOf('\n'));
  let resolveSub,resolveConfig,remote=0,unsub=0,toasts=[];
  const sub={endpoint:'https://fixture.invalid/push',unsubscribe:async()=>unsub++};
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',actorProfile:'one'},telemetryEpoch:1,canPoll:()=>true,pushReady:Promise.resolve({pushManager:{getSubscription:()=>new Promise(r=>resolveSub=r)}}),pushConfig:null,pushConfigEpoch:0,pushConfigLoading:false,toast:m=>toasts.push(m),window:{studioFetch:async(url,opts)=>{remote++;return {ok:true,json:async()=>({message:'OK'})}}}});
+ const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',actorProfile:'one'},telemetryEpoch:1,canPoll:()=>true,pushReady:Promise.resolve({pushManager:{getSubscription:()=>new Promise(r=>resolveSub=r)}}),pushConfig:null,pushConfigEpoch:0,pushConfigLoading:false,pushConfigAttemptAt:null,tab:'handoffs',toast:m=>toasts.push(m),window:{studioFetch:async(url,opts)=>{remote++;return {ok:true,json:async()=>({message:'OK'})}}}});
  vm.runInContext(techCode+pushCode,c);const stale=vm.runInContext('testPush()',c);await new Promise(r=>setImmediate(r));c.data.actorProfile='two';resolveSub(sub);await stale;assert.equal(remote,0);
  c.pushReady=Promise.resolve({pushManager:{getSubscription:async()=>sub}});c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);const remove=vm.runInContext('disablePush()',c);await new Promise(r=>setImmediate(r));c.data.role='none';resolveConfig({ok:true,json:async()=>({message:'OK'})});await remove;assert.equal(unsub,0);assert.equal(toasts.length,0);
  c.data.role='full';c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);vm.runInContext('ensurePushConfig()',c);vm.runInContext('clearPushConfig()',c);resolveConfig({ok:true,json:async()=>({available:true,publicKey:'fixture'})});await new Promise(r=>setImmediate(r));assert.equal(c.pushConfig,null);
@@ -1250,3 +1250,63 @@ console.log('PASS: 15s saved GET deadline covers fetch/body, aborts stalled tran
  assert(css.includes('.monitor-card'));assert(css.includes('monitor-badge.monitor-up{color:#64cf93'));assert(css.includes('monitor-badge.monitor-down{color:#f08a8a'));assert(css.includes('monitor-overview button.primary{background:#ffdf43'));assert(css.includes('@media(max-width:360px){#workflow-shell .monitor-card'));
 }
 console.log('PASS: modern monitor cards, real saved timestamps and zero measurements, negative subscriber delta, explicit outcome tones, unknown neutral, video filtering and no invented metrics.');
+
+// Resource cleanup: a long saved-list request must not immediately launch
+// another read, unchanged results must preserve the rendered account controls,
+// and an explicit refresh remains available.
+{
+ let now=100000,reads=0,paints=0,release,visible=true,write=true;
+ class Clock extends Date{static now(){return now}}
+ const row={id:'a'.repeat(22),email:'fixture@example.invalid',status:'pending',access:'none',revision:2};
+ const payload={accounts:[row],pendingCount:1,next:null};
+ const c=vm.createContext({Date:Clock,tab:'users',technicalWrite:()=>write,canPoll:()=>visible,
+  monitorModes:['full','read_only','none'],render:()=>paints++,$:()=>({disabled:false}),window:{studioFetch:()=>{reads++;return new Promise(r=>release=r)}}});
+ vm.runInContext(app.slice(app.indexOf('let portalAccounts=null'),app.indexOf('async function changePortalAccess(')),c);
+ const first=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1);
+ now+=65000;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1,'no concurrent list read');
+ release({ok:true,json:async()=>payload});await first;assert.equal(paints,1);
+ await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1,'cadence measured from completion');
+ now+=30000;const again=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
+ release({ok:true,json:async()=>structuredClone(payload)});await again;assert.equal(paints,1,'unchanged saved list does not rebuild controls');
+ visible=false;now+=30000;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
+ visible=true;write=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
+ write=true;const manual=vm.runInContext('refreshPortalAccounts(null,true)',c);assert.equal(reads,3);
+ release({ok:true,json:async()=>({accounts:[{...row,revision:3}],pendingCount:1,next:null})});await manual;
+ assert.equal(paints,2);assert.equal(vm.runInContext('portalAccounts[0].revision',c),3);
+ console.log('PASS: slow account reads schedule from completion, unchanged snapshots preserve controls, role/visibility gates and explicit refresh retained.');
+}
+
+// The background clock/config paths must not cause API traffic from unrelated
+// screens. Push setup is still available on Handoffs; failed reads are bounded
+// and explicit retry is not suppressed by the negative cache.
+{
+ let now=100000,reads=0,visible=true,write=true;
+ class Clock extends Date{static now(){return now}}
+ const c=vm.createContext({Date:Clock,tab:'dashboard',technicalWrite:()=>write,canPoll:()=>visible,
+  pushConfig:null,pushConfigLoading:false,pushConfigAttemptAt:null,pushConfigEpoch:0,
+  pushActor:()=>()=>write&&visible,window:{studioFetch:async()=>{reads++;return {ok:false}}}});
+ vm.runInContext(app.slice(app.indexOf('const PUSH_CONFIG_RETRY_MS='),app.indexOf('function pushBytes(')),c);
+ await vm.runInContext('ensurePushConfig()',c);assert.equal(reads,0);
+ c.tab='handoffs';await vm.runInContext('ensurePushConfig()',c);assert.equal(reads,1);
+ for(let i=0;i<8;i++){now+=30000;await vm.runInContext('ensurePushConfig()',c)}
+ assert.equal(reads,1,'unavailable notification config not fetched every dashboard interval');
+ visible=false;await vm.runInContext('ensurePushConfig(true)',c);assert.equal(reads,1);
+ visible=true;write=false;await vm.runInContext('ensurePushConfig(true)',c);assert.equal(reads,1);
+ write=true;await vm.runInContext('ensurePushConfig(true)',c);assert.equal(reads,2);
+ c.window.studioFetch=async()=>{reads++;return {ok:true,json:async()=>({available:true,publicKey:'test'})}};
+ now+=300000;await vm.runInContext('ensurePushConfig()',c);assert.equal(reads,3);
+ now+=300000;await vm.runInContext('ensurePushConfig()',c);assert.equal(reads,3,'verified available config reused');
+ vm.runInContext('clearPushConfig()',c);assert.equal(c.pushConfig,null);
+ console.log('PASS: push configuration only on visible Full Handoffs, bounded unavailable retries, explicit retry and authorization reset.');
+}
+{
+ let tick,writes=0,reads=0,visible=false;
+ const c=vm.createContext({setInterval(fn,ms){assert.equal(ms,1000);tick=fn},canPoll:()=>visible,
+  updatePulse:()=>writes++,refresh:()=>reads++,loading:false,nextPoll:0,tab:'dashboard',
+  relevantNative(){},refreshInfra(){},portalAdminAccess:()=>false,refreshPortalAccounts(){},relevantOwnerMaintenance(){}});
+ const start=app.indexOf('setInterval(()=>{if(!canPoll())return;updatePulse();if(!loading');
+ assert(start>=0);vm.runInContext(app.slice(start,app.indexOf("document.addEventListener('visibilitychange'",start)),c);
+ for(let i=0;i<60;i++)tick();assert.equal(writes,0);assert.equal(reads,0);
+ visible=true;tick();assert.equal(writes,1);assert.equal(reads,1);
+ console.log('PASS: hidden/offline/closed control tick performs neither DOM writes nor reads; visible cadence retained.');
+}

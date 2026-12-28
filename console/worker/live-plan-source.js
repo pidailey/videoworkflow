@@ -8,7 +8,6 @@ const head=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
 const validRev=v=>Number.isSafeInteger(v)&&v>=1;
 const known=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
 const states=new Set(['pending','claimed','blocked','done','skipped','failed','cancelled']);
-export const DISPLAY_MAX_AGE=70*60;
 export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000)){
  if(!id(run)||/^draft-(short|video|clip)$/.test(run))return null;
  if(!db?.batch)return null; // legacy private orchestrator plan path

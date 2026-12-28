@@ -82,6 +82,131 @@ class AccountToolsTests(unittest.TestCase):
             self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
             self.assertEqual(req.get_header("Cookie"), f"{COOKIE}={SESSION}")
 
+    def test_live_plan_preserves_review_and_manual_availability(self):
+        live = plan("demo-run")
+        live.update(source_revision=4, source_review="b" * 64, manual_available=True)
+        client, opener = self.client(Response(FULL), Response(live))
+        result = client.assignment_plan("demo-run")
+        self.assertEqual(result["source_review"], "b" * 64)
+        self.assertIs(result["manual_available"], True)
+        self.assertEqual(len(opener.calls), 2)
+        for bad in (dict(live, source_review="bad"), dict(live, manual_available="yes"),
+                    dict(live, run_id="draft-short"), dict(live, source_head=None, fresh=False),
+                    dict(live, source_revision=0)):
+            client, _ = self.client(Response(FULL), Response(bad))
+            with self.assertRaises(ProtocolError):
+                client.assignment_plan(bad["run_id"])
+        read_live = plan("demo-run", full=False)
+        read_live.update(source_revision=4, source_review="b" * 64, manual_available=True)
+        client, _ = self.client(Response(READ), Response(read_live))
+        with self.assertRaises(ProtocolError):
+            client.assignment_plan("demo-run")
+
+    def test_live_shadow_choice_remains_private_and_keeps_review(self):
+        live = plan("demo-run")
+        live.update(source_revision=4, source_review="b" * 64, manual_available=False)
+        client, opener = self.client(Response(FULL), Response(live))
+        result = client.assign_agent("demo-run", "01-research", "Gemini", expected_plan_revision=0,
+                                     expected_source_revision=4, expected_source_review="b" * 64, confirmed=True)
+        self.assertEqual(result["source_review"], "b" * 64)
+        req = opener.calls[1][0]
+        self.assertEqual(req.full_url, DEFAULT_ORIGIN + "/api/assignment-plan?run=demo-run")
+        self.assertEqual(json.loads(req.data)["expected_source_review"], "b" * 64)
+
+    @staticmethod
+    def live_workspace(access="full", revision=4, version=5):
+        return dict(FULL, access=access, runs=[{"name": "demo-run", "format": "short",
+                    "version": version, "revision": revision, "steps": [
+                        {"id": "01-research", "state": "pending", "agent": "Muse/Subhajit",
+                         "assignment_mode": "manual_external", "secret": "DO_NOT_EXPOSE"}]}])
+
+    @staticmethod
+    def outcome(agent, publication="committed"):
+        return {"ok": True, "publication": publication, "assignment_id": "01-research",
+                "canonical_agent": agent, "source_head": "c" * 40,
+                "source_revision": 5 if publication == "committed" else 4,
+                "execution_authorized": False, "secret": "DO_NOT_EXPOSE"}
+
+    def test_workspace_and_assignments_preserve_canonical_manual_mode(self):
+        state = self.live_workspace()
+        client, opener = self.client(Response(state), Response(state))
+        row = client.workspace()["runs"][0]
+        self.assertEqual(row["version"], 5)
+        self.assertEqual(row["revision"], 4)
+        self.assertEqual(row["steps"][0]["agent"], "Muse/Subhajit")
+        result = client.assignments("demo-run")
+        self.assertEqual(result, [{"run": "demo-run", "step": "01-research", "state": "pending",
+                                   "agent": "Muse/Subhajit", "assignment_mode": "manual_external"}])
+        self.assertNotIn("DO_NOT_EXPOSE", json.dumps((row, result)))
+        self.assertEqual(len(opener.calls), 2)
+
+    def test_canonical_manual_assign_clear_and_unchanged_use_one_exact_post(self):
+        for agent, publication in (("ChatGPT", "committed"), ("Claude", "committed"),
+                                   ("Gemini", "committed"), ("Muse/Subhajit", "unchanged"),
+                                   (None, "committed"), (None, "unchanged")):
+            with self.subTest(agent=agent, publication=publication):
+                client, opener = self.client(Response(self.live_workspace()), Response(self.outcome(agent, publication)))
+                result = client.assign_live_agent("demo-run", "01-research", agent, expected_source_revision=4,
+                                                  expected_source_review="b" * 64, confirmed=True)
+                self.assertEqual(result["canonical_agent"], agent)
+                self.assertEqual(result["publication"], publication)
+                self.assertIs(result["execution_authorized"], False)
+                self.assertNotIn("DO_NOT_EXPOSE", json.dumps(result))
+                self.assertEqual(len(opener.calls), 2)
+                req = opener.calls[1][0]
+                self.assertEqual(req.full_url, DEFAULT_ORIGIN + "/api/manual-assignment?run=demo-run")
+                self.assertEqual(req.get_method(), "POST")
+                self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
+                self.assertEqual(req.get_header("Cookie"), f"{COOKIE}={SESSION}")
+                self.assertEqual(json.loads(req.data), {"assignment_id": "01-research", "agent_id": agent,
+                    "expected_source_revision": 4, "expected_source_review": "b" * 64, "confirmed": True})
+
+    def test_live_mutation_requires_confirmed_full_v5_shared_run_and_review(self):
+        for run, sid, agent, opts in (
+            ("draft-short", "01-research", "Gemini", {}), ("../unsafe", "01-research", "Gemini", {}),
+            ("demo-run", "../step", "Gemini", {}), ("demo-run", "01-research", "Unknown", {}),
+            ("demo-run", "01-research", "Gemini", {"confirmed": False}),
+            ("demo-run", "01-research", "Gemini", {"expected_source_revision": 0}),
+            ("demo-run", "01-research", "Gemini", {"expected_source_revision": True}),
+            ("demo-run", "01-research", "Gemini", {"expected_source_review": "not-a-review"}),
+        ):
+            with self.subTest(run=run, agent=agent, opts=opts):
+                client, opener = self.client()
+                args = {"confirmed": True, "expected_source_revision": 4, "expected_source_review": "b" * 64}
+                args.update(opts)
+                with self.assertRaises(ValueError):
+                    client.assign_live_agent(run, sid, agent, **args)
+                self.assertEqual(opener.calls, [])
+        for state, error in ((READ, AccessDeniedError), (NONE, AccessDeniedError), (PENDING, AccessDeniedError),
+                             (self.live_workspace(version=4), ValueError), (dict(FULL, runs=[]), ValueError),
+                             (self.live_workspace(revision=5), HTTPStatusError)):
+            client, opener = self.client(Response(state))
+            with self.assertRaises(error):
+                client.assign_live_agent("demo-run", "01-research", "Gemini", expected_source_revision=4,
+                                         expected_source_review="b" * 64, confirmed=True)
+            self.assertEqual(len(opener.calls), 1)
+
+    def test_live_mutation_never_retries_or_accepts_unverified_outcome(self):
+        for response, error in ((failure(409), HTTPStatusError), (failure(503), HTTPStatusError),
+                                (failure(403), AuthenticationError),
+                                (Response(dict(self.outcome("Gemini"), execution_authorized=True)), ProtocolError),
+                                (Response(dict(self.outcome("Gemini"), source_revision=6)), ProtocolError),
+                                (Response(dict(self.outcome("Gemini"), canonical_agent="Claude")), ProtocolError),
+                                (Response(dict(self.outcome("Gemini"), source_head="bad")), ProtocolError),
+                                (Response(dict(self.outcome("Gemini"), publication="queued")), ProtocolError)):
+            client, opener = self.client(Response(self.live_workspace()), response)
+            with self.assertRaises(error):
+                client.assign_live_agent("demo-run", "01-research", "Gemini", expected_source_revision=4,
+                                         expected_source_review="b" * 64, confirmed=True)
+            self.assertEqual(len(opener.calls), 2)
+        raw = self.outcome(None)
+        del raw["canonical_agent"]
+        client, opener = self.client(Response(self.live_workspace()), Response(raw))
+        with self.assertRaises(ProtocolError):
+            client.assign_live_agent("demo-run", "01-research", None, expected_source_revision=4,
+                                     expected_source_review="b" * 64, confirmed=True)
+        self.assertEqual(len(opener.calls), 2)
+
     def test_invalid_confirmation_or_revision_never_contacts_server(self):
         client, opener = self.client()
         for call in (

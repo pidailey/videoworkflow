@@ -1,4 +1,4 @@
-import {randomToken,randomSalt,sixDigitCode,validToken,validId,safeEqual,secretReady,mac,hashPassword,normalizeEmail,validPassword} from './crypto.js';
+import {randomToken,randomSalt,sixDigitCode,validToken,safeEqual,secretReady,mac,hashPassword,normalizeEmail,validPassword} from './crypto.js';
 import {mailReady,sendCode} from './mail.js';
 const COOKIE='__Host-pidailey_workflow';
 export const TTL=7*86400;

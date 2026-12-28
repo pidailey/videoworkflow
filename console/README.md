@@ -432,7 +432,7 @@ Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
-Console Assignments supports private plans for existing verified runs and explicit Full-only pre-run creation (`POST /api/assignment-blueprint?format=short|video|clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual authenticated device/approval testing remains outstanding.
+Console Assignments supports durable canonical manual handoffs for verified live v5 runs and separate Full-only pre-run draft creation (`POST /api/assignment-blueprint?format=short|video|clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual Full account read-only credential verification has passed; a live canonical write requires the owner-confirmed assignment action.
 
 ### Canonical manual handoff setup
 

@@ -7,6 +7,9 @@ ID = re.compile(r"[A-Za-z0-9_-]{22}")
 RUN = re.compile(r"[A-Za-z0-9_-]{1,100}")
 STEP = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}")
+HEAD = re.compile(r"[a-f0-9]{40}")
+REVIEW = re.compile(r"[a-f0-9]{64}")
+MANUAL_AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse/Subhajit")
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 ROLES = ("full", "read_only", "none")
 FORMATS = ("short", "video", "clip")
@@ -43,8 +46,16 @@ def plan_projection(payload, run, *, full):
            payload.get("mode") == "shadow" and payload.get("run_id") == run and
            integer(payload.get("plan_revision")) and integer(payload.get("source_revision")) and
            type(payload.get("fresh")) is bool and
-           (matches(re.compile(r"[a-f0-9]{40}"), payload.get("source_head")) or
+           (matches(HEAD, payload.get("source_head")) or
             (not payload["fresh"] and payload.get("source_head") is None)))
+    review = payload.get("source_review")
+    if "source_review" in payload:
+        _check(run not in DRAFTS and matches(REVIEW, review) and
+               matches(HEAD, payload.get("source_head")) and integer(payload["source_revision"], 1))
+    if "manual_available" in payload:
+        _check(run not in DRAFTS and matches(REVIEW, review) and
+               type(payload["manual_available"]) is bool and
+               (full or not payload["manual_available"]))
     layers = payload.get("layers")
     _check(isinstance(layers, list) and len(layers) <= 64)
     seen_layers, seen_steps, projected = set(), set(), []
@@ -92,7 +103,34 @@ def plan_projection(payload, run, *, full):
         projected.append({"layer_id": lid, "assignments": assignments})
     return {"ok": True, "mode": "shadow", "run_id": run, "plan_revision": payload["plan_revision"],
             "source_revision": payload["source_revision"], "source_head": payload.get("source_head"),
-            "fresh": payload["fresh"], "layers": projected}
+            "fresh": payload["fresh"], "layers": projected,
+            **({"source_review": review} if "source_review" in payload else {}),
+            **({"manual_available": payload["manual_available"]} if "manual_available" in payload else {})}
+
+
+def manual_assignment_projection(payload, assignment_id, agent_id, revision):
+    """Require exact committed/unchanged manual handoff; never infer execution."""
+    _check(isinstance(payload, dict) and payload.get("ok") is True and
+           payload.get("publication") in ("committed", "unchanged") and
+           payload.get("assignment_id") == assignment_id and
+           "canonical_agent" in payload and payload["canonical_agent"] == agent_id and
+           matches(HEAD, payload.get("source_head")) and
+           integer(payload.get("source_revision"), 1) and
+           payload["source_revision"] == revision + (payload["publication"] == "committed") and
+           payload.get("execution_authorized") is False)
+    return {"ok": True, "publication": payload["publication"], "assignment_id": assignment_id,
+            "canonical_agent": agent_id, "source_head": payload["source_head"],
+            "source_revision": payload["source_revision"], "execution_authorized": False}
+
+
+def assignment_rows(workspace, name=None):
+    """Shared SDK and CLI projection of already validated workspace data."""
+    return [
+        {"run": row["name"], "step": step["id"], "state": step["state"], "agent": step["agent"],
+         **({"assignment_mode": step["assignment_mode"]} if "assignment_mode" in step else {})}
+        for row in workspace["runs"] if name is None or row["name"] == name
+        for step in row["steps"] if "agent" in step
+    ]
 
 
 def _account_state(status, access):

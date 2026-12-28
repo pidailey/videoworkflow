@@ -97,11 +97,31 @@ class LiveTests(Sandbox):
         file.write_text("Findings\n## Handoff\n- Decision: ocean | Reason: clear visual")
         result = self.session.transact("demo", "01", "Gemini", 2, fresh["head"], report=file)
         self.assertEqual(len(result["files"]), 2)
+        self.assertTrue(result["handoff_verified"])
+        self.assertEqual(result["handoff_head"],self.session.source.current())
+        self.assertEqual(result["handoff_revision"],3)
+        self.assertIn("Owner picks the topic",result["handoff"])
+        self.assertEqual(self.session.fresh_handoff("demo")["handoff"],result["handoff"])
         p = self.session.prepare("demo", "02", "ChatGPT")
         self.assertIn("topic", str(p["blockers"]))
         self.assertEqual(p["handoffs"][0]["decisions"][0]["choice"], "ocean")
         self.assertIn("Findings", p["packet"])
         self.assertEqual(self.run_state().state["revision"], 1)  # local checkout untouched
+
+    def test_completion_verified_even_if_current_handoff_read_fails(self):
+        p=self.session.prepare("demo","01","Gemini")
+        self.session.transact("demo","01","Gemini",1,p["head"])
+        fresh=self.session.prepare("demo","01","Gemini")
+        report=self.home/"research.md"
+        report.write_text("Synthetic result\n## Handoff\n- Decision: ocean | Reason: fixture")
+        with patch.object(self.session,"fresh_handoff",side_effect=ValueError("refresh unavailable")):
+            result=self.session.transact("demo","01","Gemini",2,fresh["head"],report=report)
+        self.assertEqual(self.session.source.current(),result["commit"])
+        self.assertFalse(result["handoff_verified"])
+        self.assertIn("Completion committed",result["handoff"])
+        self.assertNotIn("Please go to",result["handoff"])
+        with self.session.snapshot("demo") as run:
+            self.assertEqual(run.st("01-research")["state"],"done")
 
     def test_context_budget_without_agent_usage_logging(self):
         # Prior private records remain intact, but neither preparing nor
@@ -199,6 +219,71 @@ class LiveTests(Sandbox):
         self.assertFalse(any(slug == "GITHUB_GET_A_TREE" for call in calls for slug, _ in call))
         self.assertEqual([args["path"] for call in calls for _, args in call if "path" in args],
                          ["runs/demo/state.json", "runs/demo/artifacts.json"])
+
+    def test_role_snapshot_deduplicates_immutable_sha_and_refetches_mutable(self):
+        from pidailey.live import git_blob
+        shared=b"# Synthetic active-role fixture\nRequired instruction.\n"
+        card="agents/gemini.md";role="roles/01-researcher.md"
+        for name in (card,role):
+            (self.root/name).write_bytes(shared)
+        self.commit()
+        source=self.session.source
+        oid=git_blob(shared)
+        with patch.object(source,"read",wraps=source.read) as cold:
+            self.session.prepare("demo","01","Gemini")
+        paths=[p for call in cold.call_args_list for p in call.args[1]]
+        self.assertEqual(len(set((card,role)).intersection(paths)),1)
+        self.assertNotIn("agents/claude.md",paths)
+        self.assertNotIn("roles/04-critic.md",paths)
+        self.assertTrue((self.session.cache/oid).is_file())
+        with patch.object(self.session,"_cached_blob",wraps=self.session._cached_blob) as cache_read,patch.object(source,"read",wraps=source.read) as warm:
+            self.session.prepare("demo","01","Gemini")
+        self.assertEqual([call.args[0] for call in cache_read.call_args_list].count(oid),1)
+        self.assertEqual(sorted(p for call in warm.call_args_list for p in call.args[1]),
+                         ["runs/demo/artifacts.json","runs/demo/state.json"])
+        # A corrupted cache entry is not evidence and must be fetched once.
+        (self.session.cache/oid).write_bytes(b"wrong")
+        with patch.object(source,"read",wraps=source.read) as repaired,patch.object(self.session,"_cached_blob",wraps=self.session._cached_blob) as bad_cache:
+            result=self.session.prepare("demo","01","Gemini")
+        self.assertEqual([call.args[0] for call in bad_cache.call_args_list].count(oid),1)
+        paths=[p for call in repaired.call_args_list for p in call.args[1]]
+        self.assertEqual(len(set((card,role)).intersection(paths)),1)
+        self.assertEqual((self.session.cache/oid).read_bytes(),shared)
+        self.assertIn("Synthetic active-role fixture",result["packet"])
+        self.assertNotIn("wrong",result["packet"])
+
+    def test_full_snapshot_scopes_run_files_but_preserves_required_evidence(self):
+        r=self.run_state();d=r.dir
+        for name,text in (("01-research.md","Synthetic canonical report"),("debug-draft.txt","Unrelated draft"),
+                          ("art/plan.json","{}"),("art/scene.mjs","// reviewed art"),
+                          ("motion/timeline.mjs","// reviewed motion"),("registered.jpg","local registered fixture"),
+                          ("music.txt","Legacy link")):
+            path=d/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text)
+        r.arts["artifacts"].append({"id":"local-fixture","type":"thumbnail","file":"registered.jpg",
+                                    "location":"runs/demo/registered.jpg","verified":False})
+        r.state["render_backend"]="better_colab_mcp"
+        verifier=self.root/"scripts/render_provenance.py";verifier.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy(ROOT/"scripts/render_provenance.py",verifier)
+        # Keep the fixture's gate pending; explicit owner review still needs
+        # all art/motion bytes, while a normal status does not.
+        wf.jdump(d/"artifacts.json",r.arts);r.save("synthetic-fixture")
+        self.commit()
+        with self.session.snapshot("demo") as normal:
+            self.assertTrue((normal.dir/"01-research.md").is_file())
+            self.assertTrue((normal.dir/"art/plan.json").is_file())
+            self.assertFalse((normal.dir/"debug-draft.txt").exists())
+            self.assertFalse((normal.dir/"art/scene.mjs").exists())
+            self.assertFalse((normal.dir/"registered.jpg").exists())
+        with self.session.snapshot("demo",review_gate="render") as review:
+            self.assertEqual(review.approval_scope("render","better_colab_mcp"),
+                             r.approval_scope("render","better_colab_mcp"))
+            self.assertTrue((review.dir/"art/scene.mjs").is_file())
+            self.assertTrue((review.dir/"motion/timeline.mjs").is_file())
+            self.assertFalse((review.dir/"debug-draft.txt").exists())
+        with self.session.snapshot("demo",all_reports=True) as evidence:
+            self.assertTrue((evidence.dir/"registered.jpg").is_file())
+            self.assertTrue((evidence.dir/"music.txt").is_file())
+            self.assertFalse((evidence.dir/"debug-draft.txt").exists())
 
     def test_brief_status_live_and_no_reports(self):
         with patch.object(self.session.source, "tree", side_effect=AssertionError("no listing")):

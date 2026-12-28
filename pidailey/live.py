@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import tempfile
 from scripts import workflow as wf
@@ -189,10 +190,28 @@ class Composio:
 
 
 class Session:
+    MAX_BLOB_BYTES = 8_388_608
+    MAX_IMMUTABLE_MEMORY = 16 * 1024 * 1024
+
     def __init__(self, source, cache):
         self.source = source
         self.cache = Path(cache)
         self.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def _cached_blob(self, oid):
+        """Bounded regular immutable content: one read, one hash."""
+        path = self.cache / oid
+        try:
+            if path.is_symlink(): return None
+            fd = os.open(path, os.O_RDONLY | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0))
+            with os.fdopen(fd,"rb") as f:
+                info = os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > self.MAX_BLOB_BYTES:
+                    return None
+                raw = f.read(self.MAX_BLOB_BYTES + 1)
+            return raw if len(raw) <= self.MAX_BLOB_BYTES and git_blob(raw) == oid else None
+        except OSError:
+            return None
 
     def brief(self, name):
         """Recorded progress only. No dependency or approval evaluation."""
@@ -208,15 +227,24 @@ class Session:
                     registered_artifacts=len(registry["artifacts"]))
 
     @contextlib.contextmanager
-    def snapshot(self, name, step=None, *, all_reports=False, incoming=None):
+    def snapshot(self, name, step=None, *, all_reports=False, incoming=None, review_gate=None):
         prefix = "runs/" + safe(name) + "/"
         head = self.source.refresh()
         tree = self.source.tree(head, name)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
 
+            immutable = {}
+            immutable_bytes = 0
+
+            def remember(oid, raw):
+                nonlocal immutable_bytes
+                if oid not in immutable and immutable_bytes + len(raw) <= self.MAX_IMMUTABLE_MEMORY:
+                    immutable[oid] = raw
+                    immutable_bytes += len(raw)
+
             def sync(paths):
-                need = {}
+                need, fanout, queued = {}, {}, {}
                 for path in sorted(set(paths)):
                     if path.startswith("/") or ".." in PurePosixPath(path).parts or "\\" in path:
                         raise ValueError("unsafe snapshot path")
@@ -227,19 +255,38 @@ class Session:
                     if dest.exists():
                         continue
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    blob = self.cache / oid
-                    if not path.startswith("runs/") and blob.is_file() and wf.git_blob(blob) == oid:
-                        dest.write_bytes(blob.read_bytes())
-                    else:
-                        need[path] = oid
-                data = self.source.read(head, need)
-                for path, oid in need.items():
-                    if git_blob(data[path]) != oid:
-                        raise ValueError("input changed or partial")
-                    (root / path).write_bytes(data[path])
+                    # Never cache or group any mutable run bytes, even on
+                    # unchanged HEAD. Source freshness and blob verification
+                    # apply to every snapshot of state, registry and evidence.
                     if not path.startswith("runs/"):
+                        if oid in queued:
+                            fanout[queued[oid]].append(path)
+                            continue
+                        raw = immutable.get(oid)
+                        if raw is None:
+                            raw = self._cached_blob(oid)
+                        if raw is not None:
+                            remember(oid,raw)
+                            dest.write_bytes(raw)
+                            continue
+                        queued[oid] = path
+                    need[path] = oid
+                    fanout[path] = [path]
+                if not need:
+                    return
+                data = self.source.read(head, need)
+                if set(data) != set(need):
+                    raise ValueError("partial or unexpected source paths")
+                for path, oid in need.items():
+                    raw = data[path]
+                    if len(raw) > self.MAX_BLOB_BYTES or git_blob(raw) != oid:
+                        raise ValueError("input changed or partial")
+                    for target in fanout[path]:
+                        (root / target).write_bytes(raw)
+                    if not path.startswith("runs/"):
+                        remember(oid,raw)
                         with tempfile.NamedTemporaryFile(dir=self.cache, delete=False) as temp:
-                            temp.write(data[path])
+                            temp.write(raw)
                         os.replace(temp.name, self.cache / oid)
 
             sync(["workflow.json", prefix + "state.json", prefix + "artifacts.json"])
@@ -259,7 +306,23 @@ class Session:
                 for folder_name in plan.get("evidence_trees", []):
                     sync(p for p in tree if p.startswith(folder_name))
             if not step or all_reports:
-                sync(p for p in tree if p.startswith(prefix))
+                # Only canonical report paths and gate-specific evidence.
+                # Keep the complete immutable tree map (used by CAS), but do
+                # not materialize unrelated run notes, drafts or attachments.
+                required = {prefix + s["report"] for s in run.steps.values()}
+                required.add(prefix + "art/plan.json")
+                if review_gate in ("render","final") or any(run.state.get("approvals",{}).get(g) == "approved" for g in ("render","final")):
+                    required.update(p for p in tree if p.startswith((prefix+"art/",prefix+"motion/")))
+                if all_reports:
+                    # The bridge checks exact registered local artifact bytes.
+                    # Include only registry-selected run-local paths.
+                    required.update(a["location"] for a in run.arts["artifacts"]
+                                    if isinstance(a.get("location"),str) and a["location"].startswith(prefix))
+                    # Better Colab bundle refuses a committed legacy Drive
+                    # music link; absence must not be a materialization gap.
+                    if run.state.get("render_backend") == "better_colab_mcp":
+                        required.add(prefix + "music.txt")
+                sync(p for p in required if p in tree)
             if not step or all_reports or plan.get("presets"):
                 if "05-reference" in run.steps and run.modern():
                     index = "codevideo/presets/index.json"
@@ -322,6 +385,24 @@ class Session:
                 if self.source.current() != run.head:
                     raise ValueError("main changed during preflight, refresh")
             return result
+
+    def fresh_handoff(self, name, *, completed=None):
+        """Read the current canonical run, never reuse staged completion output."""
+        with self.snapshot(name) as run:
+            if completed is not None:
+                # Refuse a deleted/recreated, recovered, rewritten or otherwise
+                # superseded completion. Its committed result is still known,
+                # but there is no verified continuation of that result.
+                self.source.git("merge-base","--is-ancestor",completed["commit"],run.head)
+                row = run.st(completed["step"])
+                if (run.state["revision"] < completed["revision"] or row["state"] != "done"
+                        or row.get("report_sha256") != completed["report_sha256"]):
+                    raise ValueError("completion no longer present in current run")
+            message = wf.handoff(run)
+            if self.source.current() != run.head:
+                raise ValueError("main changed while preparing handoff, refresh")
+            return {"handoff":message,"handoff_verified":True,"handoff_head":run.head,
+                    "handoff_revision":run.state["revision"]}
 
     def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=()):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
@@ -419,10 +500,26 @@ class Session:
                 apply("complete", "--step", step, "--report", str(report))
                 changed.append(run.dir / s["report"])
             files = {p.relative_to(run.root).as_posix(): p.read_bytes() for p in changed}
+            completed = None
+            if report is not None:
+                saved = json.loads(files[f"runs/{name}/state.json"])
+                completed = {"step":s["id"],"revision":saved["revision"],
+                             "report_sha256":saved["steps"][s["id"]]["report_sha256"]}
             commit = self.source.publish(
                 run.head, files, f"{name} {agent} {s['id']} at revision {revision}"
             )
             actual = self.source.tree(commit, name)
             if actual != {**run.tree, **{k: git_blob(v) for k, v in files.items()}}:
                 raise ValueError("transaction verification failed, reconcile")
-            return {"commit": commit, "files": sorted(files)}
+            result = {"commit": commit, "files": sorted(files)}
+            if completed is not None:
+                completed["commit"] = commit
+        if completed is not None:
+            try:
+                result.update(self.fresh_handoff(name,completed=completed))
+            except Exception:
+                # A read failure AFTER the verified write is not a failed
+                # completion. Do not trigger a duplicate claim/complete.
+                result.update(handoff="Completion committed. Current next assignment could not be verified; refresh before continuing.",
+                              handoff_verified=False,handoff_head=None,handoff_revision=None)
+        return result

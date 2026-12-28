@@ -1,4 +1,4 @@
-import {technicalGuard,technicalBindings,technicalAllowed,driveRosterBounds,MONITOR_SESSION_FROM} from './monitor.js';
+import {technicalGuard,technicalBindings,driveRosterBounds,MONITOR_SESSION_FROM} from './monitor.js';
 // Standalone Console core. Integrate via actual-owner cookie routes and the
 // existing ingest batch/cron lease only; do not call from browser-supplied
 // identities or run state. D1 must be the existing private Console database.
