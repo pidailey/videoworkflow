@@ -105,6 +105,45 @@ class ValidatePipelineRunsTests(unittest.TestCase):
         with self.assertRaises(PipelineError):
             validate(self.root, bad, all_runs=True)
 
+    def test_creation_instance_exact_parent_and_recreation(self):
+        first, second = "0123456789abcdef"*2, "fedcba9876543210"*2
+        # Legacy and server-created states both replay correctly.
+        for initial in (None, first):
+            with self.subTest(initial=initial):
+                self.git("reset", "--hard", self.base)
+                self.state = initialize(D, "run-a", "Objective", {}, "User authorized", creation_instance=initial)
+                created = self.save()
+                self.assertEqual(validate(self.root, created, self.base), 1)
+                self.assertEqual(validate(self.root, created, all_runs=True), 1)
+                self.mutate("assign", changes=[{"step":"research","agent":"ChatGPT"}])
+                updated = self.save()
+                self.assertEqual(validate(self.root, updated, created), 1)
+                self.assertEqual(validate(self.root, updated, all_runs=True), 1)
+                # Forge a new otherwise valid journal revision with marker added,
+                # removed, or changed. Replay alone is insufficient; exact-parent
+                # metadata validation must reject all such changes.
+                for replacement in ((first,) if initial is None else (None, second)):
+                    self.git("reset", "--hard", updated)
+                    self.state = json.loads((self.root/(self.run+"state.json")).read_text())
+                    self.mutate("approve", step="research", quote="Owner approves")
+                    if replacement is None:
+                        del self.state["creation_instance"]
+                    else:
+                        self.state["creation_instance"] = replacement
+                    bad=self.save()
+                    with self.assertRaisesRegex(PipelineError,"Pinned creation instance changed"):
+                        validate(self.root, bad, updated)
+                # Full deletion is still legal. A separate later creation can
+                # have its new marker (or legacy absence), not inherited identity.
+                self.git("reset", "--hard", updated)
+                (self.root/(self.run+"state.json")).unlink()
+                deleted=self.commit()
+                self.assertEqual(validate(self.root, deleted, updated), 1)
+                self.state=initialize(D,"run-a","Objective",{},"User authorized",creation_instance=second)
+                recreated=self.save()
+                self.assertEqual(validate(self.root,recreated,deleted),1)
+                self.assertEqual(validate(self.root,recreated,all_runs=True),1)
+
     def test_historical_alias_replay_preserves_journal_and_requires_new_name(self):
         self.save()
         self.mutate("assign", recorded=True, changes=[{"step":"research","agent":"Muse/Subhajit"}])

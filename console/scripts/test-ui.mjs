@@ -423,9 +423,9 @@ assert.equal(vm.runInContext('persistedDesk({provider:[{...rendererFixture,prima
 assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab');
 assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Existing Colab MCP approval (retired)');
 {
- const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
+ const source=app.slice(app.indexOf('function current(){const s=activeRun(),w=data?.workspace;'),app.indexOf('function handoffs(){'));
  const sample={run:'example',format:'short',revision:1,render_backend:'colab',topic:'Sample',view:{done:0,total:1,percent:0,next:null,steps:[{id:'09-render-qa',state:'pending'}],waiting:'Choose rendering backend'}};
- const renderCtx=vm.createContext({sample,activeRun:()=>sample,data:{workspace:{runs:[sample]}},esc:x=>String(x??''),card:(t,b)=>t+b,link:()=>'',pill:(v,l)=>l||v,pipeline:()=>'',inspector:()=>''});
+ const renderCtx=vm.createContext({sample,activeRun:()=>sample,data:{workspace:{runs:[sample]}},esc:x=>String(x??''),card:(t,b)=>t+b,link:()=>'',pill:(v,l)=>l||v,pipeline:()=>'',inspector:()=>'',technicalRead:()=>false,consoleCreatorBadge:()=>''});
  const out=vm.runInContext(renderBackendCode+source+';current()',renderCtx);
  assert.match(out,/data-kind="render_backend" data-value="internal">Internal Hardware/);
  assert.match(out,/data-kind="render_backend" data-value="colab">Google Colab/);
@@ -449,7 +449,7 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Exi
  assert.deepEqual(confirms.map(x=>x.replace('Google Colab','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
 }
 {
- const source=app.slice(app.indexOf('function current(){'),app.indexOf('function handoffs(){'));
+ const source=app.slice(app.indexOf('function current(){const s=activeRun(),w=data?.workspace;'),app.indexOf('function handoffs(){'));
  const c=vm.createContext({data:{workspace:{runs:[]},runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}},activeRun:()=>null,esc:String,card:(t,b)=>t+b});
  vm.runInContext(freshnessCode+source,c);assert(vm.runInContext('current()',c).includes('not yet verified'));assert(!vm.runInContext('current()',c).includes('No active runs'));
  c.data.runFreshness={observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false};assert(vm.runInContext('current()',c).includes('No active runs'));
@@ -541,7 +541,7 @@ relayVisible=true;
 let releaseRelay;
 rctx.window.studioFetch=()=>new Promise(resolve=>releaseRelay=resolve);
 const lateRelay=vm.runInContext('readOwnerMaintenance(true)',rctx);
-rctx.$=()=>null;rctx.clearAssignmentPlan=()=>{};rctx.manualResults=new Map([['fixture',{canonical_agent:'Claude'}]]);rctx.manualResultScope='fixture';rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';rctx.data.role='none';vm.runInContext('clearPrivateDesk()',rctx);
+rctx.$=()=>null;rctx.creatorBadges={clear(){}};rctx.clearAssignmentPlan=()=>{};rctx.manualResults=new Map([['fixture',{canonical_agent:'Claude'}]]);rctx.manualResultScope='fixture';rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';rctx.data.role='none';vm.runInContext('clearPrivateDesk()',rctx);
 releaseRelay({ok:true,json:async()=>relayFixture});await lateRelay;
 assert.equal(rctx.manualResults.size,0);assert.equal(rctx.manualResultScope,'');assert.equal(vm.runInContext('relay',rctx),null);assert.equal(vm.runInContext('rotationStatus',rctx),null);
 assert.equal(vm.runInContext('relayAt',rctx),0);assert.equal(vm.runInContext('rotationAt',rctx),0);
@@ -1033,7 +1033,7 @@ const menuHarness=(width)=>{
  const groups=[buttons.slice(0,6),buttons.slice(6,9),buttons.slice(9)].map(arr=>({hidden:false,querySelectorAll:()=>arr}));
  const element=k=>els[k]??=({dataset:{menuOpen:'false'},attrs:{},hidden:false,textContent:'',innerHTML:'',classList:{toggle(){}},setAttribute(name,val){this.attrs[name]=val},focus(){focused=k},addEventListener(n,fn){actions[k+':'+n]=fn},insertAdjacentHTML(position,content){this.innerHTML+=content},contains(x){return buttons.includes(x)},querySelectorAll(sel){return k==='#section-nav'?buttons:[]},querySelector(sel){return sel.includes('aria-current')?buttons.find(x=>x.attrs['aria-current']==='page'&&!x.hidden):buttons.find(x=>!x.hidden)}});
  const doc={activeElement:null,querySelectorAll(sel){if(sel==='.nav-group')return groups;if(sel==='[data-tab]')return buttons;return []},addEventListener(n,fn){listeners[n]=fn}};
- const stub=()=>'',ctx=vm.createContext({window:{matchMedia:q=>({matches:width<=760}),innerWidth:width},document:doc,$:element,appOpen:true,studioLocked:false,tab:'api',accessMode:'owner',data:{workspace:{runs:[]},profiles:[],access:'owner',role:'full'},profile:'fixture',STUDIO_NAMES:{review:'Video review'},esc:String,fmt:String,monitorNativeAccess(){return ctx.data?.role!=='none'},current:stub,handoffs:stub,assignments:stub,recovery:stub,qa:stub,analytics:stub,cloudflare:stub,apiMonitor:stub,users:stub,review:stub,securityControls:()=>'<p>owner-security-fixture</p>',checkpointControls:()=>'<p>owner-checkpoint-fixture</p>',nativeStatusCard:stub,clearDiscordIdentity(){},clearApiEphemeral(){},ensureGatewayStatus(){},refreshInfra(){},refreshMonitorPermissions(){},relevantOwnerMaintenance(){},refreshAssignmentPlan(){},clearAssignmentPlan(){},planKey:'',requestAnimationFrame(){},drawGraph(){}});
+ const stub=()=>'',ctx=vm.createContext({window:{matchMedia:q=>({matches:width<=760}),innerWidth:width},document:doc,$:element,appOpen:true,studioLocked:false,tab:'api',accessMode:'owner',data:{workspace:{runs:[]},profiles:[],access:'owner',role:'full'},profile:'fixture',STUDIO_NAMES:{review:'Video review'},esc:String,fmt:String,monitorNativeAccess(){return ctx.data?.role!=='none'},current:stub,handoffs:stub,assignments:stub,recovery:stub,qa:stub,analytics:stub,cloudflare:stub,apiMonitor:stub,users:stub,review:stub,securityControls:()=>'<p>owner-security-fixture</p>',checkpointControls:()=>'<p>owner-checkpoint-fixture</p>',nativeStatusCard:stub,clearDiscordIdentity(){},clearApiEphemeral(){},creatorBadges:{hydrate(){}},ensureGatewayStatus(){},refreshInfra(){},refreshMonitorPermissions(){},relevantOwnerMaintenance(){},refreshAssignmentPlan(){},clearAssignmentPlan(){},planKey:'',requestAnimationFrame(){},drawGraph(){}});
  // No review video exists in this fixture.
  ctx.$=k=>k==='#reviewPlayer'?null:element(k);vm.runInContext(modeCode+freshnessCode+techCode+navRoleCode,ctx);vm.runInContext(menuListenerCode,ctx);
  return {ctx,buttons,groups,els,element,actions,listeners,focus:()=>focused}
@@ -1290,14 +1290,14 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  console.log('PASS: push configuration only on visible Full Handoffs, bounded unavailable retries, explicit retry and authorization reset.');
 }
 {
- let tick,writes=0,reads=0,visible=false;
+ let tick,writes=0,reads=0,creatorTicks=0,visible=false;
  const c=vm.createContext({setInterval(fn,ms){assert.equal(ms,1000);tick=fn},canPoll:()=>visible,
   updatePulse:()=>writes++,refresh:()=>reads++,loading:false,nextPoll:0,tab:'dashboard',
-  relevantNative(){},refreshInfra(){},portalAdminAccess:()=>false,refreshPortalAccounts(){},relevantOwnerMaintenance(){}});
+  creatorRefreshPoll:{tick(){creatorTicks++}},relevantNative(){},refreshInfra(){},portalAdminAccess:()=>false,refreshPortalAccounts(){},relevantOwnerMaintenance(){}});
  const start=app.indexOf('setInterval(()=>{if(!canPoll())return;updatePulse();if(!loading');
  assert(start>=0);vm.runInContext(app.slice(start,app.indexOf("document.addEventListener('visibilitychange'",start)),c);
- for(let i=0;i<60;i++)tick();assert.equal(writes,0);assert.equal(reads,0);
- visible=true;tick();assert.equal(writes,1);assert.equal(reads,1);
+ for(let i=0;i<60;i++)tick();assert.equal(writes,0);assert.equal(reads,0);assert.equal(creatorTicks,0);
+ visible=true;tick();assert.equal(writes,1);assert.equal(reads,1);assert.equal(creatorTicks,1);c.loading=true;tick();assert.equal(creatorTicks,1);
  console.log('PASS: hidden/offline/closed control tick performs neither DOM writes nor reads; visible cadence retained.');
 }
 

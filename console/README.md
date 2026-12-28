@@ -3,7 +3,7 @@
 Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 
-The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation).
+The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile; an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. The additive Workflow migrations 0008 and 0009 must be verified before activating creator-aware Workers. After a marked state exists, only a marker-compatible release can be used for rollback.
 ## Task-local starting points
 Use the current Git blob hashes and open only the files for the requested change.
 - Canonical Console, legacy redirect and retired Pages fixtures: [pages-alias/README.md](pages-alias/README.md).

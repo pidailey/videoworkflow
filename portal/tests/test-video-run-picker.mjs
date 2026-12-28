@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {client} from '../../console/worker/studio-client.js';
+const start=client.indexOf('function videoRunPickerMarkup('),end=client.indexOf('function render(opened=',start);assert(start>=0&&end>start);
+const listeners={},documentListeners={},summary={tagName:'SUMMARY',focus(){doc.activeElement=summary}},doc={activeElement:null,addEventListener(type,fn){documentListeners[type]=fn}},rows=[{run:'run-a',topic:'One'},{run:'run-b',topic:'Two'}],focus=[];
+let hidden=false,rendered=0,hydrated=0;
+const buttons=rows.map((r,i)=>({dataset:{videoRunId:r.run,videoRunIndex:String(i)},focus(){doc.activeElement=this;focus.push(r.run)}}));
+const box={open:false,textContent:'',innerHTML:'',classList:{contains:()=>hidden,toggle:(k,v)=>{hidden=v}},contains:x=>x===summary||buttons.includes(x),querySelector:s=>s==='summary'?summary:null,querySelectorAll:()=>buttons,addEventListener:(n,fn)=>{listeners[n]=fn}};
+const ctx=vm.createContext({document:doc,$:id=>id==='#runSelect'?box:{},data:{workspace:{runs:rows}},runIndex:0,appOpen:true,tab:'dashboard',selectedNode:'node',esc:String,technicalRead:()=>true,consoleCreatorBadge:(r,pipeline,run,allowed,slot)=>'<span>'+run+'</span>',creatorBadges:{hydrate(){hydrated++},error(){}},render(){rendered++}});
+vm.runInContext(client.slice(start,end)+';renderVideoRunPicker(data.workspace.runs);wireVideoRunPicker($("#runSelect"));',ctx);
+assert(box.innerHTML.includes('<summary><span>One</span>'));assert(!box.innerHTML.includes('aria-label="Choose run"'));
+assert.equal((box.innerHTML.match(/data-video-run-index=/g)||[]).length,2);
+assert(box.innerHTML.includes('data-video-run-id="run-a" aria-pressed="true"'));
+assert(box.innerHTML.includes('data-video-run-id="run-b" aria-pressed="false"'));
+assert(!box.innerHTML.includes('<select'));
+function key(k){let prevented=false;listeners.keydown({key:k,preventDefault(){prevented=true}});assert(prevented)}
+key('ArrowDown');assert(box.open);assert.equal(doc.activeElement,buttons[0]);key('End');assert.equal(doc.activeElement,buttons[1]);key('Home');assert.equal(doc.activeElement,buttons[0]);key('Escape');assert(!box.open);assert.equal(doc.activeElement,summary);
+box.open=true;listeners.toggle();assert.equal(hydrated,1);documentListeners.click({target:{}});assert(!box.open);
+listeners.click({target:{closest:()=>({dataset:{videoRunIndex:'1',videoRunId:'old'}})}});assert.equal(rendered,0,'detached obsolete selection does not change run');
+box.open=true;listeners.click({target:{closest:()=>buttons[1]}});assert.equal(ctx.runIndex,1);assert.equal(ctx.selectedNode,null);assert.equal(rendered,1);assert(!box.open);assert.equal(doc.activeElement,summary);
+ctx.data.workspace.runs=[rows[1],rows[0]];listeners.click({target:{closest:()=>buttons[1]}});assert.equal(rendered,1,'same connected stale button index with changed run is rejected');
+ctx.tab='select';vm.runInContext('renderVideoRunPicker(data.workspace.runs)',ctx);assert(hidden);assert(!box.open);assert.equal(box.textContent,'');
+console.log('PASS emitted single Video run picker markup, keyboard, outside close, exact current selection and stale-index rejection.');

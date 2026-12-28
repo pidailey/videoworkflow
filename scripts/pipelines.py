@@ -23,6 +23,9 @@ AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse")
 LEGACY_MUSE = "Muse/Subhajit"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
+CREATION_INSTANCE = re.compile(r"[0-9a-f]{32}")
+STATE_FIELDS = {"schema", "pipeline", "run", "objective", "inputs", "revision",
+                "definition", "definition_sha256", "steps", "approvals", "events"}
 MAX_TEXT = 12000
 MAX_REPORT = 65536
 
@@ -163,7 +166,11 @@ def validate_inputs(definition, inputs):
     return inputs
 
 
-def initialize(definition, run, objective, inputs, quote, pipeline=None):
+def initialize(definition, run, objective, inputs, quote, pipeline=None, *, creation_instance=None):
+    # Used to replay a server-created public incarnation; the external CLI
+    # deliberately does not generate or accept this marker as a flag.
+    if creation_instance is not None and (not isinstance(creation_instance, str) or not CREATION_INSTANCE.fullmatch(creation_instance)):
+        fail("Invalid creation instance")
     validate_definition(definition)
     pipeline = pipeline or definition["id"]
     if pipeline != definition["id"]:
@@ -177,16 +184,24 @@ def initialize(definition, run, objective, inputs, quote, pipeline=None):
     validate_inputs(definition, inputs)
     text(quote, "owner quote", 4000)
     d = copy.deepcopy(definition)
-    return {"schema": 1, "pipeline": pipeline, "run": run, "objective": objective,
+    state = {"schema": 1, "pipeline": pipeline, "run": run, "objective": objective,
             "inputs": copy.deepcopy(inputs), "revision": 1, "definition": d,
             "definition_sha256": digest(canonical(d)),
             "steps": {s["id"]: {"state": "pending", "agent": None} for s in d["stages"]},
             "approvals": {}, "events": [{"revision": 1, "action": "create", "quote": quote}]}
+    if creation_instance is not None:
+        state["creation_instance"] = creation_instance
+    return state
 
 
 def validate_state(state):
     if not isinstance(state, dict) or state.get("schema") != 1:
         fail("Unsupported state schema")
+    expected_fields = STATE_FIELDS | ({"creation_instance"} if "creation_instance" in state else set())
+    if set(state) != expected_fields:
+        fail("Invalid state fields")
+    if "creation_instance" in state and (not isinstance(state["creation_instance"], str) or not CREATION_INSTANCE.fullmatch(state["creation_instance"])):
+        fail("Invalid creation instance")
     slug(state.get("pipeline"), "pipeline")
     slug(state.get("run"), "run")
     text(state.get("objective"), "objective")
@@ -239,6 +254,8 @@ def validate_state(state):
 
 def mutation(state, action, expected_revision, *, recorded=False, **payload):
     validate_state(state)
+    if "creation_instance" in payload:
+        fail("Creation instance is immutable")
     if type(expected_revision) is not int or expected_revision != state["revision"]:
         fail("Revision conflict")
     result = copy.deepcopy(state)

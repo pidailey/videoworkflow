@@ -110,7 +110,7 @@ def verify_run(root, pipeline, run, subset):
     # report digest must arise from the controller, not merely appear in state.
     first = state["events"][0]
     replay = initialize(state["definition"], run, state["objective"], state["inputs"],
-                        first["quote"], pipeline=pipeline)
+                        first["quote"], pipeline=pipeline, creation_instance=state.get("creation_instance"))
     for event in state["events"][1:]:
         action = event["action"]
         if action == "assign":
@@ -172,6 +172,8 @@ def validate(root, head, before=None, all_runs=False):
             if latest.get("agent") == "Muse/Subhajit" or any(
                     change["agent"] == "Muse/Subhajit" for change in latest.get("changes", [])):
                 raise PipelineError("New events require the canonical Muse agent")
+            if ("creation_instance" in new) != ("creation_instance" in old) or new.get("creation_instance") != old.get("creation_instance"):
+                raise PipelineError("Pinned creation instance changed")
             for key in ("schema", "pipeline", "run", "objective", "inputs", "definition", "definition_sha256"):
                 if new[key] != old[key]:
                     raise PipelineError("Pinned run metadata changed")

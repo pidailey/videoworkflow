@@ -57,6 +57,21 @@ class PipelineSDKTests(unittest.TestCase):
         self.assertNotIn("quote",c.pipeline_run("research","example")["state"]["events"][0])
         self.assertEqual([r.full_url for r,_ in o.calls][-1],DEFAULT_ORIGIN+"/api/pipelines/research/example")
 
+    def test_old_sdk_projects_marked_public_state_without_creator_data(self):
+        baseline=state()
+        marked=dict(baseline,creation_instance="0123456789abcdef"*2)
+        c,o=self.client(Response(READ_ONLY),Response({"state":baseline,"source_head":HEAD}),
+                        Response(READ_ONLY),Response({"state":marked,"source_head":HEAD}),
+                        Response(FULL),Response({"state":marked,"publication":"committed","source_head":HEAD,"execution_authorized":False}))
+        legacy=c.pipeline_run("research","example")
+        enhanced=c.pipeline_run("research","example")
+        self.assertEqual(enhanced,legacy)
+        self.assertNotIn("creation_instance",enhanced["state"])
+        created=c.create_pipeline_run("research","example","O",{"brief":"B"},"Q",confirmed=True,public_safe=True)
+        self.assertNotIn("creation_instance",created["state"])
+        request=next(req for req,_ in o.calls if req.get_method()=="POST")
+        self.assertNotIn("creation_instance",json.loads(request.data))
+
     def test_create_assign_approve_claim_complete(self):
         report="Sanitized public report"
         c,o=self.client(Response(FULL),mutation(1),Response(FULL),mutation(2,agent="ChatGPT"),

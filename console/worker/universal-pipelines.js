@@ -1,5 +1,7 @@
 // General pipeline state: independent canonical namespace, manual agent handoff only.
 import catalog from './pipeline-catalog.js';
+import {newCreationInstance,reserveRunCreator,finalizeRunCreator} from './run-creators-write.js';
+import {creatorCandidatePaths,projectRunCreator,readRunCreatorAvatar} from './run-creators-read.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const ids=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(x)&&!['__proto__','constructor'].includes(x);
@@ -50,7 +52,11 @@ function validateDefinition(d,pipeline){
 }
 function validateInputs(def,inputs){if(!obj(inputs))fail(400);const fields=new Map(def.inputFields.map(f=>[f.id,f]));for(const [k,v] of Object.entries(inputs)){const f=fields.get(k);if(!f||typeof v!=='string'||enc.encode(v).length>12000||v!==''&&!txt(v,12000)||f.required&&!v.trim())fail(400);if(f.type==='url'&&v.trim()){let u;try{u=new URL(v)}catch{fail(400)}if(!['https:','http:'].includes(u.protocol)||u.username||u.password)fail(400)}}for(const f of fields.values())if(f.required&&!txt(inputs[f.id],12000))fail(400)}
 async function checkState(s,pipeline,run){
- if(!keyed(s,['schema','pipeline','run','objective','inputs','revision','definition','definition_sha256','steps','approvals','events'])||s.schema!==1||s.pipeline!==pipeline||s.run!==run||!txt(s.objective,12000)||!Number.isSafeInteger(s.revision)||s.revision<1||s.revision>1000||!obj(s.steps)||!obj(s.approvals)||!Array.isArray(s.events)||s.events.length!==s.revision)fail(503);
+ // Optional public incarnation is opaque and immutable; existing v1 states
+ // without it remain valid. No creator identity is stored in canonical Git.
+ const fields=['schema','pipeline','run','objective','inputs','revision','definition','definition_sha256','steps','approvals','events'];
+ if(obj(s)&&Object.hasOwn(s,'creation_instance')){if(!hex(s.creation_instance,32))fail(503);fields.push('creation_instance')}
+ if(!keyed(s,fields)||s.schema!==1||s.pipeline!==pipeline||s.run!==run||!txt(s.objective,12000)||!Number.isSafeInteger(s.revision)||s.revision<1||s.revision>1000||!obj(s.steps)||!obj(s.approvals)||!Array.isArray(s.events)||s.events.length!==s.revision)fail(503);
  validateDefinition(s.definition,pipeline);if(await hash(canonical(s.definition))!==s.definition_sha256)fail(503);
  validateInputs(s.definition,s.inputs);
  const defs=new Map(s.definition.stages.map(d=>[d.id,d]));if(Object.keys(s.steps).length!==defs.size||Object.keys(s.steps).some(k=>!defs.has(k))||Object.keys(s.approvals).some(k=>!defs.has(k)))fail(503);
@@ -93,6 +99,22 @@ async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+
  if(!r.state||!Array.isArray(r.runTree?.entries)||r.runTree.entries.length>64||r.runTree.entries.filter(e=>e.name==='state.json'&&e.type==='blob'&&e.mode===33188&&e.object?.oid===r.state.oid).length!==1)fail(503);
  let s;try{s=JSON.parse(await blob(r.state))}catch{fail(503)}return {state:await checkState(s,pipeline,run),prefix}
 }
+// A current, checked canonical state proves the run instance and its original
+// creation payload. Do not expose the private ledger digest or account id.
+async function creatorMember(state){
+ if(!state||!hex(state.creation_instance,32))return null;
+ const genesis={...state,revision:1,steps:Object.fromEntries(state.definition.stages.map(s=>[s.id,{state:'pending',agent:null}])),approvals:{},events:[state.events[0]]};
+ return {pipeline:state.pipeline,run:state.run,creation_instance:state.creation_instance,state_sha256:await hash(canonical(genesis)+'\n')}
+}
+export async function resolveCurrentCreatorMember(env,pipeline,run,fetcher=fetch){
+ if(!ids(pipeline)||!ids(run)||!definitions.has(pipeline))return null;
+ const {oid:h}=await head(env,fetcher),{state}=await detail(env,fetcher,h,pipeline,run);
+ const member=await creatorMember(state);
+ return member&&(await head(env,fetcher)).oid===h?member:null
+}
+export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
+ return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(pipeline,run)=>resolveCurrentCreatorMember(env,pipeline,run,fetcher))
+}
 async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
  const done=state?Object.entries(state.steps).filter(([,v])=>v.state==='done'):[],targets=done.map(([id,v])=>({id,digest:v.report_sha256}));
  if(extraStep&&!targets.some(x=>x.id===extraStep))targets.push({id:extraStep,digest:null});
@@ -114,17 +136,37 @@ async function list(env,fetcher){
  const {oid:h}=await head(env,fetcher),r=(await graph(env,fetcher,'PipelineList',LIST,{tree:h+':pipeline-runs'})).repository;if(!repoOk(r))fail(503);
  if(r.root===null)return {catalog,runs:[],source_head:h};if(!Array.isArray(r.root?.entries)||r.root.entries.length>1000)fail(503);
  const out=[];for(const p of r.root.entries){if(!definitions.has(p.name))continue;if(p.type!=='tree'||p.mode!==16384||!Array.isArray(p.object?.entries)||p.object.entries.length>1000)fail(503);for(const run of p.object.entries)if(run.type==='tree'&&run.mode===16384&&runs(run.name)){if(out.length>=1000)fail(503);out.push({pipeline:p.name,run:run.name})}}
- return {catalog,runs:out,source_head:h}
+ // Only actual current run paths with a private verified candidate need a
+ // canonical state read. Historical runs never cause a remote detail fanout.
+ // Omitted metadata is explicit rather than falsely labeling a proved creator
+ // unknown when the bounded lookup cannot verify it on this response.
+ if(!env.WORKFLOW_DB)return {catalog,runs:out,source_head:h};
+ const {paths,partial:inventoryPartial}=await creatorCandidatePaths(env.WORKFLOW_DB);
+ const candidates=out.filter(x=>paths.has(x.pipeline+'/'+x.run));let partial=inventoryPartial||candidates.length>12;
+ if(!inventoryPartial)for(const r of out)if(!paths.has(r.pipeline+'/'+r.run))r.creator=null;
+ const chosen=candidates.slice(0,12);
+ for(let i=0;i<chosen.length;i+=3)await Promise.all(chosen.slice(i,i+3).map(async r=>{
+  try{
+   const {state}=await detail(env,fetcher,h,r.pipeline,r.run);
+   const creator=await projectRunCreator(env.WORKFLOW_DB,await creatorMember(state));
+   if(creator===undefined||!state)partial=true;else r.creator=creator
+  }catch{partial=true}
+ }));
+ if(chosen.length&&(await head(env,fetcher)).oid!==h){for(const r of out)delete r.creator;partial=true}
+ return {catalog,runs:out,source_head:h,...(partial?{creator_metadata_partial:true}:{})}
 }
 function to64(s){const bytes=enc.encode(s);let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(raw)}
-export async function pipelineTransition(state,pipeline,run,b){
+export async function pipelineTransition(state,pipeline,run,b,creationInstance=null){
  if(!obj(b)||b.confirmed!==true||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<0)fail(400);
  const action=b.action,base=['action','confirmed','expected_revision'];
+ // Fifth argument is trusted server creation metadata, never a request field.
+ if(creationInstance!==null&&(!hex(creationInstance,32)||action!=='create'))fail(400);
+ if(state&&Object.hasOwn(state,'creation_instance')&&!hex(state.creation_instance,32))fail(503);
  if(['create','complete','approve'].includes(action)){if(b.public_safe!==true)fail(400);base.push('public_safe')}
  if(action==='create'){
   if(!(keyed(b,[...base,'objective','inputs','quote'])||pipeline==='builder'&&keyed(b,[...base,'objective','inputs','quote','definition']))||!txt(b.objective,12000)||!txt(b.quote,4000))fail(400);
   if(state||b.expected_revision!==0)fail(409);const definition=structuredClone(b.definition??definitions.get(pipeline));if(Object.hasOwn(b,'definition')&&(!obj(b.definition)||!ids(b.definition.id)||!b.definition.id.startsWith('custom-')||b.definition.id.length<=7))fail(400);try{validateDefinition(definition,pipeline)}catch{fail(Object.hasOwn(b,'definition')?400:503)}validateInputs(definition,b.inputs);
-  return {state:{schema:1,pipeline,run,objective:b.objective,inputs:b.inputs,revision:1,definition,definition_sha256:await hash(canonical(definition)),steps:Object.fromEntries(definition.stages.map(s=>[s.id,{state:'pending',agent:null}])),approvals:{},events:[{revision:1,action:'create',quote:b.quote}]}}
+  return {state:{schema:1,pipeline,run,objective:b.objective,inputs:b.inputs,revision:1,...(creationInstance===null?{}:{creation_instance:creationInstance}),definition,definition_sha256:await hash(canonical(definition)),steps:Object.fromEntries(definition.stages.map(s=>[s.id,{state:'pending',agent:null}])),approvals:{},events:[{revision:1,action:'create',quote:b.quote}]}}
  }
  if(!state||state.revision!==b.expected_revision||state.revision>=1000)fail(409);const s=structuredClone(state),rev=s.revision+1;let event={revision:rev,action},report;
  if(action==='assign'){
@@ -184,18 +226,35 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
    const scope={pipeline,run,revision:state.revision,source_head:h};
    if(reportStep)return json({...scope,step:reportStep,report:reports.get(reportStep),sha256:state.steps[reportStep].report_sha256});
    if(view)return json({...scope,view,data:projectView(state,view,reports)});
-   return json({state,source_head:h})
+   let creator;
+   if(env.WORKFLOW_DB){
+    const member=await creatorMember(state);
+    creator=await projectRunCreator(env.WORKFLOW_DB,member);
+    if(member&&creator!==undefined&&(await head(env,fetcher)).oid!==h)creator=undefined
+   }
+   if(!await auth.recheck(false))fail(403);
+   return json({state,source_head:h,...(creator!==undefined?{creator}:{})})
   }
-  const q=await pipelineTransition(state,pipeline,run,body);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
+  const creationInstance=body?.action==='create'?newCreationInstance():null;
+  const q=await pipelineTransition(state,pipeline,run,body,creationInstance);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
   if(!await auth.recheck(true))fail(403);
   if(q.unchanged)return json({state,publication:'unchanged',source_head:h,execution_authorized:false});
   const stateText=canonical(q.state)+'\n';if(enc.encode(stateText).length>500000)fail(400);
+  let creatorReceipt=null;
+  if(creationInstance!==null){
+   if(q.state.creation_instance!==creationInstance)fail(503);
+   const principal=typeof auth.creation==='function'?await auth.creation():null;
+   if(!principal||!await auth.recheck(true))fail(403);
+   creatorReceipt={pipeline,run,instance:creationInstance,baseHead:h,stateDigest:await hash(stateText)};
+   if(!await reserveRunCreator(env.WORKFLOW_DB,creatorReceipt,principal)||!await auth.recheck(true))fail(403);
+  }
   const additions=[{path:prefix+'/state.json',contents:to64(stateText)}];
   if(q.report)additions.push({path:prefix+'/'+q.report.path,contents:to64(q.report.text)});
   const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
   if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
   const verify=(await graph(env,fetcher,'PipelineVerify',VERIFY,{commit:c.oid,state:c.oid+':'+prefix+'/state.json',report:c.oid+':'+prefix+'/'+(q.report?.path||'state.json')})).repository;
   if(!repoOk(verify)||verify.commit?.oid!==c.oid||verify.commit.parents?.nodes?.length!==1||verify.commit.parents.nodes[0].oid!==h||await blob(verify.state)!==stateText||q.report&&await blob(verify.report,65536)!==q.report.text)fail(503);
+  if(creatorReceipt&&!await finalizeRunCreator(env.WORKFLOW_DB,creatorReceipt,c.oid))fail(503);
   if(!await auth.recheck(true))fail(403);return json({state:q.state,publication:'committed',source_head:c.oid,execution_authorized:false});
  }catch(e){const s=e instanceof Issue?e.status:503;return json({error:s===409?'Exact state changed or action unavailable; refresh.':s===403?'Access denied.':s===404?'Pipeline or run not found.':s===400?'Invalid pipeline action.':'Pipeline unavailable or write outcome unconfirmed; refresh before retry.'},s)}
 }

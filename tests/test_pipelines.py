@@ -52,6 +52,67 @@ class UniversalWorkflowTests(unittest.TestCase):
                     pending.pop(id)
                 self.assertTrue(all(v["state"] == "done" for v in s["steps"].values()))
 
+    def test_optional_opaque_creation_instance_contract(self):
+        legacy = self.make()
+        self.assertNotIn("creation_instance", legacy)
+        marker = "0123456789abcdef" * 2
+        d = DEFS[0]
+        state = p.initialize(d, "test-run", "Test objective", sample(d),
+                             "Owner confirms synthetic test", creation_instance=marker)
+        self.assertEqual(state["creation_instance"], marker)
+        step = next(s for s in d["stages"] if not s["dependsOn"])
+        sid = step["id"]
+        for bad in ("", "a"*31, "a"*33, "A"*32, "g"*32, "a"*32+"\n", 7, {}, [], True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(p.PipelineError):
+                    p.initialize(d, "test-run", "Objective", sample(d), "Quote", creation_instance=bad)
+        for bad in (None, "", "a"*31, "A"*32, "g"*32, 7, {}):
+            with self.subTest(invalid_state=bad):
+                with self.assertRaises(p.PipelineError):
+                    p.validate_state(dict(state, creation_instance=bad))
+        with self.assertRaises(p.PipelineError):
+            p.validate_state(dict(state, creator_email="synthetic@example.invalid"))
+        for before in (legacy, state):
+            with self.assertRaises(p.PipelineError):
+                self.action(before, "assign", changes=[{"step":sid,"agent":"Muse"}], creation_instance=marker)
+            updated = self.action(before, "assign", changes=[{"step":sid,"agent":"Muse"}])
+            self.assertEqual(updated.get("creation_instance"), before.get("creation_instance"))
+            self.assertEqual("creation_instance" in updated, "creation_instance" in before)
+            self.assertEqual(self.action(updated, "assign", changes=[{"step":sid,"agent":"Muse"}]), updated)
+        state = self.action(state, "assign", changes=[{"step":sid,"agent":"Muse"}])
+        if step["approvalRequired"]:
+            state = self.action(state, "approve", step=sid, quote="Owner approves")
+        state = self.action(state, "claim", step=sid, agent="Muse")
+        state = self.action(state, "release", step=sid, agent="Muse")
+        if step["approvalRequired"]:
+            state = self.action(state, "approve", step=sid, quote="Owner reapproves")
+        state = self.action(state, "claim", step=sid, agent="Muse")
+        state = self.action(state, "complete", step=sid, agent="Muse", report="Evidence")
+        self.assertEqual(state["creation_instance"], marker)
+        self.assertTrue(all("creation_instance" not in event for event in state["events"]))
+
+    def test_local_cli_legacy_init_and_marked_run_preservation(self):
+        marker="0123456789abcdef"*2
+        d=DEFS[0]
+        step=next(v["id"] for v in d["stages"] if not v["dependsOn"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"pipelines").mkdir()
+            (root/"pipelines/catalog.json").write_bytes(CATALOG.read_bytes())
+            cli=[sys.executable,str(ROOT/"scripts/pipelines.py"),"--root",tmp]
+            def run(command,name,*args):
+                result=subprocess.run(cli+[command,"--pipeline",d["id"],"--run",name,*args],text=True,capture_output=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                return json.loads(result.stdout)
+            legacy=run("init","legacy","--objective","Synthetic","--inputs",json.dumps(sample(d)),"--quote","Owner confirms","--confirmed","--public-safe")
+            self.assertNotIn("creation_instance",legacy)
+            # Model an already-verified browser-created run on local disk.
+            marked=p.initialize(d,"marked","Synthetic",sample(d),"Owner confirms",creation_instance=marker)
+            p.save_json(root/"pipeline-runs"/d["id"]/"marked"/"state.json",marked)
+            assigned=run("assign","marked","--expect-revision","1","--confirmed","--changes",json.dumps([{"step":step,"agent":"Muse"}]))
+            self.assertEqual(assigned["creation_instance"],marker)
+            self.assertEqual(run("status","marked")["creation_instance"],marker)
+
     def test_legacy_muse_journal_and_new_writes(self):
         s = self.make()
         step = next(x["id"] for x in s["definition"]["stages"] if not x["dependsOn"])

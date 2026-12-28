@@ -141,6 +141,10 @@ jobs:
         run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-universal-portal.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","console_ui","docs"]'), needs.classify.outputs.scope) }}
+      - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-run-creators-read.mjs
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+      - run: node portal/tests/test-creator-badge.mjs && node portal/tests/test-video-run-picker.mjs && node console/scripts/test-creator-refresh-cadence.mjs
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-agent-icons.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-release-packages.mjs
