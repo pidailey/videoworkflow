@@ -3,7 +3,7 @@
 Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 
-The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has nine domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation).
+The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation).
 ## Task-local starting points
 Use the current Git blob hashes and open only the files for the requested change.
 - Canonical Console, legacy redirect and retired Pages fixtures: [pages-alias/README.md](pages-alias/README.md).

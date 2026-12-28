@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {createWorkflowPicker,consoleWorkflowChoices,resolveConsoleWorkflowView,consoleWorkflowViewUrl} from '../worker/workflow-picker.js';
+import {pipelineLabels,pipelineNavigation} from '../worker/pipeline-navigation.js';
+import {client} from '../worker/studio-client.js';
+import {page} from '../worker/studio-page.js';
+import {css} from '../worker/studio-style.js';
+const video=['dashboard','handoffs','assignments','recovery','qa','review'];
+assert.match(css,/#workflow-shell \.workflow-start\{[^}]*margin:-7px 0 0 clamp\(0px,6%,80px\);padding:0 0 32px/);
+assert.match(css,/#workflow-shell \.workflow-start-icon\{[^}]*width:34px;height:34px[^}]*margin:0 0 18px/);
+assert.match(css,/@media\(max-width:760px\)\{#workflow-shell \.workflow-start\{margin-left:0;margin-top:2px;padding:0 0 28px\}\}/);
+assert.equal(resolveConsoleWorkflowView('/','?app=pidailey',video,pipelineNavigation).tab,'select');
+for(const view of ['dashboard','assignments','api','users','pipeline:software:dashboard','pipeline:software:assignments'])assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view='+encodeURIComponent(view),video,pipelineNavigation),{tab:view,normalize:false});
+assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:software:controls',video,pipelineNavigation),{tab:'pipeline:software:dashboard',normalize:true});
+assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:unknown:dashboard',video,pipelineNavigation),{tab:'select',normalize:true});
+assert.equal(consoleWorkflowViewUrl('select'),'/?app=pidailey');assert.equal(consoleWorkflowViewUrl('pipeline:software:dashboard'),'/?app=pidailey&view=pipeline%3Asoftware%3Adashboard');
+const roleCtx=vm.createContext({monitorAccess:()=>roleCtx.role!=='none',role:'full'});
+const va=client.indexOf('const workflowTabs='),vb=client.indexOf('\n\nfunction technicalAccounts',va);
+vm.runInContext(client.slice(va,vb)+';this.allowed=viewAllowed;',roleCtx);
+assert.equal(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed).length,Object.keys(pipelineLabels).length+1);
+roleCtx.role='none';assert.equal(roleCtx.allowed('select'),true);assert.deepEqual(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed),[{id:'video',label:'Video',target:'dashboard'}]);roleCtx.role='full';
+class Style{constructor(){this.map=new Map()}getPropertyValue(k){return this.map.get(k)?.[0]||''}getPropertyPriority(k){return this.map.get(k)?.[1]||''}setProperty(k,v,p=''){this.map.set(k,[v,p])}removeProperty(k){this.map.delete(k)}}
+const doc={activeElement:null,visibilityState:'visible',documentElement:{style:new Style()},body:{style:new Style()},events:new Map(),addEventListener(k,f,o){assert(!this.events.has(k),k);this.events.set(k,{f,o})},removeEventListener(k,f){assert.equal(this.events.get(k)?.f,f);this.events.delete(k)}};
+doc.documentElement.style.setProperty('scroll-behavior','smooth');doc.body.style.setProperty('position','relative','important');
+const restored=[],win={scrollX:9,scrollY:701,scrollTo(x,y){assert.equal(doc.documentElement.style.getPropertyValue('scroll-behavior'),'auto');restored.push([x,y]);this.scrollX=x;this.scrollY=y},addEventListener(){}};
+function node(id){
+ return {id,hidden:false,inert:false,disabled:false,nodeType:1,attrs:{},children:[],dataset:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]},focus(){doc.activeElement=this},contains(x){return this===x||this.children.includes(x)},addEventListener(){},scrollTop:0,scrollHeight:900,clientHeight:330};
+}
+const ids=['workflow-select-panel','workflow-select-toggle','workflow-select-options','workflow-select-backdrop','workflow-select-close','workflow-shell'];
+const els=Object.fromEntries(ids.map(id=>['#'+id,node(id)])),$=id=>els[id];
+els['#workflow-select-panel'].hidden=true;els['#workflow-select-panel'].inert=true;els['#workflow-select-backdrop'].hidden=true;
+const list=els['#workflow-select-options'],close=els['#workflow-select-close'],trigger=els['#workflow-select-toggle'],shell=els['#workflow-shell'];
+Object.defineProperty(list,'innerHTML',{get(){return this.raw||''},set(html){this.raw=html;this.children=[...html.matchAll(/<button[^>]*data-console-workflow-choice="([^"]+)" data-workflow-revision="([^"]+)" aria-pressed="([^"]+)"/g)].map(m=>{const n=node(m[1]);n.dataset.consoleWorkflowChoice=m[1];n.dataset.workflowRevision=m[2];n.attrs['aria-pressed']=m[3];return n})}});
+els['#workflow-select-panel'].contains=x=>x===close||x===list||list.contains(x);
+const lockA=client.indexOf('var sectionScrollLock,sectionTouchY;'),lockB=client.indexOf('function setSectionMenu(',lockA);
+const lockCtx=vm.createContext({$,document:doc,window:win});vm.runInContext(client.slice(lockA,lockB)+';this.lock=setSectionScrollLock;',lockCtx);
+let allowed=true,selected='software',choicesMade=[],closedOther=0;
+const picker=createWorkflowPicker({$,document:doc,window:win,esc:s=>String(s).replaceAll('"','&quot;').replaceAll('<','&lt;'),choices:()=>consoleWorkflowChoices(pipelineLabels,roleCtx.allowed),eligible:()=>allowed,selected:()=>selected,choose:t=>choicesMade.push(t),closeOther:()=>closedOther++,lock:lockCtx.lock});
+picker.bind();picker.sync();const landing=picker.startMarkup();
+assert(landing.includes('Getting started')&&landing.includes('Select a flow to begin.'));assert.equal((landing.match(/data-console-workflow-choice=/g)||[]).length,Object.keys(pipelineLabels).length+1);
+assert(picker.open());assert.equal(closedOther,1);assert(shell.inert);assert.equal(els['#workflow-select-panel'].inert,false);assert.equal(trigger.attrs['aria-expanded'],'true');assert.equal(doc.activeElement.id,'software');
+assert.equal(doc.body.style.getPropertyValue('position'),'fixed');assert.equal(doc.body.style.getPropertyValue('top'),'-701px');
+assert(picker.open());assert.equal(closedOther,1);
+lockCtx.lock(false,'navigation');assert.equal(doc.body.style.getPropertyValue('position'),'fixed','left drawer cannot release right lock');
+function wheel(target,dy){let stopped=false;doc.events.get('wheel').f({target,deltaY:dy,preventDefault(){stopped=true}});return stopped}
+assert(wheel(node('outside'),40));assert(wheel(list.children[0],-40));assert(!wheel(list.children[0],40));list.scrollTop=570;assert(wheel(list.children[0],40));assert(!wheel(list.children[0],-40));
+const evt=key=>({key,preventDefault(){this.prevented=true}});doc.activeElement=list.children.at(-1);let e=evt('Tab');assert(picker.key(e)&&e.prevented);assert.equal(doc.activeElement,close);
+doc.activeElement=close;e=evt('Tab');e.shiftKey=true;assert(picker.key(e)&&e.prevented);assert.equal(doc.activeElement,list.children.at(-1));
+e=evt('Home');assert(picker.key(e)&&e.prevented);assert.equal(doc.activeElement,list.children[0]);
+e=evt('Escape');assert(picker.key(e)&&e.prevented);assert.equal(doc.activeElement,trigger);assert.equal(shell.inert,false);assert.equal(doc.body.style.getPropertyValue('position'),'relative');assert.equal(doc.body.style.getPropertyPriority('position'),'important');assert.deepEqual(restored,[[9,701]]);
+assert(picker.open());picker.outside({target:node('outside')});assert(!picker.openNow());assert.equal(doc.activeElement,trigger);
+const row=list.children.find(x=>x.id==='software');assert(picker.open());assert(picker.pick(row.id,row.dataset.workflowRevision));assert.deepEqual(choicesMade,['pipeline:software:dashboard']);assert(!picker.openNow());
+picker.clear();allowed=false;assert(!picker.open());assert(!picker.pick(row.id,row.dataset.workflowRevision));assert(trigger.hidden);assert.equal(list.innerHTML,'');
+allowed=true;roleCtx.role='none';picker.sync();assert.equal((picker.startMarkup().match(/data-console-workflow-choice=/g)||[]).length,1);assert(!picker.pick('software',list.children[0].dataset.workflowRevision));
+assert(page.includes('id="profiles"')&&page.includes('class="sidebar-profile-icon"'));assert.match(page,/<section id="workflow-select-panel"[^>]*role="dialog" aria-modal="true"[^>]*hidden inert>/);
+console.log('PASS: real Console picker model/authorized choices, no-selection route, exact owner-scoped scroll lock, focus/Tab/Escape/outside, stale-choice rejection and Video-only None access.');

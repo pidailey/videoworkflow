@@ -30,7 +30,9 @@ assert.equal(source.split('behavior:sectionScrollBehavior()').length,3,'smooth s
 const motionCss=css.slice(css.indexOf('/* Restrained interaction motion:'));
 assert(motionCss.includes('prefers-reduced-motion:no-preference'));
 assert(motionCss.includes('prefers-reduced-motion:reduce'));
-assert(motionCss.includes('display var(--console-motion-drawer) allow-discrete'));
+assert(motionCss.includes('transition:transform .30s cubic-bezier(.22,.8,.25,1),visibility .30s'));
+assert(motionCss.includes('.sidebar[data-menu-open="true"]{transform:translateX(0);visibility:visible}'));
+assert(motionCss.includes('display .30s allow-discrete'));
 assert(motionCss.includes('pointer-events:none'));
 assert(motionCss.includes('@starting-style'));
 assert(!motionCss.includes('transition:all'));

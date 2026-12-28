@@ -1,6 +1,6 @@
 # Unified pipelines
 
-Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has nine domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
+Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has seven domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
 
 ## Domains
 
@@ -29,17 +29,15 @@ Video retains its native controller and existing run/artifact paths. The other 2
 
 ## Framework navigation
 
-Both Console and Workflow use the same nine-view structure for all 21 frameworks. Console retains its existing navigation. The approved Workflow portal starts without a selection; open the header chevrons or the matching empty-state icon to select/switch a framework. Only its nine links appear (Video starts at Runs; others at Dashboard). Refresh retains selection, reload/sign-out clears it. With a framework selected but no run, all nine links remain available with honest empty states. The former generic Controls route is compatibility only.
+Both Console and Workflow use the same seven-view structure for all 21 frameworks. On a fresh approved workspace entry without a selected framework, choose a workflow using the header selector or the getting-started list. Only that framework's links appear (Portal Video starts at Runs; other frameworks at Dashboard). Portal Video retains Runs and Assignments plus five supplementary views. A selected framework without a run still exposes its views with honest empty states. The separate Live and Agents tabs were removed because actual run activity, assigned agents and gated controls are available in the selected-run summary or Assignments. The existing scoped backend and CLI views, including Agents, remain compatible.
 
 | Video equivalent | Other framework function |
 |---|---|
-| Pipeline | Create/select a run; inspect inputs, definition, dependencies and current revision. |
-| Live | Current authorized run status, readiness, progress and refresh. |
+| Pipeline / Dashboard | Create or select a run; inspect inputs, definition, dependencies, revision, current stage status and recorded agent identities. Preserve eligible approval, claim and completion controls for universal runs. |
 | Handoffs | Actual dependency and stage-to-agent handoff record; no automatic dispatch. |
 | Assignments | Review and batch-confirm pending-stage agent selections. |
 | Recovery | Identify actual blockers; explicitly release an eligible claim at the reviewed revision, requeue and invalidate its approval. |
 | Quality | Inspect pinned criteria, approvals and actual verified report evidence. |
-| Agents | See recorded assigned agents and their stage states; no inferred availability. |
 | Review | Inspect revision/event history and actual approval gates; explicit approvals only. |
 | Analytics | Derive counts and progress from canonical run states; provider-specific telemetry is unavailable without verified configuration. |
 
@@ -96,7 +94,7 @@ For a selected run, GET `/api/pipelines/<pipeline>/<run>/<view>` supports `agent
 
 Do not interpret a run, assignment, approval or report as blanket authorization for external spending, sending, posting, deployments, provider operation or accessing private records. Every consequential action remains separately authorized. Defensive security reviews require explicit scope; do not operate on third-party targets without permission. Audio/media must be original, public domain or supplied/authorized for the intended use. Provider connections are not simulated.
 
-Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 9 Console/Portal view routes (both empty and populated states), heading/label parity, Portal initial empty selection, switching, refresh/reload, desktop/mobile navigation, global role-filtered controls, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
+Before release: verify catalog schema and dependency DAGs, all 20 generic domain CRUD/assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 7 Console/Portal run-view routes (both empty and populated states), heading/label parity, Portal initial empty selection, switching, refresh/reload, desktop/mobile navigation, global role-filtered controls, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
 
 ### CI and isolation
 
