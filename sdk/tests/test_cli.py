@@ -342,6 +342,7 @@ class CLITests(unittest.TestCase):
 
     def test_tty_spinner_rotates_and_clears_on_success_and_error(self):
         import time
+        import os
         class Terminal(io.StringIO):
             def isatty(self):
                 return True
@@ -350,20 +351,20 @@ class CLITests(unittest.TestCase):
             calls = []
             def request():
                 calls.append(True)
-                time.sleep(0.15)
+                time.sleep(0.26)
                 if raises:
                     raise RequestTimeoutError("synthetic")
                 return "ok"
-            with contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out), patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1", "PIDAILEY_OUTPUT": "", "PIDAILEY_REDUCED_MOTION": ""}):
                 if raises:
                     with self.assertRaises(RequestTimeoutError):
                         cli._spinner(request)
                 else:
                     self.assertEqual(cli._spinner(request), "ok")
             self.assertEqual(calls, [True])
-            self.assertTrue(out.getvalue().startswith("\r|"))
-            self.assertIn("\r/", out.getvalue())
-            self.assertTrue(out.getvalue().endswith("\r \r"))
+            self.assertTrue(out.getvalue().startswith("\rOo:......  Connecting to Workflow"))
+            self.assertIn("\roO.......  Connecting to Workflow", out.getvalue())
+            self.assertTrue(out.getvalue().endswith("\r" + " " * 33 + "\r"))
 
     def test_non_tty_spinner_never_retries_and_never_animates(self):
         out = io.StringIO()

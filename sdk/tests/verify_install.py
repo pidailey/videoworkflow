@@ -5,14 +5,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-version=sys.argv[1] if len(sys.argv)>1 else "1.3.3"
+version=sys.argv[1] if len(sys.argv)>1 else "1.4.0"
 assert m.version("pidailey")==version
 assert m.packages_distributions()["pidailey_workflow"]==["pidailey"], "Ambiguous import package ownership"
 for old in ("pidailey-workflow","subhajit-workflow"):
     try: m.distribution(old)
     except m.PackageNotFoundError: pass
     else: raise AssertionError("Legacy distribution remains: "+old)
-assert not m.requires("pidailey")
+reqs=m.requires("pidailey")
+assert len(reqs)==1 and reqs[0].replace(" ","") in ("keyring<26,>=25","keyring>=25,<26")
+assert m.version("keyring").split(".")[0]=="25"
 import pidailey_workflow
 from pidailey_workflow.client import USER_AGENT
 assert USER_AGENT.startswith("pidailey/"+version+" ")

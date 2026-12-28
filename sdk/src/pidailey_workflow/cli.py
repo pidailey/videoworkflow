@@ -1,14 +1,15 @@
 """Command-line interface for the Pidailey Workflow Python package."""
 
 import argparse
-import json
+import getpass
+import os
 import shlex
 import sys
-import threading
-from itertools import cycle
+import warnings
 
 from .client import WorkflowClient
-from . import pipeline_cli, module_cli
+from .session_store import open_session_store, SessionStoreError
+from . import pipeline_cli, module_cli, terminal_ui, guided_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -22,6 +23,7 @@ _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments
 _FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
+_SIGN_OUT = 3
 
 
 def _parser():
@@ -32,7 +34,7 @@ def _parser():
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("help", help="Show command descriptions and examples.")
     sub.add_parser("readiness", help="Check public portal readiness without signing in.")
-    sub.add_parser("login", help="Open an interactive session; tokens stay in memory.")
+    sub.add_parser("login", help="Sign in or restore a saved session and open interactive commands.")
     sub.add_parser("workspace", help="Sign in and show workspace status and shared runs.")
     sub.add_parser("list-runs", help="Sign in and list available shared run summaries.")
     status = sub.add_parser("status", aliases=["run"], help="Show one shared run (Read only or Full).")
@@ -71,78 +73,64 @@ def _parser():
         if name != "revoke-user":
             action.add_argument("access", choices=("full", "read_only", "none"))
     pipeline_cli.register(sub)
-    sub.add_parser("logout", help="Explain how to end an interactive session.")
+    sub.add_parser("logout", help="Revoke and remove the saved CLI session.")
     return parser
 
 
-def _spinner(call, *args):
-    """Animate only an actual TTY with portable ASCII; leave pipes unchanged."""
-    out = sys.stdout
+def _spinner(call, *args, label="Connecting to Workflow", **kwargs):
+    return terminal_ui.spinner(call, *args, label=label, **kwargs)
+
+
+def _tty_input():
     try:
-        tty = out.isatty()
+        return sys.stdin.isatty()
     except (AttributeError, OSError, ValueError):
-        tty = False
-    if not tty:
-        return call(*args)
+        return False
+
+
+class _SecureInputUnavailable(WorkflowError):
+    pass
+
+
+def _secret(prompt):
+    # Explicit redirected input remains supported for existing scripts. The
+    # terminal path must never fall back to an echoing password prompt.
+    if not _tty_input():
+        return input(prompt)
     try:
-        out.write("\r|")
-        out.flush()
-    except (OSError, ValueError):
-        return call(*args)
-
-    stopped = threading.Event()
-
-    def rotate():
-        try:
-            for frame in cycle(("/", "-", "\\", "|")):
-                if stopped.wait(0.12):
-                    return
-                out.write("\r" + frame)
-                out.flush()
-        except (OSError, ValueError):
-            return
-
-    worker = threading.Thread(target=rotate, daemon=True)
-    try:
-        try:
-            worker.start()
-        except RuntimeError:
-            # Terminals/interpreters without threads still submit exactly once.
-            stopped.set()
-        return call(*args)
-    finally:
-        stopped.set()
-        if worker.ident is not None:
-            worker.join(timeout=0.5)
-        if not worker.is_alive():
-            try:
-                out.write("\r \r")
-                out.flush()
-            except (OSError, ValueError):
-                pass
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(prompt)
+    except (getpass.GetPassWarning, OSError):
+        raise _SecureInputUnavailable() from None
 
 
 def _authenticate(client):
     email = input("Email: ").strip()
-    password = input("Password: ")
+    password = _secret("Password: ")
     try:
-        challenge = _spinner(client.begin_login, email, password)
+        challenge = _spinner(client.begin_login, email, password, label="Requesting verification code")
     finally:
         del password
-    code = input("CODE: ").strip()
+    code = _secret("CODE: ").strip()
     try:
-        _spinner(client.verify, challenge, code)
+        _spinner(client.verify, challenge, code, label="Verifying sign-in")
     finally:
         del code, challenge
 
 
 def _json(value):
-    print(json.dumps(value, indent=2, ensure_ascii=True))
+    terminal_ui.emit(value)
 
 
 def _report_error(exc):
-    if isinstance(exc, InvalidCredentialsError):
-        message = exc.code
+    if isinstance(exc, _SecureInputUnavailable):
+        message = "Secure password input unavailable. Use a private compatible terminal."
+    elif isinstance(exc, InvalidCredentialsError):
+        message = ({"EMAIL_NOT_REGISTERED": "That email is not registered. Create your account first.",
+                    "INCORRECT_PASSWORD": "Incorrect password. Please try again.",
+                    "INVALID_CREDENTIALS": "Sign-in was not accepted. Check your details and account status."}.get(exc.code, "Sign-in was not accepted.")
+                   if terminal_ui.is_interactive(sys.stderr) else exc.code)
     elif isinstance(exc, InvalidVerificationCodeError):
         message = "The verification code is invalid or expired. Request a new code."
     elif isinstance(exc, AccessDeniedError):
@@ -174,7 +162,7 @@ def _report_error(exc):
         message = "Invalid input."
     else:
         message = "Workflow request failed."
-    print(message, file=sys.stderr, flush=True)
+    terminal_ui.message(message, kind="error", stream=sys.stderr)
 
 
 def _approved_workspace(client):
@@ -187,7 +175,7 @@ def _approved_workspace(client):
 
 
 def _confirm(message):
-    print(message, flush=True)
+    terminal_ui.message(message, kind="warning")
     if input("Type CONFIRM to continue: ") != "CONFIRM":
         print("Cancelled without changes.")
         return False
@@ -215,13 +203,13 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     # before their scoped GET. Do not duplicate the preflight in interactive
     # mode. Initial authentication and post-confirmation mutation checks remain.
     if workspace is None and command not in _SCOPED_READS:
-        workspace = _approved_workspace(client)
+        workspace = _spinner(_approved_workspace, client, label="Refreshing access")
     if workspace is not None and command in _FULL_COMMANDS and workspace["access"] != "full":
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
     if command in module_cli.INTERNAL_READS:
-        _json(module_cli.scoped_catalog(client,command,options.pipeline))
+        _json(_spinner(module_cli.scoped_catalog, client, command, options.pipeline, label="Loading workflow"))
         return 0
     if command in pipeline_cli.COMMANDS:
         return pipeline_cli.execute(client, command, options, _confirm, _json)
@@ -238,18 +226,18 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     elif command == "assignments":
         _json(assignment_rows(workspace, run))
     elif command == "resources":
-        _json(client.resources())
+        _json(_spinner(client.resources, label="Loading resource usage"))
     elif command == "plan":
-        _json(client.assignment_plan(run))
+        _json(_spinner(client.assignment_plan, run, label="Loading assignment plan"))
     elif command == "draft":
         if not _confirm(f"Create or refresh your {options.format} shadow draft? No canonical run is created."):
             return 1
-        _json(client.create_assignment_draft(options.format, confirmed=True))
+        _json(_spinner(client.create_assignment_draft, options.format, confirmed=True, label="Creating reviewed draft"))
     elif command == "assign":
         if not _confirm(f"Save {options.agent} for {options.run}/{options.step} "
                         f"(plan {options.plan_revision}, source {options.source_revision})? No agent is dispatched."):
             return 1
-        _json(client.assign_agent(options.run, options.step, options.agent,
+        _json(_spinner(client.assign_agent, options.run, options.step, options.agent, label="Saving reviewed choice",
                                  expected_plan_revision=options.plan_revision,
                                  expected_source_revision=options.source_revision,
                                  **({"expected_source_review": options.source_review} if options.source_review else {}),
@@ -261,7 +249,7 @@ def _action(client, command, run=None, *, workspace=None, options=None):
                         f"(source revision {options.source_revision})? No agent is dispatched."):
             return 1
         try:
-            result = client.assign_live_agent(options.run, options.step, agent,
+            result = _spinner(client.assign_live_agent, options.run, options.step, agent, label="Recording confirmed handoff",
                                               expected_source_revision=options.source_revision,
                                               expected_source_review=options.source_review, confirmed=True)
         except (TransportError, ProtocolError, HTTPStatusError) as exc:
@@ -270,7 +258,7 @@ def _action(client, command, run=None, *, workspace=None, options=None):
             raise
         _json(result)
     elif command == "users":
-        _json(client.list_users(options.status, after=options.after))
+        _json(_spinner(client.list_users, options.status, after=options.after, label="Loading accounts"))
     elif command in ("approve-user", "set-user-access", "revoke-user"):
         action = {"approve-user": "approve", "set-user-access": "access", "revoke-user": "revoke"}[command]
         access = getattr(options, "access", None)
@@ -278,21 +266,37 @@ def _action(client, command, run=None, *, workspace=None, options=None):
                        + (f", role {access}" if access is not None else ", revoke active sessions"))
         if not _confirm(description + "?"):
             return 1
-        _json(client.update_user(options.account, revision=options.revision, action=action,
+        _json(_spinner(client.update_user, options.account, revision=options.revision, action=action, label="Applying reviewed account change",
                                  access=access, confirmed=True))
         return _after_user_change(client)
     return 0
 
 
 def _interactive(client):
-    print("AUTHORIZED\nTo get started, use command: pidailey help", flush=True)
+    terminal_ui.welcome()
+    guided = guided_cli.available()
+    if guided:
+        guided_cli.dashboard()
     while True:
         try:
-            command_line = input("pidailey-workflow> ")
+            command_line = input(terminal_ui.prompt())
         except EOFError:
             return 0
         try:
-            parts = shlex.split(command_line)
+            selected = (guided_cli.choose(command_line, client,
+                        lambda c: _spinner(_approved_workspace, c, label="Loading current runs"))
+                        if guided else None)
+            parts = shlex.split(command_line) if selected is None else selected
+        except AuthenticationError:
+            raise
+        except AccessDeniedError as exc:
+            if exc.status != "approved" or exc.access == "none":
+                raise
+            _report_error(exc)
+            continue
+        except WorkflowError as exc:
+            _report_error(exc)
+            continue
         except ValueError:
             print(_COMMANDS)
             continue
@@ -302,13 +306,13 @@ def _interactive(client):
             continue
         command = parts[0]
         if command in ("logout", "exit", "quit") and len(parts) == 1:
-            return 0
+            return _SIGN_OUT if command == "logout" else 0
         if parts in (["help"],["--help"],["-h"]):
-            print(module_cli.top_help())
+            terminal_ui.help_text(module_cli.top_help())
             continue
         result=module_cli.route(parts)
         if result and result[0] in ("help","error"):
-            print(result[1],file=sys.stdout if result[0]=="help" else sys.stderr)
+            terminal_ui.help_text(result[1]) if result[0]=="help" else terminal_ui.message(result[1], kind="error", stream=sys.stderr)
             continue
         if result and result[0]=="legacy":
             parts=result[1]
@@ -326,7 +330,7 @@ def _interactive(client):
         try:
             result = _action(client, command, getattr(options, "run", None), options=options)
             if result == _END_SESSION:
-                return 0
+                return _END_SESSION
         except AuthenticationError:
             raise
         except AccessDeniedError as exc:
@@ -337,20 +341,157 @@ def _interactive(client):
             _report_error(exc)
 
 
+def _storage_warning():
+    print("Secure session storage unavailable; this sign-in is temporary.", file=sys.stderr)
+
+
+def _clear_saved(store, saved):
+    if store is None or saved is None:
+        return True
+    try:
+        store.clear(saved)
+        return True
+    except SessionStoreError:
+        print("Saved session could not be removed from secure storage.", file=sys.stderr)
+        return False
+
+
+def _finish_logout(client, store, saved, result, *, announce=False):
+    cleared = False
+    try:
+        cleared = _clear_saved(store, saved)
+        if saved is not None and client._session_record() is None:
+            # Authentication errors clear the in-memory handle. Revocation
+            # is still appropriate for this exact saved token, never reuse
+            # it for another operation.
+            try:
+                client._restore_session(saved)
+            except ValueError:
+                pass
+        _spinner(client.logout, label="Signing out")
+        if announce and cleared:
+            print("Signed out.")
+        elif not cleared:
+            print("Server session revoked; the invalid local record could not be removed.", file=sys.stderr)
+    except (WorkflowError, ValueError) as exc:
+        _report_error(exc)
+        print("Local session cleared; server logout could not be confirmed." if cleared else
+              "Local removal and server logout could not be confirmed.", file=sys.stderr)
+        if result == 0:
+            result = 1
+    except KeyboardInterrupt:
+        print("\nLocal session cleared; server logout could not be confirmed." if cleared else
+              "\nLocal removal and server logout could not be confirmed.", file=sys.stderr)
+        if result == 0:
+            result = 130
+    return result if cleared or result else 1
+
+
+def _logout_saved():
+    try:
+        store = open_session_store()
+        if store is None:
+            print("No stored CLI session is accessible. Secure session storage is unavailable.")
+            return 0
+        saved = _spinner(store.load, label="Opening secure stored session")
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+    except SessionStoreError:
+        print("Unable to read secure session storage; logout could not be confirmed.", file=sys.stderr)
+        return 1
+    if saved is None:
+        print("No stored CLI session.")
+        return 0
+    client = WorkflowClient()
+    try:
+        client._restore_session(saved)
+    except ValueError:
+        # An expired record may cross the clock boundary after the read.
+        if _clear_saved(store, saved):
+            print("No active saved CLI session.")
+            return 0
+        return 1
+    return _finish_logout(client, store, saved, 0, announce=True)
+
+
 def _authenticated_command(client, args):
+    # Scripts supplying credentials retain the existing temporary-session
+    # contract. A terminal user can also redirect stdout and keep sign-in.
+    use_storage = _tty_input() and os.environ.get("PIDAILEY_NO_REMEMBER", "").strip().lower() not in ("1", "true", "yes", "on")
+    store = saved = None
+    try:
+        if use_storage:
+            store = _spinner(open_session_store, client.origin, label="Checking secure saved sign-in")
+            if store is not None:
+                saved = _spinner(store.load, label="Opening secure stored session")
+    except SessionStoreError:
+        store = None
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+    if use_storage and store is None:
+        _storage_warning()
+
     authenticated = False
+    workspace = None
+    revoke = False
     result = 0
     try:
-        _authenticate(client)
-        authenticated = True
-        workspace = _spinner(_approved_workspace, client)
+        if saved is not None:
+            try:
+                client._restore_session(saved)
+                authenticated = True
+                # No cached approval or role. The normal server workspace
+                # authorization is required before every resumed invocation.
+                workspace = _spinner(_approved_workspace, client, label="Checking workspace access")
+            except AuthenticationError as exc:
+                # 401 is expired/absent/revoked; use a fresh *user* login.
+                # A 403 is an authority change: end the invocation, never
+                # auto-retry the action or immediately start another sign-in.
+                if exc.status != 401:
+                    revoke = True
+                    raise
+                if not _clear_saved(store, saved):
+                    revoke = True
+                    raise
+                saved = None
+                authenticated = False
+            except ValueError:
+                # Local expiry between loading and attaching. No server
+                # action occurred; allow a fresh login only if cleared.
+                if authenticated or not _clear_saved(store, saved):
+                    revoke = True
+                    raise
+                saved = None
+        if workspace is None:
+            _authenticate(client)
+            authenticated = True
+            workspace = _spinner(_approved_workspace, client, label="Checking workspace access")
+            if store is not None:
+                record = client._session_record()
+                if record is not None:
+                    try:
+                        _spinner(store.save, record, label="Remembering verified session")
+                        saved = record
+                    except SessionStoreError:
+                        _storage_warning()
+                        # The OS may report a failed write after performing
+                        # it. Remove any matching record before revocation.
+                        _clear_saved(store, record)
+                else:
+                    _storage_warning()
         if args.command == "login":
             result = _interactive(client)
         else:
             result = _action(client, args.command, getattr(args, "run", None), workspace=workspace, options=args)
-            if result == _END_SESSION:
-                result = 0
+        if result in (_END_SESSION, _SIGN_OUT):
+            revoke = True
+            result = 0
     except (WorkflowError, ValueError) as exc:
+        if isinstance(exc, AuthenticationError) or (isinstance(exc, AccessDeniedError)
+                and (exc.status != "approved" or exc.access == "none")):
+            revoke = True
         _report_error(exc)
         result = 1
     except EOFError:
@@ -361,31 +502,40 @@ def _authenticated_command(client, args):
         result = 130
     finally:
         if authenticated:
-            try:
-                client.logout()
-                if args.command == "login":
-                    print("Signed out.")
-            except (WorkflowError, ValueError) as exc:
-                _report_error(exc)
-                print("Local session cleared; server logout could not be confirmed.", file=sys.stderr)
-                if result == 0:
-                    result = 1
-            except KeyboardInterrupt:
-                print("\nLocal session cleared; server logout could not be confirmed.", file=sys.stderr)
-                if result == 0:
-                    result = 130
+            if saved is None or revoke:
+                result = _finish_logout(client, store, saved, result, announce=args.command == "login")
+            else:
+                # Exit/quit ends only this process. A valid saved session
+                # remains available for a later fresh server check.
+                client._discard_session()
     return result
 
 
 def main(argv=None):
-    """Run a command; no arguments prints only the installation banner."""
+    """Run a guided interactive launch or preserve existing scripted commands."""
     parts = list(sys.argv[1:] if argv is None else argv)
+    if parts in (["version"], ["--version"]):
+        from importlib.metadata import version, PackageNotFoundError
+        try:
+            print("pidailey " + version("pidailey"))
+        except PackageNotFoundError:
+            print("pidailey (source checkout)")
+        return 0
+    if not parts and guided_cli.available():
+        try:
+            chosen = guided_cli.launch()
+        except KeyboardInterrupt:
+            print("\nCancelled.", file=sys.stderr)
+            return 130
+        if chosen is None:
+            return 0
+        parts = list(chosen)
     if parts in (["help"],["--help"],["-h"]):
-        print(module_cli.top_help())
+        terminal_ui.help_text(module_cli.top_help())
         return 0
     routed = module_cli.route(parts)
     if routed and routed[0] in ("help","error"):
-        print(routed[1], file=sys.stdout if routed[0]=="help" else sys.stderr)
+        terminal_ui.help_text(routed[1]) if routed[0]=="help" else terminal_ui.message(routed[1], kind="error", stream=sys.stderr)
         return 0 if routed[0]=="help" else 1
     if routed and routed[0]=="namespace":
         args = routed[1]
@@ -395,14 +545,13 @@ def main(argv=None):
         parser = _parser()
         args = parser.parse_args(parts)
     if args.command is None:
-        print(BANNER)
+        terminal_ui.banner(BANNER)
         return 0
     if args.command == "help":
-        print(module_cli.top_help())
+        terminal_ui.help_text(module_cli.top_help())
         return 0
     if args.command == "logout":
-        print("No stored CLI session. Use logout inside an interactive login session.")
-        return 0
+        return _logout_saved()
     if args.command == "pipeline-resolve":
         try:
             return pipeline_cli.execute(None,args.command,args,_confirm,_json)
@@ -412,7 +561,7 @@ def main(argv=None):
     client = WorkflowClient()
     if args.command == "readiness":
         try:
-            _json(client.readiness())
+            _json(_spinner(client.readiness, label="Checking service connection"))
             return 0
         except (WorkflowError, ValueError) as exc:
             _report_error(exc)

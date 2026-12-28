@@ -1,0 +1,200 @@
+"""Offline terminal presentation contracts, including the public CLI entrypoint."""
+import contextlib
+import io
+import json
+import os
+import re
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from pidailey_workflow import cli, terminal_ui as ui
+
+class TTY(io.StringIO):
+    @property
+    def encoding(self):
+        return "utf-8"
+
+    def isatty(self):
+        return True
+
+class ASCIITTY(TTY):
+    @property
+    def encoding(self):
+        return "ascii"
+
+RUN = {"name": "example-run", "format": "short", "revision": 3,
+       "steps": [{"id": "01-reference", "state": "done", "agent": "Muse"},
+                 {"id": "02-research", "state": "claimed", "agent": "Gemini"},
+                 {"id": "03-hooks", "state": "pending"},
+                 {"id": "04-script", "state": "blocked", "agent": "ChatGPT"}]}
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+class TerminalUITests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"TERM":"xterm-256color", "COLUMNS":"80", "LINES":"24",
+                                     "PIDAILEY_OUTPUT":"", "PIDAILEY_REDUCED_MOTION":""}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_exact_pipe_bytes_and_explicit_json(self):
+        sample = {"name": "caf\u00e9", "status": "done", "unsafe": "\x1b[2J"}
+        expected = json.dumps(sample, indent=2, ensure_ascii=True) + "\n"
+        stream = io.StringIO()
+        ui.emit(sample, stream=stream)
+        self.assertEqual(stream.getvalue(), expected)
+        with patch.dict(os.environ, {"PIDAILEY_OUTPUT":"json"}):
+            stream = TTY()
+            ui.emit(sample, stream=stream)
+            self.assertEqual(stream.getvalue(), expected)
+            self.assertFalse(ui.is_interactive(stream))
+
+    def test_run_details_actual_states_and_ansi_only_from_palette(self):
+        stream = TTY()
+        ui.emit(RUN, stream=stream)
+        raw = stream.getvalue()
+        self.assertIn("\x1b[1;33m", raw)
+        out = ANSI.sub("", raw)
+        for expected in ("example-run", "1/4 completed", "Muse", "Gemini", "Unassigned",
+                         "Completed", "Claimed", "Pending", "Blocked", "Revision 3"):
+            self.assertIn(expected, out)
+        self.assertNotIn("Running", out)
+        self.assertNotIn("\x1b", out)
+
+    def test_assignment_table(self):
+        stream = TTY()
+        ui.emit([{"run":"demo","step":"02-research","state":"done","agent":"Gemini",
+                  "assignment_mode":"manual_external"}], stream=stream)
+        out = ANSI.sub("", stream.getvalue())
+        for expected in ("Agent assignments", "demo / 02-research", "Gemini", "Completed",
+                         "manual_external"):
+            self.assertIn(expected, out)
+
+    def test_pipeline_agent_counts_remain_real(self):
+        stream = TTY()
+        value = {"pipeline":"education","run":"demo","view":"agents","revision":4,
+                 "source_head":"a"*40,"data":{"agents":[{"agent":"Muse","assigned":3,
+                 "claimed":1,"done":2,"pending":0,"steps":["a","b","c"]}],"unassigned":["d"]}}
+        ui.emit(value, stream=stream)
+        clean = ANSI.sub("", stream.getvalue())
+        for expected in ("Muse", "Assigned 3", "Claimed 1", "Done 2", "Pending 0", "Unassigned"):
+            self.assertIn(expected, clean)
+
+    def test_escaped_controls_and_private_material_in_tty_results(self):
+        stream = TTY()
+        value = {"email":"private@example.test", "password":"fixture-password", "token":"fixture-token",
+                 "description":"prefix\x1b]52;c;clipboard\x07\nprivate@example.test\u202e",
+                 "nested":{"report":"API key=zsecret\nordinary public line"}}
+        ui.emit(value, stream=stream)
+        clean = ANSI.sub("", stream.getvalue())
+        for hidden in ("private@example.test","fixture-password","fixture-token","zsecret","\x1b","\x07","\u202e"):
+            self.assertNotIn(hidden, clean)
+        self.assertIn("[private]", clean)
+        self.assertIn("ordinary public line", clean)
+        self.assertIn("\\x1b", clean)
+
+    def test_no_color_and_ascii_narrow_width(self):
+        with patch.dict(os.environ, {"NO_COLOR":"", "COLUMNS":"28"}):
+            stream = ASCIITTY()
+            ui.emit(dict(RUN, name="東京-" + "long-run-"*9), stream=stream)
+            result = stream.getvalue()
+            self.assertNotIn("\x1b", result)
+            self.assertNotIn("●", result)
+            result.encode("ascii")
+            self.assertTrue(all(len(row) <= 28 for row in result.splitlines()), result)
+            self.assertIn("1/4", result)
+
+    def test_no_motion_non_tty_and_quick_request_once(self):
+        for stream in (io.StringIO(), TTY()):
+            for env in ({"PIDAILEY_REDUCED_MOTION":"1"}, {"TERM":"dumb"},{"PIDAILEY_OUTPUT":"json"}):
+                with patch.dict(os.environ, env):
+                    mock = Mock(return_value="ok")
+                    self.assertEqual(ui.spinner(mock, 1, stream=stream, foo=2), "ok")
+                    mock.assert_called_once_with(1, foo=2)
+                    self.assertEqual(stream.getvalue(), "")
+        stream = TTY()
+        mock = Mock(return_value="ok")
+        self.assertEqual(ui.spinner(mock, stream=stream), "ok")
+        mock.assert_called_once_with()
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_orbit_frames_smooth_gold_cyan_and_ascii(self):
+        rich = ui.Terminal(TTY())
+        frames = tuple(ui.orbit_frames(rich, 7))
+        self.assertEqual(len(frames), 12)
+        self.assertTrue(any("\x1b[1;33m" in f and "\x1b[36m" in f for f in frames))
+        clean = [ANSI.sub("", f) for f in frames]
+        self.assertTrue(all(len(f) == 7 and f.count("●") == 1 for f in clean))
+        positions = [f.index("●") for f in clean]
+        self.assertTrue(all(abs(a-b)==1 for a,b in zip(positions, positions[1:]+positions[:1])))
+        with patch.dict(os.environ, {"NO_COLOR":"1"}):
+            frames = tuple(ui.orbit_frames(ui.Terminal(ASCIITTY()), 7))
+            self.assertTrue(all(len(f)==7 and f.count("O")==1 and "\x1b" not in f for f in frames))
+            self.assertEqual(frames[0], "Oo:....")
+
+    def test_spinner_actual_wait_and_cleanup_success_or_error(self):
+        for fail in (False, True):
+            stream = ASCIITTY()
+            calls = []
+            with patch.dict(os.environ, {"NO_COLOR":"1"}):
+                def request():
+                    calls.append(True)
+                    time.sleep(0.26)
+                    if fail:
+                        raise RuntimeError("synthetic")
+                    return "ok"
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                        ui.spinner(request, stream=stream, label="Waiting")
+                else:
+                    self.assertEqual(ui.spinner(request, stream=stream, label="Waiting"), "ok")
+            self.assertEqual(calls, [True])
+            raw = stream.getvalue()
+            self.assertIn("\rOo:......  Waiting", raw)
+            self.assertIn("\roO.......  Waiting", raw)
+            self.assertTrue(raw.endswith("\r" + " "*18 + "\r"))
+            self.assertNotIn("\x1b", raw)
+
+    def test_help_and_banner_use_entrypoint_without_network(self):
+        for args, text in (([], "Installation complete"), (["help"], "Universal Workflow Builder"),
+                           (["education", "help"], "pidailey education")):
+            stream = TTY()
+            with contextlib.redirect_stdout(stream), patch.object(cli,"WorkflowClient") as client:
+                self.assertEqual(cli.main(args), 0)
+                client.assert_not_called()
+            self.assertIn(text, ANSI.sub("", stream.getvalue()))
+
+    def test_authenticated_entrypoint_mock_has_pretty_read_only_run(self):
+        stream, err = TTY(), io.StringIO()
+        fake = Mock()
+        fake.begin_login.return_value = "A"*43
+        fake.workspace.return_value = {"status":"approved","access":"read_only","runs":[RUN],
+                                       "email":"private@example.test"}
+        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(err), \
+                patch.object(cli,"WorkflowClient",return_value=fake), \
+                patch("builtins.input",side_effect=["private@example.test","secret","012345"]):
+            self.assertEqual(cli.main(["status","example-run"]), 0)
+        self.assertEqual(err.getvalue(), "")
+        clean = ANSI.sub("", stream.getvalue())
+        self.assertIn("Run details", clean)
+        self.assertIn("1/4 completed", clean)
+        self.assertNotIn("private@example.test", clean)
+        self.assertNotIn("012345", clean)
+        self.assertNotIn("secret", clean)
+        fake.workspace.assert_called_once_with()
+        fake.logout.assert_called_once_with()
+
+    def test_menu_plain_prompt_and_terminal_injection(self):
+        stream = TTY()
+        ui.menu("Choose a workflow", [(1, "Video", "No changes"),
+                                     (2, "Education\x1b[2J", "Open module")], stream=stream)
+        result = ANSI.sub("", stream.getvalue())
+        self.assertIn("1  Video", result)
+        self.assertNotIn("\x1b", result)
+        self.assertNotIn("\x1b", ui.prompt(stream=stream))
+        with patch.dict(os.environ, {"PIDAILEY_OUTPUT":"json"}):
+            self.assertEqual(ui.prompt(stream=stream), "pidailey-workflow> ")
+
+if __name__ == "__main__":
+    unittest.main()
+

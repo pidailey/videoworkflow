@@ -1,0 +1,489 @@
+"""Local, dependency-free terminal presentation; no network or authority changes."""
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+import unicodedata
+from itertools import cycle
+
+_RESET = "\x1b[0m"
+_PALETTE = {
+    "brand": "\x1b[1;33m",       # restrained gold
+    "heading": "\x1b[1m",
+    "success": "\x1b[32m",
+    "warning": "\x1b[33m",
+    "error": "\x1b[31m",
+    "muted": "\x1b[90m",
+    "active": "\x1b[36m",
+}
+# Never treat projected server text as terminal markup.
+_EMAIL = re.compile(r"(?i)[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}")
+_SECRET = re.compile(r"(?i)\b(?:bearer\s+[a-z0-9._~-]+|(?:api[_ -]?key|password|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie|authorization)\s*[:=]\s*(?:bearer\s+)?\S+)")
+_PRIVATE = frozenset(("email", "emailaddress", "password", "otp", "code", "verificationcode",
+                      "auth", "authorization", "token", "accesstoken", "refreshtoken", "idtoken",
+                      "cookie", "setcookie", "session", "sessioncookie", "challenge", "secret", "apikey",
+                      "clientsecret", "credentials", "credential", "privatekey", "authkey"))
+_STATES = {
+    "done": ("Completed", "success"),
+    "claimed": ("Claimed", "active"),
+    "pending": ("Pending", "warning"),
+    "blocked": ("Blocked", "error"),
+    "approved": ("Approved", "success"),
+    "revoked": ("Revoked", "error"),
+    "read_only": ("Read only", "muted"),
+    "full": ("Full access", "success"),
+    "none": ("No access", "warning"),
+    "skipped": ("Skipped", "muted"),
+}
+
+def _env_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on", "reduce")
+
+
+def _tty(stream):
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def is_interactive(stream=None):
+    """Human display only on a TTY; PIDAILEY_OUTPUT=json opts out."""
+    stream = sys.stdout if stream is None else stream
+    return _tty(stream) and os.environ.get("PIDAILEY_OUTPUT", "").lower() != "json"
+
+
+def line(value):
+    """Safe one-line terminal text, without control characters or raw credentials."""
+    value = _SECRET.sub("[private]", _EMAIL.sub("[email hidden]", str(value)))
+    safe = []
+    for ch in value:
+        if unicodedata.category(ch).startswith("C") or ch in ("\u2028", "\u2029"):
+            safe.append("\\x%02x" % ord(ch) if ord(ch) <= 255 else "\\u%04x" % ord(ch))
+        else:
+            safe.append(ch)
+    return "".join(safe)
+
+
+def _key(value):
+    return re.sub("[^a-z0-9]", "", str(value).lower())
+
+
+def _width(stream):
+    try:
+        width = os.get_terminal_size(stream.fileno()).columns
+    except (AttributeError, OSError, ValueError):
+        width = shutil.get_terminal_size((80, 24)).columns
+    return max(16, min(width, 96))
+
+
+def _safe_len(value):
+    return sum(0 if unicodedata.combining(ch) else
+               2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+               for ch in value)
+
+
+def _split(value, width):
+    """Wrap by terminal cells, not byte count, preserving long opaque IDs."""
+    width = max(1, width)
+    if value == "":
+        return [""]
+    result, buf, cells = [], "", 0
+    for ch in value:
+        n = _safe_len(ch)
+        if buf and cells + n > width:
+            # Wrap at the last space for prose when it does not waste a whole line.
+            pos = buf.rfind(" ")
+            if pos >= 0 and _safe_len(buf[:pos]) >= width // 2:
+                result.append(buf[:pos])
+                buf = buf[pos + 1:]
+                cells = _safe_len(buf)
+            else:
+                result.append(buf)
+                buf, cells = "", 0
+        buf += ch
+        cells += n
+    if buf:
+        result.append(buf)
+    return result
+
+
+class Terminal:
+    def __init__(self, stream=None):
+        self.stream = sys.stdout if stream is None else stream
+        self.human = is_interactive(self.stream)
+        self.width = _width(self.stream)
+        self.encoding = getattr(self.stream, "encoding", None) or "ascii"
+        modern_windows = (os.name != "nt" or
+                          any(os.environ.get(k) for k in ("WT_SESSION", "ANSICON", "TERM_PROGRAM")) or
+                          os.environ.get("ConEmuANSI") == "ON")
+        self.ansi = (self.human and modern_windows and os.environ.get("TERM", "") != "dumb"
+                     and "NO_COLOR" not in os.environ)
+        self.animate = (self.human and os.environ.get("TERM", "") != "dumb"
+                        and not _env_flag("PIDAILEY_REDUCED_MOTION"))
+        # Probe the actual encoding, not the operating system or preferred locale.
+        try:
+            "●○◉─│›•·".encode(self.encoding)
+            self.unicode = True
+        except (UnicodeError, LookupError):
+            self.unicode = False
+
+    def glyph(self, rich, plain):
+        return rich if self.unicode else plain
+
+    def clean(self, value):
+        # An encoding that cannot display a server's Unicode text degrades safely.
+        clean = line(value)
+        try:
+            return clean.encode(self.encoding, errors="backslashreplace").decode(self.encoding)
+        except (UnicodeError, LookupError):
+            return clean.encode("ascii", errors="backslashreplace").decode("ascii")
+
+    def paint(self, value, role):
+        return (_PALETTE[role] + value + _RESET) if self.ansi and role in _PALETTE else value
+
+    def put(self, value="", *, role=None, indent=0):
+        value = self.clean(value)
+        for piece in _split(value, self.width - indent):
+            print(" " * indent + self.paint(piece, role), file=self.stream)
+
+    def rule(self):
+        self.put(self.glyph("─", "-") * self.width, role="muted")
+
+    def heading(self, title, subtitle=None):
+        self.put()
+        self.put("PIDAILEY  " + self.glyph("●", "*") + "  WORKFLOW", role="brand")
+        self.rule()
+        self.put(title, role="heading")
+        if subtitle:
+            self.put(subtitle)
+        self.put()
+
+    def field(self, key, value, *, indent=2):
+        name = str(key).replace("_", " ")
+        name = name[:1].upper() + name[1:]
+        shown, role = _display(value, key)
+        self.put(f"{name}: {shown}", role=role, indent=indent)
+
+
+def _display(value, key=""):
+    if _key(key) in _PRIVATE:
+        return "[private]", "muted"
+    if isinstance(value, str) and value in _STATES and _key(key) in ("state", "status", "access"):
+        return _STATES[value]
+    if value is None:
+        return "Not assigned" if _key(key) in ("agent", "canonicalagent", "effectiveagent", "plannedagent") else "Not recorded", None
+    if isinstance(value, bool):
+        return "Yes" if value else "No", None
+    return str(value), None
+
+
+def message(text, *, kind="info", stream=None):
+    out = Terminal(stream)
+    if not out.human:
+        print(line(text) if _tty(out.stream) else text, file=out.stream, flush=True)
+        return
+    style = {"info": "heading", "success": "success", "warning": "warning", "error": "error"}.get(kind)
+    prefix = {"success": "OK", "warning": "NOTE", "error": "ERROR"}.get(kind)
+    for index, item in enumerate(str(text).splitlines() or [""]):
+        out.put((prefix + "  " if prefix and index == 0 else "") + item, role=style)
+    out.stream.flush()
+
+
+def banner(text, *, stream=None):
+    out = Terminal(stream)
+    if not out.human:
+        print(text, file=out.stream)
+        return
+    out.heading("Installation complete")
+    # Preserve the repository's attribution, without inventing an account.
+    for item in str(text).splitlines()[1:]:
+        out.put(item)
+    out.put("Next: pidailey help  /  pidailey login", role="active")
+    out.put()
+
+
+def welcome(*, stream=None):
+    out = Terminal(stream)
+    if not out.human:
+        print("AUTHORIZED\nTo get started, use command: pidailey help", file=out.stream, flush=True)
+        return
+    out.heading("Your workspace")
+    out.put(out.glyph("●", "*") + "  Signed in and authorized", role="success")
+    out.put("Type help for commands or logout to end this session.")
+    out.put()
+    out.stream.flush()
+
+
+def prompt(*, stream=None):
+    out = Terminal(stream)
+    # Readline-safe: the prompt is text only, with no embedded ANSI markers.
+    return ("pidailey " + out.glyph("›", ">") + "  ") if out.human else "pidailey-workflow> "
+
+
+def menu(title, options, *, hint=None, stream=None):
+    out = Terminal(stream)
+    out.heading(title)
+    for key, label, description in options:
+        out.put(f"  {key}  {label}", role="active")
+        if description:
+            out.put(description, indent=5)
+    if hint:
+        out.put()
+        out.put(hint, role="muted")
+    out.put()
+
+
+def help_text(text, *, stream=None):
+    out = Terminal(stream)
+    if not out.human:
+        print(text, file=out.stream)
+        return
+    lines = str(text).splitlines()
+    out.heading(lines[0] if lines else "Help")
+    for item in lines[1:]:
+        if item.startswith("  "):
+            # Keep syntax identical and scannable; no re-parsing or guessing.
+            out.put(item, role="active")
+        elif item.endswith(":"):
+            out.put(item, role="heading")
+        else:
+            out.put(item)
+
+
+def _step_table(out, rows, *, include_run=False):
+    for row in rows:
+        step = row.get("id", row.get("step", "?"))
+        agent = (row.get("agent") or row.get("effective_agent") or "Unassigned")
+        actual = row.get("state", "Not recorded")
+        label, role = _display(actual, "state")
+        # A state is always spelled out, even with color and Unicode disabled.
+        prefix = out.clean(f"{row['run']} / {step}" if include_run and "run" in row else step)
+        actor = out.clean(agent)
+        mark = out.glyph("●", "*") if role in ("success", "active") else out.glyph("○", "-")
+        if _safe_len(prefix) + _safe_len(actor) + _safe_len(label) + 10 <= out.width:
+            left = f"  {prefix}  {out.glyph('│', '|')}  {actor}  "
+            print(left + out.paint(out.clean(mark + " " + label), role), file=out.stream)
+        else:
+            out.put(prefix, role="heading", indent=2)
+            out.put(actor + "  " + mark + " " + label, role=role, indent=4)
+        for key, value in row.items():
+            if key not in ("run", "id", "step", "agent", "effective_agent", "state"):
+                _tree(out, key, value, 4)
+
+
+def _run_steps(value):
+    rows = value.get("steps")
+    if isinstance(rows, dict):
+        rows = [dict(r, id=k) for k, r in rows.items() if isinstance(r, dict)]
+    return rows if isinstance(rows, list) else []
+
+
+def _run(out, value, *, details):
+    name = value.get("name", value.get("run", "Run"))
+    out.put(name, role="heading")
+    facts = []
+    for key in ("format", "pipeline", "revision"):
+        if key in value:
+            facts.append(f"{key.capitalize()} {value[key]}")
+    if facts:
+        out.put(("  " + out.glyph("│", "|") + "  ").join(facts), indent=2)
+    rows = _run_steps(value)
+    if rows:
+        done = sum(row.get("state") == "done" for row in rows)
+        total = len(rows)
+        size = min(18, max(5, out.width - 27))
+        filled = (done * size) // total
+        progress = out.glyph("●", "#") * filled + out.glyph("○", "-") * (size - filled)
+        out.put(f"{progress}  {done}/{total} completed", role="success" if done == total else "active", indent=2)
+        if details:
+            _step_table(out, rows)
+        else:
+            counts = [f"{sum(row.get('state') == state for row in rows)} {state}"
+                      for state in ("claimed", "pending", "blocked", "skipped")
+                      if any(row.get("state") == state for row in rows)]
+            if counts:
+                out.put(" · ".join(counts) if out.unicode else " | ".join(counts), indent=2)
+    if details:
+        for key, data in value.items():
+            if key not in ("name", "run", "format", "pipeline", "revision", "steps"):
+                _tree(out, key, data, 2)
+    out.put()
+
+
+def _tree(out, key, value, indent=0):
+    indent = min(indent, max(0, out.width - 10))
+    if _key(key) in _PRIVATE:
+        out.field(key, "[private]", indent=indent)
+    elif _key(key) == "report" and isinstance(value, str):
+        out.put("Report", role="heading", indent=indent)
+        for paragraph in value.splitlines():
+            out.put(paragraph, indent=indent + 2)
+    elif isinstance(value, dict):
+        out.put(str(key).replace("_", " ").capitalize(), role="heading", indent=indent)
+        if value:
+            for subkey, subvalue in value.items():
+                _tree(out, subkey, subvalue, indent + 2)
+        else:
+            out.put("None recorded", indent=indent + 2)
+    elif isinstance(value, list):
+        out.put(str(key).replace("_", " ").capitalize(), role="heading", indent=indent)
+        if not value:
+            out.put("None recorded", indent=indent + 2)
+        for i, item in enumerate(value, 1):
+            if isinstance(item, (dict, list)):
+                _tree(out, f"Item {i}", item, indent + 2)
+            else:
+                out.put(out.glyph("›", ">") + " " + _display(item)[0], indent=indent + 2)
+    else:
+        out.field(key, value, indent=indent)
+
+
+def _agent_view(out, value):
+    data = value["data"]
+    out.heading("Agent assignments", value.get("run"))
+    for key in ("pipeline", "revision"):
+        if key in value:
+            out.field(key, value[key])
+    out.put()
+    for row in data["agents"]:
+        out.put(row["agent"], role="heading", indent=2)
+        if out.width >= 62:
+            out.put("Assigned {assigned}  |  Claimed {claimed}  |  Done {done}  |  Pending {pending}".format(**row), indent=4)
+        else:
+            for key in ("assigned", "claimed", "done", "pending"):
+                out.field(key, row[key], indent=4)
+        _tree(out, "Steps", row["steps"], 4)
+        out.put()
+    if not data["agents"]:
+        out.put("No recorded assignments.")
+    _tree(out, "Unassigned", data.get("unassigned", []))
+    for key, item in value.items():
+        if key not in ("run", "pipeline", "revision", "view", "data"):
+            _tree(out, key, item)
+
+
+def emit(value, *, stream=None):
+    """Preserve the existing JSON output byte-for-byte for pipes/explicit JSON."""
+    out = Terminal(stream)
+    if not out.human:
+        print(json.dumps(value, indent=2, ensure_ascii=True), file=out.stream)
+        return
+    if isinstance(value, list):
+        if not value:
+            out.heading("Results")
+            out.put("No entries found.")
+        elif all(isinstance(r, dict) and "name" in r and "steps" in r for r in value):
+            out.heading("Your runs", f"{len(value)} available")
+            for row in value:
+                _run(out, row, details=False)
+        elif all(isinstance(r, dict) and {"run", "step", "agent", "state"} <= r.keys() for r in value):
+            out.heading("Agent assignments", f"{len(value)} recorded")
+            _step_table(out, value, include_run=True)
+        else:
+            out.heading("Results")
+            _tree(out, "Items", value)
+    elif isinstance(value, dict):
+        if value.get("view") == "agents" and isinstance(value.get("data"), dict) and "agents" in value["data"]:
+            _agent_view(out, value)
+        elif {"status", "access", "runs"} <= value.keys():
+            out.heading("Workspace")
+            out.field("status", value["status"])
+            out.field("access", value["access"])
+            out.put()
+            out.put(f"Shared runs  ({len(value['runs'])})", role="heading")
+            for row in value["runs"]:
+                _run(out, row, details=False)
+            if not value["runs"]:
+                out.put("No shared runs available.")
+            for key, item in value.items():
+                if key not in ("status", "access", "runs", "email"):
+                    _tree(out, key, item)
+        elif "name" in value and "steps" in value:
+            out.heading("Run details")
+            _run(out, value, details=True)
+        elif isinstance(value.get("state"), dict) and "run" in value["state"] and "steps" in value["state"]:
+            out.heading("Run details")
+            _run(out, value["state"], details=True)
+            for key, item in value.items():
+                if key != "state":
+                    _tree(out, key, item)
+        else:
+            out.heading("Result")
+            for key, item in value.items():
+                _tree(out, key, item)
+    else:
+        out.heading("Result")
+        out.put(_display(value)[0])
+    out.put()
+
+
+def orbit_frames(out, length):
+    """A continuous traveling highlight with a fading trail, no simulated progress."""
+    if length < 3:
+        raise ValueError("Orbit length must be at least three")
+    # The reverse leg shares the endpoints with the forward leg: the head
+    # never teleports from end to end, and each frame is the same cell width.
+    path = tuple(range(length)) + tuple(range(length - 2, 0, -1))
+    for phase, head in enumerate(path):
+        near = path[(phase - 1) % len(path)]
+        far = path[(phase - 2) % len(path)]
+        frame = []
+        for i in range(length):
+            if i == head:
+                frame.append(out.paint(out.glyph("●", "O"), "brand"))
+            elif i == near:
+                frame.append(out.paint(out.glyph("•", "o"), "active"))
+            elif i == far:
+                frame.append(out.paint(out.glyph("·", ":"), "active"))
+            else:
+                frame.append(out.paint(out.glyph("·", "."), "muted"))
+        yield "".join(frame)
+
+
+def spinner(call, *args, label="Connecting to Workflow", stream=None, **kwargs):
+    """Animate only the duration of a real synchronous call; never delay or retry."""
+    out = Terminal(stream)
+    if not out.animate:
+        return call(*args, **kwargs)
+    orbit_size = min(9, max(3, (out.width - 12) // 2))
+    frames = tuple(orbit_frames(out, orbit_size))
+    caption = _split(out.clean(label), out.width - orbit_size - 2)[0]
+    stopped = threading.Event()
+    drawn = threading.Event()
+    width = _safe_len(caption) + orbit_size + 2
+
+    def animate():
+        try:
+            # Avoid flicker for fast requests, without imposing a delay on the caller.
+            if stopped.wait(0.10):
+                return
+            for frame in cycle(frames):
+                out.stream.write("\r" + frame + "  " + caption)
+                drawn.set()
+                out.stream.flush()
+                if stopped.wait(0.075):
+                    return
+        except (OSError, ValueError, UnicodeError):
+            return
+
+    worker = threading.Thread(target=animate, daemon=True)
+    try:
+        try:
+            worker.start()
+        except RuntimeError:
+            stopped.set()
+        return call(*args, **kwargs)
+    finally:
+        stopped.set()
+        if worker.ident is not None:
+            worker.join(timeout=0.5)
+        if drawn.is_set() and not worker.is_alive():
+            try:
+                out.stream.write("\r" + " " * width + "\r")
+                out.stream.flush()
+            except (OSError, ValueError):
+                pass
+

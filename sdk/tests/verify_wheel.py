@@ -6,9 +6,9 @@ import zipfile
 from pathlib import PurePosixPath
 
 MODULES = frozenset(("__init__", "__main__", "account_tools", "cli", "client", "errors",
-                     "module_cli", "pipeline_cli", "pipeline_resolver", "pipeline_tools"))
+                     "module_cli", "pipeline_cli", "pipeline_resolver", "pipeline_tools", "guided_cli", "terminal_ui", "session_store"))
 
-def verify(path, version="1.3.3"):
+def verify(path, version="1.4.0"):
     root=f"pidailey-{version}.dist-info"
     with zipfile.ZipFile(path) as wheel:
         names=wheel.namelist()
@@ -18,7 +18,8 @@ def verify(path, version="1.3.3"):
         assert modules=={f"pidailey_workflow/{m}.py" for m in MODULES}, "Incomplete or unexpected SDK package contents"
         metadata=email.message_from_bytes(wheel.read(root+"/METADATA"))
         assert metadata["Name"]=="pidailey" and metadata["Version"]==version
-        assert not metadata.get_all("Requires-Dist",[]), "Standalone distribution must not depend on old packages"
+        requirements=metadata.get_all("Requires-Dist",[])
+        assert len(requirements)==1 and requirements[0].replace(" ","") in ("keyring<26,>=25","keyring>=25,<26"), "Expected only the OS keyring dependency"
         assert metadata["Requires-Python"].replace(" ","")==">=3.10"
         entries=configparser.ConfigParser()
         entries.read_string(wheel.read(root+"/entry_points.txt").decode("utf-8"))

@@ -96,6 +96,7 @@ def top_help():
             "General: pidailey login | readiness | logout | account | help\n"
             "Operational commands require successful sign-in and owner approval or Full administrator approval.\n"
             "Help is local; it does not access runs or dispatch agents.\n"
+            "Tip: run pidailey in a terminal for the guided menu, or pidailey version to see the installed version.\n"
             "Examples:\n  pidailey video\n  pidailey education help\n  pidailey audio\n")
 
 def module_help(module):

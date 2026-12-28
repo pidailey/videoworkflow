@@ -7,6 +7,7 @@ does not start production runs, grant itself permissions, or expose artifacts.
 import json
 import math
 import re
+import time
 from datetime import datetime
 from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError, version
@@ -14,6 +15,7 @@ from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
 from .pipeline_tools import PipelineOperations
+from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
     ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, canonical_agent, REVIEW, FULL_STEPS, RUN_SCHEMA, graph, draft_format,
@@ -25,7 +27,7 @@ from .errors import (
     RequestTimeoutError, TransportError,
 )
 
-DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
+DEFAULT_ORIGIN = PORTAL_ORIGIN
 try:
     _VERSION = version("pidailey")
 except PackageNotFoundError:
@@ -71,7 +73,7 @@ def _session_cookie(headers):
         valid = False
     if not valid:
         raise ProtocolError("Verification did not return a valid session cookie.")
-    return c.value
+    return c.value, min(int(c["max-age"]), SESSION_TTL)
 
 
 
@@ -189,6 +191,23 @@ class WorkflowClient(PipelineOperations):
             request.ProxyHandler({}), _NoRedirect()
         )
         self._session = None
+        self._session_expires_at = None
+
+    def _discard_session(self):
+        self._session = None
+        self._session_expires_at = None
+
+    def _restore_session(self, record):
+        """Private CLI helper; the caller must verify the current workspace."""
+        if (self.origin != DEFAULT_ORIGIN or self._session is not None
+                or not isinstance(record, SessionRecord) or not record.valid()):
+            raise ValueError("Invalid saved session")
+        self._session = record.token
+        self._session_expires_at = record.expires_at
+
+    def _session_record(self):
+        record = SessionRecord(self.origin, self._session, self._session_expires_at)
+        return record if record.valid() else None
 
     @property
     def origin(self):
@@ -255,7 +274,7 @@ class WorkflowClient(PipelineOperations):
             if method == "POST" and path == "/api/auth/verify" and status == 400:
                 raise InvalidVerificationCodeError(status) from None
             if authenticated and status in (401, 403):
-                self._session = None
+                self._discard_session()
                 raise AuthenticationError(status) from None
             if status == 429:
                 seconds = int(retry) if retry and retry.isascii() and retry.isdigit() and len(retry) <= 9 else None
@@ -321,7 +340,8 @@ class WorkflowClient(PipelineOperations):
         )
         if payload.get("ok") is not True:
             raise ProtocolError("Invalid verification response.")
-        self._session = _session_cookie(headers)
+        self._session, age = _session_cookie(headers)
+        self._session_expires_at = int(time.time()) + age
 
     def workspace(self):
         """Return account status, email, and the sanitized shared run summaries."""
@@ -515,4 +535,4 @@ class WorkflowClient(PipelineOperations):
             if payload.get("ok") is not True:
                 raise ProtocolError("Invalid logout response.")
         finally:
-            self._session = None
+            self._discard_session()

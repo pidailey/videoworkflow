@@ -2,6 +2,7 @@
 import argparse
 import json
 from .pipeline_resolver import resolve_pipeline
+from .terminal_ui import spinner
 from .pipeline_tools import VIEWS
 from .account_tools import MANUAL_AGENTS, canonical_agent
 
@@ -52,19 +53,19 @@ def register(sub):
 
 def execute(client, command, opts, confirm, emit):
     if command == "pipelines":
-        emit(client.pipelines())
+        emit(spinner(client.pipelines, label="Loading workflows"))
         return 0
     if command == "pipeline-run":
-        emit(client.pipeline_run(opts.pipeline, opts.run))
+        emit(spinner(client.pipeline_run, opts.pipeline, opts.run, label="Loading run details"))
         return 0
     if command == "pipeline-resolve":
         emit(resolve_pipeline(opts.request))
         return 0
     prefix = (opts.pipeline, opts.run)
     if command == "pipeline-view":
-        emit(client.pipeline_view(*prefix,opts.view)); return 0
+        emit(spinner(client.pipeline_view, *prefix,opts.view, label="Loading workflow view")); return 0
     if command == "pipeline-report":
-        emit(client.pipeline_report(*prefix,opts.step)); return 0
+        emit(spinner(client.pipeline_report, *prefix,opts.step, label="Loading verified report")); return 0
     public = command in ("pipeline-create", "pipeline-complete", "pipeline-approve")
     if public and not opts.public_safe:
         raise ValueError("Public-safe acknowledgement is required")
@@ -73,17 +74,18 @@ def execute(client, command, opts, confirm, emit):
         return 1
     kw = dict(expected_revision=getattr(opts,"revision",None), confirmed=True)
     if command == "pipeline-create":
-        result = client.create_pipeline_run(*prefix, opts.objective, opts.inputs, opts.quote,
+        result = spinner(client.create_pipeline_run, *prefix, opts.objective, opts.inputs, opts.quote,
+                                            label="Creating confirmed workflow",
                                             definition=opts.definition_json, public_safe=True, confirmed=True)
     elif command == "pipeline-assign":
-        result = client.assign_pipeline_agents(*prefix, opts.changes, **kw)
+        result = spinner(client.assign_pipeline_agents, *prefix, opts.changes, label="Saving confirmed assignments", **kw)
     elif command == "pipeline-claim":
-        result = client.claim_pipeline_step(*prefix, opts.step, opts.agent, **kw)
+        result = spinner(client.claim_pipeline_step, *prefix, opts.step, opts.agent, label="Recording confirmed claim", **kw)
     elif command == "pipeline-release":
-        result = client.release_pipeline_step(*prefix, opts.step, opts.agent, **kw)
+        result = spinner(client.release_pipeline_step, *prefix, opts.step, opts.agent, label="Releasing confirmed claim", **kw)
     elif command == "pipeline-complete":
-        result = client.complete_pipeline_step(*prefix, opts.step, opts.agent, opts.report, public_safe=True, **kw)
+        result = spinner(client.complete_pipeline_step, *prefix, opts.step, opts.agent, opts.report, public_safe=True, label="Recording confirmed completion", **kw)
     else:
-        result = client.approve_pipeline_step(*prefix, opts.step, opts.quote, public_safe=True, **kw)
+        result = spinner(client.approve_pipeline_step, *prefix, opts.step, opts.quote, public_safe=True, label="Recording confirmed approval", **kw)
     emit(result)
     return 0

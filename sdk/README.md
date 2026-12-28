@@ -1,6 +1,6 @@
 # Pidailey Workflow Python package
 
-Created by **Subhajit Maji**. A dependency-free Python 3.10+ SDK and command-line
+Created by **Subhajit Maji**. A Python 3.10+ SDK and interactive terminal
 interface for the existing Workflow website. The package never grants access
 itself; account approval and access levels are evaluated on the server.
 
@@ -11,7 +11,7 @@ python -m pip install pidailey
 pidailey
 ```
 
-The `pidailey` distribution includes the SDK and CLI directly, with no separate runtime package dependency. The import `pidailey_workflow`, executable alias `pidailey-workflow`, and `python -m pidailey_workflow` remain supported.
+The `pidailey` distribution includes the SDK and CLI directly. The official Python keyring library enables secure session persistence using a native OS credential store, where supported; it is installed automatically. The import `pidailey_workflow`, executable alias `pidailey-workflow`, and `python -m pidailey_workflow` remain supported.
 
 For an existing installation from the earlier split packages, use a clean virtual environment or remove the old packages before installing the verified consolidated release:
 
@@ -22,7 +22,7 @@ python -m pip install pidailey
 
 Do not install the old distributions alongside the consolidated package or uninstall them after installing it; shared files can be removed. If this occurs, reinstall the consolidated package. The old package names are not part of the consolidated release.
 
-The first CLI invocation shows:
+In a real interactive terminal, `pidailey` opens a guided home menu; press Enter to open your workspace. Existing script/no-terminal invocations retain the exact installation confirmation:
 
 ```text
 Installation complete.
@@ -33,7 +33,19 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.3.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.4.0 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+
+## A friendlier terminal
+
+Run `pidailey` to open the guided home on a real terminal. Choose your workspace,
+open an existing run by number, see assigned agents, or explore any of the 21
+workflows. Explicit commands still work unchanged, including all reviewed
+revision and approval gates. Interactive cards show real progress and agents;
+animations indicate actual waiting, never fake processing. Redirected output
+retains the original JSON/CLI compatibility and emits no terminal escapes.
+For a terminal with reduced motion, set `PIDAILEY_REDUCED_MOTION=1`; set
+`NO_COLOR=1` to disable colors or `PIDAILEY_OUTPUT=json` to force JSON output.
+No graphical desktop or expensive terminal framework is required.
 
 ## Module help
 
@@ -75,18 +87,28 @@ python -m pidailey_workflow help
 python -m pidailey_workflow login
 ```
 
-Login prompts for email, password and an emailed six-digit code. The owner or a Full administrator
-must approve the account and set its access level before operational commands
-become available. Password and code input are visible, including on iPhone
-terminals; use a private terminal and avoid sharing the screen. Press Return
-to submit; an ASCII spinner appears during authentication requests in
-interactive TTYs. Non-TTY input is supported without animation. Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
+On first sign-in, enter your email, password and the emailed six-digit code.
+The owner or a Full administrator must approve the account before protected
+operations are available. On supported interactive terminals, password and code
+entry is hidden, and authentication shows a responsive animated status.
+Non-interactive input remains supported without animation for existing scripts.
+Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
 `INCORRECT_PASSWORD` for an incorrect password on an active account. Other
 rejections remain `INVALID_CREDENTIALS`. Login retains its bounded request and five-attempt OTP limits; browser
 login retains generic challenge behavior. Signup uses the website's separate ten-attempt policy. A verification challenge does
-not guarantee mail delivery. The package
-does not print, save, or accept credentials as command-line arguments; sessions
-remain in memory.
+not guarantee mail delivery. The CLI never stores your password or one-time code. After approved login it
+can remember only the current HTTPS session in Windows Credential Locker,
+macOS Keychain or a supported Linux Secret Service. Every new command rechecks
+the server's current session and account role; expiry, revocation and access
+changes are not bypassed. The server session has a fixed seven-day maximum,
+not a renewal on every command. If no supported secure store is available
+(e.g. headless/mobile terminals without a keychain), the CLI uses an
+in-memory session and signs out when finished. No plaintext cache is created.
+Use `pidailey logout` to revoke the saved session. For a temporary sign-in on
+a shared device, set `PIDAILEY_NO_REMEMBER=1`; it does not read or replace an existing saved session. Inside the interactive app,
+Exit closes it while keeping the valid remembered session; Sign out clears it.
+The Python API remains in-memory unless the calling application manages its
+own session explicitly.
 
 If submission stalls, `pidailey readiness` checks public service connectivity
 without sending a verification email. A timed-out verification request may
@@ -108,7 +130,7 @@ already have reached the server; wait for email before retrying.
 - `account approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
 - `account set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
 - `account revoke-user ID REV`: revoke one portal account and its sessions (Full; confirm).
-- `logout`: revoke an active session and clear it from memory.
+- `logout`: revoke the current server session and clear the saved credential.
 
 Read-only accounts can inspect shared runs, recorded assignments and their own
 account-scoped plan. Full access adds the server-authorized aggregate resource
