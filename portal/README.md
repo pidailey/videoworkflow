@@ -2,7 +2,7 @@
 
 Separate public `workflow` Worker/D1 at https://workflow.pidailey.workers.dev/; Console retains its private master/Drive authentication. Never share sessions or databases. Verify release readiness and actual behavior separately.
 
-The approved portal opens with no selected workflow. Use the header up/down chevrons or matching “Please select a workflow” prompt to choose any of 21 frameworks. Only its nine links appear in the sidebar (Video opens Runs; others open Dashboard). Switch anytime; refresh retains the selection, reload/sign-out clears it. Account, My account, role-filtered Resource monitor (including API usage) and Users stay global; Help & support is in Account. Pending/None hide workflow navigation. See [framework views](../docs/pipelines.md#framework-navigation).
+The approved portal opens with no selected workflow. Use the header up/down chevrons to open the right-side workflow drawer, or choose any of 21 frameworks from the “Getting started” list (“Select a flow to begin.”). Video opens Runs; other frameworks open their Dashboard. Live and Agents are consolidated into the retained run and assignment views; existing approval, claim and completion controls remain in the selected-run Dashboard. Switch anytime; refresh retains the selection, reload/sign-out clears it. Account, My account, role-filtered Resource monitor (including API usage) and Users stay global; Help & support is in Account. Pending/None hide workflow navigation. See [framework views](../docs/pipelines.md#framework-navigation).
 
 ## Access and authentication
 
