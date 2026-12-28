@@ -10,13 +10,13 @@
 - Direction: default
 - Approvals: topic=pending storyline=pending render=pending final=pending
 - Render backend: not recorded
-- Revision: 5
+- Revision: 6
 
 | Step | Agent | State | Updated | Note |
 |---|---|---|---|---|
 | 01-research | Gemini | pending |  |  |
 | 02-hooks | ChatGPT | pending |  |  |
-| 03-script | Unassigned | pending |  |  |
+| 03-script | Gemini | pending |  |  |
 | 04-critic | Unassigned | pending |  |  |
 | 05-reference | Unassigned | skipped | 2026-12-28T01:40:41+00:00 | No reference link supplied |
 | 06-art | Unassigned | pending |  |  |
