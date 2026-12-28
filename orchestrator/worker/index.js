@@ -2,6 +2,7 @@ import {verifyToken,secretReady,safeRun} from './auth.js';
 import {MODE,QueueError,ingestSnapshot,claimJob,heartbeat,completeJob,failJob,getRun} from './queue.js';
 import {getPlan,savePlanChoice,getSelectionReceipts} from './planner.js';
 import {buildBlueprint,BLUEPRINT_SOURCE_HEAD} from './blueprint.js';
+import {displayPlan} from './display-plan.js';
 
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','content-security-policy':"default-src 'none'"};
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers});
@@ -44,6 +45,8 @@ export function createWorker({time=clock}={}){
     await ingestSnapshot(db,{...actor,role:'coordinator'},snapshot,t,{blueprint:true});
     return json(await getPlan(db,actor,run,t))
    }
+   const display=/^\/v1\/runs\/([A-Za-z0-9_-]{1,100})\/display-plan$/.exec(p);
+   if(method==='POST'&&display)return json(await displayPlan(db,actor,display[1],await body(req),t));
    if(method==='POST'&&p==='/v1/jobs/claim')return json(await claimJob(db,actor,await body(req),t));
    let m=/^\/v1\/runs\/([A-Za-z0-9_-]{1,100})(\/plan|\/selection-receipts)?$/.exec(p);
    if(m&&safeRun(m[1])){

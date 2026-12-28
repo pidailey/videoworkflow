@@ -23,7 +23,7 @@ assert(html.includes('Ask Subhajit for an Encryption Key.'));
 assert(html.includes('src="/logo.png"'));assert(html.includes('background:#000'));
 assert(html.includes('data-tab="assignments"'));assert(html.includes('data-tab="live"'));
 assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'));
-assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=60000,LIVE_POLL_MS=30000'));
+assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,LIVE_POLL_MS=30000'));assert(app.includes('ASSIGNMENT_POLL_MS=3000,ASSIGNMENT_BACKOFF_MS=30000'));
 assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
 const statsCode=app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
@@ -144,14 +144,14 @@ await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches
 await vm.runInContext('refreshInfra(false)',statsContext);assert.equal(apiFetches.length,1);statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,1);statsContext.data.role=statsContext.data.monitorAccess='read_only';await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,2);statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.tab='cloudflare';
 
 
-// Polling gates: no API reads while hidden/offline; live view uses faster polling.
+// Polling gates: no API reads while hidden/offline; normal dashboard uses 30 seconds, independent private-plan reads use 3 seconds.
 const timingCode=app.slice(app.indexOf('const POLL_MS='),app.indexOf('let data=null'));
 const timing=vm.createContext({navigator:{onLine:true},document:{visibilityState:'visible'},tab:'dashboard',data:{requests:[]},pollError:false});
 vm.runInContext(timingCode,timing);
-assert.equal(vm.runInContext('pollDelay()',timing),15000);
-timing.tab='live';assert.equal(vm.runInContext('pollDelay()',timing),15000);
-timing.tab='dashboard';timing.data={requests:[{status:'pending'}]};assert.equal(vm.runInContext('pollDelay()',timing),15000);
-timing.tab='cloudflare';assert.equal(vm.runInContext('pollDelay()',timing),30000);timing.data={requests:[]};for(const view of ['cloudflare','api','analytics','users']){timing.tab=view;assert.equal(vm.runInContext('pollDelay()',timing),60000)}
+assert.equal(vm.runInContext('pollDelay()',timing),30000);
+timing.tab='live';assert.equal(vm.runInContext('pollDelay()',timing),30000);
+timing.tab='dashboard';timing.data={requests:[{status:'pending'}]};assert.equal(vm.runInContext('pollDelay()',timing),30000);
+timing.tab='cloudflare';assert.equal(vm.runInContext('pollDelay()',timing),30000);timing.data={requests:[]};for(const view of ['cloudflare','api','analytics','users']){timing.tab=view;assert.equal(vm.runInContext('pollDelay()',timing),30000)}
 timing.pollError=true;assert.equal(vm.runInContext('pollDelay()',timing),120000);
 timing.document.visibilityState='hidden';assert.equal(vm.runInContext('canPoll()',timing),false);
 timing.document.visibilityState='visible';timing.navigator.onLine=false;assert.equal(vm.runInContext('canPoll()',timing),false);

@@ -175,7 +175,7 @@ function makeHarness(html,path,ready){
  }
  let context=createContext({document,location:loc,window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async(due=false)=>{if(due)new Script("scheduled.invalidate('assignment',{scope:assignmentScope()})").runInContext(context);return new Script('schedulePortalAssignments()').runInContext(context)},resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -453,7 +453,7 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
  const base={status:'approved',email:'fixture@example.test',access:'full',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
  poll.setWorkspace({status:200,json:base});await poll.open('refresh');await flush();
  let area=poll.nodes['workspace-content'];assert(area.textContent.includes('Current shared run status is not verified'));assert(!area.textContent.includes('No shared runs are currently available.'));assert(area.textContent.includes('—'));
- let n=poll.requests.length;await poll.workflowPoll();assert.equal(poll.requests.length,n);assert(poll.workflowDue()>0&&poll.workflowDue()<=15000);
+ let n=poll.requests.length;await poll.workflowPoll();assert.equal(poll.requests.length,n);assert(poll.workflowDue()>0&&poll.workflowDue()<=30000);
  const run={name:'pending-manual-run',format:'short',steps:Array.from({length:12},(_,i)=>({id:String(i+1).padStart(2,'0')+'-step',state:i===4?'skipped':'pending',agent:'Unassigned'}))};
  const stamp=new Date().toISOString(),fresh={...base,runs:[run],runFreshness:{observedAt:stamp,source:'action',pending:false,cooldownUntil:null,stale:false}};
  poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);
@@ -470,4 +470,40 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
  poll.setWorkspace({status:200,json:fresh});await poll.open('refresh');await flush();assert(area.textContent.includes('pending-manual-run'));
  let resolve;poll.setWorkspace(new Promise(r=>resolve=r));const pending=poll.workflowPoll(true);await flush();await poll.open('logout');resolve({status:200,json:fresh});await pending;assert(!area.textContent.includes('pending-manual-run'));assert(!poll.nodes.auth.hidden);
 }
-console.log('PASS: visible Workflow-only saved polling, 15s cadence, stale/held and unknown nonzero semantics, role/visibility and late logout guards; no extra resource/profile/provider requests');
+console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held and unknown nonzero semantics, role/visibility and late logout guards; no extra resource/profile/provider requests');
+
+
+// A verified private projection of an existing live run is actionable without
+// account-wide sync or implicit mutation; explicit removal uses null CAS.
+{
+ const live=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const run={name:'verified-live-run',format:'short',revision:11,steps:[{id:'05-reference',state:'pending',agent:'Unassigned'},{id:'01-research',state:'pending',agent:'Unassigned'}]};
+ live.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',runs:[run]}});
+ const livePlan=(agent,rev)=>({...planFixture(run.name,agent,rev,11),source_review:'a'.repeat(64)});
+ live.setAssignment({status:200,json:livePlan(null,0)});await live.open('refresh');await live.open('nav-assignments');await flush();
+ const area=live.nodes['workspace-content'];let picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');
+ assert(picker&&!picker.disabled);assert(picker.children.some(o=>o.value==='Gemini'&&!o.disabled));assert(picker.children.some(o=>o.value==='Claude'&&!o.disabled));assert(picker.children.find(o=>o.value==='Unverified').disabled);
+ let count=live.requests.length;assert.equal((await live.pollAssignments()).status,'waiting');assert.equal(live.requests.length,count);
+ let apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');picker.value='Gemini';picker.onchange();assert(!apply.disabled);assert.equal(live.requests.length,count,'opening and choosing never mutate');
+ // Saved read with identical plan does not replace the live mobile picker.
+ await live.pollAssignments(true);assert.strictEqual(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis'),picker);assert.equal(picker.value,'Gemini');
+ live.setAssignmentWrite({status:200,json:livePlan('Gemini',1)});count=live.requests.length;await apply.onclick();await flush();
+ assert.deepEqual(live.requests.slice(count).map(([path,o])=>[path,o.method]),[['/api/assignment-plan?run=verified-live-run','POST']]);assert.equal(JSON.parse(live.requests.at(-1)[1].body).expected_source_review,'a'.repeat(64));assert.match(area.textContent,/Assignment choice saved/);assert.match(area.textContent,/Saved choice · not dispatched/);
+ picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');assert.equal(picker.value,'Gemini');assert(!picker.children.find(o=>o.value==='').disabled);
+ picker.value='';picker.onchange();let remove=find(area,e=>e.tagName==='button'&&e.textContent==='Remove assignment');assert(remove&&!remove.disabled);
+ live.setAssignmentWrite({status:200,json:livePlan(null,2)});count=live.requests.length;await remove.onclick();await flush();
+ assert.deepEqual(JSON.parse(live.requests.at(-1)[1].body),{assignment_id:'reference-analysis',agent_id:null,expected_plan_revision:1,expected_source_revision:11,expected_source_review:'a'.repeat(64),confirmed:true});assert.equal(live.requests.length,count+1);assert.match(area.textContent,/Assignment removed/);
+ picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');assert.equal(picker.value,'');assert(!picker.disabled);
+ // Start a GET before the POST. A late GET cannot overwrite the confirmed choice.
+ let release;live.setAssignment(new Promise(r=>release=r));const late=live.pollAssignments(true);await flush();
+ picker.value='Claude';picker.onchange();apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');live.setAssignmentWrite({status:200,json:livePlan('Claude',3)});count=live.requests.length;await apply.onclick();await flush();assert.equal(live.requests.length,count+1);
+ release({status:200,json:livePlan(null,2)});await late;assert.equal(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Claude');
+ // Failed/mismatched POST never shows a successful change.
+ picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis');picker.value='Gemini';picker.onchange();apply=find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment');
+ live.setAssignmentWrite({status:200,json:livePlan('Claude',4)});await apply.onclick();await flush();assert.match(area.textContent,/Assignment change not confirmed/);assert(!area.textContent.includes('Assignment choice saved'));
+ live.setAssignment({status:200,json:livePlan('Claude',4)});await live.pollAssignments(true);assert.equal(find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for reference-analysis').value,'Claude');
+ await live.open('nav-runs');count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);
+ await live.open('nav-assignments');await flush();live.visibility('hidden');count=live.requests.length;await live.pollAssignments(true);assert.equal(live.requests.length,count);live.visibility('visible');await flush();
+ live.setAssignment({status:403,json:{error:'denied'}});await live.pollAssignments(true);assert.match(area.textContent,/Assignment-plan access changed/);assert(!find(area,e=>e.tagName==='button'&&e.textContent==='Apply assignment'));
+}
+console.log('PASS: live account plan opens selectable options, explicit assign/remove one POST each, no fake confirmation, no late GET overwrite, hidden/inactive pause and 403 controls removed');

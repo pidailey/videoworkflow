@@ -1,11 +1,14 @@
 // Same-origin Console three-role private plan bridge. No public fallback.
 import {MONITOR_SESSION_FROM,MONITOR_SESSION_WHERE,monitorSessionBindings,driveRosterBounds} from './monitor.js';
+import {readLivePlanSource,sameLiveSource} from './live-plan-source.js';
 const enc=new TextEncoder(), dec=new TextDecoder();
 const BOUNDS=131072;
 const scopeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
 const assignmentId=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s);
 const agentId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$/.test(s);
 const validRev=s=>Number.isSafeInteger(s)&&s>=0;
+const reviewToken=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const choiceKeys=b=>Object.keys(b).sort().join(',')==='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_revision'||Object.keys(b).sort().join(',')==='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_review,expected_source_revision'&&reviewToken(b.expected_source_review);
 const status=(code,body)=>Response.json(body,{status:code,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 const err=(code,message)=>status(code,{ok:false,error:message});
 const b64url=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -42,26 +45,32 @@ function safeProjection(j,run){
   });return {layer_id:l.layer_id,assignments};
  });
  if(seen.size>128)throw Error('too many assignments');
- return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,fresh:j.fresh,layers}
+ return {ok:true,mode:'shadow',run_id:run,plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,...(reviewToken(j.source_review)?{source_review:j.source_review}:{}),fresh:j.fresh,layers}
 }
 export async function assignmentPlanGateway(req,env,actor,body,recheck){
  const url=new URL(req.url),blueprint=url.pathname==='/api/assignment-blueprint',parameter=blueprint?'format':'run',input=url.searchParams.get(parameter),run=blueprint?'draft-'+input:input;
  if(!actor||!['owner','drive'].includes(actor.scope)||!['full','read_only'].includes(actor.role)||req.method==='POST'&&actor.role!=='full'||typeof recheck!=='function'||!await recheck())return err(403,'Access denied');
  if(!['GET','POST'].includes(req.method)||blueprint&&req.method!=='POST')return err(405,'Method not allowed');
  if((blueprint?!['short','video','clip'].includes(input):!scopeId(run))||url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(k=>k!==parameter))return err(400,'Invalid run');
- if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||!body||typeof body!=='object'||Array.isArray(body)||body.confirmed!==true||(blueprint?Object.keys(body).join(',')!=='confirmed':Object.keys(body).sort().join(',')!=='agent_id,assignment_id,confirmed,expected_plan_revision,expected_source_revision'||!assignmentId(body.assignment_id)||!agentId(body.agent_id)||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision))))return err(400,'Invalid selection request');
+ if(req.method==='POST'&&(req.headers.get('origin')!==url.origin||!body||typeof body!=='object'||Array.isArray(body)||body.confirmed!==true||(blueprint?Object.keys(body).join(',')!=='confirmed':!choiceKeys(body)||!assignmentId(body.assignment_id)||!(body.agent_id===null||agentId(body.agent_id))||!validRev(body.expected_plan_revision)||!validRev(body.expected_source_revision))))return err(400,'Invalid selection request');
  const secret=env.ORCHESTRATION_AUTH_SECRET,service=env.ORCHESTRATION_SERVICE,configuredOrigin=env.ORCHESTRATION_ORIGIN;
  let origin;try{origin=new URL(configuredOrigin);if(origin.protocol!=='https:'||origin.origin!==configuredOrigin||origin.username||origin.password||origin.search||origin.hash)throw Error('origin')}catch{return err(503,'Assignment planning unavailable')}
  if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||!service||typeof service.fetch!=='function')return err(503,'Assignment planning unavailable');
  try{
   const principal=await planPrincipal(env,actor);if(!principal)return err(actor.scope==='drive'?403:503,'Assignment planning unavailable');
+  const source=blueprint||/^draft-(short|video|clip)$/.test(run)?null:await readLivePlanSource(env.DB,run);
+  if(req.method==='POST'&&!blueprint&&(!!source!==Object.hasOwn(body,'expected_source_review')))return err(400,'Invalid source review');
   const jwt=await sign(secret,run,principal,Math.floor(Date.now()/1000));
   if(!await recheck())return err(403,'Access denied');
-  const upstream=await service.fetch(new Request(new URL(blueprint?'/v1/blueprints/'+input:'/v1/runs/'+encodeURIComponent(run)+'/plan',origin),{method:req.method,redirect:'error',headers:{authorization:'Bearer '+jwt,...(req.method==='POST'?{'content-type':'application/json'}:{})},...(req.method==='POST'?{body:JSON.stringify(blueprint?{}:body)}:{})}));
+  const method=source?'POST':req.method,path=blueprint?'/v1/blueprints/'+input:'/v1/runs/'+encodeURIComponent(run)+(source?'/display-plan':'/plan');
+  const payload=source?{source,choice:req.method==='POST'?body:null}:blueprint?{}:body;
+  const upstream=await service.fetch(new Request(new URL(path,origin),{method,redirect:'error',headers:{authorization:'Bearer '+jwt,...(method==='POST'?{'content-type':'application/json'}:{})},...(method==='POST'?{body:JSON.stringify(payload)}:{})}));
   if(!await recheck())return err(403,'Access denied');
   if(!upstream.ok){const allowed=[400,403,404,409,503].includes(upstream.status)?upstream.status:503;return err(allowed,allowed===409?'Plan changed. Refresh and review.':allowed===404?'Plan unavailable for this run.':'Assignment planning unavailable')}
   const projected=safeProjection(await limitedJson(upstream),run);
+  if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
   if(!await recheck())return err(403,'Access denied');
+  if(source&&!sameLiveSource(source,await readLivePlanSource(env.DB,run)))return err(409,'Plan source changed. Refresh and review.');
   return status(200,projected);
  }catch{return err(503,'Assignment planning unavailable')}
 }

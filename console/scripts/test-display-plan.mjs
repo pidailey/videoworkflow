@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createWorker} from '../../orchestrator/worker/index.js';
+import {assignmentPlanGateway} from '../worker/assignment-plan-gateway.js';
+import {readLivePlanSource} from '../worker/live-plan-source.js';
+import {createAssignmentPlanHandler} from '../../portal/worker/assignment-plan.js';
+import {WorkflowSharedRuns} from '../worker/workflow-portal.js';
+
+function database(){
+ const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');
+ class Statement{
+  constructor(text,params=[]){this.text=text;this.params=params}
+  bind(...params){return new Statement(this.text,params)}
+  result(){const results=sql.prepare(this.text).all(...this.params);return {results,meta:{changes:sql.prepare('SELECT changes() n').get().n}}}
+  async first(){return sql.prepare(this.text).get(...this.params)||null}
+  async all(){return this.result()}
+ }
+ return {sql,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const results=stmts.map(s=>s.result());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}}
+}
+const canonical=database(),planner=database();
+canonical.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
+for(const name of ['0001_orchestration.sql','0004_display_plans.sql'])planner.sql.exec(readFileSync(new URL('../../orchestrator/migrations/'+name,import.meta.url),'utf8'));
+// Additive migration idempotence, no existing tables or live account is touched.
+planner.sql.exec(readFileSync(new URL('../../orchestrator/migrations/0004_display_plans.sql',import.meta.url),'utf8'));
+const run='fixture-real-v5',ids=['01-research','03-script','09-render-qa','10-package','11-quality-check','12-upload'],now=Date.now();
+let src={run,topic:'Synthetic fixture',format:'clip',version:5,revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],artifacts:[]};
+function update({generation=1,head='a'.repeat(40),stamp=Date.now(),observedRevision=src.revision,active=1}={}){
+ const at=new Date(stamp).toISOString();
+ const w={runs:[src],eventEpochs:{[run]:generation}},o={sha:head,observedAt:at,source:'action',runs:[{run,revision:observedRevision}]};
+ for(const [id,value] of [['workflow',w],['github_observation',o],['github_action_observation',{head,observedAt:at,sequence:1}]])canonical.sql.prepare('INSERT OR REPLACE INTO workspace VALUES(?,?,?)').run(id,JSON.stringify(value),at);
+ canonical.sql.prepare('INSERT OR REPLACE INTO run_lifecycle VALUES(?,?,?,?)').run(run,generation,active,at)
+}
+update({stamp:now});
+const serviceOrigin='https://planner.example.test',consoleOrigin='https://console.example.test',portalOrigin='https://portal.example.test',secret='ab'.repeat(32),portalKey='cd'.repeat(32);
+const worker=createWorker(),wenv={ORCHESTRATION_MODE:'shadow',ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_DB:planner};
+let calls=0;
+const transport={fetch(req){calls++;assert.equal(new URL(req.url).origin,serviceOrigin);return worker.fetch(req,wenv)}};
+const actor={scope:'owner',role:'full',profile:null,id:'fixture-session'};
+const cenv={DB:canonical,ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_OWNER_ACCOUNT_ID:'fixture-owner',ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_SERVICE:transport};
+let account={id:'a'.repeat(22),status:'approved',access:'full',revision:1};
+const portalHandler=createAssignmentPlanHandler(async()=>account);
+const shared=new WorkflowSharedRuns({}, {DB:canonical});
+const penv={WORKFLOW_ORIGIN:portalOrigin,ORCHESTRATION_PORTAL_AUTH_SECRET:portalKey,ORCHESTRATION_ORIGIN:serviceOrigin,ORCHESTRATION_SERVICE:transport,CONSOLE_SHARED:shared};
+const req=(origin,method='GET',body=null,path='/api/assignment-plan?run='+run)=>new Request(origin+path,{method,headers:method==='POST'?{'origin':origin,'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
+const row=(plan,id=ids[0])=>plan.layers.flatMap(l=>l.assignments).find(x=>x.assignment_id===id);
+async function c(method='GET',body=null,env=cenv,who=actor){let r=await assignmentPlanGateway(req(consoleOrigin,method,body),env,who,body,async()=>true);return {status:r.status,data:await r.json()}}
+async function u(method='GET',body=null){let r=await portalHandler(req(portalOrigin,method,body),penv);return {status:r.status,data:await r.json()}}
+let reviewed;const choose=(agent,plan=0,source=1,token=reviewed)=>({assignment_id:ids[0],agent_id:agent,expected_plan_revision:plan,expected_source_revision:source,expected_source_review:token,confirmed:true});
+const get=(table)=>planner.sql.prepare('SELECT COUNT(*) n FROM '+table).get().n;
+let p=await c();assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.data.plan_revision,0);assert.equal(row(p.data).planned_agent,null);assert.equal(row(p.data).effective_agent,null);assert(row(p.data).eligible_agents.every(a=>a.selectable&&a.capability_status==='unknown'));assert.equal(get('orch_display_plans'),0,'GET never persists');
+assert.equal(calls,1);reviewed=p.data.source_review;assert.match(reviewed,/^[a-f0-9]{64}$/);
+p=await c('POST',choose('Gemini'));assert.equal(p.status,200,JSON.stringify(p));assert.equal(calls,2,'one service request per selection');assert.equal(row(p.data).planned_agent,'Gemini');assert.equal(row(p.data).effective_agent,null);assert.equal(row(p.data).requires_canonical_review,true);assert.equal(p.data.plan_revision,1);
+assert.equal(get('orch_display_plans'),1);assert.equal(get('orch_display_selections'),1);assert.equal(get('orch_runs'),0);assert.equal(get('orch_jobs'),0);
+assert.equal((await c('POST',choose('Claude'))).status,409);
+assert.equal((await c('POST',choose('unregistered',1))).status,400);
+p=await c('GET',null,{...cenv,ORCHESTRATION_OWNER_ACCOUNT_ID:'other-account'});assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_plans'),1);
+// Portal Full uses its own private scope, same exact canonical source.
+p=await u();assert.equal(p.status,200,JSON.stringify(p));assert.equal(row(p.data).planned_agent,null);
+let before=calls;p=await u('POST',choose('Claude'));assert.equal(p.status,200,JSON.stringify(p));assert.equal(calls,before+1);assert.equal(row(p.data).planned_agent,'Claude');assert.equal(row((await c()).data).planned_agent,'Gemini');
+account.access='read_only';p=await u();assert.equal(p.status,200);assert.equal(row(p.data).planned_agent,'Claude');assert(row(p.data).eligible_agents.every(a=>!a.selectable));before=calls;assert.equal((await u('POST',choose(null,1))).status,403);assert.equal(calls,before);
+account.access='none';assert.equal((await u()).status,403);assert.equal((await u('POST',choose(null,1))).status,403);account.access='full';
+p=await u('POST',choose(null,1));assert.equal(p.status,200);assert.equal(p.data.plan_revision,2);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_selections'),1);
+p=await c('POST',choose(null,1));assert.equal(p.status,200);assert.equal(p.data.plan_revision,2);assert.equal(row(p.data).planned_agent,null);assert.equal(get('orch_display_selections'),0);
+// Fresh reviewed revision change: source mismatch rejects stale browser save,
+// prior selected choice retained with explicit needs-review, no native receipt.
+assert.equal((await c('POST',choose('ChatGPT',2))).status,200);
+src={...src,revision:2};update({head:'b'.repeat(40),stamp:now+100});
+p=await c();assert.equal(p.status,200);assert.equal(row(p.data).selection_state,'needs_review');reviewed=p.data.source_review;assert.equal((await c('POST',choose('Gemini',3,1))).status,409);assert.equal((await c('POST',choose('Gemini',3,2))).status,200);
+update({head:'c'.repeat(40),stamp:now+200,observedRevision:1});
+assert.equal((await c()).status,503,'mismatched exact observation fails closed');assert.equal((await u()).status,503);
+update({head:'b'.repeat(40),stamp:now-71*60000});
+assert.equal((await c()).status,409,'older than last accepted source cannot regress');
+update({head:'b'.repeat(40),stamp:now+300});
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='github_action_observation'").run(JSON.stringify({head:'e'.repeat(40),observedAt:new Date(now+300).toISOString(),sequence:2}));
+assert.equal((await c()).status,503,'unpaired action marker fails closed');
+update({head:'b'.repeat(40),stamp:now+300});
+canonical.sql.prepare("INSERT INTO sync_inbox(id,status) VALUES('native:github:fixture','processing')").run();
+assert.equal((await c()).status,503,'active processing cannot pair old observation with new workflow');
+canonical.sql.prepare("DELETE FROM sync_inbox WHERE id='native:github:fixture'").run();
+const real=await readLivePlanSource(canonical,run);assert.equal(real.source_revision,2);assert.equal(real.generation,1);
+// Delete/recreate of same ID gets fresh virtual plan, never prior selection.
+src={...src,revision:1};update({generation:2,head:'d'.repeat(40),stamp:now+400});
+p=await c();assert.equal(p.status,200);assert.equal(p.data.plan_revision,0);assert.equal(row(p.data).planned_agent,null);assert.equal((await c('POST',choose('Claude',0,1))).status,409,'stale reviewed generation cannot mutate recreated run');reviewed=p.data.source_review;assert.equal((await c('POST',choose('Claude',0,1))).status,200);
+update({generation:1,head:'b'.repeat(40),stamp:now+500});assert.equal((await c()).status,409);
+assert.equal(get('orch_runs'),0);assert.equal(get('orch_plan_assignments'),0);assert.equal(get('orch_jobs'),0);
+// Canonical disappearance must not fall back to an old executable/private plan.
+canonical.sql.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify({runs:[],eventEpochs:{}}));
+assert.equal((await c()).status,503);assert.equal((await u()).status,404);
+update({generation:2,head:'d'.repeat(40),stamp:now+600});
+const newerOwner={...cenv,ORCHESTRATION_OWNER_ACCOUNT_ID:'stale-first-use'};
+update({generation:2,head:'d'.repeat(40),stamp:now-71*60000});
+p=await c('GET',null,newerOwner);assert.equal(p.status,200);assert.equal(p.data.fresh,false);assert(row(p.data).eligible_agents.every(a=>!a.selectable));
+assert.equal((await c('POST',choose('Gemini',0,1,p.data.source_review),newerOwner)).status,409);
+update({generation:2,head:'d'.repeat(40),stamp:now+600});
+// Existing draft contract remains unchanged except explicit null clear.
+const draftPath='/api/assignment-plan?run=draft-short';
+const cp=async(path,body)=>{let r=await assignmentPlanGateway(req(consoleOrigin,'POST',body,path),cenv,actor,body,async()=>true);return {status:r.status,data:await r.json()}};
+let d=await cp('/api/assignment-blueprint?format=short',{confirmed:true});assert.equal(d.status,200);
+assert.equal(d.data.source_review,undefined);
+const dr=d.data.layers.flatMap(l=>l.assignments).find(a=>a.eligible_agents.some(x=>x.selectable));
+const dc={assignment_id:dr.assignment_id,agent_id:dr.eligible_agents[0].agent_id,expected_plan_revision:d.data.plan_revision,expected_source_revision:d.data.source_revision,confirmed:true};
+d=await cp(draftPath,dc);assert.equal(d.status,200);assert.equal(row(d.data,dr.assignment_id).planned_agent,dc.agent_id);
+d=await cp(draftPath,{...dc,agent_id:null,expected_plan_revision:d.data.plan_revision});assert.equal(d.status,200);assert.equal(row(d.data,dr.assignment_id).planned_agent,null);assert.equal(d.data.source_review,undefined);
+assert.equal(get('orch_jobs'),0);
+console.log('PASS: actual Console and Portal assignment gateways, real-run virtual GET, one scoped mutation, D1 persistence, clear, CAS, read-only/none, account isolation, verified source mismatch, revision review, lifecycle fence, no canonical jobs/receipts/changes');

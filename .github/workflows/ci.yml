@@ -41,6 +41,7 @@ jobs:
       - run: node portal/tests/test-profile.mjs
       - run: node portal/tests/test-assignment-plan.mjs
       - run: node portal/tests/test-assignment-orchestrator.mjs
+      - run: node --experimental-sqlite orchestrator/tests/test-stale-selection-receipt.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-full-access-admin.mjs
       - run: node console/scripts/test-portal-access-ui.mjs
       - run: node console/scripts/test-console-motion.mjs
