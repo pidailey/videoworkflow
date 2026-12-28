@@ -206,44 +206,60 @@ def banner(text, *, stream=None):
     out.put()
 
 
-# A compact hand-checked terminal raster of assets/Pidailey-logo.png.b64.
-# The original white lowercase p and yellow dot are retained. Default terminal
-# foreground makes the mark legible on either a dark or light color scheme.
+# Seven-row raster of the white lowercase p from assets/Pidailey-logo.png.b64.
+# The terminal foreground (rather than forced white) remains readable on light
+# and dark themes. The orange-gold circle uses four subcell pixel rows.
 _LOGO = (
-    "▄▄▄▄ ▄▄▄▄▄",
-    "████████████",
-    "████▀   ▀████",
-    "████     ████",
-    "████     ████",
-    "█████▄▄▄████",
-    "████ ▀███▀▀",
-    "████",
-    "████",
+    "▄▄▄ ▄▄▄▄",
+    "████▀▀███▄",
+    "███    ███",
+    "███   ▄███",
+    "████████▀",
+    "███  ▀▀",
+    "███",
 )
-_LOGO_WIDTH = 23
-# Travel upwards around the right edge and settle at the original dot position.
-# Every position is outside the white glyph; the last position is the asset dot.
-_LOGO_PATH = ((22, 6), (21, 5), (20, 4), (19, 3), (18, 2),
-              (17, 1), (16, 0), (15, 0), (14, 0))
+_LOGO_WIDTH = 24
+_LOGO_HEIGHT = len(_LOGO)
+_DOT_MASK = (" # ", "###", "###", " # ")
+# A curved entry, fractional (half-cell) vertical steps, eased landing and a
+# tiny settling bounce. All positions stay clear of the fixed brand silhouette.
+_LOGO_PATH = ((21, 9), (21, 8), (20, 7), (20, 6), (19, 5), (18, 4),
+              (17, 3), (16, 2), (15, 1), (14, 0), (13, 0),
+              (12, 0), (11, 1), (11, 0))
+_LOGO_DELAYS = (0.021, 0.022, 0.022, 0.023, 0.024, 0.025, 0.026,
+                0.029, 0.032, 0.035, 0.040, 0.047, 0.054)
 
 
-def _logo_frame(out, dot, trail=None):
-    rows = [list(row.ljust(_LOGO_WIDTH)) for row in _LOGO]
+def _logo_frame(out, dot, trail=None, *, animated=False):
+    """Compose the larger dot at half-row precision, with no mixed-color cells."""
+    width = _LOGO_WIDTH if animated else dot[0] + len(_DOT_MASK[0])
+    rows = [list(row.ljust(width)) for row in _LOGO]
+    subpixels = [[False] * width for _ in range(_LOGO_HEIGHT * 2)]
     x, y = dot
+    for dy, mask in enumerate(_DOT_MASK):
+        for dx, pixel in enumerate(mask):
+            if pixel == "#":
+                subpixels[y + dy][x + dx] = True
+    for row in range(_LOGO_HEIGHT):
+        for col in range(width):
+            top, bottom = subpixels[2 * row][col], subpixels[2 * row + 1][col]
+            if top or bottom:
+                # Dot cells are outside the logo across the entire trajectory.
+                glyph = "█" if top and bottom else "▀" if top else "▄"
+                rows[row][col] = out.paint(glyph, "brand")
     if trail is not None:
         tx, ty = trail
-        if rows[ty][tx] == " ":
-            rows[ty][tx] = out.paint("·", "warning")
-    rows[y][x] = out.paint("●", "brand")
-    margin = " " * max(0, min((out.width - 15) // 2, out.width - _LOGO_WIDTH - 1))
-    return "\n".join(margin + "".join(row) for row in rows)
+        row, col = (ty + 2) // 2, tx + 1
+        if rows[row][col] == " ":
+            rows[row][col] = out.paint("·", "warning")
+    return "\n".join("".join(row) for row in rows)
 
 
 def startup_logo(*, stream=None):
-    """One short signature on guided launch; never emit a splash to scripts.
+    """Left-aligned signature; bounded, accessible and script-safe.
 
-    Static for no-color, reduced-motion, legacy/unknown terminals and small
-    viewports. No terminal mode changes, cursor hiding, or screen clearing.
+    Static for no-color, reduced-motion, legacy/unknown terminals and tiny
+    viewports. The fixed-size repaint does not clear the screen or hide cursor.
     """
     out = Terminal(stream)
     if not out.human:
@@ -257,19 +273,18 @@ def startup_logo(*, stream=None):
         size = os.get_terminal_size(out.stream.fileno())
     except (AttributeError, OSError, ValueError):
         size = None
-    # Reserve a column to avoid wrap, and room for the mark and following menu.
-    if not rich or out.width < 25 or (size is not None and size.lines < 13):
+    if not rich or out.width < 16 or (size is not None and
+                                      (size.lines < 10 or size.columns < 16)):
         out.put("p " + out.glyph("●", "*"), role="brand")
         return
     animate = (out.animate and out.ansi and size is not None and
-               size.columns >= 32 and size.lines >= 13)
+               size.columns >= _LOGO_WIDTH + 2 and size.lines >= 10)
     if not animate:
         print(_logo_frame(out, _LOGO_PATH[-1]), file=out.stream, flush=True)
         return
     for i, dot in enumerate(_LOGO_PATH):
+        lead = ""
         if i:
-            # Do not reposition a changed viewport. Use a compact static mark
-            # below the previous one if a resize happens during the splash.
             try:
                 unchanged = os.get_terminal_size(out.stream.fileno()) == size
             except (AttributeError, OSError, ValueError):
@@ -278,11 +293,13 @@ def startup_logo(*, stream=None):
                 out = Terminal(out.stream)
                 out.put("p " + out.glyph("●", "*"), role="brand")
                 return
-            out.stream.write("\x1b[9A\r")
-        trail = _LOGO_PATH[i - 1] if i and i < len(_LOGO_PATH) - 1 else None
-        print(_logo_frame(out, dot, trail), file=out.stream, flush=True)
-        if i < len(_LOGO_PATH) - 1:
-            time.sleep(0.035)
+            lead = f"\x1b[{_LOGO_HEIGHT}A\r"
+        trail = _LOGO_PATH[i - 2] if 2 <= i < len(_LOGO_PATH) - 2 else None
+        # One write per frame avoids an intermediate cleared/empty frame.
+        out.stream.write(lead + _logo_frame(out, dot, trail, animated=True) + "\n")
+        out.stream.flush()
+        if i < len(_LOGO_DELAYS):
+            time.sleep(_LOGO_DELAYS[i])
 
 
 def welcome(*, stream=None):

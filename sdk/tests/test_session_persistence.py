@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import json
 import sys
 import time
@@ -56,6 +57,9 @@ class PersistentCLI(unittest.TestCase):
         self.store = SessionStore(self.backend)
 
     def call(self, args, *responses, tty=True, input_values=(), secret_values=(), store=True):
+        if tty and secret_values and os.environ.get("PIDAILEY_HIDE_PASSWORD") != "1":
+            input_values = [*input_values, secret_values[0]]
+            secret_values = secret_values[1:]
         opener = MockOpener(*responses)
         client = WorkflowClient(_opener=opener)
         out, err = io.StringIO(), io.StringIO()
@@ -77,7 +81,8 @@ class PersistentCLI(unittest.TestCase):
                           input_values=[EMAIL], secret_values=[PASSWORD, OTP])
         self.assertEqual(first[0], 0)
         self.assertEqual(first[3], ["/api/auth/login", "/api/auth/verify", "/api/workspace"])
-        self.assertEqual([call.args[0] for call in first[5].call_args_list], ["Password: ", "CODE: "])
+        self.assertEqual([call.args[0] for call in first[4].call_args_list], ["Email: ", "Password (visible): "])
+        self.assertEqual([call.args[0] for call in first[5].call_args_list], ["CODE: "])
         saved = self.store.load()
         self.assertEqual(saved.token, SESSION)
         self.assertLessEqual(saved.expires_at-time.time(), SESSION_TTL)
@@ -238,6 +243,30 @@ class StorageBoundary(unittest.TestCase):
         with self.assertRaises(SessionStoreError) as exc:
             store.load()
         self.assertNotIn(SESSION, str(exc.exception))
+
+    def test_visible_password_and_hidden_option_clear_history(self):
+        from unittest.mock import Mock
+        history = Mock()
+        entries = ["existing command"]
+        history.get_current_history_length.side_effect = lambda: len(entries)
+        history.remove_history_item.side_effect = lambda i: entries.pop(i)
+        def echo(prompt):
+            self.assertEqual(prompt, "Password (visible): ")
+            entries.append(PASSWORD)
+            return PASSWORD
+        with patch.dict(sys.modules, {"readline":history}), \
+                patch.dict(os.environ, {"PIDAILEY_HIDE_PASSWORD":""}), \
+                patch.object(cli, "_tty_input", return_value=True), \
+                patch("builtins.input", echo), patch("getpass.getpass") as hidden:
+            self.assertEqual(cli._password(), PASSWORD)
+            hidden.assert_not_called()
+            self.assertEqual(entries, ["existing command"])
+        with patch.dict(os.environ, {"PIDAILEY_HIDE_PASSWORD":"1"}), \
+                patch.object(cli, "_tty_input", return_value=True), \
+                patch("builtins.input") as visible, patch("getpass.getpass", return_value=PASSWORD) as hidden:
+            self.assertEqual(cli._password(), PASSWORD)
+            visible.assert_not_called()
+            hidden.assert_called_once_with("Password: ")
 
     def test_tty_secret_never_echoes_on_getpass_fallback(self):
         import warnings

@@ -33,11 +33,11 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.4.1 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.4.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
-Run `pidailey` to open the guided home on a real terminal. The original Pidailey mark appears with a brief golden-dot entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
+Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a larger golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
 open an existing run by number, see assigned agents, or explore any of the 21
 workflows. Explicit commands still work unchanged, including all reviewed
 revision and approval gates. Interactive cards show real progress and agents;
@@ -89,20 +89,23 @@ python -m pidailey_workflow login
 
 On first sign-in, enter your email, password and the emailed six-digit code.
 The owner or a Full administrator must approve the account before protected
-operations are available. On supported interactive terminals, password and code
-entry is hidden, and authentication shows a responsive animated status.
+operations are available. Password entry is visible by default as requested; use a
+private terminal because anyone looking at the screen can see it. Set
+`PIDAILEY_HIDE_PASSWORD=1` to hide the password. Verification codes stay hidden
+on compatible interactive terminals, and authentication shows animated status.
 Non-interactive input remains supported without animation for existing scripts.
 Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
 `INCORRECT_PASSWORD` for an incorrect password on an active account. Other
 rejections remain `INVALID_CREDENTIALS`. Login retains its bounded request and five-attempt OTP limits; browser
 login retains generic challenge behavior. Signup uses the website's separate ten-attempt policy. A verification challenge does
-not guarantee mail delivery. The CLI never stores your password or one-time code. After approved login it
+not guarantee mail delivery. The CLI does not save your password or one-time code; visible terminal input may remain in your terminal scrollback. After approved login it
 can remember only the current HTTPS session in Windows Credential Locker,
-macOS Keychain or a supported Linux Secret Service. Every new command rechecks
+macOS Keychain, the native Apple Keychain in compatible iOS/iPadOS Python hosts,
+or a supported Linux Secret Service. Every new command rechecks
 the server's current session and account role; expiry, revocation and access
 changes are not bypassed. The server session has a fixed seven-day maximum,
 not a renewal on every command. If no supported secure store is available
-(e.g. headless/mobile terminals without a keychain), the CLI uses an
+(e.g. Linux containers without Secret Service or iOS hosts without Keychain access), the CLI uses an
 in-memory session and signs out when finished. No plaintext cache is created.
 Use `pidailey logout` to revoke the saved session. For a temporary sign-in on
 a shared device, set `PIDAILEY_NO_REMEMBER=1`; it does not read or replace an existing saved session. Inside the interactive app,

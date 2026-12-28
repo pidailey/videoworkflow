@@ -192,20 +192,30 @@ class TerminalUITests(unittest.TestCase):
                 patch.object(ui.time, "sleep") as sleep:
             ui.startup_logo(stream=stream)
         raw = stream.getvalue()
-        frames = raw.split("\x1b[9A\r")
+        frames = raw.split("\x1b[7A\r")
         self.assertEqual(len(frames), len(ui._LOGO_PATH))
+        self.assertEqual(len(frames), 14)
         self.assertEqual(sleep.call_count, len(frames)-1)
+        self.assertAlmostEqual(sum(c.args[0] for c in sleep.call_args_list), 0.4)
         for f in frames:
             clean = ANSI.sub("", f)
-            self.assertEqual(len(clean.splitlines()), 9)
-            self.assertEqual(clean.count("●"), 1)
+            self.assertEqual(len(clean.splitlines()), 7)
+            # All frames keep the p exactly left-aligned, and the circle never
+            # overlaps the original mark, even at a half-cell vertical step.
+            for row, original in zip(clean.splitlines(), ui._LOGO):
+                self.assertTrue(row.startswith(original), (row,original))
+            gold = re.findall(r"\x1b\[1;33m([█▀▄])\x1b\[0m", f)
+            self.assertEqual(sum(2 if g=="█" else 1 for g in gold), 8)
             self.assertTrue(all(len(row) < 80 for row in clean.splitlines()))
         final = ANSI.sub("", frames[-1])
-        self.assertIn("●", final.splitlines()[0])
+        self.assertTrue(final.splitlines()[0].startswith("▄▄▄ ▄▄▄▄   ▄█▄"))
+        self.assertTrue(final.splitlines()[1].startswith("████▀▀███▄ ▀█▀"))
         self.assertNotIn("·", final)
-        self.assertIn("████", final)
         self.assertNotIn("\x1b[2J", raw)
         self.assertNotIn("\x1b[?25", raw)
+        self.assertTrue(any(y%2 for x,y in ui._LOGO_PATH))
+        self.assertTrue(all(abs(a[0]-b[0])<=1 and abs(a[1]-b[1])<=1
+                            for a,b in zip(ui._LOGO_PATH, ui._LOGO_PATH[1:])))
 
     def test_startup_logo_static_and_compatibility(self):
         for options in ({"PIDAILEY_REDUCED_MOTION":"1"}, {"NO_COLOR":"1"}, {"TERM":"dumb"}):
@@ -215,8 +225,10 @@ class TerminalUITests(unittest.TestCase):
                     patch.object(stream, "fileno", return_value=1), \
                     patch.object(ui.time, "sleep") as sleep:
                 ui.startup_logo(stream=stream)
-            self.assertEqual(stream.getvalue().count("●"), 1)
-            self.assertNotIn("\x1b[9A", stream.getvalue())
+            clean = ANSI.sub("", stream.getvalue())
+            self.assertTrue(clean.startswith("▄▄▄ ▄▄▄▄   ▄█▄"))
+            self.assertEqual(len(clean.splitlines()), 7)
+            self.assertNotIn("\x1b[7A", stream.getvalue())
             sleep.assert_not_called()
             if "NO_COLOR" in options or "TERM" in options:
                 self.assertNotIn("\x1b", stream.getvalue())
@@ -237,7 +249,7 @@ class TerminalUITests(unittest.TestCase):
                 patch.object(ui.os, "get_terminal_size", side_effect=[size,size,smaller,smaller]), \
                 patch.object(ui.time, "sleep"):
             ui.startup_logo(stream=stream)
-        self.assertNotIn("\x1b[9A", stream.getvalue())
+        self.assertNotIn("\x1b[7A", stream.getvalue())
         self.assertTrue(ANSI.sub("", stream.getvalue()).endswith("p ●\n"))
 
     def test_menu_plain_prompt_and_terminal_injection(self):

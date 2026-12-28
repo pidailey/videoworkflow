@@ -94,7 +94,7 @@ class _SecureInputUnavailable(WorkflowError):
 
 def _secret(prompt):
     # Explicit redirected input remains supported for existing scripts. The
-    # terminal path must never fall back to an echoing password prompt.
+    # hidden-input path must never fall back to an echoing prompt.
     if not _tty_input():
         return input(prompt)
     try:
@@ -105,9 +105,36 @@ def _secret(prompt):
         raise _SecureInputUnavailable() from None
 
 
+def _password():
+    """The requested visible entry, without retaining it in CLI history."""
+    hide = os.environ.get("PIDAILEY_HIDE_PASSWORD", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    if hide or not _tty_input():
+        return _secret("Password: ")
+    # Python's input can add the line to GNU readline history if it is loaded.
+    # Remove any history entries created by this specific prompt.
+    history = sys.modules.get("readline")
+    previous = None
+    if history is not None:
+        try:
+            previous = history.get_current_history_length()
+        except (AttributeError, OSError, ValueError):
+            pass
+    try:
+        return input("Password (visible): ")
+    finally:
+        if history is not None and previous is not None:
+            try:
+                while history.get_current_history_length() > previous:
+                    history.remove_history_item(history.get_current_history_length() - 1)
+            except (AttributeError, OSError, ValueError):
+                # Never include user input or raw backend exceptions in output.
+                pass
+
+
 def _authenticate(client):
     email = input("Email: ").strip()
-    password = _secret("Password: ")
+    password = _password()
     try:
         challenge = _spinner(client.begin_login, email, password, label="Requesting verification code")
     finally:
@@ -125,7 +152,7 @@ def _json(value):
 
 def _report_error(exc):
     if isinstance(exc, _SecureInputUnavailable):
-        message = "Secure password input unavailable. Use a private compatible terminal."
+        message = "Hidden input unavailable. Use a private compatible terminal."
     elif isinstance(exc, InvalidCredentialsError):
         message = ({"EMAIL_NOT_REGISTERED": "That email is not registered. Create your account first.",
                     "INCORRECT_PASSWORD": "Incorrect password. Please try again.",
@@ -342,7 +369,7 @@ def _interactive(client):
 
 
 def _storage_warning():
-    print("Secure session storage unavailable; this sign-in is temporary.", file=sys.stderr)
+    print("This terminal cannot access a secure credential store; this sign-in is temporary.", file=sys.stderr)
 
 
 def _clear_saved(store, saved):
