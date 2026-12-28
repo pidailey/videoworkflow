@@ -193,7 +193,7 @@ function assignmentStepLabel(row){return assignmentStepLabels[row.id]||row.label
 function assignmentIdentity(agent,note=''){
  const name=agentLabel(agent)||'Unassigned',known=name==='Gemini'?'gemini':name==='ChatGPT'?'chatgpt':name==='Claude'?'claude':name==='Muse'?'muse':'unassigned';
  const mark=['gemini','chatgpt','claude','muse'].includes(known)?'<img src="/agent-icons/'+known+'.png" alt="" aria-hidden="true" width="24" height="24">':'–';
- return '<div class="assignment-identity"><span class="assignment-logo '+known+'" aria-hidden="true">'+mark+'</span><div><strong>'+esc(name)+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</div></div>'
+ return '<div class="assignment-identity assignment-layout-agent"><span class="assignment-logo '+known+'" aria-hidden="true">'+mark+'</span><div><strong>'+esc(name)+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</div></div>'
 }
 function assignmentAction(current,choice=current){return choice===null&&current!==null?'Remove':current===null?'Assign':'Switch'}
 
@@ -315,7 +315,7 @@ function assignmentRow(model,row){
  const manual=liveManual(model),recorded=manual?manualRecorded(model,row):'Unassigned',receipt=manual?confirmedManual(model,row):null,reviewed=manual?manualReviewRow(model,row):null,confirmation=receipt&&(!reviewed||currentPlan(model).source_revision<receipt.source_revision)?receipt:null;
  const agent=model.draft?(planRow(model,row)?.planned_agent||'Unassigned'):manualDraft.has(row.id)?manualDraft.get(row.id)??'Unassigned':recorded;
  const note=manualDraft.has(row.id)?'Staged · not committed':confirmation?'GitHub confirmed · rev '+confirmation.source_revision:'';
- return '<article class="task assignment-row" data-assignment-row="'+esc(row.id)+'" data-assignment-search="'+esc([row.id,row.label,assignmentStepLabel(row),agent].join(' ').toLowerCase())+'" data-assignment-status="'+esc(row.state)+'" '+(!assignmentMatches({...row,agent})?'hidden':'')+'><div class="assignment-heading"><div class="assignment-step"><strong>'+esc(assignmentStepLabel(row))+'</strong><span class="assignment-id">'+esc(row.id)+'</span></div>'+pill(row.state,statusLabel(row))+'</div><div class="assignment-tray">'+assignmentIdentity(agent,note)+'<div class="assignment-actions">'+(manual?manualSelector(model,row,recorded):plannedSelector(model,row))+'</div></div></article>'
+ return '<article class="task assignment-row assignment-layout-row" data-assignment-state="'+esc(row.state)+'" data-assignment-row="'+esc(row.id)+'" data-assignment-search="'+esc([row.id,row.label,assignmentStepLabel(row),agent].join(' ').toLowerCase())+'" data-assignment-status="'+esc(row.state)+'" '+(!assignmentMatches({...row,agent})?'hidden':'')+'>'+assignmentIdentity(agent,note)+'<div class="assignment-step assignment-layout-task"><strong>'+esc(assignmentStepLabel(row))+'</strong><span class="assignment-id">'+esc(row.id)+'</span></div><div class="assignment-layout-state">'+pill(row.state,statusLabel(row))+'</div><div class="assignment-actions assignment-layout-controls">'+(manual?manualSelector(model,row,recorded):plannedSelector(model,row))+'</div></article>'
 }
 function assignments(){
  const model=assignmentModel(),{runs,run,layers,valid}=model;
@@ -1231,12 +1231,8 @@ function filterConsoleNavigation(){
  for(const item of nav.querySelectorAll('[data-tab]')){const allowed=viewAllowed(item.dataset.tab);item.hidden=!allowed||!!query&&!String((item.closest?.('details')?.querySelector?.('summary')?.textContent||'')+' '+(item.textContent||'')).toLowerCase().includes(query);if(!item.hidden)count++}
  if(query)for(const folder of nav.querySelectorAll('details')){if([...folder.querySelectorAll('[data-tab]')].some(x=>!x.hidden))folder.open=true}if(empty)empty.hidden=count!==0;updateSectionGroups()
 }
-function filterConsoleModules(){
- const home=$('#console-home'),input=$('#console-module-search'),empty=$('#console-module-empty');if(!home||!input)return;
- let count=0;const query=String(input.value||'').trim().toLowerCase();for(const m of home.querySelectorAll('[data-module]')){m.hidden=!!query&&!String(m.textContent||'').toLowerCase().includes(query);if(!m.hidden)count++}if(empty)empty.hidden=count!==0
-}
 function resetConsoleSearch(){
- const nav=$('#console-nav-search'),modules=$('#console-module-search');if(nav)nav.value='';if(modules)modules.value='';filterConsoleNavigation();filterConsoleModules()
+ const nav=$('#console-nav-search');if(nav)nav.value='';filterConsoleNavigation()
 }
 function renderConsoleAccount(){
  const name=$('#console-account-name');if(name){const p=data?.profiles?.find(x=>x.id===profile);name.textContent=p?.label||'Private Console session'}
@@ -1285,12 +1281,11 @@ $('#section-menu')?.addEventListener('click',()=>{closeShellPopovers();setSectio
 $('#section-close')?.addEventListener('click',()=>setSectionMenu(false,'toggle'));
 $('#section-backdrop')?.addEventListener('click',()=>setSectionMenu(false,'toggle'));
 $('#console-nav-search')?.addEventListener('input',filterConsoleNavigation);
-$('#console-module-search')?.addEventListener('input',filterConsoleModules);
 for(const id of shellPopovers)$('#'+id+'-toggle')?.addEventListener('click',()=>toggleShellPopover(id));
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(shellPopovers.some(id=>$('#'+id+'-menu')&&!$('#'+id+'-menu').hidden)){e.preventDefault();closeShellPopovers(true);return}if(sectionMenuOpen()){e.preventDefault();setSectionMenu(false,'toggle')}}
  if(e.key==='Tab'&&sectionMenuOpen()){const sidebar=$('#section-sidebar'),items=Array.from(sidebar?.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),summary')||[]).filter(el=>!el.closest?.('[hidden]')&&(!el.getClientRects||el.getClientRects().length));const first=items[0],last=items.at(-1);if(first&&e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(last&&!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}
- if(e.key?.toLowerCase()==='k'&&(e.metaKey||e.ctrlKey)&&!studioLocked){e.preventDefault();closeShellPopovers();if(appOpen){if(mobileSections())setSectionMenu(true);$('#console-nav-search')?.focus?.()}else $('#console-module-search')?.focus?.()}
+ if(e.key?.toLowerCase()==='k'&&(e.metaKey||e.ctrlKey)&&!studioLocked&&appOpen){e.preventDefault();closeShellPopovers();if(mobileSections())setSectionMenu(true);$('#console-nav-search')?.focus?.()}
 });
 document.addEventListener('click',e=>{const sidebar=$('#section-sidebar'),trigger=$('#section-menu');if(sectionMenuOpen()&&sidebar&&!sidebar.contains(e.target)&&!trigger?.contains(e.target))setSectionMenu(false,sidebar.contains(document.activeElement)?'toggle':'');if(!shellPopovers.some(id=>$('#'+id+'-menu')?.contains(e.target)||$('#'+id+'-toggle')?.contains(e.target)))closeShellPopovers()});
 window.addEventListener('popstate',()=>showConsoleRoute(consoleWantsApp()));

@@ -62,20 +62,62 @@ assert.match(css,/--primary:#ffdf43/);
 assert.match(css,/\.primary\{[^}]*background:var\(--primary\);color:#000000/);
 assert.doesNotMatch(css,/--blue:/);
 assert.match(css,/animation:intro-letter 1\.18s/);
-assert.match(css,/animation:intro-yellow-dot 1\.78s linear \.44s both/);
+assert.match(css,/animation:intro-dot-x 1\.78s linear \.44s both/);
+assert.match(css,/animation:intro-yellow-dot 1\.78s linear \.44s both,intro-dot-opacity 1\.78s linear \.44s both/);
 assert.match(css,/animation:intro-crossfade \.85s[^;]*2\.55s both/);
-assert.match(css,/@keyframes intro-yellow-dot\{0%\{opacity:0/);
 assert.match(login,/<div class="intro-mark"><img[^>]*><\/div><span class="intro-dot"><\/span>/);
-assert.match(css,/\.intro-dot\{position:absolute;left:50%;top:50%;width:24px;height:24px;border-radius:50%;background:#ffdf43;transform:translate\(-50%,-50%\);transform-origin:50% 50%/);
-assert.match(css,/48%\{opacity:1;transform:translate\(-50%,-50%\) scale\(1\)/);
-assert.match(css,/77%\{opacity:1;transform:translate\(-50%,-50%\) scale\(1\);animation-timing-function:cubic-bezier/);
-assert.match(css,/100%\{opacity:0;transform:translate\(-50%,-50%\) scale\(4\.8\)/);
+assert.match(css,/\.intro-dot\{position:absolute;left:50%;top:50%;width:24px;height:24px;transform:translate\(-50%,-50%\);transform-origin:50% 50%/);
+assert.match(css,/\.intro-dot::before\{content:"";display:block;width:100%;height:100%;border-radius:50%;background:#ffdf43/);
 assert.doesNotMatch(css,/intro-ring|intro-ripple|intro-halo/);
 assert.match(css,/@keyframes intro-letter\{0%,64%\{opacity:1\}100%\{opacity:0\}\}/);
-const flatDotRule=css.match(/\.intro-dot\{([^}]+)\}/)[1];assert.doesNotMatch(flatDotRule,/shadow|gradient|filter|glow/);
-assert.match(css,/scale\(4\.8\)/);
+const flatDotRule=css.match(/\.intro-dot::before\{([^}]+)\}/)[1];assert.doesNotMatch(flatDotRule,/shadow|gradient|filter|glow/);
 assert.match(css,/@keyframes intro-crossfade\{0%\{opacity:1;visibility:visible\}99%\{visibility:visible\}100%\{opacity:0;visibility:hidden\}\}/);
-assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.intro\s*\{\s*display:none/);
+assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.intro\s*\{\s*display:none[^}]*\}\.intro-p,\.intro-dot,\.intro-dot::before\{animation:none!important\}/);
+
+// Sample the actual served keyframe curves, not duplicate hard-coded motion.
+// CSS interpolates each cubic's time-axis separately on two nested transforms.
+const motionFrames=(name,read)=>{
+ const line=css.split('\n').find(l=>l.startsWith('@keyframes '+name+'{'));assert(line,name);
+ const frames=Array.from(line.matchAll(/([\d%,]+)\{([^}]+)\}/g),m=>m[1].split(',').map(percent=>({
+  t:Number(percent.slice(0,-1))/100,value:read(m[2]),
+  ease:m[2].match(/cubic-bezier\(([^)]+)\)/)?.[1].split(',').map(Number)
+ }))).flat();
+ assert.equal(frames[0].t,0);assert.equal(frames.at(-1).t,1);
+ for(let i=1;i<frames.length;i++){
+  const a=frames[i-1],b=frames[i];assert(a.t<b.t);
+  if(a.value!==b.value){assert(a.ease);const [x1,y1,x2,y2]=a.ease;assert(x1>0&&x1<1&&x2>0&&x2<1);assert.equal(y1,0);assert.equal(y2,1);}
+ }
+ return frames;
+};
+const cubic=(a,b,t)=>3*(1-t)**2*t*a+3*(1-t)*t*t*b+t**3;
+const motionAt=(frames,t)=>{
+ if(t<=0)return frames[0].value;if(t>=1)return frames.at(-1).value;
+ const i=frames.findIndex(f=>f.t>=t),a=frames[i-1],b=frames[i];
+ const progress=(t-a.t)/(b.t-a.t);
+ if(a.value===b.value)return a.value;
+ const [x1,y1,x2,y2]=a.ease;let lo=0,hi=1;
+ for(let n=0;n<32;n++){const u=(lo+hi)/2;if(cubic(x1,x2,u)<progress)lo=u;else hi=u;}
+ return a.value+(b.value-a.value)*cubic(y1,y2,(lo+hi)/2);
+};
+const xMotion=motionFrames('intro-dot-x',s=>Number(s.match(/\+ (\d+)px/)?.[1]||0));
+const yMotion=motionFrames('intro-yellow-dot',s=>Number(s.match(/translateY\((-?\d+)px\)/)[1]));
+const scaleMotion=motionFrames('intro-yellow-dot',s=>Number(s.match(/scale\(([\d.]+)\)/)[1]));
+const opacityMotion=motionFrames('intro-dot-opacity',s=>Number(s.match(/opacity:(\d+)/)[1]));
+assert.deepEqual([xMotion[0].value,yMotion[0].value],[44,-51]);
+assert(Math.hypot(motionAt(xMotion,.48),motionAt(yMotion,.48))<1e-7);
+assert(Math.abs(motionAt(yMotion,.59)+6)<1e-7);
+assert(Math.abs(motionAt(yMotion,.70))<1e-7);
+assert.equal(scaleMotion.at(-1).value,4.8);assert(motionAt(scaleMotion,.71)>1,'expansion starts after rebound, never holds');
+assert.equal(opacityMotion[0].value,0);assert.equal(opacityMotion.at(-1).value,0);
+for(const frames of [xMotion,yMotion,scaleMotion,opacityMotion])for(const {t} of frames.slice(1,-1)){
+ const h=.000001,v=motionAt(frames,t);
+ assert(Math.abs((v-motionAt(frames,t-h))/h)<.08,'continuous left velocity at keyframe');
+ assert(Math.abs((motionAt(frames,t+h)-v)/h)<.08,'continuous right velocity at keyframe');
+}
+for(let t=.151;t<.48;t+=.001){
+ assert(motionAt(xMotion,t)<motionAt(xMotion,t-.001),'no horizontal restart');
+ assert(motionAt(yMotion,t)>motionAt(yMotion,t-.001),'no vertical restart');
+}
 assert.match(css,/@media\s*\(max-width:\s*760px\)/);
 assert.match(css,/scroll-behavior:smooth/);assert.match(css,/drawer-dim-in/);assert.match(css,/prefers-reduced-motion:reduce[^}]*scroll-behavior:auto/);
 assert.match(css,/\.sidebar\.open\{[^}]*transform:translateX\(0\)/);
@@ -389,7 +431,7 @@ const blueprintReq=draftHarness.requests.find(([p])=>p==='/api/assignment-bluepr
 assert(blueprintReq);assert.deepEqual(JSON.parse(blueprintReq[1].body),{confirmed:true});
 assert.match(draftArea.textContent,/Reference/);assert.match(draftArea.textContent,/Unassigned/);assert(!draftArea.textContent.includes('Layer 1'));
 assert(assignmentEditor(draftArea).hidden);const agentPicker=openAssignmentEditor(draftArea);
-const applyDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment');assert.equal(agentPicker.value,'');assert(applyDraft.disabled);assert.match(draftArea.textContent,/Research/);assert(!draftArea.textContent.includes('Layer 2'));assert.equal(assignmentAgent(draftArea,'research'),'Unassigned','every assignment starts Unassigned');
+const applyDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment');assert.equal(agentPicker.value,'');assert(applyDraft.disabled);assert.match(draftArea.textContent,/Research/);assert(!draftArea.textContent.includes('Layer 2'));assert.equal(assignmentAgent(draftArea,'research'),'Unassigned','every assignment starts Unassigned');const layoutChildren=Array.from(assignmentRow(draftArea,'research').children);assert.deepEqual(layoutChildren.slice(0,4).map((el,i)=>el.classList.contains(['assignment-layout-agent','assignment-layout-task','assignment-layout-state','assignment-layout-controls'][i])),[true,true,true,true],'same agent-first role, state, control order as Console');
 assert(agentPicker.children.find(o=>o.value==='Unverified').disabled);
 assert(!draftHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-plan')&&o.method==='POST'));
 agentPicker.value='Gemini';agentPicker.onchange();assert(!applyDraft.disabled);

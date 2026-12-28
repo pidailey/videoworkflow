@@ -965,26 +965,27 @@ console.log('PASS: packaged ESM catalog and full existing route responses match 
 
 
 const anonymousModules=await studioModuleWorker.fetch(new Request(fixtureOrigin+'/'),{});
-assert.equal(anonymousModules.status,302);assert(!(await anonymousModules.text()).includes('the gng house'));
+assert.equal(anonymousModules.status,302);assert(!(await anonymousModules.text()).includes('open-gng-house'));
 const staticModuleTemplate=html.match(/<template id="studio-template">([\s\S]*?)<\/template>/)?.[1];
 assert(staticModuleTemplate);assert(!html.split('<template id="studio-template">')[0].includes('open-gng-house'));
 for(const markup of [staticModuleTemplate,hostedModules]){
  const launcher=markup.match(/<section id="console-home"[\s\S]*?<\/section>/)?.[0];assert(launcher);
  assert.equal([...launcher.matchAll(/data-module="([^"]+)"/g)].map(x=>x[1]).join(','),'pidailey,gng-house');
- assert(launcher.includes('<h1>What are we working on today?</h1>'));assert(launcher.includes('2 modules'));assert(!launcher.includes('Your apps'));assert(!launcher.includes('Applications'));
- assert(launcher.includes('<strong>Pidailey Workflow</strong>'));assert(markup.includes('<img class="brand-logo" src="/logo.png" alt="Pidailey" width="34" height="38"><div><strong>workflow</strong></div>'));assert(!markup.includes('<div><strong>Pidailey Workflow</strong><div class="small">Workflow studio</div></div>'));assert(launcher.includes('<strong>the gng house</strong>'));
+ assert(!launcher.includes('console-home-hero'));assert(!launcher.includes('console-module-search'));assert(!launcher.includes('console-module-empty'));assert(!launcher.includes('class="module-action"')&&!launcher.includes('class="module-port"'));assert(markup.includes('id="console-nav-search"'));assert(launcher.includes('2 modules'));assert(!launcher.includes('Your apps'));assert(!launcher.includes('Applications'));
+ assert(launcher.includes('<strong>Pidailey Workflow</strong>'));assert(markup.includes('<img class="brand-logo" src="/logo.png" alt="Pidailey" width="34" height="38"><div><strong>workflow</strong></div>'));assert(!markup.includes('<div><strong>Pidailey Workflow</strong><div class="small">Workflow studio</div></div>'));assert(launcher.includes('<strong>House</strong>'));
  assert(launcher.includes('<button type="button" class="console-module-card" id="open-pidailey"'));
  const publicTag=launcher.match(/<(?:a|button)\b[^>]*\bid="open-gng-house"[^>]*>/)?.[0];assert(publicTag);
- assert(publicTag.startsWith('<a '));assert(publicTag.includes('href="https://pidailey.github.io/the-gng-house/"'));assert(publicTag.includes('target="_blank"'));assert(publicTag.includes('rel="noopener noreferrer"'));assert(publicTag.includes('referrerpolicy="no-referrer"'));
+ assert(publicTag.startsWith('<a '));assert(publicTag.includes('href="https://pidailey.github.io/house/"'));assert(publicTag.includes('target="_blank"'));assert(publicTag.includes('rel="noopener noreferrer"'));assert(publicTag.includes('referrerpolicy="no-referrer"'));
  assert(!publicTag.includes('?')&&!publicTag.includes('#'));
  const bow=launcher.match(/class="gng-bow" src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/)?.[1];assert(bow);assert.equal(createHash('sha256').update(Buffer.from(bow,'base64')).digest('hex'),'7ddef0ebcaa4cc37fae83bdbfee087d29d5c0ecbf3c71cc0c9b8ae5b6df43733');
  assert(!launcher.includes('Public site • opens in a separate tab.'));assert(!launcher.includes('Video workflow, handoffs, Drive assets and analytics.'));assert(!launcher.includes('Private console · Public module'));assert(!launcher.includes('id="lock-console"'));assert(!launcher.includes('class="module-type"'));assert(!launcher.includes('class="module-description"'));assert(!launcher.includes('class="console-footer"'));assert(!launcher.includes('?module=gng-house'));assert(!launcher.includes('<iframe'));assert(!launcher.includes('prefetch'));assert(!launcher.includes('token='));assert(!launcher.includes('Locks Console'));assert(!launcher.includes('sign-out check'));
  assert(markup.includes('aria-label="Back to Console modules"'));
 }
-assert(!app.includes('studioOpenGngHouse'));assert(!app.includes('pidailey.github.io/the-gng-house/'));assert(!keyCode.includes('studioOpenGngHouse'));assert(!keyCode.includes('window.open('));assert(html.includes('<meta name="referrer" content="no-referrer">'));
-const legacyLink=html.match(/<a[^>]*id="legacy-gng-link"[^>]*>/)?.[0];assert(legacyLink);assert(legacyLink.includes('href="https://pidailey.github.io/the-gng-house/"'));assert(legacyLink.includes('target="_blank"'));assert(legacyLink.includes('rel="noopener noreferrer"'));assert(legacyLink.includes('referrerpolicy="no-referrer"'));assert(legacyLink.includes('hidden'));
+assert(!app.includes('studioOpenGngHouse'));assert(!app.includes('pidailey.github.io/house/'));assert(!keyCode.includes('studioOpenGngHouse'));assert(!keyCode.includes('window.open('));assert(html.includes('<meta name="referrer" content="no-referrer">'));
+const legacyLink=html.match(/<a[^>]*id="legacy-gng-link"[^>]*>/)?.[0];assert(legacyLink);assert(legacyLink.includes('href="https://pidailey.github.io/house/"'));assert(legacyLink.includes('target="_blank"'));assert(legacyLink.includes('rel="noopener noreferrer"'));assert(legacyLink.includes('referrerpolicy="no-referrer"'));assert(legacyLink.includes('hidden'));
 const hostedCSS=hostedModules.match(/<style>([\s\S]*?)<\/style>/)?.[1];assert.equal(hostedCSS,css);
 for(const detail of ['.console-module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))','.console-module-grid{grid-template-columns:1fr','.console-module-card:focus-visible','.console-module-card{display:flex;min-width:0','background-image:none','@media(max-width:340px)','min-height:44px'])assert(css.includes(detail),detail);
+assert(css.includes('#console-home .module-icon{width:clamp(64px,20vw,84px)'));assert(css.includes('border-radius:50%;background:#101010'));assert(!css.includes('.module-action'));assert(!css.includes('.module-port'));
 // OLED palette: yellow primary actions and restrained blue, yellow and pink data accents; retain pattern distinction and legible text.
 const dotRules=[...css.matchAll(/\.live-dot(?:\.(?:good|warm|bad))?:before\{[^}]+\}/g)].map(m=>m[0]);
 assert.equal(dotRules.length,4);assert(dotRules[0].includes('background:#facc15;box-shadow:none'));
@@ -1194,7 +1195,7 @@ function legacyModuleHarness(){
  return {local,tabStorage,requests,navigations,element,storageReads,shown:()=>shown};
 }
 const legacyModule=legacyModuleHarness();await wait();assert.equal(legacyModule.requests.length,0);assert.equal(legacyModule.navigations.length,0);assert(!legacyModule.shown());assert.equal(legacyModule.storageReads.length,0);
-assert.equal(legacyModule.local.getItem(STORAGE),token);assert.equal(legacyModule.tabStorage.getItem(STORAGE),'q'.repeat(43));assert.equal(legacyModule.element('restore-heading').textContent,'Open the gng house');assert.equal(legacyModule.element('legacy-gng-link').hidden,false);assert.equal(legacyModule.element('gate').hidden,true);assert.equal(legacyModule.element('restore-manual').hidden,true);
+assert.equal(legacyModule.local.getItem(STORAGE),token);assert.equal(legacyModule.tabStorage.getItem(STORAGE),'q'.repeat(43));assert.equal(legacyModule.element('restore-heading').textContent,'Open House');assert.equal(legacyModule.element('legacy-gng-link').hidden,false);assert.equal(legacyModule.element('gate').hidden,true);assert.equal(legacyModule.element('restore-manual').hidden,true);
 console.log('PASS: legacy public module route shows explicit direct link without restoring, revoking, or transferring Console authorization.');
 
 

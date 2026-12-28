@@ -22,7 +22,8 @@ assert(page.includes('id="console-notification-badge" hidden'));
 assert(page.includes('id="home-notification-badge" hidden'));
 assert(page.includes('id="console-account-name">Private Console session'));
 assert(page.includes('id="lock-home"')&&page.includes('id="lock-mobile"'));
-for(const id of ['open-pidailey','open-gng-house','console-module-search','console-module-empty','back-console','runSelect','refresh','liveStatus','liveClock','syncFreshness','liveNext','heading','sync','body'])assert(ids.includes(id));
+for(const id of ['open-pidailey','open-gng-house','back-console','runSelect','refresh','liveStatus','liveClock','syncFreshness','liveNext','heading','sync','body'])assert(ids.includes(id));
+assert(!ids.includes('console-module-search')&&!ids.includes('console-module-empty'));assert(!page.includes('console-home-hero'));
 assert(sidesafe(sidebar));
 function sidesafe(html){return !html.includes('Private studio')&&!html.includes('Pidailey Workflow</strong>')&&!html.includes('data-tab="assignments" hidden><b>')&&html.includes('data-tab="assignments" hidden>')&&html.includes('Assignments')}
 assert(page.includes('Subhajit’s Console'));

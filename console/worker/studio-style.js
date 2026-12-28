@@ -1,4 +1,5 @@
 // Styles served inline with the authenticated Console page; no extra browser request.
+import {assignmentLayoutCss} from './assignment-layout.js';
 const css=`
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#000;--panel:#101010;--panel2:#181818;--line:#383838;--text:#fff;--muted:#b8b8b8;--accent:#c1c1c1;--blue:#b7b7b7;--warn:#bcbcbc;--red:#acacac;--radius:7px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -20,17 +21,17 @@ const css=`
 .console-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;background:#262626;border:1px solid #3b3b3b;border-radius:7px 7px 0 0}
 .console-brand{display:flex;align-items:center;gap:9px;min-width:0}.console-brand img{width:32px;height:32px;flex:none;border-radius:6px}.console-brand strong{display:block;font-size:16px;font-weight:650;letter-spacing:-.015em;line-height:1.2;color:#efefef}.console-top button{min-height:40px;flex:none;background:#313131;border-color:#505050;border-radius:5px;padding:7px 13px}
 .console-content{min-height:calc(100dvh - 146px);padding:24px;background-color:#191919;background-image:radial-gradient(circle,#393939 1px,transparent 1px);background-size:20px 20px;border:1px solid #3b3b3b;border-top:0;border-radius:0 0 7px 7px}
-.console-module-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:8px 10px;background:#242424;border:1px solid #3e3e3e;border-radius:5px}.console-module-head h1{margin:0;color:#f0f0f0;font-size:18px;font-weight:650;line-height:1.2}.console-count{font:12px ui-monospace,SFMono-Regular,monospace;color:#b5b5b5;white-space:nowrap}
+.console-module-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:8px 10px;background:#242424;border:1px solid #3e3e3e;border-radius:5px}.console-count{font:12px ui-monospace,SFMono-Regular,monospace;color:#b5b5b5;white-space:nowrap}
 .console-module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
 .console-module-card{display:flex;min-width:0;width:100%;min-height:170px;flex-direction:column;gap:0;text-align:left;padding:0;background:#282828;border:1px solid #555;border-radius:7px;color:#eeeeee;box-shadow:0 4px 12px #0004;overflow:hidden;cursor:pointer;text-decoration:none;transition:border-color .15s,background .15s}
 .console-module-card:hover{border-color:#929292;background:#2d2d2d;text-decoration:none}.console-module-card:focus-visible{outline:2px solid #d0d0d0;outline-offset:3px}.console-module-card:active{background:#333}.console-module-card:disabled{opacity:.55;cursor:wait}
-.console-module-card .module-title{min-width:0;display:flex;align-items:center;gap:10px;padding:11px 13px;background:#393939;border-bottom:1px solid #505050;font-size:15px;font-weight:650;line-height:1.35}.module-title strong{overflow-wrap:anywhere}.module-port{width:9px;height:9px;flex:none;border:1px solid #8b8b8b;border-radius:50%;background:#a0a0a0;box-shadow:0 0 0 2px #272727}.console-module-card.public .module-port{background:#bcbcbc}
+.console-module-card .module-title{min-width:0;display:flex;align-items:center;gap:10px;padding:11px 13px;background:#393939;border-bottom:1px solid #505050;font-size:15px;font-weight:650;line-height:1.35}.module-title strong{overflow-wrap:anywhere}
 .module-body{display:flex;align-items:center;justify-content:center;gap:12px;padding:15px 13px;flex:1;min-width:0}.module-icon{width:45px;height:45px;flex:0 0 45px;display:grid;place-items:center;border:1px solid #494949;background:#202020;border-radius:6px;color:#ededed}.module-icon img{width:29px;height:34px;object-fit:contain}.module-icon .gng-bow{width:35px;height:35px;object-fit:contain}
-.module-action{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 13px;background:#222;border-top:1px solid #444;min-height:42px;color:#e6e6e6;font-size:13px;font-weight:600}.module-action span:last-child{font-size:17px;line-height:1;color:#bdbdbd}
+
 /* The workflow module retains its full graph, tools, state and responsive
    navigation; align its containing panels with the module canvas. */
 #workflow-shell{background:#191919}.console-back{width:100%;display:flex;align-items:center;gap:7px;justify-content:flex-start;border:1px solid #4a4a4a;background:#2a2a2a;white-space:nowrap;color:#dedede;min-height:40px}.console-back:hover{background:#363636}.sidebar{background:#222;gap:12px}.sidebar .brand{padding:4px 2px}.nav button{border-radius:4px}.nav button.active{background:#353535;border-color:#555}.top{border-bottom-color:#444}.card,.inspect-panel,.canvas{border-radius:6px;box-shadow:none}
-@media(max-width:720px){.console-home{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(12px,env(safe-area-inset-bottom))}.console-wrap{padding-top:10px}.console-top{padding:10px 11px}.console-brand{gap:8px}.console-brand img{width:30px;height:30px}.console-brand strong{font-size:15px}.console-top button{min-height:42px;font-size:13px}.console-content{min-height:calc(100dvh - 135px);padding:14px}.console-module-grid{grid-template-columns:1fr;gap:12px}.console-module-card{min-height:146px}.console-module-head{margin-bottom:12px}.module-body{padding:12px}.module-action{min-height:44px}.console-back{width:auto;min-height:38px;font-size:12px;flex-shrink:0;padding:5px 9px}.sidebar{gap:5px}}
+@media(max-width:720px){.console-home{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(12px,env(safe-area-inset-bottom))}.console-wrap{padding-top:10px}.console-top{padding:10px 11px}.console-brand{gap:8px}.console-brand img{width:30px;height:30px}.console-brand strong{font-size:15px}.console-top button{min-height:42px;font-size:13px}.console-content{min-height:calc(100dvh - 135px);padding:14px}.console-module-grid{grid-template-columns:1fr;gap:12px}.console-module-card{min-height:146px}.console-module-head{margin-bottom:12px}.module-body{padding:12px}.console-back{width:auto;min-height:38px;font-size:12px;flex-shrink:0;padding:5px 9px}.sidebar{gap:5px}}
 @media(max-width:340px){.console-content{padding:10px}.console-module-card .module-title{gap:7px;padding-inline:10px}.module-body{gap:9px;padding-inline:10px}}
 
 /* Infrastructure control panel: compact, coherent, existing views and access. */
@@ -196,16 +197,16 @@ body{background:var(--bg);color:var(--text)}
 .console-brand{gap:10px}.console-brand strong{font-size:15px;font-weight:600}
 .console-content{min-height:0;padding:28px max(24px,env(safe-area-inset-right)) 28px max(24px,env(safe-area-inset-left));border:0;border-radius:0;background:transparent;background-image:none}
 .console-module-head{margin-bottom:12px;padding:0;background:none;border:0;border-radius:0}
-.console-module-head h1{font-size:23px;font-weight:650;letter-spacing:-.02em}
+
 .console-count{font-family:inherit;font-size:13px;color:var(--muted)}
 .console-module-grid{display:grid;grid-template-columns:1fr;gap:0;border-block:1px solid var(--line)}
 .console-module-card{display:grid;grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"icon title action";align-items:center;gap:10px;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;min-height:76px;padding:12px 10px}
 .console-module-card:last-child{border-bottom:0}.console-module-card:hover{background:#171717}.console-module-card:active{background:#222222}
 .console-module-card .module-title{grid-area:title;background:none;border:0;padding:0;font-size:15px;font-weight:600}
-.module-port{display:none}.module-body{grid-area:icon;padding:0;justify-content:flex-start}
+.module-body{grid-area:icon;padding:0;justify-content:flex-start}
 .module-icon{width:40px;height:40px;border:1px solid #474747;background:#171717;border-radius:6px;flex-basis:40px}
 .module-icon img{width:21px;height:25px}.module-icon .gng-bow{width:29px;height:29px}
-.module-action{grid-area:action;background:transparent;border:0;padding:0;min-height:0;color:var(--muted);font-size:12px;font-weight:500;gap:9px}.module-action span:last-child{color:var(--muted)}
+
 #workflow-shell{--bg:#000000;--panel:#101010;--panel2:#181818;--line:#3c3c3c;--text:#f3f3f3;--muted:#b8b8b8;--blue:#8db5fa;--accent:#ffdf43;--warn:#e4b24f;--red:#ef9aaf;--radius:7px;background:var(--bg);color:var(--text);grid-template-columns:238px minmax(0,1fr)}
 #workflow-shell .sidebar{background:var(--bg);border-right:1px solid var(--line);padding:14px 12px;gap:18px}
 #workflow-shell .brand{padding:0 4px;min-height:40px}
@@ -294,9 +295,9 @@ body{background:var(--bg);color:var(--text)}
  .console-top{min-height:58px;padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left))}
  .console-content{padding:24px max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left))}
  .console-module-card{min-height:70px;padding:10px 3px;gap:8px}
- .console-module-card .module-title{font-size:14px}.module-action{font-size:12px}
+ .console-module-card .module-title{font-size:14px}
 }
-@media(max-width:360px){#workflow-shell .brand strong{font-size:12px}.module-action span:first-child{display:none}}
+@media(max-width:360px){#workflow-shell .brand strong{font-size:12px}}
 
 /* Restrained interaction motion: transitions never delay authorization or controls. */
 @media(prefers-reduced-motion:no-preference){
@@ -340,22 +341,20 @@ body{background:var(--bg);color:var(--text)}
 .console-top .console-brand,.console-workspace-topbar .brand{display:flex;align-items:center;gap:8px;min-width:0;padding:0;min-height:0}
 .console-top .console-brand img{width:26px;height:26px;flex:none;object-fit:contain}.console-top .console-brand strong{font-size:15px;font-weight:600;letter-spacing:-.01em}
 .console-home .console-content{max-width:940px;margin:0 auto;padding:34px clamp(16px,4vw,40px) 42px}
-.console-home-hero{text-align:center;max-width:760px;margin:auto;padding:42px 0 26px}
-.console-home-hero h1{font-size:clamp(30px,5vw,42px);font-weight:640;letter-spacing:-.03em;line-height:1.22;margin:0 0 34px}
-.console-module-search{position:relative;width:100%;border:1px solid var(--line);padding:5px;border-radius:13px;display:block;background:#080808}
-.console-module-search svg{width:19px;height:19px;position:absolute;left:18px;top:calc(50% - 9px);color:var(--muted);pointer-events:none}
-.console-module-search input{width:100%;background:#101010;border:1px solid #373737;border-radius:10px;height:47px;padding:10px 17px 10px 44px;line-height:1.25;font-size:16px;color:var(--text)}
-.console-module-search input:focus-visible,.console-nav-search input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.console-module-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0;margin:21px 1px 12px}
+.console-nav-search input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.console-module-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0;margin:0 1px 20px}
 .console-module-head h2{margin:0;color:var(--muted);font-size:14px;font-weight:500}
 .console-count{padding:2px 8px;background:#151515;border-radius:18px;color:var(--muted);font-size:11px}
-.console-module-grid{border:0;border-top:1px solid var(--line);border-radius:0}
-.console-module-grid .console-module-card{border-bottom:1px solid var(--line);border-radius:0;min-height:61px;padding:11px 4px;grid-template-columns:34px minmax(0,1fr) auto}
-.console-module-grid .module-icon{width:30px;height:34px;border:none;background:transparent;border-radius:0;flex-basis:30px}
-.console-module-grid .module-icon img{width:20px;height:25px}.console-module-grid .module-icon .gng-bow{width:27px;height:27px}
-.console-module-grid .module-title{font-size:15px;font-weight:550}
-.console-module-grid .module-action{font-size:13px;color:var(--muted)}
-#console-module-empty{padding:22px 0;text-align:center;color:var(--muted);font-size:14px}
+#console-home .console-module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,136px));justify-content:start;gap:clamp(12px,3vw,22px);border:0}
+#console-home .console-module-card{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"icon" "title";align-content:start;justify-items:center;gap:10px;min-height:116px;padding:8px 3px 12px;background:transparent;border:0;border-radius:12px;box-shadow:none;text-align:center}
+#console-home .console-module-card:hover,#console-home .console-module-card:active{background:transparent}
+#console-home .module-body{grid-area:icon;justify-content:center;padding:0}
+#console-home .module-icon{width:clamp(64px,20vw,84px);height:clamp(64px,20vw,84px);flex-basis:auto;display:grid;place-items:center;border:1.5px solid var(--line-hi);border-radius:50%;background:#101010}
+#console-home .console-module-card:hover .module-icon,#console-home .console-module-card:focus-visible .module-icon{border-color:var(--accent)}
+#console-home .console-module-card:active .module-icon{background:#1a1a1a}
+#console-home .module-icon img{width:30px;height:35px;object-fit:contain}#console-home .module-icon .gng-bow{width:42px;height:42px}
+#console-home .module-title{grid-area:title;justify-content:center;padding:0;margin:0;font-size:14px;font-weight:550;line-height:1.3;text-align:center;white-space:normal}
+
 #workflow-shell{grid-template-areas:"topbar topbar" "sidebar main";grid-template-columns:260px minmax(0,1fr);grid-template-rows:57px minmax(0,1fr);max-width:none;min-height:100dvh;align-items:start}
 #workflow-shell .console-workspace-topbar{grid-area:topbar}
 .console-workspace-topbar .workspace-top-left{display:flex;align-items:center;gap:10px;min-width:0}
@@ -383,6 +382,28 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell #profiles{min-width:0;width:100%;border-color:transparent;background:transparent;border-radius:6px;color:var(--text);font-size:14px;padding:7px 24px 7px 5px;min-height:39px;text-overflow:ellipsis;appearance:none;-webkit-appearance:none}
 #workflow-shell #profiles:hover:not(:disabled){background:var(--panel2)}
 #workflow-shell #profiles:disabled{opacity:1;color:var(--muted)}
+/* Drive profile switcher: retain native select and its existing change handler. */
+@supports (appearance:base-select) and selector(select::picker(select)){
+ #workflow-shell #profiles:not(:disabled){appearance:base-select}
+ #workflow-shell #profiles::picker-icon{display:none}
+ #workflow-shell #profiles::picker(select){appearance:base-select;box-sizing:border-box;background:var(--bg);color:var(--text);border:1px solid var(--line-hi);border-radius:8px;padding:4px;box-shadow:0 8px 28px #0009;max-inline-size:min(280px,calc(100vw - 24px))}
+ #workflow-shell #profiles:not(:disabled) option{padding:7px 9px;min-height:36px;border-radius:6px;overflow-wrap:anywhere}
+ #workflow-shell #profiles:not(:disabled) option:checked{font-weight:600;background:var(--panel2)}
+ #workflow-shell #profiles:not(:disabled) option:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+ @media(prefers-reduced-motion:no-preference){
+  @supports (transition-behavior:allow-discrete) and selector(select:open){
+   #workflow-shell #profiles:not(:disabled)::picker(select){opacity:0;transform:translateY(-4px) scale(.985);transform-origin:center top;transition-property:opacity,transform,display,overlay;transition-duration:180ms;transition-timing-function:cubic-bezier(.22,.8,.24,1);transition-behavior:allow-discrete}
+   #workflow-shell #profiles:not(:disabled):open::picker(select){opacity:1;transform:none}
+   @starting-style{#workflow-shell #profiles:not(:disabled):open::picker(select){opacity:0;transform:translateY(-4px) scale(.985)}}
+  }
+ }
+ @media(prefers-reduced-motion:reduce){#workflow-shell #profiles::picker(select){transition:none!important;animation:none!important}}
+}
+@media(prefers-reduced-motion:no-preference){
+ .sidebar-profile-wrap>svg{transform-origin:center;transition:transform 180ms cubic-bezier(.22,.8,.24,1)}
+ @supports selector(select:open){#workflow-shell #profiles:not(:disabled):open+svg{transform:rotate(180deg)}}
+}
+@media(prefers-reduced-motion:reduce){.sidebar-profile-wrap>svg{transition:none!important;transform:none!important}}
 #workflow-shell #section-close{display:none;flex:none;width:31px;min-height:36px;padding:3px;color:var(--muted);border:1px solid transparent;background:transparent;font-size:24px;font-weight:300}
 .console-nav-search{position:relative;display:flex;align-items:center;margin:1px 0 4px;gap:0}
 #workflow-shell .console-nav-search input{background:transparent;border:1px solid #353535;border-radius:8px;width:100%;height:36px;min-height:36px;padding:8px 48px 8px 37px;line-height:1;font-size:14px;color:var(--text)}
@@ -434,8 +455,6 @@ body{background:var(--bg);color:var(--text)}
 @media(max-width:760px){
  .console-top,.console-workspace-topbar{padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));gap:5px}
  .console-home .console-content{padding:18px 15px 33px}
- .console-home-hero{padding:32px 0 25px}.console-home-hero h1{font-size:clamp(29px,9vw,38px);margin:0 auto 29px}
- .console-module-search input{height:46px}
  .console-top .console-brand strong{font-size:14px}.console-top .console-brand img{width:23px;height:23px}
  .console-header-popover{position:fixed;top:57px;right:10px}
  #workflow-shell{display:block}
@@ -481,12 +500,9 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-group[data-assignment-layer]{display:grid;gap:7px;margin-top:7px;min-width:0}
 #workflow-shell .assignment-row.task{background:#000;border:1px solid #303030;border-radius:12px;padding:10px 12px;margin:0;min-width:0}
 #workflow-shell .assignment-row[data-assignment-row][hidden]{display:none!important}
-#workflow-shell .assignment-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;min-width:0}
 #workflow-shell .assignment-step{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;min-width:0}
 #workflow-shell .assignment-step strong{font-size:15px;letter-spacing:-.02em;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
 #workflow-shell .assignment-id{font-size:10.5px;color:#aaa;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#workflow-shell .assignment-heading .pill{margin:0;flex:none;font-size:11px}
-#workflow-shell .assignment-tray{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
 #workflow-shell .assignment-identity{display:flex;align-items:center;gap:9px;flex:0 1 auto;min-width:0}
 #workflow-shell .assignment-identity>div{min-width:0;overflow-wrap:anywhere}
 #workflow-shell .assignment-identity strong{font-size:14px;font-weight:600;line-height:1.3;letter-spacing:-.015em;display:block}
@@ -505,9 +521,6 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .assignment-row .assignment-review-note{font-size:11px;line-height:1.4;color:var(--muted);margin:0;text-align:right;overflow-wrap:anywhere}
 /* Opening the canonical chooser reserves its complete geometry once. The
    review changes only existing control state; no flex wrapping or picker jump. */
-#workflow-shell .assignment-tray:has(.manual-assignment-editor){display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
-#workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-identity{min-height:42px}
-#workflow-shell .assignment-tray:has(.manual-assignment-editor) .assignment-actions{display:block;min-width:0;width:100%}
 #workflow-shell .manual-assignment-editor .assignment-picker{display:grid;grid-template-columns:minmax(0,1fr) 62px;gap:5px;align-items:center}
 #workflow-shell .manual-assignment-editor .assignment-picker select{width:100%;min-width:0;font-size:16px}
 #workflow-shell .manual-assignment-editor .assignment-picker button{width:100%;padding-inline:5px}
@@ -521,12 +534,9 @@ body{background:var(--bg);color:var(--text)}
  #workflow-shell .assignment-flow :is(input,select){font-size:16px;min-height:38px;padding:6px 8px}
 }
 @media(max-width:480px){
- #workflow-shell .assignment-heading{margin-bottom:7px;gap:6px}
  #workflow-shell .assignment-step{gap:4px}
  #workflow-shell .assignment-id{font-size:10px}
  #workflow-shell .assignment-row.task{padding:10px}
- #workflow-shell .assignment-tray:has(.assignment-editor){flex-wrap:wrap}
- #workflow-shell .assignment-tray:has(.assignment-editor) .assignment-actions{flex:1 1 100%}
  #workflow-shell .assignment-row .assignment-review-note{text-align:left}
 }
 @media(prefers-reduced-motion:reduce){#workflow-shell .assignment-row button{transition:none!important}}
@@ -662,6 +672,6 @@ body{background:var(--bg);color:var(--text)}
 @media(max-width:760px){.universal-stage{align-items:flex-start}.universal-stage select{max-width:50%}}
 #workflow-shell .top .framework-heading{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px;letter-spacing:.02em}
 .universal-report-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--bg)}
-`;
+`+assignmentLayoutCss;
 
 export {css};
