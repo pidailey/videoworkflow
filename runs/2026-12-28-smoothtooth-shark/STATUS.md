@@ -10,11 +10,11 @@
 - Direction: default
 - Approvals: topic=pending storyline=pending render=pending final=pending
 - Render backend: not recorded
-- Revision: 1
+- Revision: 2
 
 | Step | Agent | State | Updated | Note |
 |---|---|---|---|---|
-| 01-research | Unassigned | pending |  |  |
+| 01-research | Gemini | pending |  |  |
 | 02-hooks | Unassigned | pending |  |  |
 | 03-script | Unassigned | pending |  |  |
 | 04-critic | Unassigned | pending |  |  |
