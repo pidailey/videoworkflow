@@ -30,7 +30,7 @@ class IntakeTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.scratch=Path(tmp.name); self.root=self.scratch/"repo";self.root.mkdir()
-        for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
+        for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py"):
             dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","roles","agents","skills"):
             shutil.copytree(ROOT/rel,self.root/rel)
@@ -58,7 +58,7 @@ class IntakeTests(unittest.TestCase):
         self.assertTrue(all(v["state"]=="pending" for v in r.state["steps"].values()))
         self.assign("02-research","Gemini")
         self.assertEqual(self.claim("02-research","Gemini"),2)
-        self.assign("01-reference","Muse/Subhajit")
+        self.assign("01-reference","Muse")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.complete("## Handoff\n- Look: Synthetic\n"),2)
         body=f"# Synthetic intake for {TOPIC}\n## Handoff\n- Look: Selected Pidailey defaults, not measured footage\n- Topic: {TOPIC}"
@@ -78,7 +78,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.init("video","--reference",LINK,"--topic",TOPIC),2)
         self.assertEqual(self.init("video","--reference",LINK),0,self.error)
         self.assertEqual(self.topic(),2)
-        self.assign("01-reference","Muse/Subhajit");self.assign("02-research","Gemini")
+        self.assign("01-reference","Muse");self.assign("02-research","Gemini")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         ids=wf.jload(self.root/"codevideo/presets/index.json")["defaults"]
         body=f"# Synthetic fixture only, reference {LINK}\n## Handoff\n- Look: synthetic measured frame descriptors\n- Gap: fixture; no real analysis\n- Codevideo {self.head} {ids['motion']} {ids['style']}\n"
@@ -104,7 +104,7 @@ class IntakeTests(unittest.TestCase):
         self.assertNotIn("creative",r.state)
         self.assertNotIn("render",r.state["approvals"])
         self.assertIsNone(r.steps["09-render-qa"]["gate"])
-        self.assign("01-reference","Muse/Subhajit");self.assign("02-research","Gemini")
+        self.assign("01-reference","Muse");self.assign("02-research","Gemini")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.complete(f"## Handoff\n- Source: {LINK}\n- Constraints: synthetic fixture"),2)
         self.assertEqual(self.complete(f"## Handoff\n- Source: {LINK}\n- Rights: source lead only, confirm reuse authorization before editing"),0,self.error)
@@ -115,7 +115,7 @@ class IntakeTests(unittest.TestCase):
 
     def test_waiver_requires_nonreference_topic_and_intake_completion(self):
         self.assertEqual(self.init("short","--reference",LINK),0,self.error)
-        self.assign("01-reference","Muse/Subhajit");self.assign("02-research","Gemini")
+        self.assign("01-reference","Muse");self.assign("02-research","Gemini")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         r=self.run_obj()
         self.assertEqual(self.cmd("skip-reference","--direction","default","--owner-authorized","--quote",QUOTE,"--reason","synthetic source unavailable","--expect-revision",str(r.state["revision"])),0,self.error)
@@ -128,7 +128,7 @@ class IntakeTests(unittest.TestCase):
 
     def test_new_critic_and_voice_role_semantics(self):
         self.direct()
-        for sid,agent in (("01-reference","Muse/Subhajit"),("02-research","Gemini"),("03-hooks","ChatGPT"),("04-script","Gemini"),("05-critic","Claude"),("06-art","Muse/Subhajit"),("07-voice","ChatGPT")):
+        for sid,agent in (("01-reference","Muse"),("02-research","Gemini"),("03-hooks","ChatGPT"),("04-script","Gemini"),("05-critic","Claude"),("06-art","Muse"),("07-voice","ChatGPT")):
             self.assign(sid,agent)
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.complete(f"# {TOPIC}\n## Handoff\n- Look: chosen default\n- Topic: {TOPIC}"),0,self.error)

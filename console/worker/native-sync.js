@@ -5,7 +5,7 @@ import {projectRunCreative} from './creative-projection.js';
 const accountID=env=>typeof env.CLOUDFLARE_ACCOUNT_ID==='string'&&/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)?env.CLOUDFLARE_ACCOUNT_ID:null;
 const connectionID=env=>typeof env.CLOUDFLARE_CONNECTION_ID==='string'&&/^cloudflare_[A-Za-z0-9_-]{1,128}$/.test(env.CLOUDFLARE_CONNECTION_ID)?env.CLOUDFLARE_CONNECTION_ID:null;
 const CF_ORIGIN='https://api.cloudflare.com/client/v4';
-const ORIGIN='https://backend.composio.dev', GH='https://api.github.com/repos/pidailey/videoworkflow';
+const ORIGIN='https://backend.composio.dev', GH='https://api.github.com/repos/pidailey/workflow';
 const RUN=/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const PROFILE=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
 const STR=(v,n=250)=>typeof v==='string'?v.slice(0,n):'';
@@ -67,6 +67,14 @@ export function githubTransport(env,fetcher=fetch){
  const secret=preferred===undefined||preferred===''?env?.GITHUB_TOKEN:preferred;
  const authenticated=secret!==undefined&&secret!=='';
  if(authenticated&&(typeof secret!=='string'||!/^github_pat_[A-Za-z0-9_]{30,250}$/.test(secret)))throw Error('Provider credentials not configured');
+ let resolution;
+ const repository=options=>resolution??=(async()=>{
+  const headers={'User-Agent':'Pidailey-Studio/1.0','Accept':'application/vnd.github+json'};
+  if(authenticated){headers.Authorization='Bearer '+secret;headers['X-GitHub-Api-Version']='2022-11-28'}
+  const r=await readJson('https://api.github.com/repositories/1510420184',{...options,method:'GET',headers},fetcher,200000);
+  if(r?.id!==1510420184||r.owner?.id!==316597086||!['pidailey/videoworkflow','pidailey/workflow'].includes(r.full_name))throw Error('Unexpected GitHub repository identity');
+  return r.full_name;
+ })();
  return (url,options={})=>{
   const u=new URL(url);
   if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||(options.method!==undefined&&options.method!=='GET')||options.body!==undefined)throw Error('Unexpected GitHub source');
@@ -74,13 +82,13 @@ export function githubTransport(env,fetcher=fetch){
   const headers={};
   for(const [name,value] of new Headers(options.headers||{}))if(name!=='authorization')headers[name]=value;
   if(authenticated){headers.Authorization='Bearer '+secret;headers['X-GitHub-Api-Version']='2022-11-28'}
-  const apiPath=/^\/repos\/pidailey\/videoworkflow\/git\/(?:ref\/heads\/main|(?:commits|trees)\/[a-f0-9]{40})$/;
-  if(u.origin==='https://api.github.com'&&apiPath.test(u.pathname))return fetcher(url,{...options,method:'GET',headers,redirect:'error'});
-  const m=/^\/pidailey\/videoworkflow\/([a-f0-9]{40})\/runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(state|artifacts)\.json$/.exec(u.pathname);
+  const apiPath=/^\/repos\/pidailey\/(?:videoworkflow|workflow)\/git\/(?:ref\/heads\/main|(?:commits|trees)\/[a-f0-9]{40})$/;
+  if(u.origin==='https://api.github.com'&&apiPath.test(u.pathname))return repository(options).then(name=>fetcher('https://api.github.com/repos/'+name+u.pathname.slice(u.pathname.indexOf('/git/')),{...options,method:'GET',headers,redirect:'error'}));
+  const m=/^\/pidailey\/(?:videoworkflow|workflow)\/([a-f0-9]{40})\/runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(state|artifacts)\.json$/.exec(u.pathname);
   if(u.origin!=='https://raw.githubusercontent.com'||!m)throw Error('Unexpected GitHub source');
-  if(!authenticated)return fetcher(url,{...options,method:'GET',headers,redirect:'error'});
+  if(!authenticated)return repository(options).then(name=>fetcher('https://raw.githubusercontent.com/'+name+'/'+m[1]+'/runs/'+m[2]+'/'+m[3]+'.json',{...options,method:'GET',headers,redirect:'error'}));
   delete headers.accept;
-  return fetcher(GH+'/contents/runs/'+m[2]+'/'+m[3]+'.json?ref='+m[1],{...options,method:'GET',headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'});
+  return repository(options).then(name=>fetcher('https://api.github.com/repos/'+name+'/contents/runs/'+m[2]+'/'+m[3]+'.json?ref='+m[1],{...options,method:'GET',headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'}));
  };
 }
 export async function githubReconcile(db,snapshot,fetcher=fetch){

@@ -1,6 +1,6 @@
 # 08-motion Motion Designer (assigned agent)
 
-**New reference-derived intake:** use the same exact style manifest and approved art/plan.json styleManifestSha256; no replacement palette, style, motion or caption defaults. Block on drift. Muse/Subhajit is recommended, never assigned by default.
+**New reference-derived intake:** use the same exact style manifest and approved art/plan.json styleManifestSha256; no replacement palette, style, motion or caption defaults. Block on drift. Muse is recommended, never assigned by default.
 
 Deliverable: your step's `done` in workflow.json (in the task packet).
 

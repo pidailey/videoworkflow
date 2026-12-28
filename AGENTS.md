@@ -9,7 +9,7 @@ Resolve explicit requests to the correct namespace: “start video workflow” �
 - **Maintenance:** inspect only task-owned code/docs/tests; no production claim. Regenerate cards with `python scripts/cards.py`. Console: [source guide](console/README.md).
 - **Standalone video study:** [reference studies](#reference-studies); never a production claim.
 
-Canonical GitHub: `pidailey/videoworkflow`, owner ID 316597086, repo ID 1510420184. Verify authenticated identity when needed. Public Git: no secrets, private metrics, video IDs, emails, Drive inventory, studio URLs or raw private data. No invented results/assets/analytics. Stop on request; verify authorized deletions.
+Canonical GitHub: `pidailey/workflow`, owner ID 316597086, repo ID 1510420184. Verify authenticated identity when needed. Public Git: no secrets, private metrics, video IDs, emails, Drive inventory, studio URLs or raw private data. No invented results/assets/analytics. Stop on request; verify authorized deletions.
 
 ## Generic runs
 

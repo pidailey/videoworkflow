@@ -3,6 +3,7 @@ import argparse
 import json
 from .pipeline_resolver import resolve_pipeline
 from .pipeline_tools import VIEWS
+from .account_tools import MANUAL_AGENTS, canonical_agent
 
 READ_COMMANDS = frozenset(("pipelines", "pipeline-run", "pipeline-view", "pipeline-report", "pipeline-resolve"))
 WRITE_COMMANDS = frozenset(("pipeline-create", "pipeline-assign", "pipeline-claim", "pipeline-complete", "pipeline-approve", "pipeline-release"))
@@ -40,7 +41,7 @@ def register(sub):
             else:
                 p.add_argument("step", metavar="STEP")
                 if cmd in ("pipeline-claim", "pipeline-complete", "pipeline-release"):
-                    p.add_argument("agent", choices=("ChatGPT", "Claude", "Gemini", "Muse/Subhajit"), metavar="AGENT")
+                    p.add_argument("agent", type=canonical_agent, choices=MANUAL_AGENTS, metavar="AGENT")
                 if cmd == "pipeline-complete":
                     p.add_argument("report", metavar="REPORT")
                 if cmd == "pipeline-approve":

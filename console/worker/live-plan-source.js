@@ -6,7 +6,7 @@ import {manualAssignment,manualReady} from './manual-assignment.js';
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const head=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
 const validRev=v=>Number.isSafeInteger(v)&&v>=1;
-const known=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
+const known=new Set(['Gemini','ChatGPT','Claude','Muse','Muse/Subhajit']);
 const states=new Set(['pending','claimed','blocked','done','skipped','failed','cancelled']);
 export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000)){
  if(!id(run)||run.startsWith('draft-'))return null;

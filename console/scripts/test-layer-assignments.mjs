@@ -17,7 +17,7 @@ function identity(html,id,name){assert(rowHTML(html,id).includes('<strong>'+name
 function action(html,id,label){assert.match(rowHTML(html,id),new RegExp('data-open-manual="'+id+'"[^>]*>'+label+'</button>'))}
 
 let m=exec('assignmentModel()');assert.deepEqual(Array.from(m.layers,l=>Array.from(l.rows,r=>r.id)),[['01-reference'],['02-research'],['06-art','08-motion']]);
-let html=exec('assignments()');assert(!html.includes('Existing run reassignment'));assert(html.includes('data-open-manual'));
+let html=exec('assignments()');assert(!html.includes('Muse/Subhajit'));assert(html.includes('/agent-icons/muse.png'));assert(!html.includes('Existing run reassignment'));assert(html.includes('data-open-manual'));
 assert.equal(exec('liveManual(assignmentModel())'),true);
 const old={run:'retired',version:5,revision:42,view:{done:0,total:1,steps:[row('01-research','Research','Gemini','pending',[])]}};
 ctx.data.workspace.runs=[old,run];exec("assignmentRunId='retired'");assert.equal(exec('assignmentModel().run.run'),'sample');assert(!exec('assignments()').includes('value="retired"'));
@@ -50,7 +50,7 @@ console.log('Console draft UI: no implicit creation, explicit Full create, all U
 
 
 // Live assignment picks are local, one fetched review and one POST for all changes.
-const token='c'.repeat(64),head='d'.repeat(40),names=['Gemini','ChatGPT','Claude','Muse/Subhajit'];
+const token='c'.repeat(64),head='d'.repeat(40),names=['Gemini','ChatGPT','Claude','Muse'];
 let canonical={...structuredClone(fixture),run_id:'sample',plan_revision:10,source_revision:42,source_head:head,source_review:token,manual_available:true};
 for(const a of canonical.layers[0].assignments){a.canonical_agent=run.view.steps.find(r=>r.id===a.step_id)?.agent==='Muse'?'Muse/Subhajit':run.view.steps.find(r=>r.id===a.step_id)?.agent??null;a.eligible_agents=names.map(agent_id=>({agent_id,availability:'unavailable',capability_status:'unknown',selectable:false}))}
 let posts=[],gets=0,conflict=false,badReply=false,oldRead=null;

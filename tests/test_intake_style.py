@@ -26,7 +26,7 @@ class IntakeStyleTests(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)/"repo"; self.root.mkdir()
         self.scratch=Path(tmp.name)
-        for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
+        for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py"):
             dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned"):
             shutil.copytree(ROOT/rel,self.root/rel)
@@ -81,7 +81,7 @@ class IntakeStyleTests(unittest.TestCase):
         self.assertTrue(r.intake())
         self.assertTrue(all(v is None for v in r.state["manual_assignments"].values()))
         self.assertEqual(self.topic(),2)
-        self.assign("01-reference","Muse/Subhajit")
+        self.assign("01-reference","Muse")
         self.assertEqual(self.claim("01-reference","Muse"),0,self.error)
         self.assertEqual(self.reference_complete(lambda revision, paths: {}),2,self.error)
         self.assertEqual(self.run_obj().st("01-reference")["state"],"claimed")
@@ -110,7 +110,7 @@ class IntakeStyleTests(unittest.TestCase):
 
         # Synthetic controlled downstream fixture: no real assets or analysis.
         # The exact art plan is independently validated along with its full pin.
-        self.assign("06-art","Muse/Subhajit")
+        self.assign("06-art","Muse")
         r=self.run_obj()
         art=r.dir/"art";art.mkdir()
         plan={"style":"pidailey-ink-v1","format":"video",**wf.plan_controls(r.state["creative"]),
@@ -122,7 +122,7 @@ class IntakeStyleTests(unittest.TestCase):
         wf.jdump(art/"plan.json",plan)
         # Establish an isolated claimed-producer fixture to exercise artifact
         # provenance. Native claim gates are tested above, not bypassed live.
-        r.st("06-art").update(state="claimed",agent="Muse/Subhajit",claimed_at="synthetic")
+        r.st("06-art").update(state="claimed",agent="Muse",claimed_at="synthetic")
         r.save("synthetic-art-fixture")
         version=str(self.run_obj().state["revision"])
         self.assertEqual(self.cmd("artifact","add","--id","thumb","--type","thumbnail",

@@ -19,7 +19,8 @@ else:
     import fcntl
 from urllib.parse import urlparse
 
-AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse/Subhajit")
+AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse")
+LEGACY_MUSE = "Muse/Subhajit"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
 MAX_TEXT = 12000
@@ -54,9 +55,11 @@ def slug(value, name):
     return value
 
 
-def agent(value, nullable=False):
+def agent(value, nullable=False, *, recorded=False):
     if value is None and nullable:
         return value
+    if value == LEGACY_MUSE:
+        return value if recorded else "Muse"
     if not isinstance(value, str) or value not in AGENTS:
         fail("Unknown agent")
     return value
@@ -210,7 +213,7 @@ def validate_state(state):
         v = steps[id]
         if not isinstance(v, dict) or v.get("state") not in ("pending", "claimed", "done"):
             fail("Invalid step status")
-        agent(v.get("agent"), True)
+        agent(v.get("agent"), True, recorded=True)
         if v["state"] != "pending" and (v["agent"] is None or any(steps[dep].get("state") != "done" for dep in s["dependsOn"])):
             fail("Invalid progress")
         if v["state"] == "done":
@@ -234,7 +237,7 @@ def validate_state(state):
     return state
 
 
-def mutation(state, action, expected_revision, **payload):
+def mutation(state, action, expected_revision, *, recorded=False, **payload):
     validate_state(state)
     if type(expected_revision) is not int or expected_revision != state["revision"]:
         fail("Revision conflict")
@@ -255,11 +258,11 @@ def mutation(state, action, expected_revision, **payload):
             if not isinstance(id, str) or id not in steps or id in seen:
                 fail("Unknown or duplicate step")
             seen.add(id)
-            new = agent(c["agent"], True)
+            new = agent(c["agent"], True, recorded=recorded)
             v = steps[id]
             if v["state"] != "pending":
                 fail("Only pending steps may be assigned")
-            if new != v["agent"]:
+            if (new != v["agent"] if recorded and new == LEGACY_MUSE else agent(new, True) != agent(v["agent"], True)):
                 v["agent"] = new
                 result["approvals"].pop(id, None)
                 changed.append({"step": id, "agent": new})
@@ -281,8 +284,8 @@ def mutation(state, action, expected_revision, **payload):
             result["approvals"][id] = {"quote": quote, "revision": rev, "agent": v["agent"]}
             event["quote"] = quote
         else:
-            a = agent(payload.get("agent"))
-            if a != v["agent"]:
+            a = agent(payload.get("agent"), recorded=recorded)
+            if agent(a) != agent(v["agent"]):
                 fail("Agent assignment mismatch")
             if spec["approvalRequired"] and id not in result["approvals"]:
                 fail("Owner approval required")

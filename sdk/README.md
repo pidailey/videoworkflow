@@ -11,10 +11,16 @@ python -m pip install pidailey
 pidailey
 ```
 
-The short installer depends on the exact tested implementation,
-`pidailey-workflow==1.3.1`, and adds the `pidailey` command without duplicating
-runtime modules. Existing `pidailey-workflow` installations and
-`python -m pidailey_workflow` remain supported.
+The `pidailey` distribution includes the SDK and CLI directly, with no separate runtime package dependency. The import `pidailey_workflow`, executable alias `pidailey-workflow`, and `python -m pidailey_workflow` remain supported.
+
+For an existing installation from the earlier split packages, use a clean virtual environment or remove the old packages before installing the verified consolidated release:
+
+```sh
+python -m pip uninstall pidailey pidailey-workflow subhajit-workflow
+python -m pip install pidailey
+```
+
+Do not install the old distributions alongside the consolidated package or uninstall them after installing it; shared files can be removed. If this occurs, reinstall the consolidated package. The old package names are not part of the consolidated release.
 
 The first CLI invocation shows:
 
@@ -27,7 +33,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Version 1.3.1 supports all 21 framework modules. Existing installs can upgrade after the matching public release; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Version 1.3.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## Module help
 
@@ -145,7 +151,7 @@ assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW
 ```
 
 Replace all placeholders with the displayed run, pending step, chosen configured
-agent (ChatGPT, Claude, Gemini, or Muse/Subhajit), and actual review fields; use
+agent (ChatGPT, Claude, Gemini, or Muse), and actual review fields; use
 `Unassigned` only to explicitly clear a pending choice. Do not use a draft or
 reuse stale review data. The canonical handoff requires `CONFIRM`, fresh Full
 access, and the server's exact-head write guard. A failed, unavailable or

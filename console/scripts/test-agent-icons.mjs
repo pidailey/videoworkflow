@@ -6,7 +6,7 @@ const routes=[
  [consoleWorker,'https://console.pidailey.workers.dev',{}],
  [portalWorker,'https://workflow.pidailey.workers.dev',{WORKFLOW_ORIGIN:'https://workflow.pidailey.workers.dev'}]
 ];
-for(const agent of ['gemini','chatgpt','claude']){
+for(const agent of ['gemini','chatgpt','claude','muse']){
  const path='/agent-icons/'+agent+'.png',bodies=[];
  for(const [worker,origin,env] of routes){
   const r=await worker.fetch(new Request(origin+path),env);

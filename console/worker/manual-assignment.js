@@ -1,11 +1,12 @@
 // Read-only projection verifier for native manual assignments. Never grants execution.
 import {publicDigest} from './creative-projection.js';
-const configured=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
+const configured=new Set(['Gemini','ChatGPT','Claude','Muse','Muse/Subhajit']);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const rev=x=>Number.isSafeInteger(x)&&x>=0;
 const fields=['agent','source_head','source_revision','selection_revision','input_digest','capability_digest','receipt_sha256','owner_quote_sha256','iat','exp','at'];
 const manualFields=[...fields.filter(k=>k!=='capability_digest'),'mode'];
 const exact=(a,keys)=>a&&typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).length===keys.length&&keys.every(k=>Object.hasOwn(a,k));
+export const displayAgent=a=>a==='Muse/Subhajit'?'Muse':a;
 export const externalAssignment=a=>a?.mode==='manual_external';
 export const currentWorkflow=state=>state?.version===6;
 export function manualAssignment(state,id){

@@ -63,13 +63,13 @@ try{
  // globals. The targeted icon helpers below are separately executed.
  assert.doesNotThrow(()=>new Function(consoleClient));
  assert.doesNotThrow(()=>new Function(portalClient));
- const renderConsole=helper(consoleClient,'assignmentIdentity',{esc:x=>String(x??'')});
- const renderPortal=helper(portalClient,'assignmentAgentMark',{make:node});
+ const renderConsole=helper(consoleClient,'assignmentIdentity',{esc:x=>String(x??''),agentLabel:helper(consoleClient,'agentLabel',{})});
+ const renderPortal=helper(portalClient,'assignmentAgentMark',{make:node,canonicalAgent:helper(portalClient,'canonicalAgent',{})});
  const endpoints=[[con.default,origin1,{}],[port.default,origin2,{WORKFLOW_ORIGIN:origin2}]];
- for(const [agent,slug] of [['Gemini','gemini'],['ChatGPT','chatgpt'],['Claude','claude']]){
+ for(const [agent,slug] of [['Gemini','gemini'],['ChatGPT','chatgpt'],['Claude','claude'],['Muse','muse'],['Muse/Subhajit','muse']]){
   const path='/agent-icons/'+slug+'.png';
   const markup=renderConsole(agent),mark=renderPortal(agent);
-  assert(markup.includes('src="'+path+'"')&&!markup.includes('https://'));
+  assert(markup.includes('src="'+path+'"')&&!markup.includes('https://')&&!markup.includes('Muse/Subhajit'));
   assert.equal(mark.children.length,1);assert.equal(mark.children[0].tag,'img');assert.equal(mark.children[0].attributes.src,path);
   const bytes=[];
   for(const [worker,origin,env] of endpoints){
@@ -83,7 +83,7 @@ try{
   }
   assert.deepEqual(bytes[0],bytes[1],'Both upload packages serve identical static PNG');
  }
- for(const agent of ['Muse/Subhajit','Unassigned','unexpected']){
+ for(const agent of ['Unassigned','unexpected']){
   assert(!renderConsole(agent).includes('<img'),agent);
   assert.equal(renderPortal(agent).children.length,0,agent);
  }

@@ -32,8 +32,8 @@ class FixtureRun:
                     "creative":{"presets":{"style":"style-8eac53b09642abad","motion":"motion-0708975ed38fb9b0"}},
                     "revision_log":[{"revision":4,"state_sha256":"a"*64}],"approval_log":[{"gate":"render","backend":bc.BACKEND,"revision":3,"at":"synthetic approval"}]}
         self.arts={"artifacts":[{"type":"narration","verified":True,"file":"n.wav","sha256":wf.file_sha256(narration),"size":narration.stat().st_size}]}
-    def step(self,sid): return {"id":"09-render-qa","agent":"Muse/Subhajit"}
-    def st(self,sid): return {"state":"claimed","agent":"Muse/Subhajit","claimed_at":"synthetic claim"}
+    def step(self,sid): return {"id":"09-render-qa","agent":"Muse"}
+    def st(self,sid): return {"state":"claimed","agent":"Muse","claimed_at":"synthetic claim"}
     def gate_approved(self,s): return True
     def blockers(self,s): return []
     def manual(self): return True
@@ -171,7 +171,7 @@ class BetterColabTests(unittest.TestCase):
             verified=proof.verify_file(self.run,report["provenance_file"],report["output_sha256"])
             self.assertEqual(verified["render_manifest_sha256"],plan["manifest_sha256"])
             with self.assertRaises(ValueError): proof.verify_file(self.run,report["provenance_file"],"f"*64)
-            with patch.object(self.run,"st",return_value={"state":"claimed","agent":"Muse/Subhajit","claimed_at":"new claim"}),self.assertRaises(ValueError):
+            with patch.object(self.run,"st",return_value={"state":"claimed","agent":"Muse","claimed_at":"new claim"}),self.assertRaises(ValueError):
                 proof.verify_file(self.run,report["provenance_file"],report["output_sha256"])
         again=self.dispatch(self.data(plan,"copy.mp4"),fake)
         self.assertTrue(again["reused"])

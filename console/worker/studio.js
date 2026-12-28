@@ -4,7 +4,7 @@ import {eventNoticeStatement,policyReady} from './discord-notifications.js';
 import {icon,assetBytes,iconPng,logoPng,icon512} from './studio-assets.js';
 import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
-import {currentWorkflow,manualAssignment,manualReady} from './manual-assignment.js';
+import {currentWorkflow,manualAssignment,manualReady,displayAgent} from './manual-assignment.js';
 import {runFreshness} from './native-sync.js';
 import {projectRunCreative,workflowGraph} from './creative-projection.js';
 // MCP connection ID is the stable user key, never an email or a display alias.
@@ -60,7 +60,7 @@ function statusFor(s){
  const base=s?.version===6?workflowGraph(s.format):[],steps=base.flatMap(({id,deps,gate})=>{
   const v=s.steps?.[id];if(!v)return [];
   const unmet=deps.filter(d=>s.steps?.[d]?.state!=="done"),gateWaiting=!!gate&&s.approvals?.[gate]!=="approved",intakeWaiting=id!=='01-reference'&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['01-reference']?.state==='done'&&!s.creative?.style_manifest);
-  return [{id,label:stepTitle(s,id),agent:manualAssignment(s,id)?.agent||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
+  return [{id,label:stepTitle(s,id),agent:displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending"&&!x.unmet.length)||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
@@ -74,7 +74,7 @@ function projectDashboardRun(s){
  const value=projectRunCreative(s),safe={};
  for(const k of ['run','topic','format','version','minutes','revision','render_backend','creative','artifacts','approvals','intake'])if(Object.hasOwn(value,k))safe[k]=value[k];
  const steps=Object.fromEntries(Object.entries(value.steps).map(([id,v])=>{
-  const row={state:v.state,agent:manualAssignment(value,id)?.agent||null};
+  const row={state:v.state,agent:displayAgent(manualAssignment(value,id)?.agent)||null};
   for(const k of ['claimed_at','updated'])if(typeof v[k]==='string'&&v[k].length<=40&&Number.isFinite(Date.parse(v[k])))row[k]=v[k];
   if(typeof v.report_sha256==='string'&&/^[a-f0-9]{64}$/.test(v.report_sha256))row.report_sha256=v.report_sha256;
   return [id,row];
@@ -98,7 +98,7 @@ async function ingest(db,data,env={},actionMarker=null,observationMarker=null,ge
      if(n&&(n.id!==p?.id||n.state!==p?.state||s.approvals?.render!==o.approvals?.render)){const eid=eventID(s,"handoff"),waiting=statusFor(s).waiting;events.push({id:eid,run:s.run,revision:s.revision,title:n.label+" · "+n.state,detail:n.agent+(waiting?" · "+waiting:""),created:t});noticeCategories.set(eid,waiting?"approval_waiting":"handoff")}
    }else if(!o){const n=statusFor(s).next,eid=eventID(s,"first");events.push({id:eid,run:s.run,revision:s.revision,title:"Run connected",detail:n?n.agent+" · "+n.label:"No pending steps",created:t});noticeCategories.set(eid,"run_connected")}
  }
- const payload={runs:data.runs,eventEpochs:data.eventEpochs||old?.eventEpochs||{},qa:data.qa??old?.qa??{},analytics:data.analytics??old?.analytics??{status:"not synced",videos:[]},source:"pidailey/videoworkflow",syncNote:compact(data.syncNote,400)};
+ const payload={runs:data.runs,eventEpochs:data.eventEpochs||old?.eventEpochs||{},qa:data.qa??old?.qa??{},analytics:data.analytics??old?.analytics??{status:"not synced",videos:[]},source:"pidailey/workflow",syncNote:compact(data.syncNote,400)};
  batch.push(db.prepare("INSERT INTO workspace(id,payload,updated) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind("workflow",JSON.stringify(payload),t));
  // This private marker comes only from the verified HMAC source-push
  // processor, never browser/coordinator JSON. Commit it with run state.

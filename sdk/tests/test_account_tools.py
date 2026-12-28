@@ -227,22 +227,22 @@ class AccountToolsTests(unittest.TestCase):
         row = client.workspace()["runs"][0]
         self.assertNotIn("version", row)
         self.assertEqual(row["revision"], 4)
-        self.assertEqual(row["steps"][0]["agent"], "Muse/Subhajit")
+        self.assertEqual(row["steps"][0]["agent"], "Muse")
         result = client.assignments("demo-run")
         self.assertEqual(result, [{"run": "demo-run", "step": "01-reference", "state": "pending",
-                                   "agent": "Muse/Subhajit", "assignment_mode": "manual_external"}])
+                                   "agent": "Muse", "assignment_mode": "manual_external"}])
         self.assertNotIn("DO_NOT_EXPOSE", json.dumps((row, result)))
         self.assertEqual(len(opener.calls), 2)
 
     def test_canonical_manual_assign_clear_and_unchanged_use_one_exact_post(self):
         for agent, publication in (("ChatGPT", "committed"), ("Claude", "committed"),
-                                   ("Gemini", "committed"), ("Muse/Subhajit", "unchanged"),
+                                   ("Gemini", "committed"), ("Muse/Subhajit", "unchanged"), ("Muse", "committed"),
                                    (None, "committed"), (None, "unchanged")):
             with self.subTest(agent=agent, publication=publication):
                 client, opener = self.client(Response(self.live_workspace()), Response(self.outcome(agent, publication)))
                 result = client.assign_live_agent("demo-run", "01-reference", agent, expected_source_revision=4,
                                                   expected_source_review="b" * 64, confirmed=True)
-                self.assertEqual(result["canonical_agent"], agent)
+                self.assertEqual(result["canonical_agent"], "Muse" if agent == "Muse/Subhajit" else agent)
                 self.assertEqual(result["publication"], publication)
                 self.assertIs(result["execution_authorized"], False)
                 self.assertNotIn("DO_NOT_EXPOSE", json.dumps(result))
@@ -252,7 +252,7 @@ class AccountToolsTests(unittest.TestCase):
                 self.assertEqual(req.get_method(), "POST")
                 self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
                 self.assertEqual(req.get_header("Cookie"), f"{COOKIE}={SESSION}")
-                self.assertEqual(json.loads(req.data), {"assignment_id": "01-reference", "agent_id": agent,
+                self.assertEqual(json.loads(req.data), {"assignment_id": "01-reference", "agent_id": "Muse" if agent == "Muse/Subhajit" else agent,
                     "expected_source_revision": 4, "expected_source_review": "b" * 64, "confirmed": True})
 
     def test_live_mutation_requires_confirmed_full_shared_run_and_review(self):

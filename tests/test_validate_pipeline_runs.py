@@ -90,6 +90,28 @@ class ValidatePipelineRunsTests(unittest.TestCase):
         with self.assertRaises(PipelineError):
             validate(self.root, bad, all_runs=True)
 
+    def test_historical_alias_replay_preserves_journal_and_requires_new_name(self):
+        self.save()
+        self.mutate("assign", recorded=True, changes=[{"step":"research","agent":"Muse/Subhajit"}])
+        h=self.save()
+        self.assertEqual(validate(self.root,h,all_runs=True),1)
+        self.mutate("approve",step="research",quote="Owner approves")
+        new=self.save()
+        self.assertEqual(validate(self.root,new,h),1)
+        old=new
+        self.mutate("claim",recorded=True,step="research",agent="Muse/Subhajit")
+        forged=self.save()
+        with self.assertRaises(PipelineError):
+            validate(self.root,forged,old)
+        self.git("reset","--hard",old)
+        self.state=json.loads((self.root/(self.run+"state.json")).read_text())
+        self.mutate("claim",step="research",agent="Muse")
+        h=self.save()
+        self.assertEqual(validate(self.root,h,old),1)
+        self.assertEqual(validate(self.root,h,all_runs=True),1)
+        self.assertEqual(self.state["events"][1]["changes"][0]["agent"],"Muse/Subhajit")
+        self.assertEqual(self.state["events"][-1]["agent"],"Muse")
+
     def test_exact_run_and_full_delete(self):
         h = self.full_run()
         self.assertEqual(validate(self.root, h, all_runs=True), 1)

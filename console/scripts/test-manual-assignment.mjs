@@ -33,7 +33,7 @@ const ids=clip6,native={...makeBase('clip',ids),run:'fixture',topic:'Synthetic c
 const quote='Full Access confirmed manual handoff of 01-reference to Muse/Subhajit at revision 1';
 native.manual_assignments['01-reference']={...a,owner_quote_sha256:createHash('sha256').update(quote).digest('hex')};
 native.assignment_log=[{...m.assignment_log[0],quote}];
-const view=statusFor(native);assert.equal(view.steps[0].ready,true);assert.equal(projectSharedRuns(JSON.stringify({runs:[native]})).runs[0].steps[0].agent,a.agent);
+const view=statusFor(native);assert.equal(view.steps[0].ready,true);assert.equal(projectSharedRuns(JSON.stringify({runs:[native]})).runs[0].steps[0].agent,'Muse');
 native.assignment_log=[];assert.equal(statusFor(native).steps[0].ready,false);assert.equal(projectSharedRuns(JSON.stringify({runs:[native]})),null);
 for(const version of [undefined,1,2,3,4,5,7]){assert.equal(statusFor({...native,version}).steps.length,0);assert.equal(projectSharedRuns(JSON.stringify({runs:[{...native,version}]})),null)}
 console.log('PASS standalone missing log fails closed, no default or historical graph accepted');

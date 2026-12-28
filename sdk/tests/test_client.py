@@ -111,7 +111,7 @@ class ClientTests(unittest.TestCase):
         client.verify(CHALLENGE, "012345")
         client.logout()
         expected = USER_AGENT
-        self.assertTrue(expected.startswith("pidailey-workflow/"))
+        self.assertTrue(expected.startswith("pidailey/"))
         self.assertTrue(all(req.get_header("User-agent") == expected for req, _ in opener.calls))
 
     def test_signup_and_readiness(self):

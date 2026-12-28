@@ -49,6 +49,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_scope_event(self):
         self.assertEqual(p.context(ENV), (HEAD, "gh-123-2", 42))
+        self.assertEqual(p.context({**ENV,"GITHUB_REPOSITORY":"pidailey/videoworkflow"}), (HEAD, "gh-123-2",42))
         for key, value in (("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_REPOSITORY_ID", "0"),
                            ("GITHUB_REPOSITORY_OWNER_ID", "0"), ("GITHUB_REF", "refs/heads/dev"),
                            ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_SHA", "a"),

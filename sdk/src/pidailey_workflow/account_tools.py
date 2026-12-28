@@ -9,7 +9,12 @@ STEP = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}")
 HEAD = re.compile(r"[a-f0-9]{40}")
 REVIEW = re.compile(r"[a-f0-9]{64}")
-MANUAL_AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse/Subhajit")
+MANUAL_AGENTS = ("ChatGPT", "Claude", "Gemini", "Muse")
+
+def canonical_agent(value):
+    """Normalize the exact historical agent alias, never arbitrary text."""
+    return "Muse" if value == "Muse/Subhajit" else value
+
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 ROLES = ("full", "read_only", "none")
 FORMATS = ("short", "video", "clip")
@@ -55,7 +60,7 @@ def _check(ok):
 
 def _agent(value):
     _check(value is None or matches(AGENT, value))
-    return value
+    return canonical_agent(value)
 
 
 def plan_projection(payload, run, *, full, format):
@@ -102,7 +107,7 @@ def plan_projection(payload, run, *, full, format):
             eligible, seen_agents = [], set()
             for candidate in agents:
                 _check(isinstance(candidate, dict))
-                name = candidate.get("agent_id")
+                name = canonical_agent(candidate.get("agent_id"))
                 available, capable, selectable = (candidate.get("availability"),
                                                     candidate.get("capability_status"),
                                                     candidate.get("selectable"))
@@ -134,20 +139,20 @@ def manual_assignment_projection(payload, assignment_id, agent_id, revision):
     _check(isinstance(payload, dict) and payload.get("ok") is True and
            payload.get("publication") in ("committed", "unchanged") and
            payload.get("assignment_id") == assignment_id and
-           "canonical_agent" in payload and payload["canonical_agent"] == agent_id and
+           "canonical_agent" in payload and canonical_agent(payload["canonical_agent"]) == canonical_agent(agent_id) and
            matches(HEAD, payload.get("source_head")) and
            integer(payload.get("source_revision"), 1) and
            payload["source_revision"] == revision + (payload["publication"] == "committed") and
            payload.get("execution_authorized") is False)
     return {"ok": True, "publication": payload["publication"], "assignment_id": assignment_id,
-            "canonical_agent": agent_id, "source_head": payload["source_head"],
+            "canonical_agent": canonical_agent(agent_id), "source_head": payload["source_head"],
             "source_revision": payload["source_revision"], "execution_authorized": False}
 
 
 def assignment_rows(workspace, name=None):
     """Shared SDK and CLI projection of already validated workspace data."""
     return [
-        {"run": row["name"], "step": step["id"], "state": step["state"], "agent": step["agent"],
+        {"run": row["name"], "step": step["id"], "state": step["state"], "agent": canonical_agent(step["agent"]),
          **({"assignment_mode": step["assignment_mode"]} if "assignment_mode" in step else {})}
         for row in workspace["runs"] if name is None or row["name"] == name
         for step in row["steps"] if "agent" in step

@@ -58,7 +58,7 @@ class BridgeTests(unittest.TestCase):
         run=wf.Run(self.root,"synthetic-run").load()
         run.head=HEAD
         run.tree={"AGENTS.md":"b"*40,"scripts/workflow.py":"c"*40}
-        roster={"01-reference":"Muse/Subhajit","02-research":"Gemini","03-hooks":"ChatGPT","04-script":"Gemini","05-critic":"Claude","06-art":"Claude","07-voice":"Gemini","08-motion":"Muse/Subhajit","09-render-qa":"Muse/Subhajit","10-package":"ChatGPT","11-quality-check":"Muse/Subhajit","12-upload":"Claude"}
+        roster={"01-reference":"Muse","02-research":"Gemini","03-hooks":"ChatGPT","04-script":"Gemini","05-critic":"Claude","06-art":"Claude","07-voice":"Gemini","08-motion":"Muse","09-render-qa":"Muse","10-package":"ChatGPT","11-quality-check":"Muse","12-upload":"Claude"}
         stamp="2026-01-01T00:00:00+00:00"
         iat=int(time.time())
         quote="SYNTHETIC_PRIVATE_ASSIGNMENT_QUOTE"
@@ -112,7 +112,7 @@ class BridgeTests(unittest.TestCase):
         ref=self.step(out,"01-reference")
         research=self.step(out,"02-research")
         self.assertIsNone(ref["agent"])
-        self.assertEqual(ref["canonical_agent"],"Muse/Subhajit")  # observation only
+        self.assertEqual(ref["canonical_agent"],"Muse")  # observation only
         self.assertTrue(ref["evidence_verified"])
         self.assertFalse(ref["ready"])
         self.assertTrue(all(x["agent"] is None and x["selection_revision"] is None and not x["selection_authorized"] and not x["ready"] for x in out["steps"]))
@@ -130,7 +130,7 @@ class BridgeTests(unittest.TestCase):
         out = self.project(run)
         self.assertTrue(all(x["agent"] is None and x["selection_revision"] is None and x["selection_authorized"] is False for x in out["steps"]))
         with self.assertRaises(TypeError):
-            snapshot_from_run(run, selected_agents={"01-reference":"Muse/Subhajit"})
+            snapshot_from_run(run, selected_agents={"01-reference":"Muse"})
 
     def sign(self, run, sid, **overrides):
         row = self.step(self.project(run), sid)
@@ -155,7 +155,7 @@ class BridgeTests(unittest.TestCase):
         token=self.sign(run,"01-reference")
         out=self.with_receipts(run,[token])
         ref=self.step(out,"01-reference")
-        self.assertEqual(ref["agent"],"Muse/Subhajit")
+        self.assertEqual(ref["agent"],"Muse")
         self.assertTrue(ref["selection_authorized"])
         self.assertEqual(ref["selection_revision"],1)
         self.assertTrue(ref["ready"])
@@ -163,6 +163,10 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(self.step(out,"02-research")["agent"])
         self.assertEqual(self.step(self.project(run),"01-reference")["input_digest"],ref["input_digest"])
         self.assertEqual(self.with_receipts(run,[token]),out)  # idempotent read-only observation
+        legacy=self.sign(run,"01-reference",agent_id="Muse/Subhajit")
+        self.assertEqual(self.with_receipts(run,[legacy]),out)
+        with self.assertRaises(BridgeError):
+            self.with_receipts(run,[self.sign(run,"01-reference",agent_id="Subhajit")])
         self.assertEqual(before,run.dir.joinpath("state.json").read_bytes())
         self.assertNotIn(token,json.dumps(out))
         self.assertNotIn("synthetic-account-A",json.dumps(out))
@@ -189,7 +193,7 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(extra=extra),self.assertRaises(BridgeError):
                 self.with_receipts(run,[self.sign(run,"01-reference",**extra)])
         for bad in (token[:-1]+("A" if token[-1]!="A" else "B"), token+"=", "not-a-token",
-                    {"agent_id":"Muse/Subhajit"}, "x"*5000):
+                    {"agent_id":"Muse"}, "x"*5000):
             with self.subTest(bad=type(bad)),self.assertRaises(BridgeError):
                 self.with_receipts(run,[bad])
         with self.assertRaises(BridgeError):

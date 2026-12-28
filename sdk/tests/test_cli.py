@@ -165,7 +165,7 @@ class CLITests(unittest.TestCase):
                           "/api/workspace", "/api/users?status=pending", "/api/auth/logout")])
 
     def test_live_assignment_cli_confirmation_and_explicit_clear(self):
-        for text, selected in (("Gemini", "Gemini"), ("Muse/Subhajit", "Muse/Subhajit"), ("Unassigned", None)):
+        for text, selected in (("Gemini", "Gemini"), ("Muse/Subhajit", "Muse"), ("Muse", "Muse"), ("Unassigned", None)):
             client = Mock()
             client.begin_login.return_value = CHALLENGE
             client.workspace.return_value = FULL

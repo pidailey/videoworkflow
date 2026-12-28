@@ -11,7 +11,7 @@ import re
 import stat
 import subprocess
 import tempfile
-from scripts import workflow as wf
+from scripts import workflow as wf, canonical_repo
 from .packets import packet
 
 
@@ -352,6 +352,9 @@ class Session:
             manifest_helper="scripts/style_manifest.py"
             if manifest_helper not in tree or wf.git_blob(Path(wf.style_manifest.__file__)) != tree[manifest_helper]:
                 raise ValueError("local style manifest policy differs from main")
+            repo_helper="scripts/canonical_repo.py"
+            if repo_helper not in tree or wf.git_blob(Path(canonical_repo.__file__)) != tree[repo_helper]:
+                raise ValueError("local canonical repository identity policy differs from main")
             if run.state.get("render_backend")=="better_colab_mcp":
                 verifier="scripts/render_provenance.py"
                 if verifier not in tree or wf.git_blob(Path(wf.render_provenance.__file__))!=tree[verifier]:

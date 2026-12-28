@@ -7,7 +7,7 @@
    "Gemini",
    "ChatGPT",
    "Claude",
-   "Muse/Subhajit"
+   "Muse"
   ]
  },
  "gates": {
@@ -21,7 +21,7 @@
   {
    "id": "01-reference",
    "role": "Reference / Intake",
-   "agent": "Muse/Subhajit",
+   "agent": "Muse",
    "deps": [],
    "gate": null,
    "inputs": [],
@@ -153,7 +153,7 @@
   {
    "id": "08-motion",
    "role": "Motion Designer",
-   "agent": "Muse/Subhajit",
+   "agent": "Muse",
    "deps": [
     "07-voice"
    ],
@@ -175,7 +175,7 @@
   {
    "id": "09-render-qa",
    "role": "Render / QA",
-   "agent": "Muse/Subhajit",
+   "agent": "Muse",
    "deps": [
     "08-motion"
    ],
@@ -225,7 +225,7 @@
   {
    "id": "11-quality-check",
    "role": "Quality Check",
-   "agent": "Muse/Subhajit",
+   "agent": "Muse",
    "deps": [
     "10-package"
    ],
@@ -280,7 +280,7 @@
    ],
    "steps": {
     "02-research": {
-     "agent": "Muse/Subhajit",
+     "agent": "Muse",
      "skills": [
       "clip"
      ],
@@ -293,7 +293,7 @@
      ]
     },
     "04-script": {
-     "agent": "Muse/Subhajit",
+     "agent": "Muse",
      "skills": [
       "clip"
      ],
@@ -369,44 +369,44 @@
  },
  "intake_policy": {
   "version": 2,
-  "host": "Muse/Subhajit",
+  "host": "Muse",
   "recommended_agents": {
    "short": {
     "02-research": "Gemini",
     "03-hooks": "ChatGPT",
     "04-script": "ChatGPT",
     "05-critic": "Claude",
-    "01-reference": "Muse/Subhajit",
-    "06-art": "Muse/Subhajit",
+    "01-reference": "Muse",
+    "06-art": "Muse",
     "07-voice": "Gemini",
-    "08-motion": "Muse/Subhajit",
-    "09-render-qa": "Muse/Subhajit",
+    "08-motion": "Muse",
+    "09-render-qa": "Muse",
     "10-package": "ChatGPT",
     "11-quality-check": "Claude",
-    "12-upload": "Muse/Subhajit"
+    "12-upload": "Muse"
    },
    "video": {
     "02-research": "Gemini",
     "03-hooks": "ChatGPT",
     "04-script": "ChatGPT",
     "05-critic": "Claude",
-    "01-reference": "Muse/Subhajit",
-    "06-art": "Muse/Subhajit",
+    "01-reference": "Muse",
+    "06-art": "Muse",
     "07-voice": "Gemini",
-    "08-motion": "Muse/Subhajit",
-    "09-render-qa": "Muse/Subhajit",
+    "08-motion": "Muse",
+    "09-render-qa": "Muse",
     "10-package": "ChatGPT",
     "11-quality-check": "Claude",
-    "12-upload": "Muse/Subhajit"
+    "12-upload": "Muse"
    },
    "clip": {
-    "01-reference": "Muse/Subhajit",
-    "02-research": "Muse/Subhajit",
-    "04-script": "Muse/Subhajit",
-    "09-render-qa": "Muse/Subhajit",
+    "01-reference": "Muse",
+    "02-research": "Muse",
+    "04-script": "Muse",
+    "09-render-qa": "Muse",
     "10-package": "ChatGPT",
-    "11-quality-check": "Muse/Subhajit",
-    "12-upload": "Muse/Subhajit"
+    "11-quality-check": "Muse",
+    "12-upload": "Muse"
    }
   },
   "recommendation_only": true

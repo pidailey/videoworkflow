@@ -192,7 +192,7 @@ class Learning(unittest.TestCase):
             for role in ("AUTHOR", "COMMITTER")
             for key, value in [("NAME", "Test"), ("EMAIL", "test@example.org")]
         }
-        with patch.object(learn, "REPO", remote.as_uri()), patch.dict(os.environ, env):
+        with patch.object(learn, "canonical_repo_url", return_value=remote.as_uri()), patch.dict(os.environ, env):
             for i in range(2):
                 work = self.root / str(i)
                 work.mkdir()

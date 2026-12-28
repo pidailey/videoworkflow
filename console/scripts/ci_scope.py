@@ -42,7 +42,7 @@ def classify(repo, env):
     """Return a narrow scope only for a proven ordinary exact-parent commit."""
     if (env.get("GITHUB_EVENT_NAME") != "push"
             or env.get("GITHUB_REF") != "refs/heads/main"
-            or env.get("GITHUB_REPOSITORY") != "pidailey/videoworkflow"
+            or env.get("GITHUB_REPOSITORY") not in {"pidailey/workflow", "pidailey/videoworkflow"}
             or env.get("GITHUB_REPOSITORY_ID") != "1510420184"
             or env.get("GITHUB_REPOSITORY_OWNER_ID") != "316597086"
             or any(env.get(k) != "false" for k in

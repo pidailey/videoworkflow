@@ -9,7 +9,7 @@ from itertools import cycle
 
 from .client import WorkflowClient
 from . import pipeline_cli, module_cli
-from .account_tools import MANUAL_AGENTS, assignment_rows
+from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
@@ -22,47 +22,12 @@ _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments
 _FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
-_EXAMPLES = """Examples:
-  pidailey-workflow help
-  pidailey-workflow readiness
-  pidailey-workflow login
-  pidailey-workflow workspace
-  pidailey-workflow list-runs
-  pidailey-workflow status example-run
-  pidailey-workflow run example-run
-  pidailey-workflow assignments
-  pidailey-workflow assignments example-run
-  pidailey-workflow resources
-  pidailey-workflow plan draft-current-short
-  pidailey-workflow draft short
-  pidailey-workflow assign draft-current-short 01-reference Gemini 0 0
-  pidailey-workflow assign-live example-run 01-reference Gemini SOURCE_REV SOURCE_REVIEW
-  pidailey-workflow users pending
-  pidailey-workflow approve-user ACCOUNT_ID REVISION read_only
-  pidailey-workflow set-user-access ACCOUNT_ID REVISION full
-  pidailey-workflow revoke-user ACCOUNT_ID REVISION
-  pidailey-workflow pipelines
-  pidailey-workflow pipeline-run research example-run
-  pidailey-workflow logout
-
-Operational commands require email/password, emailed code and account approval
-(owner approval or approval by a Full administrator).
-Password and code input are visible. Use a private terminal; do not share your screen.
-Read only and Full can view runs, recorded assignments and their own shadow plans.
-Full can view resources, create drafts, save private choices, record explicit
-canonical live manual handoffs and manage portal accounts. Every mutation requires
-CONFIRM and fresh reviewed revisions where applicable. None and pending are locked.
-Neither private choices nor canonical manual handoffs launch or dispatch agents.
-No credentials or sessions are saved; logout within login ends that session.
-The public readiness command reports service health only.
-Use python -m pidailey_workflow in place of pidailey-workflow if preferred.
-"""
 
 
 def _parser():
     parser = argparse.ArgumentParser(
         prog="pidailey-workflow", description="Pidailey Workflow Python package",
-        epilog=_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Discover current modules with pidailey help.",
     )
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("help", help="Show command descriptions and examples.")
@@ -82,14 +47,14 @@ def _parser():
     assign = sub.add_parser("assign", help="Save a reviewed shadow plan choice (Full; confirm, no dispatch).")
     assign.add_argument("run", metavar="RUN")
     assign.add_argument("step", metavar="STEP")
-    assign.add_argument("agent", metavar="AGENT")
+    assign.add_argument("agent", type=canonical_agent, metavar="AGENT")
     assign.add_argument("plan_revision", type=int, metavar="PLAN_REV")
     assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
     assign.add_argument("--source-review", metavar="SOURCE_REVIEW", help="Exact live source review for a private choice.")
     live_assign = sub.add_parser("assign-live", help="Record or clear one canonical manual handoff (Full; confirm, no dispatch).")
     live_assign.add_argument("run", metavar="RUN")
     live_assign.add_argument("step", metavar="STEP")
-    live_assign.add_argument("agent", choices=(*MANUAL_AGENTS, "Unassigned"), metavar="AGENT")
+    live_assign.add_argument("agent", type=canonical_agent, choices=(*MANUAL_AGENTS, "Unassigned"), metavar="AGENT")
     live_assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
     live_assign.add_argument("source_review", metavar="SOURCE_REVIEW")
     users = sub.add_parser("users", help="List one page of portal accounts (Full only).")

@@ -36,7 +36,7 @@ class Sandbox(unittest.TestCase):
             "workflow.json",
             "scripts/workflow.py",
             "scripts/assignment_policy.py",
-            "scripts/style_manifest.py",
+            "scripts/style_manifest.py","scripts/canonical_repo.py",
             "roles/*.md",
             "agents/*.md",
             "skills/*/SKILL.md",
@@ -100,7 +100,7 @@ class LiveTests(Sandbox):
     def setUp(self):
         super().setUp()
         self.run_cmd("init","--direction","default")
-        self.assign_fixture("01-reference","Muse/Subhajit")
+        self.assign_fixture("01-reference","Muse")
         self.assign_fixture("02-research","Gemini")
         self.assign_fixture("03-hooks","ChatGPT")
         self.complete_intake()
@@ -844,7 +844,7 @@ class CreativeFlow(Sandbox):
 
     def test_reference_first_and_shared_brief(self):
         self.run_cmd("init","--format","video","--reference","https://youtu.be/abcdefghijk?si=drop")
-        self.assign_fixture("01-reference","Muse/Subhajit")
+        self.assign_fixture("01-reference","Muse")
         self.assign_fixture("02-research","Gemini")
         self.assign_fixture("04-script","Gemini")
         run=self.run_state()
@@ -879,7 +879,7 @@ class CreativeFlow(Sandbox):
         run=self.run_state()
         self.assertEqual(run.state["creative"]["mode"],"default")
         self.assertEqual(run.st("01-reference")["state"],"pending")
-        self.assign_fixture("01-reference","Muse/Subhajit")
+        self.assign_fixture("01-reference","Muse")
         self.assertEqual(self.run_state().available()[0]["id"],"01-reference")
 
     def test_independent_caption_archive_and_retained_run(self):

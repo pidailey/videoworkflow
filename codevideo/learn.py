@@ -1,4 +1,4 @@
-"""Analyze an authorized video and publish tested controls to pidailey/videoworkflow main."""
+"""Analyze an authorized video and publish tested controls to pidailey/workflow main."""
 
 import argparse
 import hashlib
@@ -10,12 +10,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from scripts.canonical_repo import canonical_repo_url
 from codevideo.analysis.extract import extract
 from codevideo.analysis.rea import analyze, summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "codevideo/presets/index.json"
-REPO = "https://github.com/pidailey/videoworkflow.git"
 
 
 def encoded(data):
@@ -108,7 +108,8 @@ def publish(tmp, recipes, samples):
     # Private checkout keeps unrelated local work and run state out of the commit.
     for attempt in range(2):
         target = tmp / f"publish-{attempt}"
-        git(tmp, "clone", "--quiet", "--depth=1", "--branch", "main", REPO, str(target))
+        repo = canonical_repo_url()
+        git(tmp, "clone", "--quiet", "--depth=1", "--branch", "main", repo, str(target))
         base = git(target, "rev-parse", "HEAD")
         ids, updates = prepare(target, recipes, samples)
         if not updates:
@@ -126,6 +127,8 @@ def publish(tmp, recipes, samples):
         )
         commit = git(target, "rev-parse", "HEAD")
         try:
+            if canonical_repo_url() != repo:
+                raise ValueError("Repository was renamed during publication; retry with current identity.")
             git(target, "push", "origin", "HEAD:refs/heads/main")
         except subprocess.CalledProcessError:
             if (

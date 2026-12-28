@@ -13,6 +13,18 @@ for(const d of catalog.pipelines){
  for(const x of d.stages){if(x.approvalRequired){await assert.rejects(()=>pipelineTransition(state,d.id,'demo',payload(state,'claim',{step:x.id,agent:'ChatGPT'})));await f('approve',{step:x.id,quote:'Explicitly approved'})}await f('claim',{step:x.id,agent:'ChatGPT'});await f('complete',{step:x.id,agent:'ChatGPT',report:'Verified public report'});}
  assert(Object.values(state.steps).every(s=>s.state==='done'));
 }
+// Legacy assignment remains exact in stored state and historical event.
+let muse=(await pipelineTransition(null,'research','muse',create())).state;
+const museStep=muse.definition.stages[0].id;
+muse=(await pipelineTransition(muse,'research','muse',payload(muse,'assign',{changes:[{step:museStep,agent:'Muse'}]}))).state;
+assert.equal(muse.steps[museStep].agent,'Muse');
+muse.steps[museStep].agent='Muse/Subhajit';muse.events[1].changes[0].agent='Muse/Subhajit';
+if(muse.definition.stages[0].approvalRequired)muse=(await pipelineTransition(muse,'research','muse',payload(muse,'approve',{step:museStep,quote:'Approved'}))).state;
+muse=(await pipelineTransition(muse,'research','muse',payload(muse,'claim',{step:museStep,agent:'Muse'}))).state;
+assert.equal(muse.steps[museStep].agent,'Muse/Subhajit');assert.equal(muse.events.at(-1).agent,'Muse');
+muse=(await pipelineTransition(muse,'research','muse',payload(muse,'release',{step:museStep,agent:'Muse'}))).state;
+assert.equal(muse.events.at(-1).agent,'Muse');
+assert((await pipelineTransition(muse,'research','muse',payload(muse,'assign',{changes:[{step:museStep,agent:'Muse'}]}))).unchanged);
 const custom={id:'custom-test',label:'Test',description:'Custom flow',objectiveLabel:'Goal',stages:[{id:'one',label:'One',role:'Reviewer',deliverable:'Report',dependsOn:[],approvalRequired:true}],metrics:[],inputFields:[]};
 let result=await pipelineTransition(null,'builder','demo',payload(null,'create',{objective:'Public objective',inputs:{},quote:'Owner approval',definition:custom}));assert.equal(result.state.definition.id,'custom-test');
 await assert.rejects(()=>pipelineTransition(null,'research','demo',{...create(),definition:custom}));
@@ -28,7 +40,7 @@ const responder=async(_url,req)=>{const {operationName:o,query,variables:v}=JSON
  else if(o==='PipelineList'){let domains={};for(const f of Object.keys(files)){const [,p,run]=f.split('/');if(p&&run)(domains[p]??=new Set()).add(run)}r.root={entries:Object.entries(domains).map(([name,rs])=>({name,type:'tree',mode:16384,object:{entries:[...rs].map(name=>({name,type:'tree',mode:16384}))}}))}}
  else if(o==='PipelineDetail'){let state=blob(files[parsePath(v.state)]);r.state=state;r.runTree=state?{entries:[{name:'state.json',type:'blob',mode:33188,object:{oid:state.oid}}]}:null}
  else if(o==='PipelineEvidence'){evidenceBatches.push(Object.values(v).length);for(const [i,x] of Object.values(v).entries())r['r'+i]=blob(files[parsePath(x)])}
- else if(o==='PipelineCommit'){if(conflict)return Response.json({errors:[{type:'STALE_DATA'}]});const input=v.input;assert.equal(input.expectedHeadOid,h);assert(input.fileChanges.additions.every(a=>a.path.startsWith('pipeline-runs/')));let parent=h;for(const a of input.fileChanges.additions)files[a.path]=Buffer.from(a.contents,'base64').toString();h=sha('commit-'+(++count));commits.push({h,parent});return Response.json({data:{createCommitOnBranch:{commit:{oid:h,parents:{nodes:[{oid:parent}]}}}}})}
+ else if(o==='PipelineCommit'){if(conflict)return Response.json({errors:[{type:'STALE_DATA'}]});const input=v.input;assert.equal(input.expectedHeadOid,h);assert.equal(input.branch.repositoryNameWithOwner,repo.nameWithOwner);assert(input.fileChanges.additions.every(a=>a.path.startsWith('pipeline-runs/')));let parent=h;for(const a of input.fileChanges.additions)files[a.path]=Buffer.from(a.contents,'base64').toString();h=sha('commit-'+(++count));commits.push({h,parent});return Response.json({data:{createCommitOnBranch:{commit:{oid:h,parents:{nodes:[{oid:parent}]}}}}})}
  else if(o==='PipelineVerify'){r.state=blob(files[parsePath(v.state)]);r.report=blob(files[parsePath(v.report)]);r.commit={oid:h,parents:{nodes:[{oid:commits.at(-1).parent}]}}}
  else throw Error(o);
  return Response.json({data:{repository:r}})
@@ -66,7 +78,8 @@ let report=await (await call(a+'/reports/'+first)).json();assert.equal(report.re
 assert.equal((await call(b+'/reports/'+first)).status,404);assert.equal((await call(a+'/reports/'+first,'GET',null,none)).status,403);
 assert.equal((await call(a,'POST',payload(state,'release',{step:first,agent:'ChatGPT'}))).status,409);
 assert.equal((await call(a+'/unknown')).status,404);
-const list=await (await call('/api/pipelines')).json();assert.deepEqual(list.runs,[{pipeline:'research',run:'demo'},{pipeline:'software',run:'demo'}]);
+repo.nameWithOwner='pidailey/workflow';assert.equal((await call(a+'/quality')).status,200);
+ const list=await (await call('/api/pipelines')).json();assert.deepEqual(list.runs,[{pipeline:'research',run:'demo'},{pipeline:'software',run:'demo'}]);
 // Shape-valid but journal-inconsistent canonical state must not enable live
 // approval/claim/complete, even if CI hasn't replayed the repository yet.
 const canonicalPath='pipeline-runs/research/demo/state.json',original=files[canonicalPath];

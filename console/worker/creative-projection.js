@@ -21,7 +21,7 @@ const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const nonzero=(v,n)=>hex(v,n)&&!/^0+$/.test(v);
 const integer=(n,min=0)=>Number.isSafeInteger(n)&&n>=min;
 const timestamp=s=>typeof s==='string'&&s.length<=40&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s));
-const agents=new Set(['Gemini','ChatGPT','Claude','Muse/Subhajit']);
+const agents=new Set(['Gemini','ChatGPT','Claude','Muse','Muse/Subhajit']);
 const states=new Set(['pending','claimed','done','blocked']);
 const stepPattern=/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/;
 const recFields=['agent','source_head','source_revision','selection_revision','input_digest','capability_digest','receipt_sha256','owner_quote_sha256','iat','exp','at'];

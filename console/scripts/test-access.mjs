@@ -267,7 +267,7 @@ assert.equal(raw.prepare("SELECT COUNT(*) n FROM sync_inbox WHERE id LIKE 'githu
 const orig=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{
  const u=new URL(url);assert.equal(opts.redirect,'error');
- if(u.hostname==='api.github.com'){assert(u.pathname.startsWith('/repos/pidailey/videoworkflow/'));
+ if(u.hostname==='api.github.com'){if(u.pathname==='/repositories/1510420184')return Response.json({id:1510420184,owner:{id:316597086},full_name:'pidailey/videoworkflow'});assert(u.pathname.startsWith('/repos/pidailey/videoworkflow/'));
   const rt='b'.repeat(40),runs='c'.repeat(40);
   if(u.pathname.endsWith('/git/ref/heads/main'))return Response.json({ref:'refs/heads/main',object:{sha:event.after,type:'commit'}});
   if(u.pathname.endsWith('/git/commits/'+event.after))return Response.json({sha:event.after,tree:{sha:rt}});

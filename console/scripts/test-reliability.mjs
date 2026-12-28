@@ -25,7 +25,7 @@ let rootTree='e'.repeat(40),runsTree='f'.repeat(40);
 const githubFetch=async url=>{
  const u=new URL(url);providerCalls++;
  if(httpError)return Response.json({error:'unavailable'},{status:httpError,headers:httpError===429?{'Retry-After':retryHeader}:{}});
- if(u.hostname==='api.github.com'){assert(u.pathname.startsWith('/repos/pidailey/videoworkflow/'));
+ if(u.hostname==='api.github.com'){if(u.pathname==='/repositories/1510420184')return Response.json({id:1510420184,owner:{id:316597086},full_name:'pidailey/videoworkflow'});assert(u.pathname.startsWith('/repos/pidailey/videoworkflow/'));
   if(u.pathname.endsWith('/git/ref/heads/main'))return Response.json({ref:'refs/heads/main',object:{sha:branch,type:'commit'}});
   if(u.pathname.endsWith('/git/commits/'+branch))return Response.json({sha:branch,tree:{sha:rootTree}});
   if(u.pathname.endsWith('/git/trees/'+rootTree))return Response.json({sha:rootTree,truncated:false,tree:[{type:'tree',mode:'040000',path:'runs',sha:runsTree}]});
@@ -74,7 +74,7 @@ try{
  const cacheAt=new Date().toISOString();queue('coord-same-tree',{runs:[],githubHead:shaB,observedAt:cacheAt,nativeEvidence:{schema:1,runsTree:'2'.repeat(40)}},cacheAt);
  await processInbox(env);assert.equal(status('coord-same-tree').status,'done');assert.deepEqual(observation().nativeEvidence,nativeProof);
  let cachedCalls=providerCalls;queue('native:github:cache-tree',{native:'github'});await processInbox(env);
- assert.equal(status('native:github:cache-tree').status,'done');assert.equal(providerCalls-cachedCalls,1);
+ assert.equal(status('native:github:cache-tree').status,'done');assert.equal(providerCalls-cachedCalls,2);
 
  assert.equal(raw.prepare('SELECT status FROM requests WHERE id=?').get(pending).status,'cancelled');
  assert.equal(raw.prepare('SELECT status FROM push_deliveries WHERE event_id=?').get(eventId).status,'failed');

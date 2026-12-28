@@ -115,7 +115,7 @@ def verify_run(root, pipeline, run, entries):
                 payload["report"] = reports[event["step"]]
         else:
             raise PipelineError("Unexpected journal action")
-        replay = mutation(replay, action, replay["revision"], **payload)
+        replay = mutation(replay, action, replay["revision"], recorded=True, **payload)
     if replay != state:
         raise PipelineError("State differs from controller journal replay: " + base)
     return state
@@ -158,6 +158,10 @@ def validate(root, head, before=None, all_runs=False):
         elif new is not None:
             if new["revision"] != old["revision"] + 1 or new["events"][:-1] != old["events"]:
                 raise PipelineError("Run update must append one revision")
+            latest = new["events"][-1]
+            if latest.get("agent") == "Muse/Subhajit" or any(
+                    change["agent"] == "Muse/Subhajit" for change in latest.get("changes", [])):
+                raise PipelineError("New events require the canonical Muse agent")
             for key in ("schema", "pipeline", "run", "objective", "inputs", "definition", "definition_sha256"):
                 if new[key] != old[key]:
                     raise PipelineError("Pinned run metadata changed")

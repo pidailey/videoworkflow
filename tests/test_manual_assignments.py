@@ -27,7 +27,7 @@ class ManualAssignmentTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.parent=Path(temp.name);self.root=self.parent/"repo";self.root.mkdir()
-        for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py"):
+        for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py"):
             dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
         self.receipt=self.parent/"private-receipt.txt"
 
@@ -87,6 +87,17 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertTrue(all(v is None for v in r.state["manual_assignments"].values()))
         self.assertTrue(all(s["agent"] is None for s in r.steps.values()))
         self.assertEqual(r.available(),[])
+
+    def test_native_validation_reads_each_run_once(self):
+        self.init()
+        original=wf.Run.load
+        reads=[]
+        def counted(run):
+            reads.append(run.name)
+            return original(run)
+        with patch.object(wf.Run,"load",counted):
+            wf.validate(self.root)
+        self.assertEqual(reads,["fixture"])
 
     def test_reference_intake_order_preserved_without_default_agent(self):
         r=self.init("video","--reference","https://youtu.be/abcdefghijk")
@@ -296,7 +307,7 @@ class ManualAssignmentTests(unittest.TestCase):
         self.assertEqual(self.assign_manual(head,"Gemini",quote,stamp=1201),2)
         # Every configured candidate is selectable and can be explicitly changed
         # while pending, with fresh independent review/receipt for each mutation.
-        for agent in ("Gemini","Claude","ChatGPT","Muse/Subhajit","Unassigned"):
+        for agent in ("Gemini","Claude","ChatGPT","Muse","Unassigned"):
             intent,quote=self.manual_intent(head,agent)
             self.sign_manual(intent)
             self.assertEqual(self.assign_manual(head,agent,quote),0,self.error)

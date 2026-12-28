@@ -657,6 +657,7 @@ body{background:var(--bg);color:var(--text)}
 .universal-form{display:grid;gap:12px}.universal-form label,.universal-label{display:grid;gap:5px;width:100%;min-width:0}
 .universal-form input,.universal-form textarea,.universal-stage textarea{width:100%;font:inherit;color:var(--text);background:#121212;border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
 .universal-stage{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0;min-width:0}
+.universal-agent-mark{display:inline-flex;align-items:center;gap:5px;vertical-align:middle}.universal-agent-mark img{object-fit:contain;flex:none;width:24px;height:24px}
 .universal-stage>div{min-width:0;overflow-wrap:anywhere}.universal-stage select{max-width:50%;min-width:100px}.universal-stage.control{flex-wrap:wrap;align-items:flex-start}.universal-stage.control label{display:grid;gap:6px;width:100%}
 @media(max-width:760px){.universal-stage{align-items:flex-start}.universal-stage select{max-width:50%}}
 #workflow-shell .top .framework-heading{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px;letter-spacing:.02em}

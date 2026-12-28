@@ -46,7 +46,7 @@ const fake=async(url,options)=>{
  }
  if(q.operationName==='ManualAssignmentCommit'){
   const input=q.variables.input;
-  assert.equal(input.expectedHeadOid,head);assert.deepEqual(input.branch,{repositoryNameWithOwner:'pidailey/videoworkflow',branchName:'main'});
+  assert.equal(input.expectedHeadOid,head);assert.deepEqual(input.branch,{repositoryNameWithOwner:identity.nameWithOwner,branchName:'main'});
   assert.deepEqual(input.fileChanges.additions.map(x=>x.path),['runs/'+run+'/state.json',...(statusText?['runs/'+run+'/STATUS.md']:[])]);
   if(mutationFail)return Response.json({errors:[{type:'STALE_DATA'}]});
   written=Buffer.from(input.fileChanges.additions[0].contents,'base64').toString('utf8');if(statusText)writtenStatus=Buffer.from(input.fileChanges.additions[1].contents,'base64').toString('utf8');
@@ -127,6 +127,7 @@ try{
 // A subsequent observed exact committed head can clear and switch two existing
 // signed manual assignments in one transaction, while preserving other rows.
 stateText=firstBatchText;head=newHead;newHead='c'.repeat(40);
+identity.nameWithOwner='pidailey/workflow';
 const secondState=JSON.parse(stateText),freshStamp=new Date().toISOString();
 for(const [id,value] of [['workflow',{runs:[{...secondState,artifacts:JSON.parse(artsText).artifacts}],eventEpochs:{[run]:1}}],['github_observation',{sha:head,observedAt:freshStamp,source:'action',runs:[{run,revision:2}]}],['github_action_observation',{head,observedAt:freshStamp,sequence:2}]])db.sql.prepare('UPDATE workspace SET payload=?,updated=? WHERE id=?').run(JSON.stringify(value),freshStamp,id);
 const secondSource=await readLivePlanSource(db,run),secondReview=await manualSourceReview(secondSource);

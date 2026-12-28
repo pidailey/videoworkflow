@@ -78,7 +78,7 @@ verified eligible zero-cost execution units; Claude uses a
 [Claude Developer API credential](https://platform.claude.com/docs/en/get-api-key)
 or its supported private workload identity, with verified workspace limits.
 A subscription, social sign-in, mere API-key presence or model list is not
-proof of usable zero-cost quota. Muse/Subhajit is an actual authenticated
+proof of usable zero-cost quota. Muse is an actual authenticated
 human/workstation handoff, not automatically a model. Do not impersonate a
 provider, route around limits or incur charges. The disabled FCC benchmark is
 not a production agent. If real verification is unavailable, remain blocked.

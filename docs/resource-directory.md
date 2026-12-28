@@ -131,6 +131,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [scripts/README.md](../scripts/README.md)
 - [scripts/assignment_policy.py](../scripts/assignment_policy.py)
 - [scripts/blueprint.py](../scripts/blueprint.py)
+- [scripts/canonical_repo.py](../scripts/canonical_repo.py)
 - [scripts/cards.py](../scripts/cards.py)
 - [scripts/deps.json](../scripts/deps.json)
 - [scripts/fetch-assets.sh](../scripts/fetch-assets.sh)

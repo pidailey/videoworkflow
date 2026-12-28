@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from scripts import workflow as wf
+from scripts.canonical_repo import canonical_repo_name
 from . import desk, editorial, media, operations, packets
 from .live_commands import execute_live
 from .live import Composio, Git, Session
@@ -136,6 +137,7 @@ def execute(a):
     repo = Path(cfg.get("repo", desk.ROOT)).expanduser().resolve()
     source = Git(repo)
     if "composio" in cfg.get("adapters", {}):
+        resolved_repo = canonical_repo_name().split("/",1)[1]
 
         def batch(calls):
             return operations.adapter(
@@ -145,7 +147,7 @@ def execute(a):
                     tools=[
                         dict(
                             tool_slug=slug,
-                            arguments=dict(owner="pidailey", repo="videoworkflow", **params),
+                            arguments=dict(owner="pidailey", repo=resolved_repo, **params),
                         )
                         for slug, params in calls
                     ]

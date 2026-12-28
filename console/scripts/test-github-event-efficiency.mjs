@@ -14,7 +14,7 @@ function fixture(action=true){
 let branch=sha('a'),state=run,names=['example'],providerCalls=0,tree=sha('b'),runsTree=sha('c');
 const provider=async url=>{
  providerCalls++;const u=new URL(url);
- if(u.hostname==='api.github.com'){
+ if(u.hostname==='api.github.com'){if(u.pathname==='/repositories/1510420184')return Response.json({id:1510420184,owner:{id:316597086},full_name:'pidailey/videoworkflow'});
   if(u.pathname.endsWith('/git/ref/heads/main'))return Response.json({ref:'refs/heads/main',object:{sha:branch,type:'commit'}});
   if(u.pathname.endsWith('/git/commits/'+branch))return Response.json({sha:branch,tree:{sha:tree}});
   if(u.pathname.endsWith('/git/trees/'+tree))return Response.json({sha:tree,truncated:false,tree:[{path:'runs',type:'tree',mode:'040000',sha:runsTree}]});
@@ -48,7 +48,7 @@ try{
  let f=fixture(false),before=providerCalls;
  assert.equal((await webhook(f,ordinary(),1)).status,202);await processInbox(f.env);
  assert.equal(f.status('github:'+delivery(1)).status,'done');assert.equal(f.runs()[0].revision,2);
- const baseline=providerCalls-before;assert.equal(baseline,6);
+ const baseline=providerCalls-before;assert.equal(baseline,7);
  // Only a verified, exact same-head accepted action can suppress a
  // subsequent ordinary duplicate; no provider, no refreshed observation.
  f=fixture(true);before=providerCalls;
@@ -77,14 +77,14 @@ try{
  assert.equal(mismatched.status('github:'+delivery(8)).status,'pending');
  assert.equal(mismatched.status('github:'+delivery(8)).next_attempt,null);
  before=providerCalls;await processInbox(mismatched.env);
- assert.equal(providerCalls-before,6);assert.equal(mismatched.status('github:'+delivery(8)).status,'done');
+ assert.equal(providerCalls-before,7);assert.equal(mismatched.status('github:'+delivery(8)).status,'done');
  // Missing or mismatched accepted action never delays an ordinary webhook:
  // even with the signed publisher configured, process current main now.
  branch=sha('d');tree=sha('e');runsTree=sha('f');state={...run,revision:3};
  assert.equal((await webhook(f,ordinary(),3)).status,202);
  assert.equal(f.status('github:'+delivery(3)).next_attempt,null);
  before=providerCalls;await processInbox(f.env);
- assert.equal(f.status('github:'+delivery(3)).status,'done');assert.equal(f.runs()[0].revision,3);assert.equal(providerCalls-before,6);
+ assert.equal(f.status('github:'+delivery(3)).status,'done');assert.equal(f.runs()[0].revision,3);assert.equal(providerCalls-before,7);
  // Deletion, forced and truncated/ambiguous events are never deduped.
  for(const [n,event] of [[4,ordinary(branch,{forced:true})],[5,ordinary(branch,{size:2})],[6,ordinary(branch,{commits:[{id:branch,added:[],modified:[],removed:['runs/example/state.json']}]})]]){
   const x=fixture(true);assert.equal((await webhook(x,event,n)).status,202);
@@ -96,7 +96,7 @@ try{
  before=providerCalls;assert.equal((await snapshot(f,branch,[],2)).status,202);await processInbox(f.env);
  assert.equal(f.status('snapshot:fixture-2').status,'failed');assert.equal(f.runs().length,1);assert.equal(providerCalls,before);
  const removal='native:github:action-removal-'+branch;assert.equal(f.status(removal).status,'pending');
- await processInbox(f.env);assert.equal(f.status(removal).status,'done');assert.equal(f.runs().length,0);assert.equal(providerCalls-before,5);
+ await processInbox(f.env);assert.equal(f.status(removal).status,'done');assert.equal(f.runs().length,0);assert.equal(providerCalls-before,6);
  // Even a signed deletion (and matching ordinary webhook) respects a stored
  // transient horizon. Action coalescing does not clear transient records.
  const c=fixture(true);branch=sha('a');tree=sha('b');runsTree=sha('c');names=['example'];state=run;
@@ -111,6 +111,6 @@ try{
  const pending='native:github:action-removal-'+branch;assert.equal(c.status(pending).next_attempt,until);
  await processInbox(c.env);assert.equal(providerCalls,before);assert.equal(c.runs().length,1);assert.equal(c.status(failed).next_attempt,until);
  c.raw.prepare("UPDATE sync_inbox SET next_attempt=? WHERE id IN (?,?)").run('2020-01-01T00:00:00.000Z',failed,pending);
- await processInbox(c.env);assert.equal(c.runs().length,0);assert.equal(providerCalls-before,5);
+ await processInbox(c.env);assert.equal(c.runs().length,0);assert.equal(providerCalls-before,6);
  console.log('PASS exact already-verified ordinary duplicate: baseline '+baseline+' GitHub reads, covered '+primary+'; immediate unmatched webhook, naturally queued duplicate, forced/ambiguous/deletion native verification and cooldown retained.');
 }finally{globalThis.fetch=priorFetch}

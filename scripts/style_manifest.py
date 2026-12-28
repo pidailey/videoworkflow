@@ -18,7 +18,6 @@ import subprocess
 INDEX = "codevideo/presets/index.json"
 KINDS = ("style", "motion")
 MAX = 8 * 1024 * 1024
-REPO = "https://github.com/pidailey/videoworkflow.git"
 FIELDS = {"version", "revision", "catalog_sha256", "records", "reference_report_sha256", "digest"}
 RECORD_FIELDS = {"id", "path", "sha256"}
 
@@ -137,8 +136,14 @@ def _local_publication(root, revision, paths):
         raise ValueError("Verified style publication requires the canonical checkout")
     head = git("rev-parse", "HEAD").decode().strip()
 
+    try:
+        from .canonical_repo import canonical_repo_url
+    except ImportError:
+        from canonical_repo import canonical_repo_url
+    repo = canonical_repo_url()
+
     def canonical_head():
-        row = git("ls-remote", "--exit-code", REPO, "refs/heads/main").decode().splitlines()
+        row = git("ls-remote", "--exit-code", repo, "refs/heads/main").decode().splitlines()
         if len(row) != 1:
             raise ValueError("Canonical style publication ref ambiguous")
         fields = row[0].split()

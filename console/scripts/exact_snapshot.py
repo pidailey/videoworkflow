@@ -172,7 +172,7 @@ def project_creative(value):
 
 
 
-AGENTS = {"Gemini", "ChatGPT", "Claude", "Muse/Subhajit"}
+AGENTS = {"Gemini", "ChatGPT", "Claude", "Muse", "Muse/Subhajit"}
 CAPABILITY_RECORD = ("agent","source_head","source_revision","selection_revision","input_digest","capability_digest","receipt_sha256","owner_quote_sha256","iat","exp","at")
 MANUAL_RECORD = tuple(k for k in CAPABILITY_RECORD if k != "capability_digest") + ("mode",)
 ASSIGNMENT_LOG = ("step","policy","to","source_revision","receipt_sha256","at")
@@ -278,7 +278,7 @@ def project_current(run):
             out["assignment_log"].append({k:log[k] for k in ASSIGNMENT_LOG})
         else: out["manual_assignments"][sid]=None
         if s["state"] in ("claimed","done","blocked") and a is None: creative_error()
-        if s["state"] in ("claimed","done") and (not isinstance(s.get("agent"),str) or s["agent"].strip().lower() not in [x.lower() for x in [a["agent"],*a["agent"].split("/")]]): creative_error()
+        if s["state"] in ("claimed","done") and (not isinstance(s.get("agent"),str) or {"muse/subhajit":"muse","subhajit":"muse"}.get(s["agent"].strip().lower(),s["agent"].strip().lower()) != ("muse" if a["agent"]=="Muse/Subhajit" else a["agent"].lower())): creative_error()
         if a is not None: step["agent"]=a["agent"]
         for key in ("claimed_at","updated"):
             if key in s:

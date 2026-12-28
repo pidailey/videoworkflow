@@ -4,7 +4,7 @@ const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const ids=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(x)&&!['__proto__','constructor'].includes(x);
 const runs=ids;
-const agents=['ChatGPT','Gemini','Claude','Muse/Subhajit'],hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
+const agents=['ChatGPT','Gemini','Claude','Muse'],canonicalAgent=a=>a==='Muse/Subhajit'?'Muse':a,knownAgent=a=>agents.includes(canonicalAgent(a)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const keyed=(a,ks)=>obj(a)&&Object.keys(a).sort().join(',')===ks.slice().sort().join(',');
 const txt=(s,n)=>typeof s==='string'&&!!s.trim()&&!s.includes('\0')&&enc.encode(s).length<=n;
 const json=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -20,9 +20,9 @@ function pathParts(path){
  if(!m||!ids(m[1])||!runs(m[2])||!definitions.has(m[1])||m[3]&&!views.has(m[3])||m[4]&&(m[3]!=='reports'||!ids(m[4])))fail(404);
  return m.slice(1);
 }
-const repoOk=r=>r?.nameWithOwner==='pidailey/videoworkflow'&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
+const repoOk=r=>['pidailey/videoworkflow','pidailey/workflow'].includes(r?.nameWithOwner)&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
 const repoFields='nameWithOwner databaseId owner{... on User{databaseId}}';
-const wrap=s=>'repository(owner:"pidailey",name:"videoworkflow"){'+repoFields+' '+s+'}';
+const wrap=s=>'repository:node(id:"R_kgDOWgcu2A"){... on Repository{'+repoFields+' '+s+'}}';
 const HEAD='query PipelineHead{'+wrap('ref(qualifiedName:"refs/heads/main"){target{oid}}')+'}';
 const LIST='query PipelineList($tree:String!){'+wrap('root:object(expression:$tree){... on Tree{entries{name mode type object{... on Tree{entries{name mode type}}}}}}')+'}';
 const DETAIL='query PipelineDetail($tree:String!,$state:String!){'+wrap('runTree:object(expression:$tree){... on Tree{entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
@@ -55,13 +55,13 @@ async function checkState(s,pipeline,run){
  validateInputs(s.definition,s.inputs);
  const defs=new Map(s.definition.stages.map(d=>[d.id,d]));if(Object.keys(s.steps).length!==defs.size||Object.keys(s.steps).some(k=>!defs.has(k))||Object.keys(s.approvals).some(k=>!defs.has(k)))fail(503);
  for(const [k,v] of Object.entries(s.steps)){
-  if(!keyed(v,v?.state==='done'?['state','agent','report_sha256']:['state','agent'])||!['pending','claimed','done'].includes(v.state)||(v.agent!==null&&!agents.includes(v.agent))||v.state!=='pending'&&v.agent===null||v.state==='done'&&!hex(v.report_sha256,64))fail(503);
+  if(!keyed(v,v?.state==='done'?['state','agent','report_sha256']:['state','agent'])||!['pending','claimed','done'].includes(v.state)||(v.agent!==null&&!knownAgent(v.agent))||v.state!=='pending'&&v.agent===null||v.state==='done'&&!hex(v.report_sha256,64))fail(503);
   if(v.state!=='pending'&&defs.get(k).dependsOn.some(x=>s.steps[x].state!=='done'))fail(503);
   if(v.state!=='pending'&&defs.get(k).approvalRequired&&!obj(s.approvals[k]))fail(503);
   if(Object.hasOwn(s.approvals,k)){let a=s.approvals[k];if(!defs.get(k).approvalRequired||!keyed(a,['quote','revision','agent'])||!txt(a.quote,4000)||!Number.isSafeInteger(a.revision)||a.revision<2||a.revision>s.revision||a.agent!==v.agent||v.agent===null)fail(503)}
  }
  if(s.events.some((e,i)=>!obj(e)||e.revision!==i+1||!['create','assign','claim','approve','complete','release'].includes(e.action))||s.events[0].action!=='create')fail(503);
- for(const e of s.events){const base=['revision','action'];if(e.action==='create'){if(!keyed(e,[...base,'quote'])||!txt(e.quote,4000))fail(503)}else if(e.action==='assign'){if(!keyed(e,[...base,'changes'])||!Array.isArray(e.changes)||e.changes.length<1||e.changes.length>defs.size||e.changes.some(x=>!keyed(x,['step','agent'])||!defs.has(x.step)||x.agent!==null&&!agents.includes(x.agent)))fail(503)}else if(e.action==='approve'){if(!keyed(e,[...base,'step','quote'])||!defs.has(e.step)||!txt(e.quote,4000))fail(503)}else if(!keyed(e,[...base,'step','agent',...(e.action==='complete'?['report_sha256']:[])])||!defs.has(e.step)||!agents.includes(e.agent)||e.action==='complete'&&!hex(e.report_sha256,64))fail(503)}
+ for(const e of s.events){const base=['revision','action'];if(e.action==='create'){if(!keyed(e,[...base,'quote'])||!txt(e.quote,4000))fail(503)}else if(e.action==='assign'){if(!keyed(e,[...base,'changes'])||!Array.isArray(e.changes)||e.changes.length<1||e.changes.length>defs.size||e.changes.some(x=>!keyed(x,['step','agent'])||!defs.has(x.step)||x.agent!==null&&!knownAgent(x.agent)))fail(503)}else if(e.action==='approve'){if(!keyed(e,[...base,'step','quote'])||!defs.has(e.step)||!txt(e.quote,4000))fail(503)}else if(!keyed(e,[...base,'step','agent',...(e.action==='complete'?['report_sha256']:[])])||!defs.has(e.step)||!knownAgent(e.agent)||e.action==='complete'&&!hex(e.report_sha256,64))fail(503)}
 
  // Replay the public journal before accepting any state from GitHub. Static
  // shape checks alone miss approvals or claims fabricated without their event.
@@ -78,7 +78,7 @@ async function checkState(s,pipeline,run){
   if(e.action==='approve'){
    if(!d.approvalRequired||v.state!=='pending')fail(503);replayApprovals[e.step]={quote:e.quote,revision:e.revision,agent:v.agent}
   }else{
-   if(v.agent!==e.agent)fail(503);
+   if(canonicalAgent(v.agent)!==canonicalAgent(e.agent))fail(503);
    if(e.action==='claim'){if(v.state!=='pending'||d.approvalRequired&&replayApprovals[e.step]?.agent!==v.agent)fail(503);v.state='claimed'}
    else if(e.action==='release'){if(v.state!=='claimed')fail(503);v.state='pending';delete replayApprovals[e.step]}
    else if(e.action==='complete'){if(v.state!=='claimed')fail(503);v.state='done';v.report_sha256=e.report_sha256}
@@ -87,7 +87,7 @@ async function checkState(s,pipeline,run){
  if(canonical(replay)!==canonical(s.steps)||canonical(replayApprovals)!==canonical(s.approvals))fail(503);
  return s
 }
-async function head(env,fetcher){const r=(await graph(env,fetcher,'PipelineHead',HEAD)).repository;if(!repoOk(r)||!hex(r.ref?.target?.oid,40))fail(503);return r.ref.target.oid}
+async function head(env,fetcher){const r=(await graph(env,fetcher,'PipelineHead',HEAD)).repository;if(!repoOk(r)||!hex(r.ref?.target?.oid,40))fail(503);return {oid:r.ref.target.oid,name:r.nameWithOwner}}
 async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+pipeline+'/'+run;const r=(await graph(env,fetcher,'PipelineDetail',DETAIL,{tree:h+':'+prefix,state:h+':'+prefix+'/state.json'})).repository;if(!repoOk(r))fail(503);
  if(r.state===null&&r.runTree===null)return {state:null,prefix};
  if(!r.state||!Array.isArray(r.runTree?.entries)||r.runTree.entries.length>64||r.runTree.entries.filter(e=>e.name==='state.json'&&e.type==='blob'&&e.mode===33188&&e.object?.oid===r.state.oid).length!==1)fail(503);
@@ -111,7 +111,7 @@ async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
  return reports
 }
 async function list(env,fetcher){
- const h=await head(env,fetcher),r=(await graph(env,fetcher,'PipelineList',LIST,{tree:h+':pipeline-runs'})).repository;if(!repoOk(r))fail(503);
+ const {oid:h}=await head(env,fetcher),r=(await graph(env,fetcher,'PipelineList',LIST,{tree:h+':pipeline-runs'})).repository;if(!repoOk(r))fail(503);
  if(r.root===null)return {catalog,runs:[],source_head:h};if(!Array.isArray(r.root?.entries)||r.root.entries.length>1000)fail(503);
  const out=[];for(const p of r.root.entries){if(!definitions.has(p.name))continue;if(p.type!=='tree'||p.mode!==16384||!Array.isArray(p.object?.entries)||p.object.entries.length>1000)fail(503);for(const run of p.object.entries)if(run.type==='tree'&&run.mode===16384&&runs(run.name)){if(out.length>=1000)fail(503);out.push({pipeline:p.name,run:run.name})}}
  return {catalog,runs:out,source_head:h}
@@ -128,9 +128,9 @@ export async function pipelineTransition(state,pipeline,run,b){
  }
  if(!state||state.revision!==b.expected_revision||state.revision>=1000)fail(409);const s=structuredClone(state),rev=s.revision+1;let event={revision:rev,action},report;
  if(action==='assign'){
-  if(!keyed(b,[...base,'changes'])||!Array.isArray(b.changes)||b.changes.length<1||b.changes.length>Object.keys(s.steps).length||new Set(b.changes.map(x=>x?.step)).size!==b.changes.length||b.changes.some(x=>!keyed(x,['step','agent'])||!ids(x.step)||x.agent!==null&&!agents.includes(x.agent)))fail(400);
+  if(!keyed(b,[...base,'changes'])||!Array.isArray(b.changes)||b.changes.length<1||b.changes.length>Object.keys(s.steps).length||new Set(b.changes.map(x=>x?.step)).size!==b.changes.length||b.changes.some(x=>!keyed(x,['step','agent'])||!ids(x.step)||x.agent!==null&&!knownAgent(x.agent)))fail(400);
   if(b.changes.some(x=>!Object.hasOwn(s.steps,x.step)||s.steps[x.step]?.state!=='pending'))fail(409);
-  let changes=b.changes.filter(x=>s.steps[x.step].agent!==x.agent);if(!changes.length)return {state,unchanged:true};
+  let changes=b.changes.map(x=>({...x,agent:canonicalAgent(x.agent)})).filter(x=>canonicalAgent(s.steps[x.step].agent)!==x.agent);if(!changes.length)return {state,unchanged:true};
   for(const x of changes){s.steps[x.step].agent=x.agent;delete s.approvals[x.step]}event.changes=changes;
  }else{
   if(!ids(b.step)||!Object.hasOwn(s.steps,b.step))fail(400);const step=s.steps[b.step],d=s.definition.stages.find(x=>x.id===b.step);
@@ -140,13 +140,13 @@ export async function pipelineTransition(state,pipeline,run,b){
    if(!keyed(b,[...base,'step','quote'])||!txt(b.quote,4000))fail(400);if(!d.approvalRequired||step.state!=='pending')fail(409);
    s.approvals[b.step]={quote:b.quote,revision:rev,agent:step.agent};event.quote=b.quote;
   }else if(action==='claim'){
-   if(!keyed(b,[...base,'step','agent'])||!agents.includes(b.agent))fail(400);if(b.agent!==step.agent||step.state!=='pending'||d.approvalRequired&&s.approvals[b.step]?.agent!==step.agent)fail(409);event.agent=step.agent;step.state='claimed'
+   if(!keyed(b,[...base,'step','agent'])||!knownAgent(b.agent))fail(400);if(canonicalAgent(b.agent)!==canonicalAgent(step.agent)||step.state!=='pending'||d.approvalRequired&&s.approvals[b.step]?.agent!==step.agent)fail(409);event.agent=canonicalAgent(step.agent);step.state='claimed'
   }else if(action==='release'){
-   if(!keyed(b,[...base,'step','agent'])||!agents.includes(b.agent))fail(400);if(step.state!=='claimed'||b.agent!==step.agent)fail(409);
-   event.agent=step.agent;step.state='pending';delete s.approvals[b.step]
+   if(!keyed(b,[...base,'step','agent'])||!knownAgent(b.agent))fail(400);if(step.state!=='claimed'||canonicalAgent(b.agent)!==canonicalAgent(step.agent))fail(409);
+   event.agent=canonicalAgent(step.agent);step.state='pending';delete s.approvals[b.step]
   }else if(action==='complete'){
-   if(!keyed(b,[...base,'step','agent','report'])||!agents.includes(b.agent)||!txt(b.report,65536))fail(400);if(step.state!=='claimed'||b.agent!==step.agent)fail(409);
-   event.agent=step.agent;step.state='done';step.report_sha256=await hash(b.report);event.report_sha256=step.report_sha256;report={path:'reports/'+b.step+'.md',text:b.report}
+   if(!keyed(b,[...base,'step','agent','report'])||!knownAgent(b.agent)||!txt(b.report,65536))fail(400);if(step.state!=='claimed'||canonicalAgent(b.agent)!==canonicalAgent(step.agent))fail(409);
+   event.agent=canonicalAgent(step.agent);step.state='done';step.report_sha256=await hash(b.report);event.report_sha256=step.report_sha256;report={path:'reports/'+b.step+'.md',text:b.report}
   }else fail(400)
  }
  s.revision=rev;s.events.push(event);await checkState(s,pipeline,run);return {state:s,report}
@@ -158,12 +158,12 @@ function projectView(s,view,reports){
  const ds=s.definition.stages,steps=s.steps;
  const missing=d=>d.dependsOn.filter(id=>steps[id].state!=='done');
  const approved=d=>!!s.approvals[d.id];
- const gates=()=>ds.filter(d=>d.approvalRequired).map(d=>({step:d.id,required:true,approved:approved(d),agent:steps[d.id].agent,approval_revision:s.approvals[d.id]?.revision??null}));
+ const gates=()=>ds.filter(d=>d.approvalRequired).map(d=>({step:d.id,required:true,approved:approved(d),agent:canonicalAgent(steps[d.id].agent),approval_revision:s.approvals[d.id]?.revision??null}));
  const reportIndex=()=>ds.filter(d=>reports.has(d.id)).map(d=>({step:d.id,sha256:steps[d.id].report_sha256,verified:true}));
  const ready=d=>steps[d.id].state==='pending'&&steps[d.id].agent!==null&&!missing(d).length&&(!d.approvalRequired||approved(d));
  switch(view){
- case 'agents':return {agents:agents.map(agent=>{const own=ds.filter(d=>steps[d.id].agent===agent);return {agent,assigned:own.length,claimed:own.filter(d=>steps[d.id].state==='claimed').length,done:own.filter(d=>steps[d.id].state==='done').length,pending:own.filter(d=>steps[d.id].state==='pending').length,steps:own.map(d=>d.id)}}),unassigned:ds.filter(d=>steps[d.id].agent===null).map(d=>d.id)};
- case 'recovery':return {blocked:ds.filter(d=>steps[d.id].state==='pending'&&!ready(d)).map(d=>({step:d.id,reason:missing(d).length?'dependencies':steps[d.id].agent===null?'unassigned':'approval',dependencies:missing(d)})),releasable:ds.filter(d=>steps[d.id].state==='claimed').map(d=>({step:d.id,agent:steps[d.id].agent}))};
+ case 'agents':return {agents:agents.map(agent=>{const own=ds.filter(d=>canonicalAgent(steps[d.id].agent)===agent);return {agent,assigned:own.length,claimed:own.filter(d=>steps[d.id].state==='claimed').length,done:own.filter(d=>steps[d.id].state==='done').length,pending:own.filter(d=>steps[d.id].state==='pending').length,steps:own.map(d=>d.id)}}),unassigned:ds.filter(d=>steps[d.id].agent===null).map(d=>d.id)};
+ case 'recovery':return {blocked:ds.filter(d=>steps[d.id].state==='pending'&&!ready(d)).map(d=>({step:d.id,reason:missing(d).length?'dependencies':steps[d.id].agent===null?'unassigned':'approval',dependencies:missing(d)})),releasable:ds.filter(d=>steps[d.id].state==='claimed').map(d=>({step:d.id,agent:canonicalAgent(steps[d.id].agent)}))};
  case 'quality':return {gates:gates(),reports:reportIndex(),criteria:ds.map(d=>({step:d.id,deliverable:d.deliverable,role:d.role}))};
  case 'handoffs':return {edges:ds.flatMap(d=>d.dependsOn.map(id=>({from:id,to:d.id,ready:steps[id].state==='done'}))),ready:ds.filter(ready).map(d=>d.id),events:s.events.filter(e=>['claim','complete','release'].includes(e.action))};
  case 'review':return {gates:gates(),events:s.events};
@@ -177,7 +177,7 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
   const write=method==='POST';if(!['GET','POST'].includes(method)||typeof auth?.recheck!=='function'||!await auth.recheck(write))fail(403);
   if(path==='/api/pipelines'&&method==='GET'){const v=await list(env,fetcher);if(!await auth.recheck(false))fail(403);return json(v)}
   const [pipeline,run,view,reportStep]=pathParts(path);if(write&&view)fail(404);
-  const h=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
+  const {oid:h,name}=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
   if(!write){
    if(!state)fail(404);if(reportStep&&state.steps[reportStep]?.state!=='done')fail(404);
    const reports=await verifyEvidence(env,fetcher,h,prefix,state);if(!await auth.recheck(false))fail(403);
@@ -192,7 +192,7 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
   const stateText=canonical(q.state)+'\n';if(enc.encode(stateText).length>500000)fail(400);
   const additions=[{path:prefix+'/state.json',contents:to64(stateText)}];
   if(q.report)additions.push({path:prefix+'/'+q.report.path,contents:to64(q.report.text)});
-  const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:'pidailey/videoworkflow',branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
+  const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
   if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
   const verify=(await graph(env,fetcher,'PipelineVerify',VERIFY,{commit:c.oid,state:c.oid+':'+prefix+'/state.json',report:c.oid+':'+prefix+'/'+(q.report?.path||'state.json')})).repository;
   if(!repoOk(verify)||verify.commit?.oid!==c.oid||verify.commit.parents?.nodes?.length!==1||verify.commit.parents.nodes[0].oid!==h||await blob(verify.state)!==stateText||q.report&&await blob(verify.report,65536)!==q.report.text)fail(503);

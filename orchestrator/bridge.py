@@ -116,7 +116,7 @@ class TrustedSelectionVerifier:
             if (obj["run_id"] != run.name or obj["source_head"] != run.head
                     or obj["source_revision"] != run.state["revision"]
                     or obj["input_digest"] != row["input_digest"]
-                    or obj["agent_id"] != row["canonical_agent"]
+                    or wf.manual_policy.canonical_agent(obj["agent_id"]) != row["canonical_agent"]
                     or row["state"] != "pending" or not assignment_ok[sid]):
                 raise BridgeError("Selection receipt no longer matches controller evidence")
             result[sid] = obj
@@ -213,7 +213,7 @@ def _artifact_evidence(run, kind):
 def _assignment(run, sid, spec):
     selected = spec["agent"]
     entry = wf.manual_policy.assignment_record(run.state, sid, wf.manual_policy.configured(run.wf))
-    valid = bool(entry and selected == entry.get("agent"))
+    valid = bool(entry and selected == wf.manual_policy.canonical_agent(entry.get("agent")))
     claimed = run.st(sid)
     if claimed["state"] in {"claimed", "done"}:
         try:
@@ -253,8 +253,8 @@ def _policy(run, spec):
     # commits and revision events do not perturb the per-layer digest.
     tree = getattr(run, "tree", {})
     paths = {"AGENTS.md", "scripts/workflow.py", spec.get("role_file")}
-    paths.update(("scripts/assignment_policy.py","scripts/style_manifest.py","workflow.json"))
-    agent_card = {"Muse/Subhajit":"muse", "ChatGPT":"chatgpt", "Claude":"claude", "Gemini":"gemini"}.get(spec["agent"])
+    paths.update(("scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py","workflow.json"))
+    agent_card = {"Muse":"muse", "ChatGPT":"chatgpt", "Claude":"claude", "Gemini":"gemini"}.get(spec["agent"])
     if agent_card:
         paths.add(f"agents/{agent_card}.md")
     for skill in spec.get("skills", []):
@@ -385,7 +385,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
                 selected = selections.get(item["step_id"])
                 if selected is None or item.get("blocked_reason") == "manual_external_handoff":
                     continue
-                item.update(agent=selected["agent_id"], selection_revision=selected["selection_revision"],
+                item.update(agent=wf.manual_policy.canonical_agent(selected["agent_id"]), selection_revision=selected["selection_revision"],
                             selection_authorized=True, ready=controller_ready[item["step_id"]])
                 if item["ready"]:
                     item.pop("blocked_reason", None)

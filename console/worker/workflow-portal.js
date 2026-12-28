@@ -1,7 +1,7 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
-import {manualAssignment} from './manual-assignment.js';
+import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {projectRunCreative} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
@@ -9,7 +9,7 @@ import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manua
 import {universalPipelines} from './universal-pipelines.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
-function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:a?.agent||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
+function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:displayAgent(a?.agent)||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 // Only a named service-binding RPC export. The public Console fetch handler
 // has no public/shared-runs route. Return deliberately limited run status.

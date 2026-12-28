@@ -616,3 +616,16 @@ for(const initial of [null,'Gemini']){
  late({status:200,json:plan('ChatGPT',12)});await pending;await flush();assert(!assignmentPicker(area),'cancelled review cannot resurrect picker');
 }
 console.log('PASS: delayed Assign and Switch retain row, no fake dropdown, first picker survives freshness-only poll, newer revision and cancelled review fail closed');
+
+
+{
+ const muse=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const run={name:'muse-recorded-run',format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:'Muse/Subhajit'}]};
+ const p={...planFixture(run.name,null,0,11),source_review:'b'.repeat(64),source_head:'a'.repeat(40),manual_available:true};const a=p.layers[0].assignments[0];a.canonical_agent='Muse/Subhajit';for(const name of ['Muse/Subhajit','Muse'])a.eligible_agents.push({agent_id:name,availability:'verified',capability_status:'verified',selectable:true});
+ p.layers[1].assignments[0].eligible_agents.push({agent_id:'Muse',availability:'verified',capability_status:'verified',selectable:true});
+ muse.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});muse.setAssignment({status:200,json:p});await muse.open('refresh');await muse.open('nav-assignments');await flush();
+ const area=muse.nodes['workspace-content'];assert.equal(assignmentAgent(area),'Muse');assert(!area.textContent.includes('Muse/Subhajit'));assert(find(assignmentRow(area),e=>e.tagName==='img'&&e.getAttribute('src')==='/agent-icons/muse.png'));
+ const picker=openAssignmentEditor(area);assert.equal(picker.value,'Muse');assert.equal(picker.children.filter(x=>x.value==='Muse').length,1);assert(!picker.children.some(x=>x.value==='Muse/Subhajit'));picker.onchange();assert(find(area,x=>x.tagName==='button'&&x.textContent==='Commit').disabled,'canonical alias is not a reassignment');
+ const second=openAssignmentEditor(area,'research');second.value='Muse';second.onchange();assert.equal(assignmentAgent(area,'research'),'Muse (staged)');muse.setManualWrite({status:200,json:{ok:true,publication:'committed',changes:[{assignment_id:'research',canonical_agent:'Muse'}],source_head:'c'.repeat(40),source_revision:12,execution_authorized:false}});await find(area,x=>x.tagName==='button'&&x.textContent==='Commit').onclick();await flush();assert.equal(JSON.parse(muse.requests.at(-1)[1].body).changes[0].agent_id,'Muse');assert.equal(a.canonical_agent,'Muse/Subhajit','signed source remains exact historical data');
+}
+console.log('PASS: Muse legacy display + Meta icon, deduplicated selector, exact canonical write, no alias-only commit');

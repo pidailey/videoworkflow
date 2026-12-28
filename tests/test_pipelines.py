@@ -52,6 +52,26 @@ class UniversalWorkflowTests(unittest.TestCase):
                     pending.pop(id)
                 self.assertTrue(all(v["state"] == "done" for v in s["steps"].values()))
 
+    def test_legacy_muse_journal_and_new_writes(self):
+        s = self.make()
+        step = next(x["id"] for x in s["definition"]["stages"] if not x["dependsOn"])
+        old = p.mutation(s, "assign", 1, recorded=True, changes=[{"step":step,"agent":"Muse/Subhajit"}])
+        self.assertEqual(old["steps"][step]["agent"], "Muse/Subhajit")
+        self.assertEqual(self.action(old,"assign",changes=[{"step":step,"agent":"Muse"}]),old)
+        spec = next(x for x in s["definition"]["stages"] if x["id"]==step)
+        if spec["approvalRequired"]:
+            old=self.action(old,"approve",step=step,quote="Owner confirms")
+        before=copy.deepcopy(old)
+        claimed=self.action(old,"claim",step=step,agent="Muse")
+        self.assertEqual(old,before)
+        self.assertEqual(claimed["events"][:-1],before["events"])
+        self.assertEqual(claimed["events"][-1]["agent"],"Muse")
+        self.assertEqual(claimed["steps"][step]["agent"],"Muse/Subhajit")
+        with self.assertRaises(p.PipelineError):
+            self.action(old,"claim",step=step,agent="Subhajit")
+        new=self.action(s,"assign",changes=[{"step":step,"agent":"Muse/Subhajit"}])
+        self.assertEqual(new["steps"][step]["agent"],"Muse")
+
     def test_invalid_batch_atomic_and_revision(self):
         s = self.make()
         id = next(iter(s["steps"]))

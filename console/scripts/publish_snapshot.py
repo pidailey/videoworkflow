@@ -18,7 +18,8 @@ import urllib.request
 
 from exact_snapshot import build
 
-REPOSITORY = "pidailey/videoworkflow"
+REPOSITORY = "pidailey/workflow"
+REPOSITORIES = (REPOSITORY, "pidailey/videoworkflow")
 REPOSITORY_ID = "1510420184"
 OWNER_ID = "316597086"
 REF = "refs/heads/main"
@@ -38,7 +39,7 @@ class Superseded(PublishError):
 
 
 def context(env):
-    if (env.get("GITHUB_REPOSITORY") != REPOSITORY
+    if (env.get("GITHUB_REPOSITORY") not in REPOSITORIES
             or env.get("GITHUB_REPOSITORY_ID") != REPOSITORY_ID
             or env.get("GITHUB_REPOSITORY_OWNER_ID") != OWNER_ID
             or env.get("GITHUB_REF") != REF
@@ -74,8 +75,8 @@ def git(repo, *args):
 
 
 def confirm_head(repo, head, command=git):
-    if command(repo, "remote", "get-url", "origin") not in (
-            "https://github.com/" + REPOSITORY, "https://github.com/" + REPOSITORY + ".git"):
+    if command(repo, "remote", "get-url", "origin") not in {
+            "https://github.com/" + name + suffix for name in REPOSITORIES for suffix in ("", ".git")}:
         raise PublishError("Checkout origin is not canonical")
     if command(repo, "rev-parse", "--verify", "HEAD") != head:
         raise PublishError("Checkout differs from the event SHA")

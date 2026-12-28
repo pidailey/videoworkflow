@@ -11,7 +11,7 @@ endpoint. It only produces the narrow coordinator snapshot in memory.
 From the project root, after independently reviewing the exact latest run
 revision and SHA with the normal owner process, use the configured verified
 Git or Composio snapshot runner. For a checkout, verify that its `origin` is
-the canonical `pidailey/videoworkflow` repository before use.
+the canonical `pidailey/workflow` repository before use.
 
 ```python
 import json

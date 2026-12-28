@@ -2,7 +2,8 @@
 // execution, no dispatch, never exposes tokens, receipts, identity or raw data.
 import {readLivePlanSource,sameLiveSource} from './live-plan-source.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
-const ROSTER=['Gemini','ChatGPT','Claude','Muse/Subhajit'];
+const ROSTER=['Gemini','ChatGPT','Claude','Muse'];
+const canonicalAgent=a=>a==='Muse/Subhajit'?'Muse':a;
 const safeRun=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(v)&&!v.startsWith('draft-');
 const stepId=v=>typeof v==='string'&&/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/.test(v);
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v);
@@ -53,10 +54,10 @@ export async function manualSourceReview(s){
  const digest=await hash(JSON.stringify([s.run_id,s.source_revision,s.generation,steps.map(({effective_agent,...x})=>x)]));
  return hash(JSON.stringify([s.source_head,s.generation,s.source_revision,digest]))
 }
-const SRC_QUERY=`query ManualAssignmentSource($head:String!,$state:String!,$arts:String!,$workflow:String!,$status:String!,$runTree:String!){repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} ref(qualifiedName:"refs/heads/main"){target{oid}} base:object(expression:$head){... on Commit{oid tree{entries{name mode type object{oid}}}}} runTree:object(expression:$runTree){... on Tree{oid entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} arts:object(expression:$arts){... on Blob{oid text byteSize isBinary isTruncated}} workflow:object(expression:$workflow){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}`;
+const SRC_QUERY=`query ManualAssignmentSource($head:String!,$state:String!,$arts:String!,$workflow:String!,$status:String!,$runTree:String!){repository:node(id:"R_kgDOWgcu2A"){... on Repository{nameWithOwner databaseId owner{... on User{databaseId}} ref(qualifiedName:"refs/heads/main"){target{oid}} base:object(expression:$head){... on Commit{oid tree{entries{name mode type object{oid}}}}} runTree:object(expression:$runTree){... on Tree{oid entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} arts:object(expression:$arts){... on Blob{oid text byteSize isBinary isTruncated}} workflow:object(expression:$workflow){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}}`;
 const COMMIT_QUERY=`mutation ManualAssignmentCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}`;
-const VERIFY_QUERY=`query ManualAssignmentVerify($head:String!,$state:String!,$status:String!){repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} commit:object(expression:$head){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}`;
-const repoOk=r=>r?.nameWithOwner==='pidailey/videoworkflow'&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
+const VERIFY_QUERY=`query ManualAssignmentVerify($head:String!,$state:String!,$status:String!){repository:node(id:"R_kgDOWgcu2A"){... on Repository{nameWithOwner databaseId owner{... on User{databaseId}} commit:object(expression:$head){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} status:object(expression:$status){... on Blob{oid text byteSize isBinary isTruncated}}}}}`;
+const repoOk=r=>['pidailey/videoworkflow','pidailey/workflow'].includes(r?.nameWithOwner)&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
 async function graph(env,fetcher,operationName,query,variables,write=false){
  let res;try{res=await fetcher('https://api.github.com/graphql',{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(write?12000:8000),headers:{authorization:'Bearer '+env.GITHUB_TOKEN,'content-type':'application/json','user-agent':'Pidailey-Manual-Handoff/1.0'},body:JSON.stringify({operationName,query,variables})})}catch{fail(503)}
  if(!res.ok)fail(res.status===409?409:503);
@@ -70,7 +71,7 @@ async function graph(env,fetcher,operationName,query,variables,write=false){
 export async function manualAssignmentReadiness(env,fetcher=fetch){
  if(!manualAssignmentAvailable(env))return response({configured:false,repository_verified:false,repository_write_role:false,write_verified:false},503);
  try{
-  const q='query ManualAssignmentReadiness{repository(owner:"pidailey",name:"videoworkflow"){nameWithOwner databaseId owner{... on User{databaseId}} viewerPermission}}';
+  const q='query ManualAssignmentReadiness{repository:node(id:"R_kgDOWgcu2A"){... on Repository{nameWithOwner databaseId owner{... on User{databaseId}} viewerPermission}}}';
   const d=await graph(env,fetcher,'ManualAssignmentReadiness',q,{}),r=d.repository;
   if(!repoOk(r))fail(503);
   return response({configured:true,repository_verified:true,repository_write_role:['WRITE','MAINTAIN','ADMIN'].includes(r.viewerPermission),write_verified:false});
@@ -84,7 +85,7 @@ function modeEntry(entries,name,oid,type='blob'){
 const choices=b=>Array.isArray(b?.changes)?b.changes:[{assignment_id:b?.assignment_id,agent_id:b?.agent_id}];
 function bodyValid(b){
  if(!(keys(b,['assignment_id','agent_id','expected_source_revision','expected_source_review','confirmed'])||keys(b,['changes','expected_source_revision','expected_source_review','confirmed'])&&Array.isArray(b.changes))||!integer(b.expected_source_revision)||!hex(b.expected_source_review,64)||b.confirmed!==true)return false;
- const rows=choices(b);return rows.length>=1&&rows.length<=12&&new Set(rows.map(x=>x?.assignment_id)).size===rows.length&&rows.every(c=>keys(c,['assignment_id','agent_id'])&&stepId(c.assignment_id)&&(c.agent_id===null||ROSTER.includes(c.agent_id)))
+ const rows=choices(b);return rows.length>=1&&rows.length<=12&&new Set(rows.map(x=>x?.assignment_id)).size===rows.length&&rows.every(c=>keys(c,['assignment_id','agent_id'])&&stepId(c.assignment_id)&&(c.agent_id===null||ROSTER.includes(canonicalAgent(c.agent_id))))
 }
 async function prepare(env,source,body,account,repository){
  const {run_id:run,source_head:head,source_revision:rev}=source;
@@ -97,17 +98,18 @@ async function prepare(env,source,body,account,repository){
  const w=normal(currentWf);
  if(s.version!==6||w.version!==6||source.workflow_version!==6)fail(409);
  const last=s.revision_log?.at(-1);
- if(s.run!==run||s.revision!==rev||!integer(rev+1)||!last||last.revision!==rev||last.state_sha256!==await hash(canonical(noLog(state)))||last.artifacts_sha256!==await hash(canonical(arts))||!Array.isArray(a.artifacts)||!Array.isArray(s.revision_log)||s.revision_log.length>100||!w.manual_assignment_policy||w.manual_assignment_policy.version!==1||w.manual_assignment_policy.require_signed_capability!==true||!Array.isArray(w.manual_assignment_policy.agents)||JSON.stringify([...w.manual_assignment_policy.agents].sort())!==JSON.stringify([...ROSTER].sort()))fail(409);
+ if(s.run!==run||s.revision!==rev||!integer(rev+1)||!last||last.revision!==rev||last.state_sha256!==await hash(canonical(noLog(state)))||last.artifacts_sha256!==await hash(canonical(arts))||!Array.isArray(a.artifacts)||!Array.isArray(s.revision_log)||s.revision_log.length>100||!w.manual_assignment_policy||w.manual_assignment_policy.version!==1||w.manual_assignment_policy.require_signed_capability!==true||!Array.isArray(w.manual_assignment_policy.agents)||JSON.stringify(w.manual_assignment_policy.agents.map(canonicalAgent).sort())!==JSON.stringify([...ROSTER].sort()))fail(409);
   const skipIds=w.formats?.[s.format]?.skip;
  if(!Object.hasOwn(w.formats||{},s.format)||!Array.isArray(w.steps)||skipIds!==undefined&&!Array.isArray(skipIds))fail(409);
  const expectedIds=w.steps.map(x=>x.id).filter(id=>!(skipIds||[]).includes(id));
  if(new Set(expectedIds).size!==expectedIds.length||expectedIds.length!==Object.keys(s.steps||{}).length||!expectedIds.every(id=>Object.hasOwn(s.steps,id)))fail(409);
  if(Object.keys(s.steps).length!==Object.keys(s.manual_assignments||{}).length||Object.keys(s.steps).length!==source.steps.length||!source.steps.every(x=>Object.hasOwn(s.steps,x.step_id)&&Object.hasOwn(s.manual_assignments,x.step_id)&&s.steps[x.step_id].state===x.state&&(s.manual_assignments[x.step_id]?.agent??null)===x.canonical_agent))fail(409);
- const pending=choices(body).map(({assignment_id:sid,agent_id:agent})=>{
+ const pending=choices(body).map(({assignment_id:sid,agent_id:rawAgent})=>{
+  const agent=canonicalAgent(rawAgent);
   const step=source.steps.find(x=>x.step_id===sid);
   if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!w.steps.some(x=>x.id===sid))fail(409);
   const old=s.manual_assignments[sid],before=old?.agent??null;
-  return {sid,agent,before,unchanged:before===agent&&(agent===null||old?.mode==='manual_external')}
+  return {sid,agent,before,unchanged:canonicalAgent(before)===agent&&(agent===null||old?.mode==='manual_external')}
  }).filter(x=>!x.unchanged);
  if(!pending.length)return {unchanged:true};
  if(!Array.isArray(state.assignment_log??[])||(state.assignment_log?.length??0)+pending.length>1000)fail(503);
@@ -154,11 +156,11 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   // write. GitHub expectedHeadOid prevents every concurrent branch change.
   if(!await auth.recheck())fail(403);
   if(!sameLiveSource(source,await readLivePlanSource(env.DB,run)))fail(409);
-  const result=(publication,source_head,source_revision)=>response({ok:true,publication,...(Array.isArray(body.changes)?{changes:choices(body).map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id}))}:{assignment_id:body.assignment_id,canonical_agent:body.agent_id}),source_head,source_revision,execution_authorized:false});
+  const result=(publication,source_head,source_revision)=>response({ok:true,publication,...(Array.isArray(body.changes)?{changes:choices(body).map(c=>({assignment_id:c.assignment_id,canonical_agent:canonicalAgent(c.agent_id)}))}:{assignment_id:body.assignment_id,canonical_agent:canonicalAgent(body.agent_id)}),source_head,source_revision,execution_authorized:false});
   if(prepared.unchanged)return result('unchanged',head,source.source_revision);
   const additions=[{path:prefix+'state.json',contents:to64(enc.encode(prepared.stateText))}];
   if(prepared.statusText!==null)additions.push({path:prefix+'STATUS.md',contents:to64(enc.encode(prepared.statusText))});
-  const commitData=await graph(env,fetcher,'ManualAssignmentCommit',COMMIT_QUERY,{input:{branch:{repositoryNameWithOwner:'pidailey/videoworkflow',branchName:'main'},expectedHeadOid:head,message:{headline:'Confirm manual workflow handoff'},fileChanges:{additions}}},true);
+  const commitData=await graph(env,fetcher,'ManualAssignmentCommit',COMMIT_QUERY,{input:{branch:{repositoryNameWithOwner:sourceData.repository.nameWithOwner,branchName:'main'},expectedHeadOid:head,message:{headline:'Confirm manual workflow handoff'},fileChanges:{additions}}},true);
   const commit=commitData.createCommitOnBranch?.commit,newHead=commit?.oid;
   if(!hex(newHead,40)||newHead===head||commit.parents?.nodes?.length!==1||commit.parents.nodes[0]?.oid!==head)fail(503);
   const check=await graph(env,fetcher,'ManualAssignmentVerify',VERIFY_QUERY,{head:newHead,state:newHead+':'+prefix+'state.json',status:newHead+':'+prefix+'STATUS.md'});

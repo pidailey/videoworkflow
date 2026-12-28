@@ -73,7 +73,7 @@ python scripts/pipelines.py release --pipeline software --run RUN --expect-revis
 python scripts/pipelines.py complete --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT --report FILE --public-safe
 ```
 
-A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":"ChatGPT"}` entries; use a JSON null agent only to clear a pending assignment. Valid identities are ChatGPT, Claude, Gemini and Muse/Subhajit. Always use the actual recorded identity, not its recommendation.
+A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":"ChatGPT"}` entries; use a JSON null agent only to clear a pending assignment. Valid identities are ChatGPT, Claude, Gemini and Muse. Always use the actual recorded identity, not its recommendation.
 
 ## Builder custom definitions
 

@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 from urllib.parse import urlsplit
-from .account_tools import HEAD, MANUAL_AGENTS, integer, matches
+from .account_tools import HEAD, MANUAL_AGENTS, canonical_agent, integer, matches
 from .errors import ProtocolError
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -95,9 +95,9 @@ def _state(s, pipeline, run):
     _check(isinstance(steps, dict) and set(steps) == set(defs) and isinstance(approvals, dict) and set(approvals) <= set(defs))
     safe_steps, safe_approvals = {}, {}
     for sid, v in steps.items():
-        _check(isinstance(v, dict) and v.get("state") in ("pending", "claimed", "done") and "agent" in v and (v["agent"] is None or v["agent"] in MANUAL_AGENTS))
+        _check(isinstance(v, dict) and v.get("state") in ("pending", "claimed", "done") and "agent" in v and (v["agent"] is None or canonical_agent(v["agent"]) in MANUAL_AGENTS))
         _check(v["state"] == "pending" or v["agent"] is not None)
-        item = {"state": v["state"], "agent": v["agent"]}
+        item = {"state": v["state"], "agent": canonical_agent(v["agent"])}
         if v["state"] == "done":
             _check(matches(HASH, v.get("report_sha256")))
             item["report_sha256"] = v["report_sha256"]
@@ -108,9 +108,9 @@ def _state(s, pipeline, run):
             _check(all(safe_steps[x]["state"] == "done" for x in d["dependsOn"]) and (not d["approvalRequired"] or sid in approvals))
         if sid in approvals:
             a = approvals[sid]
-            _check(isinstance(a, dict) and d["approvalRequired"] and v["agent"] is not None and a.get("agent") == v["agent"] and integer(a.get("revision"), 1) and a["revision"] <= s["revision"] and _text(a.get("quote"), 3000))
+            _check(isinstance(a, dict) and d["approvalRequired"] and v["agent"] is not None and canonical_agent(a.get("agent")) == v["agent"] and integer(a.get("revision"), 1) and a["revision"] <= s["revision"] and _text(a.get("quote"), 3000))
             # Deliberately redact the quote from operational status output.
-            safe_approvals[sid] = {"agent": a["agent"], "revision": a["revision"]}
+            safe_approvals[sid] = {"agent": canonical_agent(a["agent"]), "revision": a["revision"]}
     _check(isinstance(events, list) and len(events) == s["revision"])
     safe_events = []
     for i, e in enumerate(events):
@@ -205,17 +205,19 @@ class PipelineOperations:
             raise ValueError("Invalid assignment batch")
         seen = set()
         for c in changes:
-            if not isinstance(c, dict) or set(c) != {"step", "agent"} or not _id(SLUG,c["step"]) or c["step"] in seen or c["agent"] is not None and c["agent"] not in MANUAL_AGENTS:
+            if not isinstance(c, dict) or set(c) != {"step", "agent"} or not _id(SLUG,c["step"]) or c["step"] in seen or c["agent"] is not None and canonical_agent(c["agent"]) not in MANUAL_AGENTS:
                 raise ValueError("Invalid or duplicate assignment")
             seen.add(c["step"])
-        return self._pipeline_write(pipeline, run, "assign", expected_revision, {"changes": changes}, confirmed)
+        return self._pipeline_write(pipeline, run, "assign", expected_revision, {"changes": [{"step": c["step"], "agent": canonical_agent(c["agent"])} for c in changes]}, confirmed)
 
     def claim_pipeline_step(self, pipeline, run, step, agent, *, expected_revision, confirmed=False):
+        agent = canonical_agent(agent)
         if not _id(SLUG, step) or agent not in MANUAL_AGENTS:
             raise ValueError("Invalid step or agent")
         return self._pipeline_write(pipeline, run, "claim", expected_revision, dict(step=step, agent=agent), confirmed)
 
     def complete_pipeline_step(self, pipeline, run, step, agent, report, *, expected_revision, public_safe=False, confirmed=False):
+        agent = canonical_agent(agent)
         if public_safe is not True or not _id(SLUG, step) or agent not in MANUAL_AGENTS or not _text(report, 64000):
             raise ValueError("Valid step, agent and public-safe report required")
         return self._pipeline_write(pipeline, run, "complete", expected_revision, dict(step=step, agent=agent, report=report, public_safe=True), confirmed)
@@ -227,6 +229,7 @@ class PipelineOperations:
 
     def release_pipeline_step(self, pipeline, run, step, agent, *, expected_revision, confirmed=False):
         """Release a claimed stage, retain assignment, clear approval. Never dispatch."""
+        agent = canonical_agent(agent)
         if not _id(SLUG, step) or agent not in MANUAL_AGENTS:
             raise ValueError("Invalid step or agent")
         return self._pipeline_write(pipeline, run, "release", expected_revision, dict(step=step, agent=agent), confirmed)
@@ -273,6 +276,7 @@ def _boolean(value):
     return value
 
 def _agent(value, required=True):
+    value = canonical_agent(value)
     _check(value in MANUAL_AGENTS or (not required and value is None))
     return value
 
@@ -322,7 +326,9 @@ def _view_data(view,data):
             r=_record(raw)
             return dict(agent=_agent(r.get("agent")),steps=_rows(r.get("steps"),_sid,32),
                         **{k:_number(r.get(k)) for k in ("assigned","claimed","done","pending")})
-        return {"agents":_rows(d.get("agents"),one,8),"unassigned":_rows(d.get("unassigned"),_sid,32)}
+        rows=_rows(d.get("agents"),one,8)
+        _check(len({row["agent"] for row in rows})==len(rows))
+        return {"agents":rows,"unassigned":_rows(d.get("unassigned"),_sid,32)}
     if view=="recovery":
         def blocked(raw):
             r=_record(raw)

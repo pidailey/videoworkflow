@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   snapshot:
-    if: github.repository == 'pidailey/videoworkflow' && github.repository_id == '1510420184' && github.ref == 'refs/heads/main'
+    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

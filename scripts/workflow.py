@@ -114,7 +114,7 @@ class Run:
             s["deps"]=[d for d in s["deps"] if d not in skip]
             s["inputs"]=[i for i in s["inputs"] if i.split(":")[0] not in skip]
             record=manual_policy.assignment_record(state,s["id"],roster) if state is not None else None
-            s["agent"]=record["agent"] if record else None
+            s["agent"]=manual_policy.canonical_agent(record["agent"]) if record else None
             self.steps[s["id"]]=s
         if state is not None and set(state["manual_assignments"])!=set(self.steps):
             raise Err("manual assignment map differs from workflow graph")
@@ -429,9 +429,18 @@ class Run:
             "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.steps["09-render-qa"]["gate"] == "render"),
             f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.steps['09-render-qa']['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
 
+def agent_matches(assigned, actual):
+    if not isinstance(assigned, str) or not isinstance(actual, str):
+        return False
+    # Older controller claim records admitted "Subhajit" as a role alias.
+    # Keep these readable, without changing the owner's actual identity.
+    aliases = {"muse/subhajit":"muse", "subhajit":"muse"}
+    a, b = assigned.strip().lower(), actual.strip().lower()
+    return aliases.get(a,a) == aliases.get(b,b)
+
 def check_agent(s, agent):
     if not s.get("agent"): raise Err("Blocked / approval needed: manual agent assignment required")
-    if (agent or "").strip().lower() not in [x.lower() for x in [s["agent"], *s["agent"].split("/")]]:
+    if not agent_matches(s["agent"], agent):
         raise Err(f'Please report to "{s["agent"]}" for that.')
 
 def git_blob(p):
@@ -984,16 +993,16 @@ def validate(root):
                 if missing: warns.append(f"{r.name}: {sid} done but unverified: {', '.join(missing)}")
         if not (r.dir / "STATUS.md").exists() or (r.dir / "STATUS.md").read_text(encoding="utf-8") != r.status():
             warns.append(f"{r.name}: STATUS.md stale (run: workflow.py status --write)")
-    for f in sorted(root.glob("runs/*/state.json")):  # agent lock: who started, who claimed
-        st = jload(f); fmt = definition(root,st.get("version"))["formats"].get(st.get("format", "short"), {})
-        over = {**fmt.get("steps", {})}; name = f.parent.name
-        owner = {sid: s["agent"] for sid, s in Run(root, name).load().steps.items()}
+        # Agent lock checks use the already validated run rather than reread
+        # and reverify the same files, manifest and receipts a second time.
+        st, name = r.state, r.name
+        owner = {sid: s["agent"] for sid, s in r.steps.items()}
         start=st.get("start_authorization",{})
         if st.get("started_by")!="Owner" or not isinstance(start.get("quote"),str) or not start["quote"].strip() or not start.get("at"): errors.append(f"{name}: Run initialization requires explicit owner authorization")
         for sid, v in st["steps"].items():
             if v["state"] in ("claimed", "done", "blocked") and sid in owner:
                 a = str(v.get("agent", "")).lower()
-                if not owner[sid] or a not in [n.lower() for n in [owner[sid], *owner[sid].split("/")]] and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
+                if not owner[sid] or not agent_matches(owner[sid],a) and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
     return errors, warns
 
 def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
@@ -1166,7 +1175,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
                 if v["state"] not in ("pending", "blocked"): raise Err(f"{s['id']} is {v['state']}")
                 if r.blockers(s): raise Err("; ".join(r.blockers(s)))
-                r.state["steps"][s["id"]] = {"state": "claimed", "agent": x.agent, "claimed_at": stamp, "updated": stamp}; r.save(); print("claimed", s["id"])
+                r.state["steps"][s["id"]] = {"state": "claimed", "agent": s["agent"], "claimed_at": stamp, "updated": stamp}; r.save(); print("claimed", s["id"])
             elif x.cmd == "complete":
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
                 if v["state"] != "claimed": raise Err("claim the step first")
@@ -1284,15 +1293,16 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 s=r.step(x.step);sid=s["id"];quote=x.quote.strip()
                 head=manual_policy.checkout_head(r.root,x.expect_head,r.name)
                 external=x.mode==manual_policy.MANUAL_EXTERNAL
-                agent=None if external and x.agent=="Unassigned" else x.agent
+                agent=None if external and x.agent=="Unassigned" else manual_policy.canonical_agent(x.agent)
                 intent_sha=manual_policy.intent(r,sid,agent,head,quote,x.mode)
                 if x.cmd=="assignment-intent":
                     print(json.dumps({"run_id":r.name,"assignment_id":sid,"agent_id":agent,"source_head":head,"source_revision":rev,"input_digest":intent_sha,
                                       **({"owner_quote_sha256":manual_policy.hash_text(quote)} if external else {})}));return 0
                 record=manual_policy.verify_file(r,sid,agent,head,quote,x.receipt_file,x.mode)
                 record["at"]=stamp
+                previous_agent=(r.state["manual_assignments"][sid] or {}).get("agent")
                 r.state["manual_assignments"][sid]=record if agent is not None else None
-                r.state.setdefault("assignment_log",[]).append({"step":sid,"from":s["agent"],"to":agent,"quote":quote,"at":stamp,"policy":manual_policy.MANUAL_LOG_POLICY if external else "manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
+                r.state.setdefault("assignment_log",[]).append({"step":sid,"from":previous_agent,"to":agent,"quote":quote,"at":stamp,"policy":manual_policy.MANUAL_LOG_POLICY if external else "manual-v5","source_revision":rev,"receipt_sha256":record["receipt_sha256"]})
                 r.use(r.state.get("format","short"));r.save();print(handoff(r))
             elif x.cmd == "reassign":
                 raise Err("Reassignment requires a fresh signed manual assign command")
@@ -1311,7 +1321,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 allowed = makers + ([s for s in r.steps.values() if kind in s.get("needs", [])] if x.action == "verify" else [])
                 selected=[s for s in allowed if s.get("agent")]
                 if not selected: raise Err("manual artifact producer/consumer assignment required")
-                if not any(x.agent.strip().lower() in [n.lower() for n in [s["agent"], *s["agent"].split("/")]] for s in selected): check_agent(selected[0],x.agent)
+                if not any(agent_matches(s["agent"],x.agent) for s in selected): check_agent(selected[0],x.agent)
                 if kind in ("timestamps", "final_video"):
                     render = r.steps["09-render-qa"]
                     if not r.gate_approved(render):
@@ -1382,7 +1392,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     if hit["type"]=="final_video" and r.state.get("render_backend")=="better_colab_mcp":
                         hit.update(render_provenance.verify_file(r,x.render_provenance,digest,head_verifier=render_head_verifier))
                     elif x.render_provenance: raise Err("render provenance is only for Better Colab MCP final video")
-                    hit.update(size=f.stat().st_size, sha256=digest, duration=dur or hit.get("duration"), accessible=True, verified=True, verified_by=x.by or x.agent, verified_at=stamp)
+                    hit.update(size=f.stat().st_size, sha256=digest, duration=dur or hit.get("duration"), accessible=True, verified=True, verified_by=x.by or next(s["agent"] for s in selected if agent_matches(s["agent"],x.agent)), verified_at=stamp)
                     if quality:
                         if style_digest: quality["style_manifest_sha256"]=style_digest
                         hit["qa"] = quality

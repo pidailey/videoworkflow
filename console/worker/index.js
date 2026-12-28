@@ -271,7 +271,7 @@ async function receiveGithub(req,env,ctx){
  const expected=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(raw))),b=>b.toString(16).padStart(2,'0')).join('');
  if(!compare(sig,'sha256='+expected))return denied(403);
  let event;try{event=JSON.parse(raw)}catch{return denied(400)}// A renamed GitHub handle is not an identity. Bind even signed events to the exact immutable repository and owner IDs.
- if(event.repository?.full_name!=='pidailey/videoworkflow'||event.repository.id!==1510420184||event.repository.owner?.id!==316597086)return denied(403);
+ if(!['pidailey/videoworkflow','pidailey/workflow'].includes(event.repository?.full_name)||event.repository.id!==1510420184||event.repository.owner?.id!==316597086)return denied(403);
  if(req.headers.get('X-GitHub-Event')==='ping')return json({ok:true});
  const delivery=req.headers.get('X-GitHub-Delivery')||'';
  if(req.headers.get('X-GitHub-Event')!=='push'||event.ref!=='refs/heads/main'||!/^([a-f0-9]{40})$/.test(event.after)||!(/^[a-f0-9-]{36}$/i.test(delivery)))return json({ok:true,ignored:true});
@@ -320,7 +320,7 @@ async function githubSnapshot(db,event,fetcher=fetch){
  const oldRow=await db.prepare("SELECT payload FROM workspace WHERE id='workflow'").first();
  const old=oldRow?JSON.parse(oldRow.payload):{runs:[],qa:{}},map=new Map((old.runs||[]).map(s=>[s.run,s])),qa={...(old.qa||{})};let changed=false;
  for(const run of event.runs){
-  const fetchFile=file=>readJson('https://raw.githubusercontent.com/pidailey/videoworkflow/'+event.sha+'/runs/'+encodeURIComponent(run)+'/'+file,{headers:{'User-Agent':'Pidailey-Studio-Webhook/1.0'}},fetcher,500000);
+  const fetchFile=file=>readJson('https://raw.githubusercontent.com/pidailey/workflow/'+event.sha+'/runs/'+encodeURIComponent(run)+'/'+file,{headers:{'User-Agent':'Pidailey-Studio-Webhook/1.0'}},fetcher,500000);
   const pair=await Promise.allSettled([fetchFile('state.json'),fetchFile('artifacts.json')]);
   const errors=pair.filter(x=>x.status==='rejected').map(x=>x.reason);
   if(errors.length){

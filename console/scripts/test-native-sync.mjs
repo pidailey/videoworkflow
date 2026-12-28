@@ -18,14 +18,14 @@ const sha='a'.repeat(40),rootTree='b'.repeat(40),runsTree='c'.repeat(40),runTree
 let githubCalls=0;
 const gh=async url=>{
  const u=new URL(url);githubCalls++;
- if(u.hostname==='api.github.com'){assert(u.pathname.startsWith('/repos/pidailey/videoworkflow/'));
+ if(u.hostname==='api.github.com'){if(u.pathname==='/repositories/1510420184')return fake({id:1510420184,owner:{id:316597086},full_name:'pidailey/videoworkflow'});assert(/^\/repos\/pidailey\/(?:videoworkflow|workflow)\//.test(u.pathname));
   if(u.pathname.endsWith('/git/ref/heads/main'))return fake({ref:'refs/heads/main',object:{sha,type:'commit'}});
   if(u.pathname.endsWith('/git/commits/'+sha))return fake({sha,tree:{sha:rootTree}});
   if(u.pathname.endsWith('/git/trees/'+rootTree))return fake({sha:rootTree,truncated:false,tree:[{type:'tree',mode:'040000',path:'runs',sha:runsTree}]});
   if(u.pathname.endsWith('/git/trees/'+runsTree))return fake({sha:runsTree,truncated:false,tree:[{type:'tree',mode:'040000',path:'example',sha:runTree},{type:'blob',mode:'100644',path:'README.md',sha:'e'.repeat(40)}]});
   throw Error('Unexpected API path');
  }
- assert.equal(u.hostname,'raw.githubusercontent.com');assert(u.pathname.startsWith('/pidailey/videoworkflow/'));assert(u.pathname.includes('/'+sha+'/runs/example/'));
+ assert.equal(u.hostname,'raw.githubusercontent.com');assert(/^\/pidailey\/(?:videoworkflow|workflow)\//.test(u.pathname));assert(u.pathname.includes('/'+sha+'/runs/example/'));
  if(u.pathname.endsWith('state.json'))return fake({...data,revision:2,minutes:8});
  return fake({artifacts:[]});
 };
@@ -107,7 +107,7 @@ let total=15,bulkCalls=0;
 const bulk=async(url,opts)=>{
  const u=new URL(url);bulkCalls++;
  if(u.pathname.endsWith('/git/trees/'+runsTree))return fake({sha:runsTree,truncated:false,tree:Array.from({length:total},(_,i)=>({path:'test-'+i,type:'tree',mode:'040000',sha:runTree}))});
- if(u.hostname==='raw.githubusercontent.com'){assert(u.pathname.startsWith('/pidailey/videoworkflow/'));
+ if(u.hostname==='raw.githubusercontent.com'){assert(/^\/pidailey\/(?:videoworkflow|workflow)\//.test(u.pathname));
   const run=u.pathname.split('/').at(-2);
   return fake(u.pathname.endsWith('state.json')?{...data,run,revision:1}:{artifacts:[]});
  }
@@ -181,25 +181,27 @@ assert.equal(sameTreeReads,3);assert.equal(unchanged.githubHead,nextHead);assert
 // A configured scope-only token is never attached to arbitrary hosts, nor
 // retried anonymously after a denied read. Immutable file content uses the
 // same authenticated API transport and exact ref; no raw-host token.
+const metadata={id:1510420184,owner:{id:316597086},full_name:'pidailey/workflow'};
 const fixtureToken='github_pat_'+'x'.repeat(40);let tokenReads=0;
 const scoped=githubTransport({GITHUB_READ_TOKEN:fixtureToken},async(url,opts)=>{
  tokenReads++;const u=new URL(url);assert.equal(u.origin,'https://api.github.com');assert.equal(opts.headers.Authorization,'Bearer '+fixtureToken);assert.equal(opts.redirect,'error');
+ if(u.pathname==='/repositories/1510420184')return fake(metadata);assert(u.pathname.startsWith('/repos/pidailey/workflow/'));
  if(u.pathname.includes('/contents/')){assert.equal(u.searchParams.get('ref'),sha);assert.equal(opts.headers.Accept,'application/vnd.github.raw+json')}
  return fake({},403);
 });
 assert.throws(()=>githubTransport({GITHUB_READ_TOKEN:'arbitrary-token'},gh),/credentials/);
 assert.throws(()=>scoped('https://example.test/x'),/Unexpected/);
-assert.equal((await scoped('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/state.json')).status,403);assert.equal(tokenReads,1);
-await assert.rejects(githubReconcile(DB,githubSnapshot,scoped),/HTTP 403/);assert.equal(tokenReads,2);
+assert.equal((await scoped('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/state.json')).status,403);assert.equal(tokenReads,2);
+await assert.rejects(githubReconcile(DB,githubSnapshot,scoped),/HTTP 403/);assert.equal(tokenReads,3);
 // An explicitly provisioned compatibility token is used only if the
 // preferred credential is absent. No retries/switching on denial; no writes,
 // arbitrary repo paths, query injection or authentication to raw hosts.
 const fallbackToken='github_pat_'+'f'.repeat(40),seenTokens=[];
-const fixedFetch=async(url,opts)=>{const u=new URL(url);seenTokens.push({url:u.href,auth:opts.headers.Authorization,method:opts.method});assert.equal(u.origin,'https://api.github.com');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');return fake({},403)};
+const fixedFetch=async(url,opts)=>{const u=new URL(url);seenTokens.push({url:u.href,auth:opts.headers.Authorization,method:opts.method});assert.equal(u.origin,'https://api.github.com');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');if(u.pathname==='/repositories/1510420184')return fake(metadata);assert(u.pathname.startsWith('/repos/pidailey/workflow/'));return fake({},403)};
 const compat=githubTransport({GITHUB_TOKEN:fallbackToken},fixedFetch);
 assert.equal((await compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main')).status,403);
 assert.equal(seenTokens.at(-1).auth,'Bearer '+fallbackToken);
-await assert.rejects(githubReconcile(DB,githubSnapshot,compat),/HTTP 403/);assert.equal(seenTokens.length,2);
+await assert.rejects(githubReconcile(DB,githubSnapshot,compat),/HTTP 403/);assert.equal(seenTokens.length,3);
 const primary=githubTransport({GITHUB_READ_TOKEN:fixtureToken,GITHUB_TOKEN:fallbackToken},fixedFetch);
 assert.equal((await primary('https://api.github.com/repos/pidailey/videoworkflow/git/commits/'+sha)).status,403);
 assert.equal(seenTokens.at(-1).auth,'Bearer '+fixtureToken);
@@ -208,10 +210,13 @@ assert.throws(()=>githubTransport({GITHUB_TOKEN:'invalid'},fixedFetch),/credenti
 for(const url of ['https://api.github.com/repos/pidailey/videoworkflow/git/refs','https://api.github.com/repos/other/videoworkflow/git/ref/heads/main','https://api.github.com/repos/pidailey/videoworkflow/git/trees/'+sha+'?recursive=1','https://api.github.com/repos/pidailey/videoworkflow/contents/runs/example/state.json','https://raw.githubusercontent.com/pidailey/videoworkflow/main/runs/example/state.json'])assert.throws(()=>compat(url),/Unexpected/);
 assert.throws(()=>compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main',{method:'POST'}),/Unexpected/);
 assert.throws(()=>compat('https://api.github.com/repos/pidailey/videoworkflow/git/ref/heads/main',{body:'x'}),/Unexpected/);
-assert.equal(seenTokens.length,3);
-let anonymous=0;const anon=githubTransport({},async(url,opts)=>{anonymous++;assert.equal(new URL(url).origin,'https://raw.githubusercontent.com');assert(!Object.hasOwn(opts.headers,'authorization')&&!Object.hasOwn(opts.headers,'Authorization'));assert.equal(opts.method,'GET');return fake({})});
-await anon('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/artifacts.json',{headers:{Authorization:'not-forwarded'}});assert.equal(anonymous,1);
+assert.equal(seenTokens.length,5);
+let anonymous=0;const anon=githubTransport({},async(url,opts)=>{anonymous++;if(new URL(url).pathname==='/repositories/1510420184')return fake(metadata);assert.equal(new URL(url).origin,'https://raw.githubusercontent.com');assert(url.includes('/pidailey/workflow/'));assert(!Object.hasOwn(opts.headers,'authorization')&&!Object.hasOwn(opts.headers,'Authorization'));assert.equal(opts.method,'GET');return fake({})});
+await anon('https://raw.githubusercontent.com/pidailey/videoworkflow/'+sha+'/runs/example/artifacts.json',{headers:{Authorization:'not-forwarded'}});assert.equal(anonymous,2);
 
+let invalidCalls=0;
+const invalidRepo=githubTransport({},async()=>{invalidCalls++;return fake({...metadata,id:1234})});
+await assert.rejects(invalidRepo('https://api.github.com/repos/pidailey/workflow/git/ref/heads/main'),/identity/);assert.equal(invalidCalls,1);
 // A mismatched saved run revision cannot reuse the proof.
 const oldObservation=obs(),oldMarker={...oldObservation,nativeEvidence:{...oldObservation.nativeEvidence}};
 delete oldMarker.nativeEvidence.creativeProjection;

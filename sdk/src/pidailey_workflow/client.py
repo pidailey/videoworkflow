@@ -16,7 +16,7 @@ from urllib import error, request
 from .pipeline_tools import PipelineOperations
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
-    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, REVIEW, FULL_STEPS, RUN_SCHEMA, graph, draft_format,
+    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, canonical_agent, REVIEW, FULL_STEPS, RUN_SCHEMA, graph, draft_format,
     matches, integer, plan_projection, manual_assignment_projection, assignment_rows,
     users_projection, user_mutation_projection,
 )
@@ -27,11 +27,11 @@ from .errors import (
 
 DEFAULT_ORIGIN = "https://workflow.pidailey.workers.dev"
 try:
-    _VERSION = version("pidailey-workflow")
+    _VERSION = version("pidailey")
 except PackageNotFoundError:
     _VERSION = "dev"
 # Cloudflare's workers.dev API supports a descriptive, non-browser User-Agent.
-USER_AGENT = f"pidailey-workflow/{_VERSION} (+https://github.com/pidailey/videoworkflow)"
+USER_AGENT = f"pidailey/{_VERSION} (+https://github.com/pidailey/workflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
@@ -359,7 +359,7 @@ class WorkflowClient(PipelineOperations):
                     raise ProtocolError("Invalid step summary.")
                 seen_steps.add(sid)
                 item = {"id": sid, "state": state}
-                agent = step.get("agent")
+                agent = canonical_agent(step.get("agent"))
                 if isinstance(agent, str) and agent in _AGENTS:
                     item["agent"] = agent
                     if agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
@@ -432,6 +432,7 @@ class WorkflowClient(PipelineOperations):
     def assign_agent(self, run, assignment_id, agent_id, *, expected_plan_revision,
                      expected_source_revision, expected_source_review=None, confirmed=False):
         """Save a reviewed private shadow choice; never change canonical Git state."""
+        agent_id = canonical_agent(agent_id)
         if (confirmed is not True or not isinstance(assignment_id, str) or assignment_id not in FULL_STEPS or
                 not matches(PLAN_AGENT, agent_id) or not integer(expected_plan_revision) or
                 not integer(expected_source_revision) or
@@ -459,6 +460,7 @@ class WorkflowClient(PipelineOperations):
         assignment_plan. None explicitly clears; never dispatches or authorizes
         provider execution. Conflicts and unavailable publication are not retried.
         """
+        agent_id = canonical_agent(agent_id)
         if (not matches(PLAN_RUN, run) or run.startswith("draft-") or
                 confirmed is not True or not isinstance(assignment_id, str) or assignment_id not in FULL_STEPS or
                 (agent_id is not None and agent_id not in MANUAL_AGENTS) or

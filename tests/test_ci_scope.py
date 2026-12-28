@@ -57,6 +57,8 @@ class CIScopeTests(unittest.TestCase):
         (self.root / "runs/fixture/artifacts.json").unlink()
         head = self.commit()
         self.assertTrue(run_only(self.root, self.env(head)))
+        self.assertTrue(run_only(self.root, self.env(head, GITHUB_REPOSITORY="pidailey/workflow")))
+        self.assertFalse(run_only(self.root, self.env(head, GITHUB_REPOSITORY="pidailey/workflow", GITHUB_REPOSITORY_ID="0")))
 
     def test_two_commit_shallow_checkout_proves_direct_parent(self):
         self.write("runs/fixture/state.json", '{"revision":2}')

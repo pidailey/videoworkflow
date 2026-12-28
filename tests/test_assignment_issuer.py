@@ -29,7 +29,7 @@ class IssuerTests(unittest.TestCase):
         self.root = Path(tmp.name) / "repo"
         self.root.mkdir()
         for name in ("workflow.json", "AGENTS.md", "scripts/workflow.py",
-                     "scripts/assignment_policy.py", "scripts/style_manifest.py"):
+                     "scripts/assignment_policy.py", "scripts/style_manifest.py","scripts/canonical_repo.py"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)

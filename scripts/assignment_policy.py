@@ -69,6 +69,12 @@ def configured(config):
     return roster
 
 
+LEGACY_MUSE = "Muse/Subhajit"
+
+def canonical_agent(value):
+    return "Muse" if value == LEGACY_MUSE else value
+
+
 def assignment_record(state, sid, roster):
     assignments = state.get("manual_assignments")
     if not isinstance(assignments,dict) or sid not in assignments:
@@ -78,7 +84,7 @@ def assignment_record(state, sid, roster):
         return None
     is_external = external(record)
     fields = MANUAL_RECORD_FIELDS if is_external else RECORD_FIELDS
-    if not isinstance(record,dict) or set(record)!=fields or record["agent"] not in roster:
+    if not isinstance(record,dict) or set(record)!=fields or canonical_agent(record["agent"]) not in roster:
         raise ValueError("invalid manual assignment record")
     if not hex_value(record["source_head"],40) or any(not hex_value(record[k],64) for k in (
             "input_digest","receipt_sha256","owner_quote_sha256") + (() if is_external else ("capability_digest",))):
@@ -127,14 +133,14 @@ def checkout_head(root, expected_head, run_name):
     state=json.loads((root/"runs"/run_name/"state.json").read_text())
     if state.get("version") != VERSION or state.get("intake",{}).get("version") != 2:
         raise ValueError("unsupported run integrity schema")
-    tracked.append("scripts/style_manifest.py")
+    tracked.extend(("scripts/style_manifest.py","scripts/canonical_repo.py"))
     git("ls-files","--error-unmatch","--",*tracked)
-    for name in ("workflow.py","assignment_policy.py","style_manifest.py"):
+    for name in ("workflow.py","assignment_policy.py","style_manifest.py","canonical_repo.py"):
         if (root/"scripts"/name).read_bytes()!=Path(__file__).with_name(name).read_bytes():
             raise ValueError("local controller code differs from reviewed source")
     dirty=git("status","--porcelain=v1","-z","--untracked-files=all","--",
               "AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",
-              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,"scripts/style_manifest.py")
+              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,"scripts/style_manifest.py","scripts/canonical_repo.py")
     lock=("?? runs/"+run_name+"/.lock").encode()
     if any(item and item!=lock for item in dirty.split(b"\0")):
         raise ValueError("source inputs changed; commit/review before assignment")
@@ -160,7 +166,7 @@ def intent(run, sid, agent, head, quote, mode=CAPABILITY):
         previous = run.state["manual_assignments"][sid]
         if previous is None and agent is None:
             raise ValueError("layer is already unassigned")
-        if external(previous) and previous["agent"] == agent:
+        if external(previous) and canonical_agent(previous["agent"]) == agent:
             raise ValueError("layer already has this manual handoff")
         # Exact source head already binds the workflow graph and controller.
         # Keep this intent interoperable with the atomic web publisher; never

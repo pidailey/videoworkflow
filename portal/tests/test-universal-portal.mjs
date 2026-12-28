@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {universalPortal} from '../worker/universal-portal.js';
 import {pipelineNavigation,pipelineLabels,pipelineIcons} from '../worker/pipeline-navigation.js';
 class E{
- constructor(t,text='',cls=''){this.tagName=t;this.textContent=text;this.className=cls;this.children=[];this.dataset={};this.value='';this.classList={toggle(){}}}
- append(...nodes){this.children.push(...nodes)} setAttribute(){} removeAttribute(){}
+ constructor(t,text='',cls=''){this.tagName=t;this.textContent=text;this.className=cls;this.children=[];this.attrs={};this.dataset={};this.value='';this.classList={toggle(){}}}
+ append(...nodes){this.children.push(...nodes)} replaceChildren(...nodes){this.children=nodes} setAttribute(k,v){this.attrs[k]=v} removeAttribute(k){delete this.attrs[k]}
 }
 const root=new E('div'),area=new E('main');globalThis.document={getElementById:id=>id==='universal-folders'?root:null};
 const stage=(id,label)=>({id,label,role:'Author',deliverable:'Verified report',dependsOn:[],approvalRequired:id==='a'});
@@ -23,9 +23,12 @@ folder.children.find(x=>x.dataset.pipelineTab==='live').onclick();find(area,x=>x
 
 folder.children.find(x=>x.dataset.pipelineTab==='assignments').onclick();find(area,x=>x.textContent==='test-run').onclick();await flush();
 const selects=[];function collect(a){if(a.tagName==='select')selects.push(a);a.children.forEach(collect)}collect(area);
-assert.equal(selects.length,2);selects[0].value='Gemini';selects[0].onchange();selects[1].value='Claude';selects[1].onchange();assert.equal(posts.length,0);
-find(area,x=>x.textContent==='Commit assignments').onclick();await flush();assert.equal(posts.length,1);assert.deepEqual(posts[0].changes,[{step:'a',agent:'Gemini'},{step:'b',agent:'Claude'}]);
-folder.children.find(x=>x.dataset.pipelineTab==='live').onclick();await flush();
+assert.equal(selects.length,2);
+assert(selects.every(x=>x.children.some(y=>y.value==='Muse')&&!x.children.some(y=>y.value==='Muse/Subhajit')));
+state.steps.a.agent='Muse/Subhajit';find(area,x=>x.textContent==='Refresh').onclick();await flush();const legacyPicker=find(area,x=>x.tagName==='select');assert.equal(legacyPicker.value,'Muse');assert(find(area,x=>x.tagName==='img'&&x.attrs.src==='/agent-icons/muse.png'));legacyPicker.onchange();assert.equal(posts.length,0);assert(find(area,x=>x.textContent==='Commit assignments').disabled);assert.equal(state.steps.a.agent,'Muse/Subhajit','historical raw state unchanged');
+const fresh=[];function gather(a){if(a.tagName==='select')fresh.push(a);a.children.forEach(gather)}gather(area);selects.splice(0,selects.length,...fresh);selects[0].value='Gemini';selects[0].onchange();selects[1].value='Muse';selects[1].onchange();assert.equal(posts.length,0);
+find(area,x=>x.textContent==='Commit assignments').onclick();await flush();assert.equal(posts.length,1);assert.deepEqual(posts[0].changes,[{step:'a',agent:'Gemini'},{step:'b',agent:'Muse'}]);
+const catalogBefore=calls.filter(x=>x==='/api/pipelines').length;folder.children.find(x=>x.dataset.pipelineTab==='live').onclick();await flush();assert.equal(calls.filter(x=>x==='/api/pipelines').length,catalogBefore,'same-run tab switch skips catalog GET');
 const approve=find(area,x=>x.textContent==='Approve');approve.onclick();assert.equal(posts.length,1,'approval unchecked');
 const arow=find(area,x=>x.tagName==='article'&&x.children.find(y=>y.textContent==='Stage A'));
 find(arow,x=>x.tagName==='input'&&x.type==='text').value='Public-safe approval';

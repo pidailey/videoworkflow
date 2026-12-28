@@ -12,7 +12,7 @@ assert.equal(short.steps.length,12);assert.equal(video.steps.length,12);assert.e
 for(const b of [short,video,clip]){
  assert.equal(b.revision,0);assert.equal(b.observed_at,t);assert.equal(b.head,BLUEPRINT_SOURCE_HEAD);
  assert(b.steps.every(s=>s.agent===null&&s.canonical_agent===null&&s.selection_revision===null&&!s.selection_authorized&&!s.ready&&!s.evidence_verified&&s.state==='pending'));
- assert.deepEqual(b.agents,[{agent_id:'ChatGPT',availability:'unknown'},{agent_id:'Claude',availability:'unknown'},{agent_id:'Gemini',availability:'unknown'},{agent_id:'Muse/Subhajit',availability:'unknown'}]);
+ assert.deepEqual(b.agents,[{agent_id:'ChatGPT',availability:'unknown'},{agent_id:'Claude',availability:'unknown'},{agent_id:'Gemini',availability:'unknown'},{agent_id:'Muse',availability:'unknown'}]);
  assert.equal(normalizeSnapshot(b,t).steps.filter(s=>s.agent_verified).length,0);
  const fresh=await buildBlueprint(b.run_id.slice("draft-current-".length),BLUEPRINT_SOURCE_HEAD,t+1,options);assert.equal(fresh.state_digest,b.state_digest);assert.deepEqual(fresh.steps,b.steps);
 }
