@@ -1,3 +1,4 @@
+import {monitoredFetch} from './monitoring.js';
 // Independent hosting: one private owner access key, no third-party login.
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
@@ -1019,8 +1020,7 @@ async function nativeApi(req,env,ctx,monitorSessionId=null){
  if(jobs.some(x=>x.status==='queued'||x.status==='pending')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,jobs,intervalMinutes:30},202);
 }
-export default {
- async fetch(req,env,ctx){
+async function handleRequest(req,env,ctx){
   try{
    const url=new URL(req.url),path=url.pathname;
    if(path==='/discord-privacy.html')return discordPrivacy(req);
@@ -1143,7 +1143,10 @@ export default {
    h.set('oai-authenticated-user-id','cloudflare-owner');
    const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
   }catch{return json({error:'Studio temporarily unavailable'},503)}
- },
+ }
+
+export default {
+ async fetch(req,env,ctx){return monitoredFetch(handleRequest,req,env,ctx)},
  async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};

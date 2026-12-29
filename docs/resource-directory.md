@@ -9,6 +9,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 ## Root
 - [AGENTS.md](../AGENTS.md)
 - [LICENSES.md](../LICENSES.md)
+- [SENTRY.md](../SENTRY.md)
 - [VERSIONS.md](../VERSIONS.md)
 - [workflow.json](../workflow.json)
 
