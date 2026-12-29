@@ -159,6 +159,117 @@ class LiveTests(Sandbox):
         self.assertEqual(sorted(a["path"] for call in calls for _,a in call if "path" in a),["runs/demo/artifacts.json","runs/demo/state.json"])
         calls.clear();self.assertFalse(session.brief("demo")["readiness_checked"]);self.assertFalse(any(slug=="GITHUB_GET_A_TREE" for call in calls for slug,_ in call))
         self.assertEqual([a["path"] for call in calls for _,a in call if "path" in a],["runs/demo/state.json","runs/demo/artifacts.json"])
+    def test_composio_atomic_native_claim_and_completion(self):
+        # Simulate the actual connector with our isolated bare Git remote. No
+        # external calls, real account IDs, credentials or actual run mutation.
+        source = self.session.source
+        writes = []
+        rejected = []
+
+        def batch(items):
+            results = []
+            for slug, args in items:
+                if slug == "GITHUB_GET_A_BRANCH":
+                    results.append({"commit": {"sha": source.refresh()}})
+                elif slug == "GITHUB_GET_A_TREE":
+                    results.append({"truncated": False, "tree": [dict(type="blob", path=p, sha=v, mode="100644") for p, v in source.tree(args["tree_sha"], "demo").items()]})
+                elif slug == "GITHUB_GET_REPOSITORY_CONTENT":
+                    p = args["path"]
+                    head = args["ref"]
+                    oid = source.tree(head, "demo")[p]
+                    raw = source.read(head, {p: oid})[p]
+                    results.append(dict(path=p, encoding="base64", sha=oid, content=base64.b64encode(raw)))
+                elif slug == "GITHUB_GET_A_REPOSITORY":
+                    results.append(dict(id=1510420184, full_name="pidailey/workflow", owner=dict(id=316597086, login="pidailey")))
+                elif slug == "GITHUB_RUN_GRAPH_QL_QUERY":
+                    inp = args["variables"]["input"]
+                    self.assertEqual(inp["branch"], {"repositoryNameWithOwner": "pidailey/workflow", "branchName": "main"})
+                    self.assertIn("createCommitOnBranch", args["query"])
+                    head = inp["expectedHeadOid"]
+                    self.assertEqual(head, source.current())
+                    files = {a["path"]: base64.b64decode(a["contents"]) for a in inp["fileChanges"]["additions"]}
+                    writes.append(set(files))
+                    if rejected:
+                        results.append(rejected[0])
+                        continue
+                    oid = source.publish(head, files, inp["message"]["headline"])
+                    results.append({"data": {"createCommitOnBranch": {"commit": {"oid": oid, "parents": {"nodes": [{"oid": head}]}}}}})
+                else:
+                    self.fail("unexpected tool " + slug)
+            return results
+
+        transport = Composio(batch, repo=self.root, repository="pidailey/workflow")
+        session = Session(transport, self.j.dir / "cache")
+        fresh = session.prepare("demo", "01-research", "Gemini")
+        with self.assertRaises(wf.Err):
+            session.transact("demo", "01-research", "ChatGPT", fresh["revision"], fresh["head"])
+        self.assertEqual(writes, [])
+        for response, error in (({"data": None, "errors": [{"message": "stale fixture"}]}, "atomic commit rejected"),
+                                ({"data": None}, "atomic commit rejected"),
+                                ({"data": {"createCommitOnBranch": {"commit": {"oid": "a" * 40, "parents": {"nodes": [{"oid": "b" * 40}]}}}}}, "ambiguous atomic commit")):
+            rejected[:] = [response]
+            with self.assertRaisesRegex(ValueError, error):
+                session.transact("demo", "01-research", "Gemini", fresh["revision"], fresh["head"])
+            self.assertEqual(source.current(), fresh["head"])
+        rejected.clear()
+        claimed = session.transact("demo", "01-research", "Gemini", fresh["revision"], fresh["head"])
+        self.assertEqual(source.current(), claimed["commit"])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            session.transact("demo", "01-research", "Gemini", fresh["revision"], fresh["head"])
+        fresh = session.prepare("demo", "01-research", "Gemini")
+        result = session.transact("demo", "01-research", "Gemini", fresh["revision"], fresh["head"], report=self.report(), analysis_evidence=self.evidence)
+        self.assertTrue(result["handoff_verified"])
+        self.assertEqual(result["handoff_head"], source.current())
+        self.assertEqual(writes, [{"runs/demo/state.json"}] * 4 + [{"runs/demo/01-research.md", "runs/demo/state.json"}])
+        with session.snapshot("demo") as run:
+            self.assertEqual(run.st("01-research")["state"], "done")
+            self.assertEqual(run.st("01-research")["report_sha256"], wf.file_sha256(self.report()))
+            self.assertEqual(run.st("02-storyboard")["state"], "pending")
+            self.assertEqual(run.arts["artifacts"], [])
+        self.assertEqual(self.run_state().state["revision"], self.base_revision)
+
+    def test_composio_read_only_cannot_claim_and_immutable_reference_checks(self):
+        read_only = Session(Composio(lambda _: self.fail("must not call connector")), self.j.dir / "cache")
+        with self.assertRaisesRegex(ValueError, "explicitly configured canonical repository"):
+            read_only.transact("demo", "01-research", "Gemini", 1, "a" * 40)
+        rev, head = "a" * 40, "b" * 40
+        comparable = {"status": "ahead", "behind_by": 0, "base_commit": {"sha": rev}, "merge_base_commit": {"sha": rev}}
+        def batch(items):
+            return [comparable]
+        connector = Composio(batch, repository="pidailey/workflow")
+        connector.require_ancestor(rev, head)
+        for status in ("diverged", "behind", "identical"):
+            comparable["status"] = status
+            with self.assertRaisesRegex(ValueError, "not an ancestor"):
+                connector.require_ancestor(rev, head)
+
+    def test_composio_reference_mode_and_hash_and_full_tree_proof(self):
+        from pidailey.live import git_blob
+        raw = b"synthetic public-safe proof"
+        entry = dict(type="blob", mode="100644", path="proof.md", sha=git_blob(raw))
+        other = dict(type="blob", mode="100644", path="other.md", sha="f" * 40)
+        data = dict(truncated=False, tree=[entry, other])
+        body = dict(path="proof.md", encoding="base64", content=base64.b64encode(raw))
+        def batch(items):
+            return [data if slug == "GITHUB_GET_A_TREE" else body for slug, _ in items]
+        connector = Composio(batch, repository="pidailey/workflow")
+        self.assertEqual(connector.immutable_files("a" * 40, ["proof.md"]), {"proof.md": raw})
+        connector.tree("a" * 40, "demo")
+        other["mode"] = "100755"
+        connector.tree("b" * 40, "demo")
+        with self.assertRaisesRegex(ValueError, "mode verification"):
+            connector.verify_publication_modes("a" * 40, "b" * 40, {"proof.md": raw})
+        entry["mode"] = "100755"
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            connector.immutable_files("a" * 40, ["proof.md"])
+        entry["mode"] = "120000"
+        with self.assertRaisesRegex(ValueError, "non-regular"):
+            connector.tree("a" * 40, "demo")
+        entry["mode"] = "100644"
+        body["content"] = base64.b64encode(b"changed bytes")
+        with self.assertRaisesRegex(ValueError, "blob mismatch"):
+            connector.immutable_files("a" * 40, ["proof.md"])
+
     def test_role_snapshot_deduplicates_immutable_sha_and_refetches_mutable(self):
         from pidailey.live import git_blob
         shared=b"# Synthetic active-role fixture\nRequired instruction.\n";card="agents/gemini.md";role="roles/video/topic/01-research.md"

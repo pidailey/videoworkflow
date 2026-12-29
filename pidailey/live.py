@@ -137,6 +137,19 @@ class Git:
                 raise ValueError("short read")
         return files
 
+    def require_ancestor(self, revision, head):
+        if self.git("rev-parse", "--verify", revision + "^{commit}").decode().strip() != revision:
+            raise ValueError("reference publication commit differs")
+        self.git("merge-base", "--is-ancestor", revision, head)
+
+    def immutable_files(self, revision, paths):
+        verified = self.metadata(revision, paths)
+        for path, raw in verified.items():
+            oid = self.git("rev-parse", revision + ":" + path).decode().strip()
+            if git_blob(raw) != oid:
+                raise ValueError("reference blob mismatch")
+        return verified
+
     def publish(self, head, files, message):
         with tempfile.TemporaryDirectory() as folder:
             env = dict(os.environ, GIT_INDEX_FILE=folder + "/index")
@@ -163,8 +176,13 @@ class Git:
 class Composio:
     """Inject a connected batch function returning decoded GitHub API objects in order."""
 
-    def __init__(self, batch):
+    def __init__(self, batch, *, repo=None, repository=None):
         self.batch = batch
+        self.repo = Path(repo or Path(__file__).resolve().parents[1]).resolve()
+        self.repository = repository
+        self._tree_modes = {}
+        if repository is not None and repository not in canonical_repo.NAMES:
+            raise ValueError("unexpected canonical repository")
 
     def current(self):
         return self.batch([("GITHUB_GET_A_BRANCH", {"branch": "main"})])[0]["commit"]["sha"]
@@ -175,11 +193,18 @@ class Composio:
         data = self.batch([("GITHUB_GET_A_TREE", {"tree_sha": head, "recursive": True})])[0]
         if data.get("truncated", True):
             raise ValueError("partial tree")
-        return {
-            e["path"]: e["sha"]
-            for e in data["tree"]
-            if e["mode"] in ("100644", "100755") and e["type"] == "blob"
-        }
+        blobs, modes = {}, {}
+        for entry in data["tree"]:
+            kind, mode, name, oid = entry["type"], entry["mode"], entry["path"], entry["sha"]
+            if kind == "tree" and mode == "040000":
+                continue
+            if kind != "blob" or mode not in ("100644", "100755") or name in blobs:
+                raise ValueError("unexpected non-regular or duplicate tree entry")
+            blobs[name], modes[name] = oid, mode
+        self._tree_modes[head] = modes
+        while len(self._tree_modes) > 4:
+            self._tree_modes.pop(next(iter(self._tree_modes)))
+        return blobs
 
     def read(self, head, paths):
         result = {}
@@ -202,6 +227,74 @@ class Composio:
 
     def metadata(self, head, paths):
         return self.read(head, paths)
+
+    def require_ancestor(self, revision, head):
+        if not all(re.fullmatch(r"[0-9a-f]{40}", v) for v in (revision, head)):
+            raise ValueError("invalid immutable commit")
+        if revision == head:
+            return
+        result = self.batch([("GITHUB_COMPARE_TWO_COMMITS", {"basehead": revision + "..." + head, "per_page": 1})])[0]
+        if (result.get("status") != "ahead" or result.get("behind_by") != 0
+                or result.get("base_commit", {}).get("sha") != revision
+                or result.get("merge_base_commit", {}).get("sha") != revision):
+            raise ValueError("reference publication commit is not an ancestor")
+
+    def immutable_files(self, revision, paths):
+        data = self.batch([("GITHUB_GET_A_TREE", {"tree_sha": revision, "recursive": True})])[0]
+        if data.get("truncated", True):
+            raise ValueError("partial reference tree")
+        selected = {item["path"]: item["sha"] for item in data["tree"]
+                    if item["path"] in paths and item["mode"] == "100644" and item["type"] == "blob"}
+        if set(selected) != set(paths):
+            raise ValueError("reference publication must contain a regular file")
+        data = self.read(revision, selected)
+        if set(data) != set(selected) or any(git_blob(data[path]) != oid for path, oid in selected.items()):
+            raise ValueError("reference blob mismatch")
+        return data
+
+    def publish(self, head, files, message):
+        if self.repository is None:
+            raise ValueError("atomic writes require an explicitly configured canonical repository")
+        repo = self.batch([("GITHUB_GET_A_REPOSITORY", {})])[0]
+        if (repo.get("id") != canonical_repo.REPOSITORY_ID or repo.get("full_name") != self.repository
+                or repo.get("owner", {}).get("id") != canonical_repo.OWNER_ID
+                or repo.get("owner", {}).get("login") != "pidailey"):
+            raise ValueError("connector repository identity mismatch")
+        if not re.fullmatch(r"[0-9a-f]{40}", head) or self.current() != head:
+            raise ValueError("stale transaction")
+        if not files:
+            raise ValueError("empty transaction")
+        additions = [{"path": path, "contents": base64.b64encode(data).decode("ascii")} for path, data in files.items()]
+        query = "mutation Commit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}"
+        variables = {"input": {"branch": {"repositoryNameWithOwner": self.repository, "branchName": "main"},
+                               "expectedHeadOid": head, "message": {"headline": message},
+                               "fileChanges": {"additions": additions}}}
+        data = self.batch([("GITHUB_RUN_GRAPH_QL_QUERY", {"query": query, "variables": variables})])[0]
+        for _ in range(3):
+            if not isinstance(data, dict) or data.get("errors") or data.get("error"):
+                raise ValueError("atomic commit rejected or uncertain, reconcile main before retrying")
+            if "data" not in data:
+                break
+            data = data["data"]
+        if not isinstance(data, dict) or data.get("errors") or data.get("error"):
+            raise ValueError("atomic commit rejected or uncertain, reconcile main before retrying")
+        payload = data.get("createCommitOnBranch")
+        commit = payload.get("commit") if isinstance(payload, dict) else None
+        if not isinstance(commit, dict):
+            raise ValueError("ambiguous atomic commit, inspect main before retrying")
+        oid = commit.get("oid", "")
+        parents = commit.get("parents")
+        if (not re.fullmatch(r"[0-9a-f]{40}", oid) or oid == head
+                or not isinstance(parents, dict) or parents.get("nodes") != [{"oid": head}]):
+            raise ValueError("ambiguous atomic commit, inspect main before retrying")
+        if self.current() != oid:
+            raise ValueError("ambiguous atomic commit readback, inspect main before retrying")
+        return oid
+
+    def verify_publication_modes(self, old, new, files):
+        before, after = self._tree_modes.get(old), self._tree_modes.get(new)
+        if before is None or after is None or after != {**before, **{path: "100644" for path in files}}:
+            raise ValueError("transaction mode verification failed, reconcile")
 
 
 class Session:
@@ -433,7 +526,7 @@ class Session:
                 # Refuse a deleted/recreated, recovered, rewritten or otherwise
                 # superseded completion. Its committed result is still known,
                 # but there is no verified continuation of that result.
-                self.source.git("merge-base","--is-ancestor",completed["commit"],run.head)
+                self.source.require_ancestor(completed["commit"],run.head)
                 row = run.st(completed["step"])
                 if (run.state["revision"] < completed["revision"] or row["state"] != "done"
                         or row.get("report_sha256") != completed["report_sha256"]):
@@ -446,8 +539,10 @@ class Session:
 
     def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
-        if not isinstance(self.source, Git):
-            raise ValueError("atomic writes require a Git transport with expected-head support")
+        if not isinstance(self.source, (Git, Composio)):
+            raise ValueError("atomic writes require a trusted expected-head transport")
+        if isinstance(self.source, Composio) and self.source.repository is None:
+            raise ValueError("atomic writes require an explicitly configured canonical repository")
         with self.snapshot(name, step, all_reports=True, incoming=report, agent=agent) as run:
             if run.head != expected_head or run.state["revision"] != revision:
                 raise ValueError("stale transaction")
@@ -469,20 +564,8 @@ class Session:
             def verify_reference(revision,paths):
                 if self.source.current()!=run.head:
                     raise ValueError("main changed during reference publication verification")
-                if self.source.git("rev-parse","--verify",revision+"^{commit}").decode().strip()!=revision:
-                    raise ValueError("reference publication commit differs")
-                self.source.git("merge-base","--is-ancestor",revision,run.head)
-                verified={}
-                for path in paths:
-                    records=self.source.git("ls-tree","-z",revision,"--",path).split(b"\0")
-                    if len(records)!=2 or records[-1]: raise ValueError("reference tree entry missing")
-                    meta,name=records[0].split(b"\t",1)
-                    mode,kind,oid=meta.split()
-                    if mode!=b"100644" or kind!=b"blob" or name.decode()!=path:
-                        raise ValueError("reference publication must contain a regular file")
-                    raw=self.source.git("show",revision+":"+path)
-                    if git_blob(raw)!=oid.decode(): raise ValueError("reference blob mismatch")
-                    verified[path]=raw
+                self.source.require_ancestor(revision,run.head)
+                verified=self.source.immutable_files(revision,paths)
                 if self.source.current()!=run.head:
                     raise ValueError("main changed during reference publication verification")
                 return verified
@@ -565,6 +648,8 @@ class Session:
             actual = self.source.tree(commit, name)
             if actual != {**run.tree, **{k: git_blob(v) for k, v in files.items()}}:
                 raise ValueError("transaction verification failed, reconcile")
+            if isinstance(self.source, Composio):
+                self.source.verify_publication_modes(run.head, commit, files)
             result = {"commit": commit, "files": sorted(files)}
             if completed is not None:
                 completed["commit"] = commit

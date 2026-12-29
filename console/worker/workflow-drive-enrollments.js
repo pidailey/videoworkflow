@@ -7,6 +7,16 @@ const profile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(
 const email=x=>typeof x==='string'&&x===x.toLowerCase()&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
 const config=x=>typeof x==='string'&&/^ac_[A-Za-z0-9_-]{1,180}$/.test(x);
 const id=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+// Existing Console key revocations remain authoritative over a provider
+// connection. Filter tombstones before selecting one provisioning candidate
+// so a revoked earlier account cannot block unrelated verified enrollments.
+async function withoutRevokedIdentities(source,identities){
+ if(!source||!identities.length)return identities;
+ const rows=(await source.prepare("SELECT email FROM drive_key_lifecycle WHERE status!='generated' AND email IN ("+identities.map(()=>'?').join(',')+")").bind(...identities.map(x=>x.email)).all()).results;
+ if(!Array.isArray(rows))throw Error('Unverified key lifecycle state');
+ const revoked=new Set(rows.map(x=>x.email));
+ return identities.filter(x=>!revoked.has(x.email));
+}
 export async function syncWorkflowDriveEnrollments(env,time=Date.now(),scope=null){
  const owner=workflowOwnerEmail(env);
  if(!owner||!env.WORKFLOW_DB||(!scope?.roster&&typeof env.WORKFLOW_DRIVE_PROVIDER?.discoverDriveIdentities!=='function'))return {status:'disabled'};
@@ -18,8 +28,8 @@ export async function syncWorkflowDriveEnrollments(env,time=Date.now(),scope=nul
  if(scope?.targetOnly&&r.identities.length>1)throw Error('Expected one activation identity');
  const guard=scope?.guard|| (async()=>true),db=env.WORKFLOW_DB,stmts=[];
  if(!await guard())throw Error('Enrollment lease changed');
- for(const x of r.identities){
-  if(x.email===owner)continue; // sole owner is verified by existing root/key+OTP.
+ for(const x of await withoutRevokedIdentities(env.DB,r.identities.filter(x=>x.email!==owner))){
+  // The sole owner is verified by existing root/key+OTP.
   // Never silently migrate an existing account by address alone. An old,
   // untouched pending Key+OTP account can adopt automatic authorization
   // only if its exact registered root identity is still verified.
@@ -69,7 +79,7 @@ export async function pruneVerifiedEnrollmentJournals(env){
 }
 export async function provisionOneAccepted(env,roster,t,owner,guard=async()=>true){
  const db=env.WORKFLOW_DB,source=env.DB,now=Math.floor(Date.now()/1000),observedAt=Date.now();
- const eligible=roster.identities.filter(x=>x.email!==owner);
+ const eligible=await withoutRevokedIdentities(source,roster.identities.filter(x=>x.email!==owner));
  if(!eligible.length)return false;
  const match=eligible.map(()=>"(email=? AND provider_profile=?)").join(" OR ");
  const accepted=await db.prepare("SELECT id,email,provider_profile,auth_config_id,revision FROM portal_drive_enrollments WHERE status='accepted' AND key_ready_at IS NULL AND last_seen>=? AND auth_config_id=? AND ("+match+") ORDER BY created,id LIMIT 1").bind(t-40*60,roster.authConfig,...eligible.flatMap(x=>[x.email,x.profile])).first();
@@ -180,8 +190,9 @@ export async function reconcileDriveActivation(env,target){
  }catch{return false}
 }
 // Cron handles explicitly approved bootstrap and only due, durable wake work.
-// The verified subscription replaces the former 30-minute enrollment scan;
-// independent key-membership refresh must keep session freshness intact.
+// Keep bounded reconciliation until the first signed activation is verified;
+// thereafter the verified subscription replaces the 30-minute enrollment scan.
+// Independent key-membership refresh must keep session freshness intact.
 export async function runDriveEnrollmentSchedule(env,scheduledMs){
  const provider=env.WORKFLOW_DRIVE_PROVIDER;
  if(!provider)return {status:'disabled'};
@@ -190,14 +201,17 @@ export async function runDriveEnrollmentSchedule(env,scheduledMs){
  if(typeof provider.driveHookStatus!=='function')return halfHour?scan():{status:'idle'};
  try{
   let status=await provider.driveHookStatus();
-  const valid=s=>s&&typeof s.ready==='boolean'&&typeof s.bootstrapPending==='boolean'&&typeof s.due==='boolean'&&typeof s.state==='string'&&(s.established===null||typeof s.established==='boolean');
+  const valid=s=>s&&typeof s.ready==='boolean'&&typeof s.verified==='boolean'&&typeof s.bootstrapPending==='boolean'&&typeof s.due==='boolean'&&typeof s.state==='string'&&(s.established===null||typeof s.established==='boolean');
   const preReady=s=>!s.ready&&s.established===false&&['disabled','pending','conflict','unsupported','unconfigured'].includes(s.state);
   if(!valid(status))return {status:'unavailable'};
   if(status.bootstrapPending&&typeof provider.bootstrapDriveHook==='function'){
    await provider.bootstrapDriveHook();status=await provider.driveHookStatus();if(!valid(status))return {status:'unavailable'};
   }
   if(status.due&&typeof provider.drainDriveWake==='function')await provider.drainDriveWake();
-  if(preReady(status)&&halfHour)return scan();
+  // Subscription creation is not evidence of received signed events. A ready
+  // but unverified subscription can otherwise silently strand a new account.
+  // Do not widen reconciliation to unavailable or mismatched configurations.
+  if(halfHour&&(preReady(status)||(status.ready&&status.established===true&&status.state==='ready'&&!status.verified)))return scan();
   return {status:status.ready?'event_driven':'awaiting_setup'};
  }catch{return {status:'unavailable'}}
 }

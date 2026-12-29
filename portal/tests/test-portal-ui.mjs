@@ -270,7 +270,7 @@ function makeHarness(html,path,ready){
  }
  let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,AbortController,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setApiMonitor:r=>apiMonitorResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -289,6 +289,24 @@ const flush=()=>new Promise(r=>setImmediate(r));
  }
  console.log('PASS: native canonical API Monitor for owner and Full Access; hidden and unfetched for other roles');
 }
+// A server-side permission revocation must immediately hide privileged nav and
+// revalidate the current real account rather than strand a stale Full shell.
+{
+ const ui=makeHarness(login,'/login',{emailCode:true});await flush();
+ const original={status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]};
+ ui.setWorkspace({status:200,json:original});await ui.open('refresh');await ui.open('nav-api-monitor');await flush();
+ assert(!ui.nodes['nav-api-monitor'].hidden);assert(!ui.nodes['nav-users'].hidden);
+ ui.setWorkspace({status:200,json:{...original,access:'read_only',can_admin_users:false}});
+ ui.setApiMonitor({status:403,json:{error:'Access denied'}});const before=ui.requests.length;
+ await ui.pollResources();await flush();await flush();
+ assert(ui.nodes['nav-api-monitor'].hidden,'403 must remove stale API navigation');
+ assert(ui.nodes['nav-resources'].hidden,'403 must remove stale Resource navigation');
+ assert(ui.nodes['nav-users'].hidden,'403 must remove stale owner administration');
+ assert(!ui.nodes['workspace-content'].children.some(x=>x.id==='portal-api-monitor'),'old privileged content cannot remain');
+ assert.equal(ui.requests.slice(before).filter(([path])=>path==='/api/workspace').length,1,'403 must revalidate real workspace once');
+ assert.match(login,/Only the Workflow owner manages permissions/);
+}
+console.log('PASS: monitor permission loss invalidates privileged shell, revalidates once and keeps owner-only help accurate');
 const h=makeHarness(login,'/login',{emailCode:true});
 await flush();
 const n=h.nodes;

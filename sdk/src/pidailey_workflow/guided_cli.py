@@ -151,11 +151,17 @@ class WorkspaceNavigation:
         rows, head = self._rows(client, workspace)
         reviewed = None
         if not assignment and rows:
-            from .errors import WorkflowError
+            from .errors import AccessDeniedError, AuthenticationError, WorkflowError
             try:
                 reviewed = terminal_ui.spinner(client.run_lifecycle, label="Checking run ownership")
+            except (AuthenticationError, AccessDeniedError):
+                # A newer authority failure supersedes the earlier workspace.
+                # Let the interactive session handle revocation/denial without
+                # presenting a stale run picker or privileged controls.
+                raise
             except WorkflowError:
-                # Identity unavailable: keep read actions, fail closed on delete.
+                # Identity lookup unavailable, but authorization itself has
+                # not been rejected: keep reads and fail closed on deletion.
                 pass
         matches = {}
         if isinstance(reviewed,dict):

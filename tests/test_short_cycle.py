@@ -55,6 +55,80 @@ class ShortCycleTests(unittest.TestCase):
         self.ok("complete","--step","01-reference","--agent","ChatGPT")
         self.assertEqual(self.run_obj().st("01-reference")["state"],"done")
 
+    def test_manual_short_chatgpt_connector_claim_and_complete(self):
+        """The real Short 01 state machine with a fake connector + test-only remote."""
+        import base64, hmac, os, contextlib, io
+        from pidailey.live import Composio, Git, Session
+        from test_intake_style import STAMP
+        self.assertEqual(self.init("short", "--topic", fixture.TOPIC, "--direction", "default"), 0, self.error)
+        for sid, agent in (("01-reference", "ChatGPT"), ("02-voiceover", "Gemini")):
+            head = self.commit(); revision = int(self.rev())
+            quote = W.manual_policy.manual_confirmation(sid, agent, revision)
+            flags = ["--mode", "manual_external", "--step", sid, "--agent", agent, "--expect-head", head, "--expect-revision", str(revision), "--owner-authorized", "--quote", quote]
+            self.assertEqual(self.cmd("assignment-intent", *flags), 0, self.error)
+            claims = {**json.loads(self.output), "aud": W.manual_policy.MANUAL_AUDIENCE, "account_id": "synthetic-short-connector", "selection_revision": revision + 1, "iat": STAMP, "exp": STAMP + 200}
+            secret = "cd" * 32
+            payload = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode()).rstrip(b"=")
+            sig = base64.urlsafe_b64encode(hmac.digest(bytes.fromhex(secret), payload, "sha256")).rstrip(b"=")
+            self.receipt.write_bytes(payload + b"." + sig)
+            with patch.dict(os.environ, {"MANUAL_HANDOFF_AUTH_SECRET": secret, "ORCHESTRATION_ACCOUNT_ID": "synthetic-short-connector"}), patch("time.time", return_value=STAMP):
+                self.assertEqual(self.cmd("assign", *flags, "--receipt-file", str(self.receipt)), 0, self.error)
+        remote = self.scratch / "connector-test.git"
+        self.git("init", "--bare", str(remote)); self.git("remote", "add", "origin", str(remote)); self.commit(); self.git("push", "origin", "main")
+        git = Git(self.root); writes = []
+
+        def batch(items):
+            result = []
+            for slug, args in items:
+                if slug == "GITHUB_GET_A_BRANCH":
+                    result.append({"commit": {"sha": git.refresh()}})
+                elif slug == "GITHUB_GET_A_TREE":
+                    result.append({"truncated": False, "tree": [dict(type="blob", mode="100644", path=p, sha=oid) for p, oid in git.tree(args["tree_sha"], "fixture").items()]})
+                elif slug == "GITHUB_GET_REPOSITORY_CONTENT":
+                    ref, p = args["ref"], args["path"]
+                    oid = git.tree(ref, "fixture")[p]
+                    result.append(dict(path=p, encoding="base64", sha=oid, content=base64.b64encode(git.read(ref, {p: oid})[p])))
+                elif slug == "GITHUB_GET_A_REPOSITORY":
+                    result.append(dict(id=1510420184, full_name="pidailey/workflow", owner=dict(id=316597086, login="pidailey")))
+                elif slug == "GITHUB_RUN_GRAPH_QL_QUERY":
+                    inp = args["variables"]["input"]
+                    head = inp["expectedHeadOid"]
+                    files = {a["path"]: base64.b64decode(a["contents"]) for a in inp["fileChanges"]["additions"]}
+                    writes.append(set(files))
+                    oid = git.publish(head, files, inp["message"]["headline"])
+                    result.append({"data": {"createCommitOnBranch": {"commit": {"oid": oid, "parents": {"nodes": [{"oid": head}]}}}}})
+                else:
+                    self.fail("unexpected connector tool: " + slug)
+            return result
+
+        session = Session(Composio(batch, repo=self.root, repository="pidailey/workflow"), self.scratch / "cache")
+        fresh = session.prepare("fixture", "01-reference", "ChatGPT")
+        claimed = session.transact("fixture", "01-reference", "ChatGPT", fresh["revision"], fresh["head"])
+        # A completed chat alone cannot advance the claimed stage, before
+        # the actual report and exact owner approvals are recorded.
+        self.report.write_text(f"# Synthetic intake\n## Handoff\n- Topic: {fixture.TOPIC}\n- Look: original default")
+        fresh = session.prepare("fixture", "01-reference", "ChatGPT")
+        with self.assertRaises(ValueError), contextlib.redirect_stderr(io.StringIO()):
+            session.transact("fixture", "01-reference", "ChatGPT", fresh["revision"], fresh["head"], report=self.report)
+        self.assertEqual(writes, [{"runs/fixture/state.json"}])
+        # Only the isolated synthetic owner fixture supplies the required
+        # intermediate controller checkpoints; no mock approval in connector.
+        self.git("reset", "--hard", claimed["commit"])
+        self.ok("short-reference", "--agent", "ChatGPT", "--report", str(self.report))
+        self.approve("topic"); self.approve("storyline", "--draft-dir", str(self.draft)); self.commit(); self.git("push", "origin", "main")
+        fresh = session.prepare("fixture", "01-reference", "ChatGPT")
+        done = session.transact("fixture", "01-reference", "ChatGPT", fresh["revision"], fresh["head"], report=self.report)
+        self.assertTrue(done["handoff_verified"])
+        self.assertIn("Gemini", done["handoff"])
+        self.assertEqual(writes, [{"runs/fixture/state.json"}, {"runs/fixture/state.json", "runs/fixture/01-reference.md"}])
+        with session.snapshot("fixture") as run:
+            self.assertEqual(run.st("01-reference")["state"], "done")
+            self.assertEqual(run.st("01-reference")["report_sha256"], W.file_sha256(self.report))
+            self.assertEqual(run.st("02-voiceover")["state"], "pending")
+            self.assertEqual(run.steps["02-voiceover"]["agent"], "Gemini")
+            self.assertNotIn(self.script, json.dumps(run.state))
+            self.assertFalse((run.dir / "script.md").exists())
+
     def test_retired_state_is_not_migrated_or_loaded(self):
         p=self.root/"runs/fixture/state.json";p.parent.mkdir(parents=True);p.write_text('{"version":6,"format":"short"}')
         before=p.read_bytes()

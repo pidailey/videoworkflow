@@ -3,7 +3,7 @@ import catalog from './pipeline-catalog.js';
 import {creatorCandidatePaths,projectRunCreator,readRunCreatorAvatar} from './run-creators-read.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
-const ids=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(x)&&!['__proto__','constructor'].includes(x);
+const ids=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(x)&&!['__proto__','constructor','prototype'].includes(x);
 const runs=ids;
 const agents=['ChatGPT','Gemini','Claude','Muse'],canonicalAgent=a=>a==='Muse/Subhajit'?'Muse':a,knownAgent=a=>agents.includes(canonicalAgent(a)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const keyed=(a,ks)=>obj(a)&&Object.keys(a).sort().join(',')===ks.slice().sort().join(',');
@@ -26,7 +26,7 @@ const repoFields='nameWithOwner databaseId owner{... on User{databaseId}}';
 const wrap=s=>'repository:node(id:"R_kgDOWgcu2A"){... on Repository{'+repoFields+' '+s+'}}';
 const HEAD='query PipelineHead{'+wrap('ref(qualifiedName:"refs/heads/main"){target{oid}}')+'}';
 const LIST='query PipelineList($tree:String!){'+wrap('root:object(expression:$tree){... on Tree{entries{name mode type object{... on Tree{entries{name mode type}}}}}}')+'}';
-const DETAIL='query PipelineDetail($tree:String!,$state:String!){'+wrap('runTree:object(expression:$tree){... on Tree{entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
+const DETAIL='query PipelineDetail($tree:String!,$state:String!){'+wrap('runTree:object(expression:$tree){... on Tree{entries{name mode type object{oid ... on Tree{entries{name mode type object{oid}}}}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
 const COMMIT='mutation PipelineCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}';
 const VERIFY='query PipelineVerify($state:String!,$report:String!,$commit:String!){'+wrap('commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} report:object(expression:$report){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
 async function graph(env,fetcher,operationName,query,variables={},write=false){
@@ -96,7 +96,15 @@ async function head(env,fetcher){const r=(await graph(env,fetcher,'PipelineHead'
 async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+pipeline+'/'+run;const r=(await graph(env,fetcher,'PipelineDetail',DETAIL,{tree:h+':'+prefix,state:h+':'+prefix+'/state.json'})).repository;if(!repoOk(r))fail(503);
  if(r.state===null&&r.runTree===null)return {state:null,prefix};
  if(!r.state||!Array.isArray(r.runTree?.entries)||r.runTree.entries.length>64||r.runTree.entries.filter(e=>e.name==='state.json'&&e.type==='blob'&&e.mode===33188&&e.object?.oid===r.state.oid).length!==1)fail(503);
- let s;try{s=JSON.parse(await blob(r.state))}catch{fail(503)}return {state:await checkState(s,pipeline,run),prefix}
+ let s;try{s=JSON.parse(await blob(r.state))}catch{fail(503)}
+ const state=await checkState(s,pipeline,run),expected=Object.entries(state.steps).filter(([,step])=>step.state==='done').map(([id])=>id+'.md');
+ // Match CI's exact immutable run inventory: state plus one regular report
+ // per completed stage. Never treat extra, missing or nonregular evidence as
+ // an otherwise verified projection while CI is still processing.
+ const entries=r.runTree.entries,reportDir=entries.find(e=>e.name==='reports');
+ if(entries.length!==(expected.length?2:1))fail(503);
+ if(expected.length&&(!reportDir||reportDir.type!=='tree'||reportDir.mode!==16384||!Array.isArray(reportDir.object?.entries)||reportDir.object.entries.length!==expected.length||new Set(reportDir.object.entries.map(e=>e.name)).size!==expected.length||reportDir.object.entries.some(e=>!expected.includes(e.name)||e.type!=='blob'||e.mode!==33188||!hex(e.object?.oid,40))))fail(503);
+ return {state,prefix}
 }
 // A current, checked canonical state proves the run instance and its original
 // creation payload. Do not expose the private ledger digest or account id.
@@ -127,7 +135,7 @@ export async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
   const args=Object.fromEntries(batch.map((x,i)=>['p'+i,h+':'+prefix+'/reports/'+x.id+'.md']));
   const query='query PipelineEvidence('+batch.map((_,i)=>'$p'+i+':String!').join(',')+'){'+wrap(batch.map((_,i)=>'r'+i+':object(expression:$p'+i+'){... on Blob{oid text byteSize isBinary isTruncated}}').join(' '))+'}';
   const r=(await graph(env,fetcher,'PipelineEvidence',query,args)).repository;if(!repoOk(r))fail(503);
-  for(let i=0;i<batch.length;i++){let t=batch[i],b=r['r'+i];if(t.digest===null){if(b!==null)fail(409)}else{const text=await blob(b,65536);if(await hash(text)!==t.digest)fail(409);reports.set(t.id,text)}}
+  for(let i=0;i<batch.length;i++){let t=batch[i],b=r['r'+i];if(t.digest===null){if(b!==null)fail(409)}else{const text=await blob(b,65536);if(!txt(text,65536)||await hash(text)!==t.digest)fail(409);reports.set(t.id,text)}}
  }
  return reports
 }

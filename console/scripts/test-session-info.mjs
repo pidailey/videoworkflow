@@ -44,6 +44,19 @@ for(const role of ['full','read_only']){
   assert(await listSessionInfo(DB,{scope:'owner',id:owner},at),'Owner inventory remains independent of Drive roster freshness');
  }
 }
+// Dedicated managed membership is independent of the unrelated legacy
+// roster; use the exact key generation and live membership policy for reads.
+{
+ raw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);
+ raw.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) VALUES(?,?,?,?,?,1,1)").run(profile,fixture.email,'fixture-folder','generation',Date.now());
+ setRoster.run(before);
+ const v=await listSessionInfo(DB,{scope:'drive',id:drive},at);
+ assert(v);assert(v.sessions.find(x=>x.current));
+ setRoster.run(new Date(at*1000).toISOString());
+ raw.prepare('UPDATE workflow_drive_membership SET connected=0 WHERE profile=?').run(profile);
+ assert.equal(await listSessionInfo(DB,{scope:'drive',id:drive},at),null);
+ raw.prepare('DELETE FROM workflow_drive_membership WHERE profile=?').run(profile);
+}
 setRoster.run(new Date(at*1000).toISOString());
 raw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);assert.equal(await listSessionInfo(DB,{scope:'drive',id:drive},at+4201),null);assert.equal(await listSessionInfo(DB,{scope:"owner",id:missing},at),null);
 await recordSessionInfo(DB,request('Mozilla/5.0 Windows NT 10.0 Chrome/131.0'), 'owner',owner,{now:at+10});assert.equal((await listSessionInfo(DB,{scope:"owner",id:owner},at+10)).sessions.find(x=>x.current).lastSeen,at);

@@ -54,7 +54,7 @@ def text(value, name, limit=MAX_TEXT):
 
 
 def slug(value, name):
-    if not isinstance(value, str) or not SLUG.fullmatch(value) or value == "constructor":
+    if not isinstance(value, str) or not SLUG.fullmatch(value) or value in ("constructor", "prototype", "__proto__"):
         fail("Invalid " + name)
     return value
 

@@ -52,6 +52,13 @@ class UniversalWorkflowTests(unittest.TestCase):
                     pending.pop(id)
                 self.assertTrue(all(v["state"] == "done" for v in s["steps"].values()))
 
+    def test_reserved_structural_names_rejected(self):
+        d = DEFS[0]
+        for name in ("constructor", "prototype", "__proto__"):
+            with self.subTest(name=name):
+                with self.assertRaises(p.PipelineError):
+                    p.initialize(d, name, "Objective", sample(d), "Quote")
+
     def test_optional_opaque_creation_instance_contract(self):
         legacy = self.make()
         self.assertNotIn("creation_instance", legacy)

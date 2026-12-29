@@ -22,13 +22,39 @@ loopback and saves script reviews outside the repository. It is separate from
 the hosted console. Keep private output, links, exports and analytics off GitHub.
 
 - In Composio, supply a connected batch bridge in the private profile below or
-  pass a batch function to `Session(Composio(batch), private_cache)` in
+  pass a batch function to `Session(Composio(batch, repo=trusted_checkout, repository=verified_repository_name), private_cache)` in
   [live.py](../pidailey/live.py). Each call receives a list of (GitHub slug,
   arguments) pairs for this repo and returns ordered, unwrapped response data.
   Bind the approved account, owner and repo, supply the current session and run
   the batch with `COMPOSIO_MULTI_EXECUTE_TOOL`. Reject failed or truncated
-  results. Keep full data in the execution sandbox. Use the [connector write
-  rules](mcp.md) for Composio. With no bridge, follow the existing MCP procedure.
+  results. Keep full data in the execution sandbox. A bridge with the verified
+  canonical repository name can claim and complete through the same controller:
+  the single GitHub GraphQL `createCommitOnBranch` transaction requires the
+  reviewed `expectedHeadOid`, verifies the returned sole parent, and checks the
+  exact committed file tree. The bridge must support `GITHUB_RUN_GRAPH_QL_QUERY`
+  `GITHUB_GET_A_REPOSITORY`, and `GITHUB_COMPARE_TWO_COMMITS`; read-only connections cannot claim or finish.
+  If a write is rejected or its result is ambiguous, reconcile the actual main
+  before retrying. With no bridge, follow the existing MCP procedure.
+  For direct Python use, after constructing the approved batch callback and
+  verifying the exact repository identity, use the same entrypoint (private
+  paths and actual assignment, never a guessed agent):
+
+  ```python
+  session = Session(Composio(batch, repo=trusted_checkout,
+                            repository=verified_repository_name), private_cache)
+  packet = session.prepare(run_id, step_id, actual_assigned_agent)
+  claim = session.transact(run_id, step_id, actual_assigned_agent,
+                           packet["revision"], packet["head"])
+  # Perform assigned work, required controller checkpoints and genuine approvals.
+  packet = session.prepare(run_id, step_id, actual_assigned_agent)
+  result = session.transact(run_id, step_id, actual_assigned_agent,
+                            packet["revision"], packet["head"], report=report_path)
+  ```
+  The example covers stages with a report; use the stage's actual artifact and
+  evidence arguments when required. Only claim when the packet gates permit it.
+  A status-only Studio connector cannot change canonical workflow state; stop
+  and report the missing write transport instead of declaring completion.
+
 - For an authorized Git checkout, the command uses origin/main. It fetches into
   a private Git ref and checks the actual remote tip again. State and artifact
   registry always come from that snapshot. Unchanged static content may come
@@ -41,15 +67,15 @@ the hosted console. Keep private output, links, exports and analytics off GitHub
   Keep mandatory context. Follow omitted skill headings if needed. A missing
   handoff falls back to the entire report. The skill selector is heuristic.
 - Summaries never grant a claim. Follow the existing owner gates, render choice,
-  status card and upload confirmation. With Git transport, `claim` takes
+  status card and upload confirmation. With either trusted transport, `claim` takes
   `--run RUN --step STEP --agent AGENT --head HEAD --revision N` from the fresh
   packet. Re-prepare after claiming. `complete` takes the same fresh flags and
   `--report PATH`. Optional `--artifacts FILE` is an array of objects containing
   `id,type,path,location` and optional `source,license`. Use authorized local
   copies and the existing Drive rules. Commit any required art, motion or preview
   dependencies first. The controller stages and verifies report, registry and
-  state in isolation before a single expected-parent Git push. It never retries
-  an ambiguous push. Reconcile on main before retrying. Controller evidence-bound state; claims require an actual trusted assignment and reviewed revision. `pidailey render` requires explicit `--agent AGENT`.
+  state in isolation before a single exact-head atomic commit. It never retries
+  an ambiguous write. Reconcile on main before retrying. Controller evidence-bound state; claims require an actual trusted assignment and reviewed revision. `pidailey render` requires explicit `--agent AGENT`.
 - Immediately before an authorized upload, the assigned human-supervised uploader
   can use `reserve-upload --run RUN --head HEAD --revision N --agent AGENT`
   in the shared private channel journal. This requires the actual schema-specific claimed upload (v7 04, v8 topic 06/reference 04, v9 02) and live final evidence. A previous reservation for those bytes blocks another attempt.

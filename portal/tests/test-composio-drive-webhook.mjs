@@ -79,13 +79,36 @@ const consoleEnv={DB:consoleFixture.db,WORKFLOW_DB:portalFixture.db,WORKFLOW_OWN
  provisionDriveEnrollment:async id=>{provisionCalls++;if(!allowProvision)return null;const e=pd.prepare('SELECT * FROM portal_drive_enrollments WHERE id=?').get(id);assert.equal(e.email,scopedEmail);return {enrollmentId:id,revision:e.revision,email:scopedEmail,providerProfile:scopedProfile,authConfig:config.authConfig,folder_id:'fixture-root',key_file_id:'fixture-file',key_created:'fixture-generation',verifier:'c'.repeat(64),scheme:'sha256-token-v2'}}
  }};
 const hh=Date.parse('2026-12-29T12:30:00Z'),off=Date.parse('2026-12-29T12:32:00Z');
-assert.equal((await runDriveEnrollmentSchedule(consoleEnv,hh)).status,'event_driven');assert.equal(scanCalls,0);
-schedulerStatus={...schedulerStatus,due:true,verified:true};await runDriveEnrollmentSchedule(consoleEnv,off);assert.equal(drainCalls,1);assert.equal(scanCalls,0);
-schedulerStatus={ready:false,verified:false,bootstrapPending:true,due:false,state:'pending',established:false};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(bootstrapCalls,1);assert.equal(scanCalls,0);
-schedulerStatus={ready:false,verified:false,bootstrapPending:false,due:false,state:'disabled',established:false};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,1);
-await runDriveEnrollmentSchedule(consoleEnv,off);assert.equal(scanCalls,1);
-for(const state of ['unavailable','unconfigured','ready','unknown']){schedulerStatus={ready:false,verified:false,bootstrapPending:false,due:false,state,established:state==='unavailable'?null:true};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,1,'unexpected enrollment scan during '+state)}
-schedulerStatus=null;await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,1);
+await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,1,'ready without verified activation must keep recovery reconciliation');
+await runDriveEnrollmentSchedule(consoleEnv,off);assert.equal(scanCalls,1,'recovery must be bounded to half-hour');
+schedulerStatus={...schedulerStatus,due:true,verified:true};await runDriveEnrollmentSchedule(consoleEnv,off);assert.equal(drainCalls,1);assert.equal(scanCalls,1);
+assert.equal((await runDriveEnrollmentSchedule(consoleEnv,hh)).status,'event_driven');assert.equal(scanCalls,1,'verified activation preserves event-only enrollment');
+schedulerStatus={ready:false,verified:false,bootstrapPending:true,due:false,state:'pending',established:false};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(bootstrapCalls,1);assert.equal(scanCalls,2,'new subscription is not yet verified');
+schedulerStatus={ready:false,verified:false,bootstrapPending:false,due:false,state:'disabled',established:false};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,3);
+await runDriveEnrollmentSchedule(consoleEnv,off);assert.equal(scanCalls,3);
+for(const state of ['unavailable','unconfigured','ready','unknown']){schedulerStatus={ready:false,verified:false,bootstrapPending:false,due:false,state,established:state==='unavailable'?null:true};await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,3,'unexpected enrollment scan during '+state)}
+schedulerStatus=null;await runDriveEnrollmentSchedule(consoleEnv,hh);assert.equal(scanCalls,3);
+// Simulate the real missed-first-event failure: a dedicated identity exists,
+// but no signed receipt was delivered. Scheduled recovery uses the same exact
+// provider roster, immutable authorization, private provisioning and role path.
+const missedConsole=allMigrations('../../console/migrations/'),missedPortal=allMigrations('../migrations/');
+const missedStatus={ready:true,verified:false,bootstrapPending:false,due:false,state:'ready',established:true};
+let missedScans=0,missedProvisions=0;
+const missedEnv={DB:missedConsole.db,WORKFLOW_DB:missedPortal.db,WORKFLOW_OWNER_EMAIL:'owner@example.test',WORKFLOW_DRIVE_PROVIDER:{
+ driveHookStatus:async()=>missedStatus,
+ discoverDriveIdentities:async()=>{missedScans++;return full()},
+ provisionDriveEnrollment:async id=>{missedProvisions++;const e=missedPortal.raw.prepare('SELECT * FROM portal_drive_enrollments WHERE id=?').get(id);assert.equal(e.email,scopedEmail);return {enrollmentId:id,revision:e.revision,email:scopedEmail,providerProfile:scopedProfile,authConfig:config.authConfig,folder_id:'fixture-root',key_file_id:'fixture-file',key_created:'fixture-generation',verifier:'c'.repeat(64),scheme:'sha256-token-v2'}}
+}};
+const recoveryAt=Math.floor(Date.now()/1800000)*1800000;
+assert.equal(missedPortal.raw.prepare('SELECT COUNT(*) n FROM workflow_drive_wakes').get().n,0);
+await runDriveEnrollmentSchedule(missedEnv,recoveryAt);
+assert.equal(missedScans,1);assert.equal(missedProvisions,1);
+const recoveredEnrollment=missedPortal.raw.prepare('SELECT email,access,key_ready_at FROM portal_drive_enrollments WHERE email=?').get(scopedEmail);
+assert.equal(recoveredEnrollment.email,scopedEmail);assert.equal(recoveredEnrollment.access,'full');assert(recoveredEnrollment.key_ready_at);
+assert.equal(missedConsole.raw.prepare('SELECT COUNT(*) n FROM drive_access_keys WHERE email=?').get(scopedEmail).n,1);
+await runDriveEnrollmentSchedule(missedEnv,recoveryAt);assert.equal(missedProvisions,1,'idempotent recovery must not recreate the key');
+missedStatus.verified=true;await runDriveEnrollmentSchedule(missedEnv,recoveryAt);assert.equal(missedScans,2,'verified subscription stops fallback');
+assert.equal(missedPortal.raw.prepare('SELECT COUNT(*) n FROM workflow_drive_wakes').get().n,0,'reconciliation must not forge signed activation receipts');
 // Shared lease covers both schedule and webhook; late old-token release
 // cannot clear a new lease, and work guard detects expired/replaced token.
 let releaseLease,oldGuard;
@@ -106,7 +129,7 @@ pd.prepare('UPDATE workflow_drive_wakes SET binding_hash=?').run('f'.repeat(64))
 targetRoster={...full(),identities:[]};assert.equal(await shared.reconcileDriveActivation(targetDigest),false,'activation target absent may mean propagation; bounded receipt retry required');assert.equal(pd.prepare('SELECT COUNT(*) n FROM portal_drive_enrollments').get().n,0);
 targetRoster={...full(),authConfig:'ac_wrong'};assert.equal(await shared.reconcileDriveActivation(targetDigest),false);assert.equal(pd.prepare('SELECT COUNT(*) n FROM portal_drive_enrollments').get().n,0);targetRoster=full();
 assert.equal(await shared.reconcileDriveActivation(targetDigest),false,'key not yet ready requires retry');assert.equal(targetCalls,3);
-let enrolled=pd.prepare('SELECT * FROM portal_drive_enrollments WHERE email=?').get(scopedEmail);assert(enrolled);assert.equal(enrolled.access,'full');assert.equal(enrolled.key_ready_at,null);assert.equal(scanCalls,1);
+let enrolled=pd.prepare('SELECT * FROM portal_drive_enrollments WHERE email=?').get(scopedEmail);assert(enrolled);assert.equal(enrolled.access,'full');assert.equal(enrolled.key_ready_at,null);assert.equal(scanCalls,3);
 allowProvision=true;assert.equal(await shared.reconcileDriveActivation(targetDigest),true);enrolled=pd.prepare('SELECT * FROM portal_drive_enrollments WHERE email=?').get(scopedEmail);assert(enrolled.key_ready_at);assert.equal(cd.prepare('SELECT COUNT(*) n FROM drive_access_keys WHERE email=?').get(scopedEmail).n,1);assert.equal(cd.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(scopedProfile).mode,'full');
 const doneCalls=provisionCalls;
 // Same verified target does not regenerate existing root/key.
@@ -115,8 +138,8 @@ cd.prepare("UPDATE monitor_permissions SET mode='none' WHERE profile=?").run(sco
 assert.equal(await shared.reconcileDriveActivation(targetDigest),true);assert.equal(cd.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(scopedProfile).mode,'none');
 pd.prepare("UPDATE workflow_drive_wakes SET status='done',lease=NULL,lease_until=0").run();
 assert.equal(await shared.reconcileDriveActivation(targetDigest),false);assert.equal(provisionCalls,doneCalls);
-assert.equal(scanCalls,1);assert.equal(pd.prepare('SELECT COUNT(*) n FROM portal_drive_enrollments').get().n,1);
-console.log('PASS verified subscription event-only scheduler (no repeated full enrollment scan), pending bootstrap/due retry, shared lease CAS, active receipt-only target RPC, exact key readiness, idempotency and retained manual restriction.');
+assert.equal(scanCalls,3);assert.equal(pd.prepare('SELECT COUNT(*) n FROM portal_drive_enrollments').get().n,1);
+console.log('PASS bounded pre-verification recovery, verified event-only scheduler, pending bootstrap/due retry, shared lease CAS, active receipt-only target RPC, exact key readiness, idempotency and retained manual restriction.');
 
 // Real provider named method wiring with fake HTTP responses. Scope
 // owner, exact private Drive config and duplicate-email guards apply before

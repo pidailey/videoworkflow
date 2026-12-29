@@ -66,6 +66,17 @@ assert.equal((await (await call(null,actor(null))).json()).available,false);
 assert.equal((await call(action('create','research','denied',0,generic(catalog.pipelines.find(x=>x.id==='research'))),actor('googledrive_a','read_only'))).status,403);
 assert.equal((await universalPipelines(env,'/api/pipelines/research/denied','POST',{action:'create'},{recheck:async()=>true},fetcher)).status,403);
 assert.equal(writes,0);
+// Keep website lifecycle slugs consistent with the SDK and native artifact
+// resolver: a run named prototype otherwise poisons the whole SDK list.
+const invalidRunsBefore=graphCalls.length;
+for(const [pipeline,fields] of [['video',{format:'short',topic:'Topic',brief:'Brief'}],['research',generic(catalog.pipelines.find(x=>x.id==='research'))]]){
+ assert.equal((await call(action('create',pipeline,'prototype',0,fields))).status,400);
+}
+assert.equal(graphCalls.length,invalidRunsBefore);assert.equal(writes,0);
+// Malformed public intake is a request validation error, not an ambiguous
+// provider failure; no canonical or Drive writes are attempted.
+assert.equal((await call(action('create','video','bad-topic',0,{format:'short',topic:42,brief:'Brief'}))).status,400);
+assert.equal(writes,0);
 for(const id of ['knowledge','business-intelligence','social-media','seo','localization','productivity']){
  const before=graphCalls.length;
  for(const [kind,revision,fields] of [['create',0,{objective:'Cannot create',inputs:{}}],['delete',1,{}],['repair-drive',0,{creation_instance:'a'.repeat(32)}]]){

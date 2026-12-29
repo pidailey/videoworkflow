@@ -1,6 +1,6 @@
 """Explicit human-confirmed, snapshot-bound shared run lifecycle operations."""
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from .account_tools import HEAD, integer, matches
 from .errors import AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, WorkflowError
@@ -57,13 +57,27 @@ def _native_fields(format, topic, brief, route, reference, minutes, direction):
         if not _text(reference, 2048):
             raise ValueError("Invalid public reference URL")
         try:
-            u = urlsplit(reference)
-            if u.scheme != "https" or u.username is not None or u.password is not None or u.hostname not in (
-                "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"
-            ):
-                raise ValueError("Use a public YouTube reference")
+            # Match the native lifecycle worker's supported public video URL
+            # shapes, not just the hostname. Invalid data must not send a
+            # reviewed create request that the server necessarily rejects.
+            u = urlsplit(reference.strip())
+            if (u.scheme != "https" or u.username not in (None, "")
+                    or u.password not in (None, "") or u.port not in (None, 443)):
+                raise ValueError("Use a public YouTube video reference")
+            if u.hostname == "youtu.be":
+                video_id = u.path.strip("/")
+            elif u.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+                if u.path == "/watch":
+                    video_id = next((v for k, v in parse_qsl(u.query, keep_blank_values=True) if k == "v"), "")
+                else:
+                    match = re.match(r"^/(?:shorts|live)/([^/]+)", u.path)
+                    video_id = match[1] if match else ""
+            else:
+                video_id = ""
+            if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                raise ValueError("Use a public YouTube video reference")
         except ValueError:
-            raise ValueError("Use a public YouTube reference") from None
+            raise ValueError("Use a public YouTube video reference") from None
     if format == "video" and route == "reference" and not reference:
         raise ValueError("Reference Video requires a source")
     if format == "video" and route == "topic" and reference:

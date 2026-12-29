@@ -181,6 +181,39 @@ class LifecycleTests(unittest.TestCase):
             expected_revision=0,confirmed=True,public_safe=True,quote="Create video/Run-1",format="video",topic="Topic",brief="Brief",route="topic",minutes=8))
         self.assertEqual(len(o.calls),2)
 
+    def test_native_reference_url_parity_rejects_before_contact(self):
+        invalid = (
+            "https://www.youtube.com/@channel", "https://www.youtube.com/",
+            "https://www.youtube.com/watch?v=short", "https://youtu.be/abcdefghijkl",
+            "https://youtu.be/abcdefghijk/other", "https://www.youtube.com:444/watch?v=abcdefghijk",
+            "https://www.youtube.com:notaport/watch?v=abcdefghijk",
+            "https://login@www.youtube.com/watch?v=abcdefghijk",
+            "https://www.youtube.com/watch?v=&v=abcdefghijk", "https://not-youtube.example/watch?v=abcdefghijk",
+        )
+        for reference in invalid:
+            with self.subTest(reference=reference):
+                c,o=self.client()
+                with self.assertRaises(ValueError):
+                    c.create_video_run("Run-1", "video", "Topic", "Brief", "Create video/Run-1",
+                        route="reference", reference=reference, expected_head=HEAD,
+                        confirmed=True, public_safe=True)
+                self.assertFalse(o.calls)
+
+    def test_native_reference_url_parity_accepts_current_video_shapes(self):
+        valid = (
+            "https://www.youtube.com/watch?v=abcdefghijk&feature=share",
+            "https://m.youtube.com/shorts/abcdefghijk", "https://youtube.com/live/abcdefghijk",
+            "https://youtu.be/abcdefghijk/", "https://www.youtube.com:443/watch?v=abcdefghijk",
+        )
+        for reference in valid:
+            with self.subTest(reference=reference):
+                c,o=self.client(Response(FULL), committed("create"))
+                result=c.create_video_run("Run-1", "video", "Topic", "Brief", "Create video/Run-1",
+                    route="reference", reference=reference, expected_head=HEAD,
+                    confirmed=True, public_safe=True)
+                self.assertEqual(result["publication"], "committed")
+                self.assertEqual(json.loads(o.calls[-1][0].data)["reference"], reference)
+
     def test_delete_only_current_creator_exact_review(self):
         c,o=self.client(Response(FULL),snapshot(row()),Response(FULL),committed("delete"))
         result=c.delete_run("video","Run-1","Delete video/Run-1",expected_head=HEAD,expected_revision=7,confirmed=True)

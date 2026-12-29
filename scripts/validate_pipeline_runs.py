@@ -37,7 +37,7 @@ def git(root, *args, limit=MAX_STATE):
 
 def parts(path):
     m = PATH.fullmatch(path)
-    if not m or "constructor" in (m[1], m[2], m[4]):
+    if not m or any(part in ("constructor", "prototype", "__proto__") for part in (m[1], m[2], m[4])):
         raise PipelineError("Invalid pipeline run path: " + path)
     return m[1], m[2], m[3]
 

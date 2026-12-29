@@ -40,7 +40,7 @@ export async function listDriveAccounts(env,fetcher=fetch){
   const d=await readJson(env,'/api/v3/connected_accounts?'+q,{},fetcher);
   if(!Array.isArray(d?.items))throw denied();
   for(const a of d.items){
-   if(a.user_id!==creds.user||a.toolkit?.slug!=='googledrive'||creds.dedicated&&a.auth_config?.id!==creds.config||[a.account_type,a.experimental?.account_type].some(type=>type!==undefined&&String(type).toUpperCase()!=='PRIVATE'))throw denied();
+   if(a.user_id!==creds.user||a.toolkit?.slug!=='googledrive'||creds.dedicated&&(a.auth_config?.id!==creds.config||Object.hasOwn(a.auth_config,'is_disabled')&&a.auth_config.is_disabled!==false)||[a.account_type,a.experimental?.account_type].some(type=>type!==undefined&&String(type).toUpperCase()!=='PRIVATE'))throw denied();
    if(String(a.status).toLowerCase()!=='active'||a.is_disabled)continue;
    if(!profile(a.word_id)||typeof a.id!=='string'||a.id.length<1||a.id.length>200)throw denied();
    list.push({id:a.id,word_id:a.word_id,alias:str(a.alias,150)||''});if(list.length>12)throw denied();

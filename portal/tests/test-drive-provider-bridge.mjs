@@ -14,12 +14,12 @@ const keyFile={id:key,name:'auth.subhajitkey',mimeType:'application/octet-stream
 const registrations=[{profile,email,folder_id:folder,key_file_id:key}];
 let alien=false,sharedExperimental=false,badIdentity=false,badRoot=false,badMarker=false,badRootAcl=false,badKeyAcl=false,badKeyParent=false,writes=0,reads=0,listed=0;
 let transportAccount=account,alternates=[];
-let expectedKey=env.WORKFLOW_COMPOSIO_API_KEY,expectedUser=env.WORKFLOW_COMPOSIO_USER_ID,expectedConfig=null,badConfig=false;
+let expectedKey=env.WORKFLOW_COMPOSIO_API_KEY,expectedUser=env.WORKFLOW_COMPOSIO_USER_ID,expectedConfig=null,badConfig=false,disabledConfig=false;
 const fetcher=async(url,opts)=>{
  const u=new URL(url);assert.equal(u.origin,'https://backend.composio.dev');assert.equal(opts.headers['x-api-key'],expectedKey);
  if(u.pathname==='/api/v3/connected_accounts'){
   listed++;assert.equal(u.searchParams.get('user_ids'),expectedUser);assert.equal(u.searchParams.get('toolkit_slugs'),'googledrive');assert.equal(u.searchParams.get('account_type'),'PRIVATE');assert.equal(u.searchParams.get('auth_config_ids'),expectedConfig);
-  return Response.json({items:[transportAccount,...alternates].map(({id,word_id})=>({id,word_id,user_id:alien?'different-owner':expectedUser,status:'ACTIVE',account_type:'PRIVATE',experimental:{account_type:sharedExperimental?'SHARED':'PRIVATE'},...(expectedConfig?{auth_config:{id:badConfig?'ac_wrong':expectedConfig}}:{}),toolkit:{slug:'googledrive'}}))});
+  return Response.json({items:[transportAccount,...alternates].map(({id,word_id})=>({id,word_id,user_id:alien?'different-owner':expectedUser,status:'ACTIVE',account_type:'PRIVATE',experimental:{account_type:sharedExperimental?'SHARED':'PRIVATE'},...(expectedConfig?{auth_config:{id:badConfig?'ac_wrong':expectedConfig,is_disabled:disabledConfig}}:{}),toolkit:{slug:'googledrive'}}))});
  }
  const body=JSON.parse(opts.body);assert.equal(body.user_id,expectedUser);assert([transportAccount,...alternates].some(a=>a.id===body.connected_account_id));
  const tool=u.pathname.split('/').at(-1),args=body.arguments;let data={};
@@ -66,6 +66,7 @@ expectedKey=dedicated.WORKFLOW_DRIVE_COMPOSIO_API_KEY;expectedUser=dedicated.WOR
 assert.equal((await listDriveAccounts(dedicated,fetcher)).length,1);
 assert.deepEqual(await discoverDriveIdentities(dedicated,fetcher),{configured:true,authConfig:expectedConfig,identities:[{profile,email}]});
 badConfig=true;await assert.rejects(discoverDriveIdentities(dedicated,fetcher));badConfig=false;
+disabledConfig=true;const beforeDisabled=reads;await assert.rejects(discoverDriveIdentities(dedicated,fetcher));assert.equal(reads,beforeDisabled,'disabled Auth Config must not resolve any provider identity');disabledConfig=false;
 
 assert.deepEqual(await keyMetadata(dedicated,registrations,fetcher),checked);
 assert.deepEqual(await driveOperation(dedicated,account,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher),{user:{emailAddress:email}});

@@ -36,6 +36,7 @@ await markedAction('claim',{step:markedStep.id,agent:'Muse'});await markedAction
 if(markedStep.approvalRequired)await markedAction('approve',{step:markedStep.id,quote:'Reapproved'});
 await markedAction('claim',{step:markedStep.id,agent:'Muse'});await markedAction('complete',{step:markedStep.id,agent:'Muse',report:'Public synthetic evidence'});
 assert(marked.events.every(e=>!Object.hasOwn(e,'creation_instance')));
+for(const reserved of ['constructor','prototype','__proto__'])await assert.rejects(()=>pipelineTransition(null,'research',reserved,create('research')));
 for(const d of catalog.pipelines){
  let {state}=await pipelineTransition(null,d.id,'demo',create(d.id));
  const f=async(a,x)=>{const q=await pipelineTransition(state,d.id,'demo',payload(state,a,x));state=q.state;return q};
@@ -64,12 +65,19 @@ await assert.rejects(()=>pipelineTransition(null,'research','demo',{...create(),
 const sha=(s)=>createHash('sha1').update(s).digest('hex');
 const blob=t=>t===undefined?null:{oid:sha('blob '+Buffer.byteLength(t)+'\0'+t),text:t,byteSize:Buffer.byteLength(t),isBinary:false,isTruncated:false};
 const repo={nameWithOwner:'pidailey/videoworkflow',databaseId:1510420184,owner:{databaseId:316597086}};
-let h='a'.repeat(40),files={},commits=[],count=0,conflict=false,evidenceBatches=[],failCommitResponse=false,failVerify=false,onCommitted=null;
+let h='a'.repeat(40),files={},commits=[],count=0,conflict=false,evidenceBatches=[],failCommitResponse=false,failVerify=false,onCommitted=null,reportMode=33188;
 const parsePath=x=>x.slice(x.indexOf(':')+1);
 const responder=async(_url,req)=>{const {operationName:o,query,variables:v}=JSON.parse(req.body);assert.equal((query.match(/\{/g)||[]).length,(query.match(/\}/g)||[]).length);
  let r={...repo};if(o==='PipelineHead')r.ref={target:{oid:h}};
  else if(o==='PipelineList'){let domains={};for(const f of Object.keys(files)){const [,p,run]=f.split('/');if(p&&run)(domains[p]??=new Set()).add(run)}r.root={entries:Object.entries(domains).map(([name,rs])=>({name,type:'tree',mode:16384,object:{entries:[...rs].map(name=>({name,type:'tree',mode:16384}))}}))}}
- else if(o==='PipelineDetail'){let state=blob(files[parsePath(v.state)]);r.state=state;r.runTree=state?{entries:[{name:'state.json',type:'blob',mode:33188,object:{oid:state.oid}}]}:null}
+ else if(o==='PipelineDetail'){
+  const root=parsePath(v.tree)+'/',paths=Object.keys(files).filter(p=>p.startsWith(root));
+  const state=blob(files[parsePath(v.state)]);r.state=state;
+  const entries=paths.filter(p=>!p.slice(root.length).includes('/')).map(p=>({name:p.slice(root.length),type:'blob',mode:33188,object:{oid:blob(files[p]).oid}}));
+  const reports=paths.filter(p=>p.startsWith(root+'reports/')).map(p=>({name:p.slice((root+'reports/').length),type:'blob',mode:reportMode,object:{oid:blob(files[p]).oid}}));
+  if(reports.length)entries.push({name:'reports',type:'tree',mode:16384,object:{oid:'d'.repeat(40),entries:reports}});
+  r.runTree=paths.length?{entries}:null
+ }
  else if(o==='PipelineEvidence'){evidenceBatches.push(Object.values(v).length);for(const [i,x] of Object.values(v).entries())r['r'+i]=blob(files[parsePath(x)])}
  else if(o==='PipelineCommit'){if(conflict)return Response.json({errors:[{type:'STALE_DATA'}]});const input=v.input;if(input.expectedHeadOid!==h)return Response.json({errors:[{type:'STALE_DATA'}]});assert.equal(input.branch.repositoryNameWithOwner,repo.nameWithOwner);assert(input.fileChanges.additions.every(a=>a.path.startsWith('pipeline-runs/')));let parent=h;for(const a of input.fileChanges.additions)files[a.path]=Buffer.from(a.contents,'base64').toString();h=sha('commit-'+(++count));commits.push({h,parent});if(onCommitted)onCommitted();if(failCommitResponse)throw Error('synthetic response loss');return Response.json({data:{createCommitOnBranch:{commit:{oid:h,parents:{nodes:[{oid:parent}]}}}}})}
  else if(o==='PipelineVerify'){r.state=blob(files[parsePath(v.state)]);r.report=blob(files[parsePath(v.report)]);r.commit={oid:failVerify?'f'.repeat(40):h,parents:{nodes:[{oid:commits.at(-1).parent}]}}}
@@ -152,6 +160,18 @@ assert.equal((await call(a,'POST',payload(state,'assign',{changes:[{step:first,a
 assert.equal((await call(b)).status,200);
 const forgedProgress=JSON.parse(original);forgedProgress.steps[first]={state:'claimed',agent:'ChatGPT'};files[canonicalPath]=JSON.stringify(forgedProgress);assert.equal((await call(a)).status,503);
 files[canonicalPath]=original;
+// Exact inventory matches the CI replay, including report evidence modes,
+// no premature/unknown paths, and nonempty report content.
+const reportPath='pipeline-runs/research/demo/reports/'+first+'.md';
+const evidence=files[reportPath],extra='pipeline-runs/research/demo/reports/unexpected.md',companion='pipeline-runs/research/demo/extra.txt';
+for(const p of [extra,companion]){files[p]='Unexpected fixture';assert.equal((await call(a+'/quality')).status,503);delete files[p]}
+delete files[reportPath];assert.equal((await call(a+'/quality')).status,503);files[reportPath]=evidence;
+reportMode=33261;assert.equal((await call(a+'/quality')).status,503);reportMode=33188;
+const blank=JSON.parse(original),blankDigest=createHash('sha256').update(' ').digest('hex');
+blank.steps[first].report_sha256=blankDigest;blank.events.find(e=>e.action==='complete'&&e.step===first).report_sha256=blankDigest;
+files[canonicalPath]=JSON.stringify(blank);files[reportPath]=' ';assert.equal((await call(a+'/quality')).status,409);
+files[canonicalPath]=original;files[reportPath]=evidence;
+assert.equal((await call(a+'/quality')).status,200);
 files['pipeline-runs/research/demo/reports/'+first+'.md']='tampered';assert.equal((await call(a)).status,409);for(const view of ['quality','review','handoffs','analytics','reports/'+first])assert.equal((await call(a+'/'+view)).status,409);assert.equal((await call(b)).status,200);
 // Maximal legal report set: all reports contain escape-heavy valid UTF-8
 // bytes, so an unchunked JSON response would exceed the 2 MB guard.

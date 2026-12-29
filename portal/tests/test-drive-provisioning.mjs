@@ -4,9 +4,9 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {discoverDriveIdentities,provisionDriveEnrollment,keyMetadata} from '../worker/drive-provider.js';
 import {syncWorkflowDriveEnrollments,pruneVerifiedEnrollmentJournals,reconcileRegisteredWorkflowOwnerRoles} from '../../console/worker/workflow-drive-enrollments.js';
-import {workflowKeyGrant,verifyWorkflowKey,resolveWorkflowKey,workflowKeyRebind,portalSessionGrant} from '../../console/worker/workflow-key-auth.js';
+import {workflowKeyGrant,workflowEmailGrant,verifyWorkflowKey,resolveWorkflowKey,workflowKeyRebind,portalSessionGrant} from '../../console/worker/workflow-key-auth.js';
 import {reconcileWorkflowOwnerRoles} from '../../console/worker/workflow-owner-role-install.js';
-import {resolveKey,begin,verify as verifyOtp,currentAccount,readCookie,sessionHash} from '../worker/auth.js';
+import {resolveKey,begin,verify as verifyOtp,beginEmail,verifyEmail,currentAccount,readCookie,sessionHash} from '../worker/auth.js';
 import {portalUserAdmin,auditActor} from '../worker/portal-user-admin.js';
 const owner='owner@example.test',email='new@example.test',profile='googledrive_new_fixture',config='ac_fixture',ownerId='A'.repeat(22);
 const rootId='user-private-root',keyId='private-key-file',myRoot='my-drive-root',FOLDER='application/vnd.google-apps.folder';
@@ -89,6 +89,23 @@ async function verify(f){
  const f=await fixture();assert.equal((await f.approve()).status,200);await f.sync();await verify(f);f.close();
 }
 {
+ const f=await fixture(),t=Math.floor(Date.now()/1000),blocked='blocked@example.test',blockedProfile='googledrive_blocked_fixture',blockedId='B'.repeat(22),unseen='unseen-revoked@example.test',unseenProfile='googledrive_unseen_revoked_fixture';
+ // The older accepted row represents a user later revoked at Console key
+ // lifecycle level, while a second tombstone has no Workflow enrollment yet.
+ f.p.prepare("INSERT INTO portal_drive_enrollments(id,email,provider_profile,auth_config_id,status,access,revision,created,updated,last_seen) VALUES(?,?,?,?,'accepted','full',2,?,?,?)").run(blockedId,blocked,blockedProfile,config,t-600,t-600,t-600);
+ const tombstone=f.c.prepare("INSERT INTO drive_key_lifecycle(email,profile,folder_id,key_file_id,key_created,job,status,updated) VALUES(?,?,?,?,?,?,'revoked',?)");
+ tombstone.run(blocked,blockedProfile,'revoked-root','revoked-key','revoked-generation','revoked-job',new Date().toISOString());
+ tombstone.run(unseen,unseenProfile,'unseen-root','unseen-key','unseen-generation','unseen-job',new Date().toISOString());
+ const provider=f.cenv.WORKFLOW_DRIVE_PROVIDER,discover=provider.discoverDriveIdentities;
+ provider.discoverDriveIdentities=async()=>{const roster=await discover();return {...roster,identities:[{email:blocked,profile:blockedProfile},{email:unseen,profile:unseenProfile},...roster.identities]}};
+ await f.approve();await f.sync();await verify(f);
+ assert.equal(f.p.prepare('SELECT key_ready_at FROM portal_drive_enrollments WHERE email=?').get(blocked).key_ready_at,null,'revoked older enrollment must not provision');
+ assert.equal(f.p.prepare('SELECT last_seen FROM portal_drive_enrollments WHERE email=?').get(blocked).last_seen,t-600,'reconnect does not refresh revoked enrollment');
+ assert.equal(f.p.prepare('SELECT COUNT(*) n FROM portal_drive_enrollments WHERE email=?').get(unseen).n,0,'new tombstone must not create automatic enrollment');
+ assert.equal(f.c.prepare('SELECT COUNT(*) n FROM drive_access_keys WHERE email IN (?,?)').get(blocked,unseen).n,0,'no revoked key regenerated');
+ f.close();
+}
+{
  const f=await fixture();await f.approve();f.loseRoot();await assert.rejects(f.sync());assert.deepEqual(f.writes(),[1,0]);assert.equal(f.p.prepare('SELECT root_intent FROM portal_drive_provisioning').get().root_intent,1);
  f.restoreRoot();f.release();await f.sync();await verify(f);f.close();
 }
@@ -114,6 +131,26 @@ async function verify(f){
  insert('verified','b'.repeat(64));assert.equal(await pruneVerifiedEnrollmentJournals(f.cenv),0);assert.equal(f.p.prepare('SELECT COUNT(*) n FROM portal_drive_provisioning').get().n,1);f.p.exec('DELETE FROM portal_drive_provisioning');
  insert('verified',k.verifier,'active-lease',t+60);assert.equal(await pruneVerifiedEnrollmentJournals(f.cenv),0);f.p.exec('UPDATE portal_drive_provisioning SET lease_until=0');
  assert.equal(await pruneVerifiedEnrollmentJournals(f.cenv),1);assert.equal(f.p.prepare('SELECT COUNT(*) n FROM portal_drive_provisioning').get().n,0);f.close();
+}
+// End-to-end email-only path uses the real dedicated Console registration and
+// membership grant, not a fabricated email match or legacy key login.
+{
+ const f=await fixture();await f.sync();const registered=f.c.prepare('SELECT * FROM drive_access_keys WHERE email=?').get(email);assert(registered);
+ const shared={workflowKeyGrant:v=>workflowKeyGrant(f.cenv,v),workflowKeyRebind:(v,old,ref)=>workflowKeyRebind(f.cenv,v,old,ref),workflowEmailGrant:v=>workflowEmailGrant(f.cenv,v)};
+ const penv={...f.env,WORKFLOW_ORIGIN:f.origin,WORKFLOW_AUTH_SECRET:'ab'.repeat(32),WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'gmail-fixture-key',WORKFLOW_COMPOSIO_USER_ID:'gmail-fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'gmail-fixture-connection',CONSOLE_SHARED:shared};
+ const req=(path,data,cookie)=>new Request(f.origin+path,{method:'POST',headers:{origin:f.origin,'content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(data)});
+ assert.equal((await beginEmail(req('/api/auth/email/start',{email:'unregistered@example.test'}),penv,null,()=>assert.fail('unregistered email must never send an OTP'))).status,401);
+ let otp;const started=await beginEmail(req('/api/auth/email/start',{email:email.toUpperCase()}),penv,null,async(_,target,code)=>{assert.equal(target,email);otp=code;return true});
+ assert.equal(started.status,202);assert.equal(f.p.prepare('SELECT COUNT(*) n FROM portal_key_accounts WHERE email=?').get(email).n,0,'provisioned identity is not yet an authenticated user');
+ const challenge=(await started.json()).challenge;
+ const logged=await verifyEmail(req('/api/auth/email/verify',{challenge,code:otp}),penv,null);assert.equal(logged.status,200);
+ const cookie=logged.headers.get('set-cookie').split(';')[0],account=await currentAccount(req('/api/workspace',{},cookie),penv);
+ assert.equal(account.email,email);assert.equal(account.access,'full');assert.equal(account.drive_profile,profile);assert.equal(account.status,'approved');
+ assert.equal((await verifyEmail(req('/api/auth/email/verify',{challenge,code:otp}),penv,null)).status,400,'email OTP cannot be replayed');
+ assert.equal(f.p.prepare('SELECT status,access FROM portal_key_accounts WHERE email=?').get(owner).access,'full');
+ f.c.prepare('UPDATE workflow_drive_membership SET connected=0 WHERE profile=?').run(profile);
+ assert.equal(await workflowEmailGrant(f.cenv,email),null);assert.equal(await currentAccount(req('/api/workspace',{},cookie),penv),null,'disconnected exact identity cannot retain a live session');
+ f.close();
 }
 for(const role of ['read_only','full']){
  const f=await fixture(role!=='full');assert.equal((await f.approve(role)).status,200);await f.sync();

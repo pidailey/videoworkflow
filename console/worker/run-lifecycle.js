@@ -7,8 +7,8 @@ import {supportedWorkflow,workflowGraph} from './creative-projection.js';
 import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
-const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','__proto__'].includes(s);
-const native=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(s)&&!s.startsWith('draft-')&&!['constructor','__proto__'].includes(s);
+const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','prototype','__proto__'].includes(s);
+const native=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(s)&&!s.startsWith('draft-')&&!['constructor','prototype','__proto__'].includes(s);
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v),safe=(v,max)=>typeof v==='string'&&!v.includes('\0')&&enc.encode(v).length<=max;
 const now=()=>Math.floor(Date.now()/1000),stamp=()=>new Date(now()*1000).toISOString().replace('.000Z','+00:00');
 const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,enc.encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
@@ -145,8 +145,10 @@ async function creative(env,f,h,mode){
  return {mode,presets:c.defaults,captionPreset:mode==='original'?'brand':c.defaults.style,palette:mode==='original'?['#172238','#195761','#E58560','#FFD677','#FFF9EA']:cs.style.palette,caption:mode==='original'?null:cs.style.captionEstimate,beatSeconds:cs.motion.beatSeconds,zoom:cs.motion.zoom,pan:cs.motion.pan,transitions:cs.motion.transitions,composition:mode==='original'?{}:cs.style.composition||{}}
 }
 export async function nativeGenesis(env,f,h,b,ci){
- const {format,run,quote}=b,ref=reference(b.reference),topic=b.topic?.trim();
- if(!['short','video','clip'].includes(format)||!safe(b.topic,12000)||!safe(b.brief,12000)||(!ref&&!topic)||format==='short'&&ref&&topic)fail(400);
+ const {format,run,quote}=b;
+ if(!['short','video','clip'].includes(format)||!safe(b.topic,12000)||!safe(b.brief,12000))fail(400);
+ const ref=reference(b.reference),topic=b.topic.trim();
+ if((!ref&&!topic)||format==='short'&&ref&&topic)fail(400);
  const route=format==='video'?(ref?'reference':'topic'):null,version={short:7,video:8,clip:9}[format];
  if(b.route!==undefined&&b.route!==route||b.minutes!==undefined&&b.minutes!==null&&(format!=='video'||!Number.isSafeInteger(b.minutes)||b.minutes<1||b.minutes>25))fail(400);
  if(format==='clip'&&b.direction!==undefined||format!=='clip'&&b.direction!==undefined&&(!['original','default','reference'].includes(b.direction)||!!ref!==(b.direction==='reference')))fail(400);

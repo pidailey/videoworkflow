@@ -36,7 +36,7 @@ release with `python -m pip show pidailey` or `python -m pidailey_workflow versi
 `pidailey readiness` checks live sign-in availability without sending email.
 
 From the root of an exact reviewed source checkout, use
-`python -m pip install --upgrade ./sdk`. Source version 1.5.6 supports 15 Workflow
+`python -m pip install --upgrade ./sdk`. Source version 1.5.8 supports 15 Workflow
 frameworks and the E-commerce module. Use the public install only after its
 matching release is verified.
 

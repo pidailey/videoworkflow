@@ -5,7 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup} from '../worker/index.js';
 import {applyRoster,ingest} from '../worker/studio.js';
 import {pruneRetiredWorkflowGenerations} from '../worker/retired-workflow-generations.js';
-import {DELEGATED_CLAIM_SQL,DELEGATED_PREAPPLY_SQL,DELEGATED_RESOLVE_SQL,delegatedRequestGuard,cancelInvalidDelegatedRequests,pruneExpiredSessions,pruneExpiredRateBuckets,pruneCredentialJournals} from '../worker/console-roles.js';
+import {DELEGATED_CLAIM_SQL,DELEGATED_PREAPPLY_SQL,DELEGATED_RESOLVE_SQL,delegatedRequestGuard,delegatedPushGuard,cancelInvalidDelegatedRequests,pruneExpiredSessions,pruneExpiredRateBuckets,pruneCredentialJournals} from '../worker/console-roles.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 let beforeRun,beforeRead;
@@ -97,6 +97,31 @@ let seedIndex=0;
 // Historical queued request fixture only. Current V7 native requests cannot be created by this API.
 function seedHistorical(){const id='historical-delegated-'+(++seedIndex),now=new Date().toISOString(),session=raw.prepare('SELECT id,key_created FROM drive_access_sessions WHERE profile=? ORDER BY expires DESC LIMIT 1').get(A.id),permission=raw.prepare('SELECT updated FROM monitor_permissions WHERE profile=?').get(A.id),target=raw.prepare('SELECT email,created FROM drive_access_keys WHERE profile=?').get(B.id);
 raw.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created,actor_target_email,actor_target_key_created,actor_run_epoch,actor_run_head) VALUES(?,?,?,?,1,'render_backend','colab','pending',?,?,?,?,?,?,?,1,?)").run(id,'cloudflare-drive:'+A.id,B.id,run.run,now,now,session.id,permission.updated,session.key_created,target.email,target.created,head);return {id}}
+// The queued request and delivery checks use exactly the live actor's managed
+// membership policy, not the unrelated legacy-roster freshness timestamp.
+{
+ const original=raw.prepare("SELECT updated FROM workspace WHERE id='drive_roster'").get().updated;
+ const fixture=seedHistorical(),row=raw.prepare('SELECT actor_session FROM requests WHERE id=?').get(fixture.id);
+ const allowed=()=>raw.prepare("SELECT COUNT(*) n FROM requests WHERE id=? AND "+delegatedRequestGuard).get(fixture.id).n;
+ const pushAllowed=()=>raw.prepare("SELECT COUNT(*) n FROM (SELECT ? AS actor) sub WHERE "+delegatedPushGuard('sub')).get('console-delegated:'+row.actor_session).n;
+ const setRoster=stamp=>raw.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(stamp);
+ raw.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) VALUES(?,?,?,?,?,1,1)").run(A.id,A.email,'folder-'+A.id,'generation-'+A.id,Date.now());
+ setRoster(new Date(Date.now()-90*60000).toISOString());
+ assert.equal(allowed(),1);assert.equal(pushAllowed(),1);
+ await cancelInvalidDelegatedRequests(DB);assert.equal(raw.prepare('SELECT status FROM requests WHERE id=?').get(fixture.id).status,'pending');
+ setRoster(original);
+ raw.prepare('UPDATE workflow_drive_membership SET observed_at=? WHERE profile=?').run(Date.now()-36*60000,A.id);
+ assert.equal(allowed(),0);assert.equal(pushAllowed(),0);
+ raw.prepare('UPDATE workflow_drive_membership SET observed_at=?,connected=0 WHERE profile=?').run(Date.now(),A.id);
+ assert.equal(allowed(),0);assert.equal(pushAllowed(),0);
+ raw.prepare('UPDATE workflow_drive_membership SET connected=1,key_created=? WHERE profile=?').run('old-generation',A.id);
+ assert.equal(allowed(),0);assert.equal(pushAllowed(),0);
+ raw.prepare('DELETE FROM workflow_drive_membership WHERE profile=?').run(A.id);
+ assert.equal(allowed(),1);assert.equal(pushAllowed(),1);
+ setRoster(new Date(Date.now()-90*60000).toISOString());
+ assert.equal(allowed(),0);assert.equal(pushAllowed(),0);
+ setRoster(original);raw.prepare('DELETE FROM requests WHERE id=?').run(fixture.id);
+}
 const queued=seedHistorical();
 const stored=raw.prepare('SELECT * FROM requests WHERE id=?').get(queued.id);assert.equal(stored.actor,'cloudflare-drive:'+A.id);assert.equal(stored.actor_target_email,B.email);assert.equal(stored.actor_run_epoch,1);assert.equal(stored.actor_run_head,head);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM requests WHERE id=? AND "+delegatedRequestGuard).get(queued.id).n,1);

@@ -141,14 +141,14 @@ def execute(a):
                     tools=[
                         dict(
                             tool_slug=slug,
-                            arguments=dict(owner="pidailey", repo=resolved_repo, **params),
+                            arguments=params if slug == "GITHUB_RUN_GRAPH_QL_QUERY" else dict(owner="pidailey", repo=resolved_repo, **params),
                         )
                         for slug, params in calls
                     ]
                 ),
             )
 
-        source = Composio(batch)
+        source = Composio(batch, repo=repo, repository=f"pidailey/{resolved_repo}")
     session = Session(source, j.dir / "cache")
     requested = getattr(a, "run", None)
     if (

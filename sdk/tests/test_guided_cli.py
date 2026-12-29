@@ -3,6 +3,7 @@ import unittest
 import json
 from unittest.mock import patch, Mock
 from pidailey_workflow import guided_cli, module_cli
+from pidailey_workflow.errors import AccessDeniedError, AuthenticationError, TransportError
 
 
 class GuidedMenuTests(unittest.TestCase):
@@ -50,6 +51,31 @@ class GuidedMenuTests(unittest.TestCase):
         with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",return_value="1"):
             self.assertEqual(nav.choose("1",client,Mock(return_value={"access":"read_only","runs":rows})),["video","run","first-run"])
         self.assertEqual(client.run_lifecycle.call_count,2)
+
+    def test_guided_picker_propagates_newer_authority_failure(self):
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module = "video"
+        authorize = Mock(return_value={"access":"full", "runs":[{"name":"old-run","format":"short"}]})
+        for error in (AuthenticationError(401), AuthenticationError(403), AccessDeniedError("approved", "none")):
+            with self.subTest(error=type(error).__name__):
+                client = Mock()
+                client.run_lifecycle.side_effect = error
+                with patch.object(guided_cli, "_run_choice") as picker:
+                    with self.assertRaises(type(error)):
+                        nav.choose("1", client, authorize)
+                    picker.assert_not_called()
+                client.delete_run.assert_not_called()
+
+    def test_guided_picker_failed_identity_lookup_keeps_reads_without_delete(self):
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module = "video"
+        client = Mock()
+        client.run_lifecycle.side_effect = TransportError("fixture")
+        authorize = Mock(return_value={"access":"full", "runs":[{"name":"readable","format":"short"}]})
+        with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", side_effect=["1", "1"]):
+            self.assertEqual(nav.choose("1", client, authorize), ["video", "run", "readable"])
+        self.assertEqual([entry[1] for entry in menu.call_args.args[1]], ["Open run"])
+        client.delete_run.assert_not_called()
 
     def test_generic_run_filter_and_agent_view(self):
         client = Mock()
