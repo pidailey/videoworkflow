@@ -1,0 +1,31 @@
+# CodeRabbit reviews are advisory; GitHub Actions runs the actual tests.
+# Free public-repository eligibility and rate limits still apply.
+version: 2
+language: en-US
+enable_free_tier: true
+verify:
+  auto_verify:
+    enabled: false
+reviews:
+  profile: chill
+  review_status: true
+  review_info: true
+  review_progress: true
+  auto_approvals:
+    enabled: false
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    drafts: false
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+chat:
+  auto_reply: false
