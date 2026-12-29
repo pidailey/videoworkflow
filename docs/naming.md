@@ -24,6 +24,7 @@ Use exact existing environment names; never choose a secret by display name. Ser
 | Workflow Gmail code | `WORKFLOW_COMPOSIO_API_KEY`, `WORKFLOW_COMPOSIO_USER_ID`, `WORKFLOW_GMAIL_CONNECTION_ID`, `WORKFLOW_AUTH_SECRET`; `WORKFLOW_EMAIL_AUTH_ENABLED` is a separate gate. |
 | Workflow membership | `WORKFLOW_DRIVE_COMPOSIO_API_KEY`, `WORKFLOW_DRIVE_COMPOSIO_USER_ID`, `WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID`; use only the selected verified private roster. |
 | Server Drive identity (staged) | `SERVER_DRIVE_COMPOSIO_API_KEY`, `SERVER_DRIVE_COMPOSIO_PROJECT_ID`, `SERVER_DRIVE_COMPOSIO_USER_ID`, `SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID`, `SERVER_DRIVE_COMPOSIO_CONNECTION_ID`, `SERVER_DRIVE_OWNER_PERMISSION_ID`. |
+| Server Drive private staging | `SERVER_DRIVE_COMPOSIO_STAGING_HOST`; exact pinned `temp.<32hex>.r2.cloudflarestorage.com` host when the verified Composio Files response uses R2; never an arbitrary host or URL. |
 | Server Drive bootstrap (operator-only) | `SERVER_DRIVE_BOOTSTRAP_OPERATOR_TOKEN`, `SERVER_DRIVE_BOOTSTRAP_EXPIRES_AT`; one-use private named RPC, never public HTTP. |
 | Server Drive folders (staged) | `SERVER_DRIVE_ROOT_ID`, `SERVER_DRIVE_RUN_ROOT_ID`, `SERVER_DRIVE_USER_ASSETS_ROOT_ID`, `SERVER_DRIVE_TEMP_ROOT_ID`. |
 | Neon external index (staged) | `NEON_POINTER_DATABASE_URL`, `NEON_POINTER_EXPECTED_HOST`, `NEON_POINTER_DB_NAME`, `NEON_POINTER_DB_ROLE`; one private Portal credential, non-owner writer role `pidailey_pointer_writer`. |

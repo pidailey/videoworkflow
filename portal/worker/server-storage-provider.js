@@ -9,6 +9,7 @@ const ID=/^[-_A-Za-z0-9]{1,180}$/;
 const CONFIG=/^ac_[A-Za-z0-9_-]{1,180}$/;
 const CONNECTION=/^ca_[A-Za-z0-9_-]{1,180}$/;
 const PROJECT=/^pr_[A-Za-z0-9_-]{1,180}$/;
+const R2_STAGING_HOST=/^temp\.[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/;
 const PIPELINE=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const VIDEO_RUN=/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const INSTANCE=/^[a-f0-9]{32}$/;
@@ -33,8 +34,11 @@ const clean=(v,max=200)=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.t
 const num=v=>typeof v==='string'&&/^\d{1,20}$/.test(v)&&Number.isSafeInteger(Number(v))?Number(v):typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null;
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),v=>v.toString(16).padStart(2,'0')).join('');
 function config(e){
- const c={key:e.SERVER_DRIVE_COMPOSIO_API_KEY,user:e.SERVER_DRIVE_COMPOSIO_USER_ID,project:e.SERVER_DRIVE_COMPOSIO_PROJECT_ID,auth:e.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,account:e.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,owner:e.SERVER_DRIVE_OWNER_PERMISSION_ID,root:e.SERVER_DRIVE_ROOT_ID,run:e.SERVER_DRIVE_RUN_ROOT_ID,assets:e.SERVER_DRIVE_USER_ASSETS_ROOT_ID,temp:e.SERVER_DRIVE_TEMP_ROOT_ID};
+ const c={key:e.SERVER_DRIVE_COMPOSIO_API_KEY,user:e.SERVER_DRIVE_COMPOSIO_USER_ID,project:e.SERVER_DRIVE_COMPOSIO_PROJECT_ID,auth:e.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,account:e.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,owner:e.SERVER_DRIVE_OWNER_PERMISSION_ID,root:e.SERVER_DRIVE_ROOT_ID,run:e.SERVER_DRIVE_RUN_ROOT_ID,assets:e.SERVER_DRIVE_USER_ASSETS_ROOT_ID,temp:e.SERVER_DRIVE_TEMP_ROOT_ID,stagingHost:e.SERVER_DRIVE_COMPOSIO_STAGING_HOST};
  if(!clean(c.key,1000)||c.key.length<=16||!clean(c.user)||typeof c.project!=='string'||!PROJECT.test(c.project)||typeof c.auth!=='string'||!CONFIG.test(c.auth)||typeof c.account!=='string'||!CONNECTION.test(c.account)||!isId(c.owner)||[c.root,c.run,c.assets,c.temp].some(x=>!isId(x))||new Set([c.root,c.run,c.assets,c.temp]).size!==4)throw denied();
+ // Composio Files can return an S3-compatible R2 presigned URL. Only the
+ // exact operator-pinned host is accepted; never trust a generic R2 suffix.
+ if(c.stagingHost!==undefined&&(typeof c.stagingHost!=='string'||!R2_STAGING_HOST.test(c.stagingHost)))throw denied();
  // Never accidentally alias the existing auth provider's project or user.
  if([e.WORKFLOW_DRIVE_COMPOSIO_API_KEY,e.WORKFLOW_COMPOSIO_API_KEY,e.COMPOSIO_DRIVE_API_KEY,e.COMPOSIO_API_KEY].includes(c.key)||[e.WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID,e.COMPOSIO_DRIVE_AUTH_CONFIG_ID,e.DRIVE_COMPOSIO_AUTH_CONFIG_ID].includes(c.auth)||[e.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID,e.WORKFLOW_COMPOSIO_PROJECT_ID].includes(c.project))throw denied();
  return c;
@@ -112,10 +116,11 @@ function hashes(bytes){
  if(!(bytes instanceof Uint8Array))throw denied();
  return {sha256:createHash('sha256').update(bytes).digest('hex'),md5:createHash('md5').update(bytes).digest('hex')};
 }
-function signedObjectURL(raw){
+function signedObjectURL(c,raw){
  if(typeof raw!=='string'||raw.length>3500)throw denied();let u;try{u=new URL(raw)}catch{throw denied()}
  const s3=/^(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
- if(u.protocol!=='https:'||!s3.test(u.hostname)||u.username||u.password||u.port||u.hash||!u.pathname||u.pathname==='/')throw denied();
+ const pinnedR2=typeof c.stagingHost==='string'&&R2_STAGING_HOST.test(c.stagingHost)&&u.hostname===c.stagingHost;
+ if(u.protocol!=='https:'||!(s3.test(u.hostname)||pinnedR2)||u.username||u.password||u.port||u.hash||!u.pathname||u.pathname==='/')throw denied();
  const date=u.searchParams.get('X-Amz-Date'),seconds=Number(u.searchParams.get('X-Amz-Expires'));
  if(!/^\d{8}T\d{6}Z$/.test(date||'')||!Number.isInteger(seconds)||seconds<=0||seconds>3600||!u.searchParams.get('X-Amz-Signature'))throw denied();
  const iso=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6,8)+'T'+date.slice(9,11)+':'+date.slice(11,13)+':'+date.slice(13,15)+'Z';
@@ -124,7 +129,7 @@ function signedObjectURL(raw){
 async function stage(c,name,mime,md5,fetcher){
  const d=await json(c,'/api/v3.1/files/upload/request',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({toolkit_slug:'googledrive',tool_slug:'GOOGLEDRIVE_RESUMABLE_UPLOAD',filename:name,mimetype:mime,md5})},fetcher);
  const key=d.key;if(!clean(key,600)||key.includes('..')||d.metadata?.storage_backend!=='s3'||d.type!=='new')throw denied();
- const signed=signedObjectURL(d.newPresignedUrl||d.new_presigned_url);if(!decodeURIComponent(new URL(signed.url).pathname).endsWith('/'+key))throw denied();
+ const signed=signedObjectURL(c,d.newPresignedUrl||d.new_presigned_url);if(!decodeURIComponent(new URL(signed.url).pathname).endsWith('/'+key))throw denied();
  return {key,...signed};
 }
 async function putSmall(c,o,bytes,fetcher){
@@ -163,8 +168,15 @@ async function layoutRun(c,raw,s,verb,args,identity,availableBytes,fetcher){
 async function readSmall(c,o,fetcher){
  await objectReadback(c,o,fetcher);
  const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:GOOGLE+'/files/'+o.id+q({alt:'media'}),method:'GET'})},fetcher);
- if(res.status!==200||num(res.binary_data?.size)!==o.size)throw denied();
- const st=signedObjectURL(res.binary_data?.url);let r;try{r=await fetcher(st.url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})}catch{throw denied()}if(!r.ok||!r.body)throw denied();
+ if(res.status!==200)throw denied();
+ // Composio may parse an authenticated JSON media response instead of
+ // returning its binary descriptor. Only recover exact canonical bytes.
+ if(o.mime==='application/json'&&!Object.hasOwn(res,'binary_data')&&res.data&&Object.getPrototypeOf(res.data)===Object.prototype){
+  const bytes=new TextEncoder().encode(JSON.stringify(res.data)+'\n');
+  if(bytes.length!==o.size||hashes(bytes).sha256!==o.sha256)throw denied();return bytes;
+ }
+ if(num(res.binary_data?.size)!==o.size)throw denied();
+ const st=signedObjectURL(c,res.binary_data?.url);let r;try{r=await fetcher(st.url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})}catch{throw denied()}if(!r.ok||!r.body)throw denied();
  const reader=r.body.getReader(),bytes=new Uint8Array(o.size);let offset=0;try{while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.length>bytes.length)throw denied();bytes.set(value,offset);offset+=value.length;}}finally{await reader.cancel().catch(()=>{});}
  if(offset!==o.size||hashes(bytes).sha256!==o.sha256)throw denied();return bytes;
 }

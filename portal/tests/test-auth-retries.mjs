@@ -8,7 +8,7 @@ import {prune} from '../worker/auth.js';
 import {authenticationLocation} from '../worker/auth-notices.js';
 
 const db=new DatabaseSync(':memory:');
-for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql','0017_auth_notice_receipts.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql','0017_auth_notice_receipts.sql','0019_server_profiles.sql','0021_pointer_outbox.sql','0022_profile_continuations.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const epoch=1800*1_000_000;
 let t=epoch,sends=[],fetches=0,allowSend=true;
 const realNow=Date.now,realFetch=globalThis.fetch;
@@ -128,6 +128,36 @@ try{
  await invalid(await check(revoked.token,revoked.code,'192.0.2.21'));rpc.workflowKeyGrant=savedGrant;
  assert.equal(noticeCalls.length,priorCalls,'failed post-commit grant recheck emits nothing');
  assert.equal(db.prepare('SELECT count(*) n FROM portal_auth_notice_receipts').get().n,0);
+ // Bounded existing daily prune: only expired, unlocked operation fields.
+ const profileAccount=i=>'profile-prune-'+String(i).padStart(4,'0');
+ const addAccount=db.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,created,updated) VALUES(?,?,?,?,?,?)');
+ const addProfile=db.prepare('INSERT INTO portal_server_profiles(account_id,operation_token_hash,operation_hash,operation_phase,operation_expires,lease_token,lease_until,updated) VALUES(?,?,?,?,?,?,?,?)');
+ db.exec('BEGIN');
+ for(let i=0;i<503;i++){
+  const id=profileAccount(i);addAccount.run(id,id+'@example.test','googledrive_'+id,sha(id),t,t);addProfile.run(id,'a'.repeat(64),'b'.repeat(64),'profile-put',i===501?t+60:t-1,i===502?'active-lease':null,i===502?t+60:0,t);
+ }
+ const kept=profileAccount(0);
+ db.prepare('UPDATE portal_server_profiles SET storage_identity=?,folder_id=?,username=?,profile_revision=2,avatar_revision=1,manifest_id=?,manifest_sha256=?,manifest_size=100 WHERE account_id=?').run('c'.repeat(64),'private-folder','CommittedUser','manifest','d'.repeat(64),kept);
+ db.prepare("INSERT INTO portal_server_profile_objects(account_id,kind,revision,sha256,size,mime,file_id,attempted,verified) VALUES(?,'profile',2,?,100,'application/json','manifest',1,1)").run(kept,'d'.repeat(64));
+ db.prepare('INSERT INTO portal_key_account_profiles(account_id,username,updated) VALUES(?,?,?)').run(kept,'LegacyUser',t);
+ db.exec('COMMIT');
+ const committedBefore=db.prepare('SELECT storage_identity,folder_id,username,profile_revision,avatar_revision,manifest_id,manifest_sha256,manifest_size,updated FROM portal_server_profiles WHERE account_id=?').get(kept);
+ const objectsBefore=db.prepare('SELECT * FROM portal_server_profile_objects').all();
+ const pointersBefore=db.prepare('SELECT * FROM pointer_outbox').all();
+ const legacyBefore=db.prepare('SELECT * FROM portal_key_account_profiles WHERE account_id=?').get(kept);
+ await prune(env);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_server_profiles WHERE operation_expires=0 AND operation_token_hash IS NULL AND operation_hash IS NULL AND operation_phase IS NULL').get().n,500);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_server_profiles WHERE operation_expires>0').get().n,3);
+ await prune(env);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_server_profiles WHERE operation_expires=0').get().n,501);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_server_profiles WHERE operation_expires>0').get().n,2);
+ assert.equal(db.prepare('SELECT operation_phase FROM portal_server_profiles WHERE account_id=?').get(profileAccount(501)).operation_phase,'profile-put');
+ assert.equal(db.prepare('SELECT operation_phase FROM portal_server_profiles WHERE account_id=?').get(profileAccount(502)).operation_phase,'profile-put');
+ assert.deepEqual(db.prepare('SELECT storage_identity,folder_id,username,profile_revision,avatar_revision,manifest_id,manifest_sha256,manifest_size,updated FROM portal_server_profiles WHERE account_id=?').get(kept),committedBefore);
+ assert.deepEqual(db.prepare('SELECT * FROM portal_server_profile_objects').all(),objectsBefore);
+ assert.deepEqual(db.prepare('SELECT * FROM pointer_outbox').all(),pointersBefore);
+ assert.deepEqual(db.prepare('SELECT * FROM portal_key_account_profiles WHERE account_id=?').get(kept),legacyBefore);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_server_profiles').get().n,503);
  // Expired receipt pruning keeps fresh successful state untouched.
  const dead=randomToken(16);db.prepare('INSERT INTO portal_auth_notice_receipts(id,created,next_attempt,attempts) VALUES(?,?,?,?)').run(dead,t-86401,t-86401,0);
  await prune(env);assert.equal(db.prepare('SELECT count(*) n FROM portal_auth_notice_receipts').get().n,0);

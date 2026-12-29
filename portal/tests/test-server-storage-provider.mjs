@@ -11,7 +11,10 @@ let owner='owner',usage='100',limit='15000000000',extraACL=false,mutations=0,quo
 const staged=new Map(),contents=new Map();
 const sessions=new Map();let sessionSeq=0,uploadedChunks=0,hostileLocation=false;
 const hash=(x,k)=>createHash(k).update(x).digest('hex');
-const signed=key=>'https://bucket.s3.amazonaws.com/'+key+'?X-Amz-Date='+new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')+'&X-Amz-Expires=900&X-Amz-Signature=fake';
+const r2Host='temp.'+'1'.repeat(32)+'.r2.cloudflarestorage.com',otherR2='temp.'+'2'.repeat(32)+'.r2.cloudflarestorage.com';
+let signedHost='bucket.s3.amazonaws.com',stageRedirect=false,downloadRedirect=false,presignedCalls=0;
+let parsedMedia=null;
+const signed=key=>'https://'+signedHost+'/'+key+'?X-Amz-Date='+new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')+'&X-Amz-Expires='+(signedHost.endsWith('.r2.cloudflarestorage.com')?3600:900)+'&X-Amz-Signature='+'a'.repeat(64);
 const result=(status,data)=>Response.json({status,data});
 async function fetcher(url,opts){
  if(new URL(url).hostname==='www.googleapis.com'){
@@ -23,7 +26,7 @@ async function fetcher(url,opts){
   if(session.offset===session.size){const x=session.metadata;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(session.size),sha256Checksum:hash(session.bytes,'sha256'),md5Checksum:hash(session.bytes,'md5')});return new Response('{}',{status:200});}
   return new Response(null,{status:308,headers:{Range:'bytes=0-'+(session.offset-1)}});
  }
- if(new URL(url).hostname==='bucket.s3.amazonaws.com'){const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);if(opts.method==='PUT'){staged.set(key,new Uint8Array(opts.body));return new Response(null,{status:200});}return new Response(contents.get(key.split('/').at(-1)));}
+ if(['bucket.s3.amazonaws.com',r2Host,otherR2].includes(new URL(url).hostname)){presignedCalls++;const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);assert.equal(opts.headers?.Authorization,undefined);assert.equal(opts.redirect,'error');if(opts.method==='PUT'){if(stageRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});staged.set(key,new Uint8Array(opts.body));return new Response(null,{status:200});}if(downloadRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});return new Response(contents.get(key.split('/').at(-1)));}
  assert.equal(new URL(url).hostname,'backend.composio.dev');assert.equal(opts.headers['x-api-key'],env.SERVER_DRIVE_COMPOSIO_API_KEY);
  if(url.includes('connected_accounts'))return Response.json({items:[{id:'ca_test',user_id:'server',toolkit:{slug:'googledrive'},auth_config:{id:'ac_test'},account_type:'PRIVATE',status:'ACTIVE'}]});
  if(url.includes('/files/upload/request')){const b=JSON.parse(opts.body);assert.equal(b.tool_slug,'GOOGLEDRIVE_RESUMABLE_UPLOAD');assert.match(b.md5,/^[a-f0-9]{32}$/);const key='stage/'+(++stageSeq);return Response.json({key,type:'new',metadata:{storage_backend:'s3'},new_presigned_url:signed(key)});}
@@ -36,7 +39,7 @@ async function fetcher(url,opts){
  if(path==='/drive/v3/files'&&b.method==='GET'){const query=u.searchParams.get('q');return result(200,{files:[...files.values()].filter(x=>query.includes("'"+x.parents[0]+"' in parents")&&query.includes("name = '"+x.name+"'")&&!x.trashed)});}
  if(path==='/drive/v3/files'&&b.method==='POST'){mutations++;const x=b.body;if(files.has(x.id))return result(409,{error:{code:409}});files.set(x.id,fm(x.id,x.name,x.parents[0],x.description));return result(200,{id:x.id});}
  const id=path.split('/').at(-1),f=files.get(id);if(!f)return result(404,{error:{code:404}});
- if(u.searchParams.get('alt')==='media')return Response.json({status:200,binary_data:{size:contents.get(id).length,url:signed('download/'+id)}});
+ if(u.searchParams.get('alt')==='media')return parsedMedia?Response.json({status:200,...parsedMedia}):Response.json({status:200,binary_data:{size:contents.get(id).length,url:signed('download/'+id)}});
  if(b.method==='PATCH'){mutations++;assert.deepEqual(b.body,{trashed:true});f.trashed=true;return result(200,{id,trashed:true});}return result(200,f);
 }
 assert.deepEqual(await serverStorageIdentity({},fetcher),{ready:false});
@@ -68,6 +71,30 @@ const n=mutations;await profile('put-object',{...obj,fileId,bytes});assert.equal
 await assert.rejects(()=>serverStorageProfile(env,{accountId:'b'.repeat(22)},'get-object',{...args,...obj,fileId},fetcher));
 const badId=(await profile('reserve-object',{...obj,revision:2})).fileId;wrongHash=true;await assert.rejects(()=>profile('put-object',{...obj,revision:2,fileId:badId,bytes}));wrongHash=false;
 console.log('Private per-run layout/actual manifest, immutable profile object put/get, exact hashes and cross-user isolation verified.');
+// Authenticated Files API can use an S3-compatible R2 host; exact private
+// pin only, no arbitrary sibling R2 host, missing config or redirect.
+env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;signedHost=r2Host;
+const r2Obj={...obj,revision:3};const r2Id=(await profile('reserve-object',r2Obj)).fileId;
+assert.equal((await profile('put-object',{...r2Obj,fileId:r2Id,bytes})).state,'ready');assert.deepEqual((await profile('get-object',{...r2Obj,fileId:r2Id})).bytes,bytes);
+const foreignObj={...obj,revision:4},foreignId=(await profile('reserve-object',foreignObj)).fileId;
+signedHost=otherR2;const beforeForeign=presignedCalls;await assert.rejects(()=>profile('put-object',{...foreignObj,fileId:foreignId,bytes}));await assert.rejects(()=>profile('get-object',{...r2Obj,fileId:r2Id}));assert.equal(presignedCalls,beforeForeign);
+signedHost=r2Host;delete env.SERVER_DRIVE_COMPOSIO_STAGING_HOST;await assert.rejects(()=>profile('put-object',{...foreignObj,fileId:foreignId,bytes}));assert.equal(presignedCalls,beforeForeign);
+env.SERVER_DRIVE_COMPOSIO_STAGING_HOST='untrusted.test';assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});
+env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;stageRedirect=true;await assert.rejects(()=>profile('put-object',{...foreignObj,fileId:foreignId,bytes}));assert.equal(files.has(foreignId),false);stageRedirect=false;
+downloadRedirect=true;await assert.rejects(()=>profile('get-object',{...r2Obj,fileId:r2Id}));downloadRedirect=false;
+delete env.SERVER_DRIVE_COMPOSIO_STAGING_HOST;signedHost='bucket.s3.amazonaws.com';assert.deepEqual((await profile('get-object',{...obj,fileId})).bytes,bytes);
+console.log('Exact pinned R2 stage and download, wrong/missing host and no-redirect rejection, legacy S3 verified.');
+const canonical={displayName:'Synthetic',timezone:'UTC'},canonicalBytes=new TextEncoder().encode(JSON.stringify(canonical)+'\n');
+const canonicalObj={...obj,revision:5,size:canonicalBytes.length,sha256:hash(canonicalBytes,'sha256')},canonicalId=(await profile('reserve-object',canonicalObj)).fileId;
+await profile('put-object',{...canonicalObj,fileId:canonicalId,bytes:canonicalBytes});
+const beforeParsed=presignedCalls,getCanonical=()=>profile('get-object',{...canonicalObj,fileId:canonicalId});
+parsedMedia={data:canonical};assert.deepEqual((await getCanonical()).bytes,canonicalBytes);
+for(const data of [{timezone:'UTC',displayName:'Synthetic'},{...canonical,timezone:'XYZ'},{...canonical,timezone:'UTC+1'},[canonical],JSON.stringify(canonical),null]){parsedMedia={data};await assert.rejects(getCanonical);}
+parsedMedia={data:canonical,binary_data:null};await assert.rejects(getCanonical);assert.equal(presignedCalls,beforeParsed);
+const avatarObj={folderId,kind:'avatar',revision:1,size:canonicalBytes.length,sha256:hash(canonicalBytes,'sha256'),mime:'image/png'},avatarId=(await profile('reserve-object',avatarObj)).fileId;
+await profile('put-object',{...avatarObj,fileId:avatarId,bytes:canonicalBytes});parsedMedia={data:canonical};await assert.rejects(()=>profile('get-object',{...avatarObj,fileId:avatarId}));
+parsedMedia=null;assert.deepEqual((await profile('get-object',{...avatarObj,fileId:avatarId})).bytes,canonicalBytes);
+console.log('Authenticated parsed JSON media recovers exact canonical bytes only; order, hash, length, shape, malformed descriptor and avatar rejection verified.');
 const large=new Uint8Array(1024*1024+123);large.fill(23);const artifactArgs={folderId:second,containerId:layout.videos,kind:'videos',name:'output.mp4',mime:'video/mp4',size:large.length,sha256:hash(large,'sha256'),md5:hash(large,'md5'),publicSafe:true};
 const artifact=(verb,more={})=>serverStorageArtifact(env,scope,verb,{...args,...more},fetcher);
 await assert.rejects(()=>artifact('reserve',artifactArgs));assert.equal(sessionSeq,0);env.SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED='1';

@@ -282,4 +282,17 @@ export async function resources(req,env){
  if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
-export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_key_resolutions WHERE id IN (SELECT id FROM portal_key_resolutions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare("DELETE FROM portal_key_challenges WHERE id IN (SELECT id FROM portal_key_challenges WHERE expires<? OR status='failed' OR attempts>=10 LIMIT 500)").bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id IN (SELECT id FROM portal_key_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_limits WHERE rowid IN (SELECT rowid FROM portal_key_limits WHERE window<? LIMIT 500)').bind(t-172800)]);await recoverAuthenticationNotices(env)}
+export async function prune(env){
+ if(!env.WORKFLOW_DB)return;
+ const t=now(),db=env.WORKFLOW_DB;
+ await db.batch([
+  db.prepare('DELETE FROM portal_key_resolutions WHERE id IN (SELECT id FROM portal_key_resolutions WHERE expires<? LIMIT 500)').bind(t),
+  db.prepare("DELETE FROM portal_key_challenges WHERE id IN (SELECT id FROM portal_key_challenges WHERE expires<? OR status='failed' OR attempts>=10 LIMIT 500)").bind(t),
+  db.prepare('DELETE FROM portal_key_sessions WHERE id IN (SELECT id FROM portal_key_sessions WHERE expires<? LIMIT 500)').bind(t),
+  db.prepare('DELETE FROM portal_key_limits WHERE rowid IN (SELECT rowid FROM portal_key_limits WHERE window<? LIMIT 500)').bind(t-172800),
+  // Clear only expired continuation metadata, never a live lease, committed
+  // profile, reserved object or attempted/verified recovery receipt.
+  db.prepare("UPDATE portal_server_profiles SET operation_token_hash=NULL,operation_hash=NULL,operation_phase=NULL,operation_expires=0 WHERE account_id IN (SELECT account_id FROM portal_server_profiles WHERE operation_expires>0 AND operation_expires<=? AND lease_until<=? ORDER BY operation_expires,account_id LIMIT 500) AND operation_expires>0 AND operation_expires<=? AND lease_until<=?").bind(t,t,t,t)
+ ]);
+ await recoverAuthenticationNotices(env);
+}
