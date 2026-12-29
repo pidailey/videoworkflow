@@ -176,5 +176,34 @@ consoleRaw.prepare("INSERT INTO monitor_permissions(profile,email,mode,updated) 
 assert.equal((await con(readCookie)).status,200);
 assert.equal((await con(noneCookie)).status,403);
 assert.equal((await con(ownerCookie,path+'?v=5',{headers:{origin:'https://else.example.test'}})).status,401);
+// Exercise the shared avatar limit through the actual Console route. A valid
+// PNG with a large ancillary comment has an exact byte length; privacy
+// stripping still removes every comment byte before the private response.
+const boundaryPNG=size=>{
+ const payload=Buffer.concat([Buffer.from('Comment\0'),Buffer.alloc(size-png.length-12-8,65)]);
+ const chunk=Buffer.alloc(payload.length+12);chunk.writeUInt32BE(payload.length);chunk.write('tEXt',4);payload.copy(chunk,8);chunk.writeUInt32BE(crc(chunk.subarray(4,chunk.length-4)),chunk.length-4);
+ const result=Buffer.concat([png.subarray(0,png.length-12),chunk,png.subarray(png.length-12)]);
+ assert.equal(result.length,size);return result
+};
+const exactLimit=1024*1024,atLimit=boundaryPNG(exactLimit),overLimit=boundaryPNG(exactLimit+1);
+assert(validAvatar(mime,atLimit),'Exact 1 MiB profile is accepted');
+assert(!validAvatar(mime,overLimit),'1 MiB + 1 byte is rejected');
+db.prepare('UPDATE portal_key_account_profiles SET avatar_bytes=?,updated=? WHERE account_id=?').run(atLimit,now,creator);
+const atVersion=versions().avatar_revision,atPath=path+'?v='+atVersion;
+assert.equal((await con(ownerCookie,path+'?v=5')).status,404,'Old photo revision no longer served');
+assert.equal((await con(null,atPath)).status,401);
+assert.equal((await con(noneCookie,atPath)).status,403);
+const atResponse=await con(readCookie,atPath);
+assert.equal(atResponse.status,200);assert.equal(atResponse.headers.get('cache-control'),'private, no-store');assert.equal(atResponse.headers.get('cross-origin-resource-policy'),'same-origin');
+assert.deepEqual(Buffer.from(await atResponse.arrayBuffer()),png,'Large metadata is removed before private sharing');
+// The migration itself must reject a one-byte-over-limit update without
+// changing the authorized photo version. Test-only corrupt-row simulation
+// then verifies defense in depth at the actual private Console read route.
+assert.throws(()=>db.prepare('UPDATE portal_key_account_profiles SET avatar_bytes=?,updated=? WHERE account_id=?').run(overLimit,now,creator),/CHECK constraint failed/);
+assert.equal(versions().avatar_revision,atVersion);
+db.exec('PRAGMA ignore_check_constraints=ON');
+try{db.prepare('UPDATE portal_key_account_profiles SET avatar_bytes=?,updated=? WHERE account_id=?').run(overLimit,now,creator)}finally{db.exec('PRAGMA ignore_check_constraints=OFF')}
+assert.equal((await con(ownerCookie,path+'?v='+versions().avatar_revision)).status,404,'Oversized stored image fails closed');
+
 globalThis.fetch=oldFetch;
 console.log('Run creator: private SQL profile revisions, validated genesis/list/detail, photo metadata, exact instance, stale profile/source, revoke, Portal viewer races and no PII PASS.');

@@ -1,10 +1,12 @@
 import {createHash} from 'node:crypto';
+import {crc32} from 'node:zlib';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import portal from '../worker/index.js';
 import {sessionHash} from '../worker/auth.js';
 import {validAvatar} from '../worker/profile.js';
+import {MAX_AVATAR,sharedAvatarBytes,storedBytes} from '../worker/profile-image.js';
 
 const fixtureOwner=p=>createHash('sha256').update('fixture-owner:'+p).digest('hex');
 const origin='https://workflow.example.test',raw=new DatabaseSync(':memory:');
@@ -83,6 +85,39 @@ for(const [format,mime] of Object.entries(types)){
  assert.equal((await call('/api/profile/avatar',{session:b})).status,404);
  assert.equal((await call('/api/profile/avatar?account_id='+ 'A'.repeat(22),{session:b})).status,404);
 }
+// Apply the new migration over populated profiles; preserve usernames,
+ // avatar bytes, both revision counters and FK relationships exactly.
+const profilesBefore=raw.prepare('SELECT * FROM portal_key_account_profiles ORDER BY account_id').all();
+const oldProfile=raw.prepare('SELECT profile_revision,avatar_revision FROM portal_key_account_profiles WHERE account_id=?').get('A'.repeat(22));
+assert.throws(()=>raw.prepare("UPDATE portal_key_account_profiles SET avatar_bytes=zeroblob(524289) WHERE account_id=?").run('A'.repeat(22)),/CHECK constraint/);
+raw.exec('BEGIN');
+try{raw.exec(readFileSync(new URL('../migrations/0016_profile_avatar_limit.sql',import.meta.url),'utf8'));raw.exec('COMMIT')}catch(e){raw.exec('ROLLBACK');throw e}
+assert.deepEqual(raw.prepare('SELECT * FROM portal_key_account_profiles ORDER BY account_id').all(),profilesBefore);
+assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(),[]);
+assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='portal_key_profile_version_after_change' AND type='trigger'").get().n,1);
+assert.equal(MAX_AVATAR,1048576);
+function paddedPng(size){
+ const payload=Buffer.alloc(size-bytes.PNG.length-12,120);
+ payload.write('Comment\0');const chunk=Buffer.alloc(12+payload.length);chunk.writeUInt32BE(payload.length,0);chunk.write('tEXt',4);payload.copy(chunk,8);
+ chunk.writeUInt32BE(crc32(chunk.subarray(4,8+payload.length)),8+payload.length);
+ return Buffer.concat([bytes.PNG.subarray(0,-12),chunk,bytes.PNG.subarray(-12)]);
+}
+for(const size of [MAX_AVATAR-1,MAX_AVATAR,MAX_AVATAR+1]){
+ const image=paddedPng(size);assert.equal(image.length,size);
+ assert.equal(validAvatar('image/png',image),size<=MAX_AVATAR);
+ assert.equal(Boolean(storedBytes(Array.from(image))),size<=MAX_AVATAR);
+ if(size<=MAX_AVATAR)assert.deepEqual(Buffer.from(sharedAvatarBytes('image/png',image)),bytes.PNG);
+}
+clearLimits();
+const exactAvatar=paddedPng(MAX_AVATAR);
+assert.equal((await photo(a,'image/png',exactAvatar)).status,200);
+const exactRead=await call('/api/profile/avatar',{session:a});
+assert.equal(exactRead.status,200);assert.deepEqual(Buffer.from(await exactRead.arrayBuffer()),exactAvatar);
+assert.equal((await photo(a,'image/png',paddedPng(MAX_AVATAR+1))).status,413);
+assert.deepEqual(Buffer.from(await (await call('/api/profile/avatar',{session:a})).arrayBuffer()),exactAvatar);
+const newProfile=raw.prepare('SELECT profile_revision,avatar_revision FROM portal_key_account_profiles WHERE account_id=?').get('A'.repeat(22));
+assert.equal(newProfile.profile_revision,oldProfile.profile_revision+1);assert.equal(newProfile.avatar_revision,oldProfile.avatar_revision+1);
+assert.throws(()=>raw.prepare("UPDATE portal_key_account_profiles SET avatar_bytes=zeroblob(1048577) WHERE account_id=?").run('A'.repeat(22)),/CHECK constraint/);
 const jpegPoly=Buffer.concat([bytes.JPEG,utf8('<svg onload=alert(1)>'),Buffer.from([0xff,0xd9])]);
 assert(!validAvatar(types.JPEG,jpegPoly),'JPEG early EOI/trailing polyglot rejected');
 const corruptPng=Buffer.from(bytes.PNG);corruptPng[29]^=1;assert(!validAvatar(types.PNG,corruptPng),'PNG invalid CRC');
@@ -95,7 +130,7 @@ clearLimits();
 assert.equal((await photo(a,'image/svg+xml',utf8('<svg/>'))).status,400);
 assert.equal((await photo(a,'image/png',bytes.JPEG)).status,400);
 assert.equal((await photo(a,'image/png',bytes.BIGPNG)).status,400);
-assert.equal((await photo(a,'image/png',Buffer.alloc(512*1024+1))).status,413);
+assert.equal((await photo(a,'image/png',Buffer.alloc(MAX_AVATAR+1))).status,413);
 assert.equal((await photo(a,'image/png',utf8('<html>unsafe</html>'))).status,400);
 assert.equal((await photo(a,'image/png; charset=utf-8',bytes.PNG)).status,400);
 clearLimits();

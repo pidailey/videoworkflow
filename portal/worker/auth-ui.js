@@ -3,13 +3,14 @@
 export const authMarkup=`<main class="auth-shell" id="auth">
  <section class="auth-box" id="auth-card" aria-labelledby="form-title" data-step="1">
    <div class="auth-heading" id="auth-heading">
-     <h1 id="form-title">Upload your auth key</h1>
+     <h1 id="form-title">Upload your Auth Key.</h1>
    </div>
    <form id="credentials">
-     <label for="auth-key">Auth key file</label>
+     <label for="auth-key">Auth Key:</label>
      <input type="file" id="auth-key" accept=".subhajitkey" aria-describedby="auth-key-help" required>
      <p class="hint" id="auth-key-help">Choose auth.subhajitkey from your private Drive folder.</p>
      <button class="primary" type="submit" id="submit" disabled>Authenticate</button>
+     <span id="auth-announcement" role="status" aria-live="polite"></span>
    </form>
    <form id="verification" hidden>
      <p id="verification-email" class="verification-copy"></p>
@@ -34,9 +35,11 @@ export const authCss=`#auth{overflow-x:clip;place-items:start center;padding:cla
 #auth #auth-key::file-selector-button{font:inherit;font-size:12px;font-weight:600;color:var(--text);background:#111;border:1px solid #414141;border-radius:6px;padding:6px 9px;margin-right:8px;cursor:pointer}
 #auth #auth-key[aria-invalid=true]{border-color:var(--danger)}
 #auth-key-help{margin:0;overflow-wrap:anywhere;font-size:13px;line-height:1.5;text-align:left}
-#auth .primary{justify-self:start;min-width:0;width:auto;height:42px;min-height:42px;margin:7px 0 0;padding:10px 17px;border-radius:999px;border-color:var(--yellow);background:var(--yellow);color:#000;font-size:13px;font-weight:600;line-height:1.3;transition:background .18s ease,border-color .18s ease,transform .18s ease}
-#auth .primary[data-verifying=true]{opacity:1;cursor:wait;animation:auth-button-in .22s ease both}
-@keyframes auth-button-in{from{opacity:.55}to{opacity:1}}
+#auth .primary{position:relative;justify-self:start;min-width:0;width:116px;height:42px;min-height:42px;margin:7px 0 0;padding:10px 17px;border-radius:999px;border-color:var(--yellow);background:var(--yellow);color:#000;font-size:13px;font-weight:600;line-height:1.3;transition:width .25s cubic-bezier(.22,.8,.25,1),background .18s ease,border-color .18s ease,transform .18s ease}
+#auth .primary[data-verifying=true]{opacity:1;cursor:wait;width:42px;padding:0}
+#auth .primary[data-verifying=true]::after{content:"";position:absolute;top:50%;left:50%;width:18px;height:18px;box-sizing:border-box;border:2px solid #0003;border-top-color:#000;border-radius:50%;transform:translate(-50%,-50%);animation:auth-spin .8s linear infinite}
+@keyframes auth-spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+#auth-announcement{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #auth .primary:hover:not(:disabled){background:var(--primary-hover);border-color:var(--primary-hover)}
 #auth .primary:active:not(:disabled){transform:translateY(1px)}
 #auth .verification-copy{text-align:left;line-height:1.6;margin:0 0 2px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
@@ -51,14 +54,14 @@ export const authCss=`#auth{overflow-x:clip;place-items:start center;padding:cla
 #auth .otp-note{margin:1px 0 0;font-size:13px;text-align:left}
 #auth #status{margin:14px 0 0;padding:0;border:0;background:transparent;font-size:13px;text-align:left}
 #auth #status[data-error=true]{color:var(--danger)}
-@media(max-width:760px){#auth{padding:28px 15px 32px}#auth .auth-heading{padding:0 0 20px}#auth .auth-box form{padding:0;gap:12px}#auth #auth-key,#auth .primary{height:44px;min-height:44px}#auth .otp-boxes input{height:44px}#auth #status{margin:14px 0 0}}
-@media(prefers-reduced-motion:reduce){#auth .auth-box,.otp-boxes.invalid{animation:none}#auth .otp-boxes.invalid input,#auth .primary[data-verifying=true]{animation:none}#auth .otp-boxes input,#auth .primary{transition:none}#auth .primary:active:not(:disabled){transform:none}}
+@media(max-width:760px){#auth{padding:28px 15px 32px}#auth .auth-heading{padding:0 0 20px}#auth .auth-box form{padding:0;gap:12px}#auth #auth-key,#auth .primary{height:44px;min-height:44px}#auth .primary[data-verifying=true]{width:44px}#auth .otp-boxes input{height:44px}#auth #status{margin:14px 0 0}}
+@media(prefers-reduced-motion:reduce){#auth .auth-box,.otp-boxes.invalid{animation:none}#auth .otp-boxes.invalid input,#auth .primary[data-verifying=true]::after{animation:none}#auth .otp-boxes input,#auth .primary{transition:none}#auth .primary:active:not(:disabled){transform:none}}
 `;
 
 // Stringified into the served app, so all helpers and state are local to this
 // function. Token and OTP data never enter durable client storage or URLs.
 export function createPortalAuth({$,request,message,onSuccess,transitionView}){
- const file=$('auth-key'),submit=$('submit'),credentials=$('credentials'),verification=$('verification'),boxes=$('otp-boxes');
+ const file=$('auth-key'),submit=$('submit'),announcement=$('auth-announcement'),credentials=$('credentials'),verification=$('verification'),boxes=$('otp-boxes');
  const digits=Array.from({length:6},(_,i)=>$('otp-'+i)),card=$('auth-card'),heading=$('auth-heading');
  let ready=null,busy=false,selected=false,challenge=null,epoch=0,selection=0;
  const exactName='auth.subhajitkey';
@@ -66,8 +69,13 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
   file.disabled=busy;
   submit.disabled=busy||ready!==true||!selected;
   for(const input of digits)input.disabled=busy;
-  const verifying=busy&&!credentials.hidden;submit.textContent=verifying?'Verifying your auth key…':'Authenticate';
-  if(verifying)submit.setAttribute('data-verifying','true');else submit.removeAttribute('data-verifying');
+  const verifying=busy&&!credentials.hidden;
+  if(verifying){
+   submit.textContent='';submit.setAttribute('data-verifying','true');submit.setAttribute('aria-label','Verifying your auth key');submit.setAttribute('aria-busy','true');
+   if(!announcement.textContent)announcement.textContent='Verifying your auth key';
+  }else{
+   submit.textContent='Authenticate';submit.removeAttribute('data-verifying');submit.removeAttribute('aria-label');submit.removeAttribute('aria-busy');announcement.textContent='';
+  }
  }
  function invalidFile(text){selected=false;file.value='';file.setAttribute('aria-invalid','true');message(text,true);controls()}
  async function deriveProof(key,salt,scheme){
@@ -98,7 +106,7 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
  function clearCode(){for(const input of digits)input.value='';boxes.classList.remove('invalid');for(const input of digits)input.removeAttribute('aria-invalid')}
  function reset(){
   stopAuthMotion();stage(1);epoch++;selection++;challenge=null;selected=false;busy=false;file.value='';file.removeAttribute('aria-invalid');clearCode();
-  $('verification-email').textContent='';$('form-title').textContent='Upload your auth key';
+  $('verification-email').textContent='';$('form-title').textContent='Upload your Auth Key.';
   document.title='Authenticate · Pidailey Workflow';credentials.hidden=false;verification.hidden=true;
   message(ready===false?'Auth token verification is not available yet. Please check back later.':'');controls();
  }

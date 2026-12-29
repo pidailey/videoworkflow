@@ -1,5 +1,6 @@
 // Structural image checks shared by the private own-profile and run-scoped photo endpoints.
-const MAX_AVATAR=512*1024,MAX_DIMENSION=2048;
+export const MAX_AVATAR=1024*1024;
+const MAX_DIMENSION=2048;
 const validDimensions = (width,height) => Number.isInteger(width) && Number.isInteger(height) && width>0 && height>0 && width<=MAX_DIMENSION && height<=MAX_DIMENSION;
 function ascii(b,i,n){return String.fromCharCode(...b.subarray(i,i+n))}
 function be16(b,i){return (b[i]<<8)|b[i+1]}

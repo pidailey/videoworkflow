@@ -1,8 +1,8 @@
 import {currentAccount,json,limit,portalReady} from './auth.js';
-import {validAvatar,storedBytes} from './profile-image.js';
+import {MAX_AVATAR,validAvatar,storedBytes} from './profile-image.js';
 export {validAvatar} from './profile-image.js';
 
-const MAX_AVATAR = 512 * 1024, MAX_PROFILE_BYTES = 1024;
+const MAX_PROFILE_BYTES = 1024;
 const AVATAR_BUDGET = 32 * 1024 * 1024;
 const TYPES = new Set(['image/jpeg','image/png','image/webp']);
 const ownHeaders = {'cross-origin-resource-policy':'same-origin','cache-control':'private, no-store'};
