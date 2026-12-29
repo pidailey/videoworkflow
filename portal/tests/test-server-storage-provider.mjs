@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact} from '../worker/server-storage-provider.js';
+import {createHash} from 'node:crypto';
+const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
+const scope={pipeline:'video',run:'run1',creation_instance:'a'.repeat(32)};
+const FOLDER='application/vnd.google-apps.folder';
+const fm=(id,name,parent,description='')=>({id,name,mimeType:FOLDER,parents:[parent],description,ownedByMe:true,shared:false,trashed:false});
+const rootMarker=name=>'Pidailey dedicated server storage v1: '+name;
+const files=new Map([['root',fm('myroot','root','none')],['top',fm('top','pidailey-server','myroot',rootMarker('pidailey-server'))],['runs',fm('runs','run','top',rootMarker('run'))],['assets',fm('assets','user_assets','top',rootMarker('user_assets'))],['temps',fm('temps','temporary','top',rootMarker('temporary'))]]);
+let owner='owner',usage='100',limit='15000000000',extraACL=false,mutations=0,quotaMissing=false,seq=0,stageSeq=0,wrongHash=false;
+const staged=new Map(),contents=new Map();
+const sessions=new Map();let sessionSeq=0,uploadedChunks=0,hostileLocation=false;
+const hash=(x,k)=>createHash(k).update(x).digest('hex');
+const signed=key=>'https://bucket.s3.amazonaws.com/'+key+'?X-Amz-Date='+new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')+'&X-Amz-Expires=900&X-Amz-Signature=fake';
+const result=(status,data)=>Response.json({status,data});
+async function fetcher(url,opts){
+ if(new URL(url).hostname==='www.googleapis.com'){
+  assert.equal(opts.method,'PUT');assert.equal(opts.redirect,'manual');assert.equal(opts.headers['x-api-key'],undefined);assert.equal(opts.headers.Authorization,undefined);
+  const session=sessions.get(new URL(url).searchParams.get('upload_id'));assert.ok(session);const h=opts.headers['Content-Range'];
+  if(h.startsWith('bytes */')){assert.equal(h,'bytes */'+session.size);assert.equal(opts.body.length,0);return session.offset===session.size?new Response('{}',{status:200}):new Response(null,{status:308,headers:session.offset?{Range:'bytes=0-'+(session.offset-1)}:{}});}
+  const m=/^bytes (\d+)-(\d+)\/(\d+)$/.exec(h);assert.ok(m);assert.equal(Number(m[1]),session.offset);assert.equal(Number(m[3]),session.size);assert.equal(Number(m[2])-Number(m[1])+1,opts.body.length);assert.equal(Number(opts.headers['Content-Length']),opts.body.length);
+  uploadedChunks++;session.bytes.set(opts.body,session.offset);session.offset+=opts.body.length;
+  if(session.offset===session.size){const x=session.metadata;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(session.size),sha256Checksum:hash(session.bytes,'sha256'),md5Checksum:hash(session.bytes,'md5')});return new Response('{}',{status:200});}
+  return new Response(null,{status:308,headers:{Range:'bytes=0-'+(session.offset-1)}});
+ }
+ if(new URL(url).hostname==='bucket.s3.amazonaws.com'){const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);if(opts.method==='PUT'){staged.set(key,new Uint8Array(opts.body));return new Response(null,{status:200});}return new Response(contents.get(key.split('/').at(-1)));}
+ assert.equal(new URL(url).hostname,'backend.composio.dev');assert.equal(opts.headers['x-api-key'],env.SERVER_DRIVE_COMPOSIO_API_KEY);
+ if(url.includes('connected_accounts'))return Response.json({items:[{id:'ca_test',user_id:'server',toolkit:{slug:'googledrive'},auth_config:{id:'ac_test'},account_type:'PRIVATE',status:'ACTIVE'}]});
+ if(url.includes('/files/upload/request')){const b=JSON.parse(opts.body);assert.equal(b.tool_slug,'GOOGLEDRIVE_RESUMABLE_UPLOAD');assert.match(b.md5,/^[a-f0-9]{32}$/);const key='stage/'+(++stageSeq);return Response.json({key,type:'new',metadata:{storage_backend:'s3'},new_presigned_url:signed(key)});}
+ if(url.endsWith('/GOOGLEDRIVE_RESUMABLE_UPLOAD')){const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');const x=b.arguments.metadata,bytes=staged.get(b.arguments.file_to_upload.s3key);assert.ok(bytes);mutations++;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(bytes.length),sha256Checksum:wrongHash?'0'.repeat(64):hash(bytes,'sha256'),md5Checksum:hash(bytes,'md5')});contents.set(x.id,bytes);return Response.json({successful:true,data:{id:x.id}});}
+ const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');assert.equal(b.user_id,'server');const u=new URL(b.endpoint);assert.equal(u.hostname,'www.googleapis.com');const path=u.pathname;
+ if(path==='/upload/drive/v3/files'){assert.equal(b.method,'POST');assert.equal(u.searchParams.get('uploadType'),'resumable');const headers=Object.fromEntries(b.parameters.map(x=>[x.name,x.value]));assert.equal(headers['Content-Type'],'application/json; charset=UTF-8');assert.equal(headers['X-Upload-Content-Type'],b.body.mimeType);const size=Number(headers['X-Upload-Content-Length']);const id='upload_id_'+(++sessionSeq);sessions.set(id,{size,offset:0,bytes:new Uint8Array(size),metadata:b.body});return Response.json({status:200,headers:{location:hostileLocation?'https://malicious.example/upload_id='+id:'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id='+id}});}
+ if(path.endsWith('/about'))return result(200,{user:{permissionId:owner},storageQuota:{...(quotaMissing?{}:{limit}),usage}});
+ if(path.endsWith('/generateIds')){const n=Number(u.searchParams.get('count'));return result(200,{ids:Array.from({length:n},()=>++seq===1?'fresh':'id'+seq)});}
+ if(path.endsWith('/permissions')){const f=files.get(path.split('/').at(-2));if(b.method==='POST'){assert.deepEqual(b.body,{type:'anyone',role:'reader',allowFileDiscovery:false});f.shared=true;return result(200,{id:'public'});}return result(200,{permissions:[{id:'owner',type:'user',role:'owner'},...(extraACL?[{id:'public',type:'anyone',role:'reader'}]:f?.shared?[{id:'public',type:'anyone',role:'reader',allowFileDiscovery:false}]:[])]});}
+ if(path==='/drive/v3/files'&&b.method==='GET'){const query=u.searchParams.get('q');return result(200,{files:[...files.values()].filter(x=>query.includes("'"+x.parents[0]+"' in parents")&&query.includes("name = '"+x.name+"'")&&!x.trashed)});}
+ if(path==='/drive/v3/files'&&b.method==='POST'){mutations++;const x=b.body;if(files.has(x.id))return result(409,{error:{code:409}});files.set(x.id,fm(x.id,x.name,x.parents[0],x.description));return result(200,{id:x.id});}
+ const id=path.split('/').at(-1),f=files.get(id);if(!f)return result(404,{error:{code:404}});
+ if(u.searchParams.get('alt')==='media')return Response.json({status:200,binary_data:{size:contents.get(id).length,url:signed('download/'+id)}});
+ if(b.method==='PATCH'){mutations++;assert.deepEqual(b.body,{trashed:true});f.trashed=true;return result(200,{id,trashed:true});}return result(200,f);
+}
+assert.deepEqual(await serverStorageIdentity({},fetcher),{ready:false});
+const identity=await serverStorageIdentity(env,fetcher);assert.equal(identity.ready,true);assert.match(identity.identity,/^[a-f0-9]{64}$/);assert.equal(identity.limitBytes,15000000000);assert.equal(identity.usageBytes,100);
+const args={expectedIdentity:identity.identity};const run=(verb,more={})=>serverStorageRun(env,scope,verb,{...args,...more},fetcher);
+assert.equal((await run('prepare')).state,'missing');assert.equal((await run('reserve')).folderId,'fresh');assert.equal((await run('inspect',{folderId:'fresh'})).state,'missing');
+await assert.rejects(()=>run('create',{folderId:'fresh',expectedIdentity:'0'.repeat(64)}));assert.equal(mutations,0);
+await assert.rejects(()=>run('trash',{folderId:'top'}));await assert.rejects(()=>run('create',{folderId:'fresh',arbitrary:'x'}));assert.equal(mutations,0);
+assert.equal((await run('create',{folderId:'fresh'})).state,'ready');assert.equal((await run('create',{folderId:'fresh'})).state,'ready');assert.equal(mutations,1);
+assert.equal((await run('prepare')).folderId,'fresh');assert.equal((await run('inspect',{folderId:'fresh'})).state,'ready');
+await assert.rejects(()=>serverStorageRun(env,{...scope,run:'different'},'trash',{...args,folderId:'fresh'},fetcher));assert.equal(mutations,1);
+files.get('fresh').shared=true;await assert.rejects(()=>run('trash',{folderId:'fresh'}));files.get('fresh').shared=false;
+assert.equal((await run('trash',{folderId:'fresh'})).state,'trashed');assert.equal((await run('trash',{folderId:'fresh'})).state,'trashed');assert.equal(mutations,2);
+owner='wrong';assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});await assert.rejects(()=>run('reserve'));owner='owner';extraACL=true;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});extraACL=false;
+quotaMissing=true;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});quotaMissing=false;usage=limit;assert.equal((await serverStorageIdentity(env,fetcher)).availableBytes,0);await assert.rejects(()=>run('reserve'));assert.equal(mutations,2);
+console.log('Dedicated storage identity, scope, quotas, ACL, exact generated folder lifecycle and idempotency verified.');
+usage='100';const second=(await run('reserve')).folderId;await run('create',{folderId:second});
+const layout=(await run('reserveLayout',{folderId:second})).layout;
+assert.deepEqual(Object.keys(layout),['thumbnails','captions','packages','videos','temporary','manifest']);
+assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'missing');
+assert.equal((await run('createLayout',{folderId:second,layout})).state,'ready');assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'ready');
+const saved=mutations;await run('createLayout',{folderId:second,layout});assert.equal(mutations,saved);
+const manifest=JSON.parse(new TextDecoder().decode(contents.get(layout.manifest)));assert.equal(manifest.creation_instance,scope.creation_instance);assert.equal(manifest.run,scope.run);
+const accountId='a'.repeat(22),profile=(verb,more={})=>serverStorageProfile(env,{accountId},verb,{...args,...more},fetcher);
+assert.equal((await profile('prepare')).state,'missing');const folderId=(await profile('reserve')).folderId;await profile('create',{folderId});assert.equal((await profile('inspect',{folderId})).state,'ready');
+const bytes=new TextEncoder().encode('{"displayName":"Synthetic"}'),sha256=hash(bytes,'sha256');const obj={folderId,kind:'profile',revision:1,sha256,size:bytes.length,mime:'application/json'};const fileId=(await profile('reserve-object',obj)).fileId;
+await assert.rejects(()=>profile('put-object',{...obj,fileId,bytes:new Uint8Array(bytes.length)}));assert.equal((await profile('put-object',{...obj,fileId,bytes})).state,'ready');assert.deepEqual((await profile('get-object',{...obj,fileId})).bytes,bytes);
+const n=mutations;await profile('put-object',{...obj,fileId,bytes});assert.equal(mutations,n);
+await assert.rejects(()=>serverStorageProfile(env,{accountId:'b'.repeat(22)},'get-object',{...args,...obj,fileId},fetcher));
+const badId=(await profile('reserve-object',{...obj,revision:2})).fileId;wrongHash=true;await assert.rejects(()=>profile('put-object',{...obj,revision:2,fileId:badId,bytes}));wrongHash=false;
+console.log('Private per-run layout/actual manifest, immutable profile object put/get, exact hashes and cross-user isolation verified.');
+const large=new Uint8Array(1024*1024+123);large.fill(23);const artifactArgs={folderId:second,containerId:layout.videos,kind:'videos',name:'output.mp4',mime:'video/mp4',size:large.length,sha256:hash(large,'sha256'),md5:hash(large,'md5'),publicSafe:true};
+const artifact=(verb,more={})=>serverStorageArtifact(env,scope,verb,{...args,...more},fetcher);
+await assert.rejects(()=>artifact('reserve',artifactArgs));assert.equal(sessionSeq,0);env.SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED='1';
+await assert.rejects(()=>artifact('reserve',{...artifactArgs,containerId:layout.temporary}));
+const artifactId=(await artifact('reserve',artifactArgs)).fileId;
+hostileLocation=true;await assert.rejects(()=>artifact('start',{...artifactArgs,fileId:artifactId}));hostileLocation=false;
+const start=await artifact('start',{...artifactArgs,fileId:artifactId});assert.equal(start.fileId,artifactId);assert.equal(start.offset,0);assert.ok(start.expiresAt>Date.now());assert.ok(!JSON.stringify(start).includes('googleapis.com'));assert.match(start.receipt,/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+const receipt=start.receipt;await assert.rejects(()=>artifact('chunk',{receipt,offset:0,bytes:new Uint8Array(1024*1024+1)}));await assert.rejects(()=>artifact('chunk',{receipt,offset:0,bytes:new Uint8Array(1)}));await assert.rejects(()=>artifact('chunk',{receipt,offset:0,bytes:large.slice(0,1024*1024),extra:true}));assert.equal(uploadedChunks,0);
+await assert.rejects(()=>artifact('inspect',{receipt:receipt.slice(0,-3)+'AAA'}));await assert.rejects(()=>serverStorageArtifact(env,{...scope,run:'different'},'inspect',{...args,receipt},fetcher));
+assert.deepEqual(await artifact('inspect',{receipt}),{identity:identity.identity,fileId:artifactId,state:'pending',offset:0});
+assert.equal((await artifact('chunk',{receipt,offset:0,bytes:large.slice(0,1024*1024)})).offset,1024*1024);assert.equal(uploadedChunks,1);
+assert.equal((await artifact('chunk',{receipt,offset:0,bytes:large.slice(0,1024*1024)})).offset,1024*1024);assert.equal(uploadedChunks,1);
+await assert.rejects(()=>artifact('finalize',{receipt}));
+assert.equal((await artifact('chunk',{receipt,offset:1024*1024,bytes:large.slice(1024*1024)})).state,'complete');assert.equal(uploadedChunks,2);
+const finalized=await artifact('finalize',{receipt});assert.equal(finalized.state,'ready');assert.equal(finalized.viewLink,'https://drive.google.com/open?id='+artifactId);assert.equal((await artifact('finalize',{receipt})).viewLink,finalized.viewLink);assert.equal(files.get(layout.videos).shared,false);
+await assert.rejects(()=>artifact('reserve',{...artifactArgs,size:512*1024*1024+1}));await assert.rejects(()=>artifact('reserve',{...artifactArgs,kind:'temporary',containerId:layout.temporary}));
+console.log('Private native resumable transport, strict Location, encrypted receipt, bounded chunks, status resume and exact viewer ACL verified synthetically.');

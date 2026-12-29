@@ -11,7 +11,7 @@ import {MAX_AVATAR,sharedAvatarBytes,storedBytes} from '../worker/profile-image.
 const fixtureOwner=p=>createHash('sha256').update('fixture-owner:'+p).digest('hex');
 const origin='https://workflow.example.test',raw=new DatabaseSync(':memory:');
 raw.exec('PRAGMA foreign_keys=ON');
-for(const file of ['0010_key_auth.sql'])raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+for(const file of ['0010_key_auth.sql','0019_server_profiles.sql'])raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
 let afterRead=null,beforeRun=null;
 function binding(raw){return {prepare(sql){const make=(params=[])=>({
  bind(...p){return make(p)},
@@ -162,9 +162,9 @@ assert.equal((await photo(d,'image/png',bytes.PNG)).status,403);
 await checkProfile(d,{username:'Original',hasAvatar:false});
 
 // Race: revision changes after private row read; do not send the stale profile.
-afterRead=sql=>{if(sql.includes('SELECT username, avatar_mime')){afterRead=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
+afterRead=sql=>{if(sql.includes('AS legacy_has_avatar')&&!sql.includes('AS legacy_avatar_bytes')){afterRead=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
 assert.equal((await call('/api/profile',{session:c})).status,403);
-afterRead=sql=>{if(sql.includes('SELECT avatar_mime,avatar_bytes')){afterRead=null;raw.prepare("UPDATE portal_key_accounts SET status='revoked',revision=revision+1 WHERE id=?").run('C'.repeat(22))}};
+afterRead=sql=>{if(sql.includes('AS legacy_avatar_bytes')){afterRead=null;raw.prepare("UPDATE portal_key_accounts SET status='revoked',revision=revision+1 WHERE id=?").run('C'.repeat(22))}};
 assert.equal((await call('/api/profile/avatar',{session:c})).status,403);
 assert.equal((await call('/api/profile/avatar',{session:c})).status,401);
 assert.equal((await setName(c,{username:'Revoked'})).status,401);

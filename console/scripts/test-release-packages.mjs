@@ -55,7 +55,7 @@ try{
  assert.deepEqual([...source(portalOut).values()],[...originals[1].values()]);
  const con=await load(consoleOut,'index.js'),port=await load(portalOut,'index.js');
  assert.equal(typeof con.default.fetch,'function');assert.equal(typeof port.default.fetch,'function');
- assert.equal(typeof con.WorkflowSharedRuns,'function');
+ assert.equal(typeof con.WorkflowSharedRuns,'function');assert.equal(typeof con.ArtifactRunResolver,'function');
 
  const consoleClient=(await load(consoleOut,'studio-client.js')).client;
  const portalClient=(await load(portalOut,'page.js')).client;

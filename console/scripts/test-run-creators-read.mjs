@@ -119,7 +119,7 @@ assert.equal((await creatorRunAvatar(env,scope,async()=>false,responder)).status
 const image=creatorAvatarResponse(await creatorRunAvatar(env,scope,async()=>true,responder));
 assert.equal(image.status,200);assert.equal(image.headers.get('cache-control'),'private, no-store');assert.equal(image.headers.get('cross-origin-resource-policy'),'same-origin');assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
 let checks=0;assert.equal((await creatorRunAvatar(env,scope,async()=>++checks===1,responder)).status,403);
-afterRead=sql=>{if(sql.includes('p.avatar_bytes FROM')){afterRead=null;db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=?').run(now,creator)}};
+afterRead=sql=>{if(sql.includes('END AS avatar_bytes')){afterRead=null;db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=?').run(now,creator)}};
 assert.equal((await creatorRunAvatar(env,scope,async()=>true,responder)).status,404);
 assert.deepEqual(await projectRunCreator(binding,member),{kind:'portal',username:'Current',avatar_url:null,profile_revision:5});
 assert.deepEqual({...versions()},{profile_revision:5,avatar_revision:4});

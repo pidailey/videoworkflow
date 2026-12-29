@@ -12,6 +12,7 @@ const HEX40=/^[a-f0-9]{40}$/;
 const FOLDER='application/vnd.google-apps.folder';
 const ORIGIN='https://backend.composio.dev/api/v3.1/tools/execute/';
 const allowed=new Set(['GOOGLEDRIVE_GET_ABOUT','GOOGLEDRIVE_GET_FILE_METADATA','GOOGLEDRIVE_LIST_PERMISSIONS','GOOGLEDRIVE_FIND_FILE','GOOGLEDRIVE_CREATE_FILE','GOOGLEDRIVE_CREATE_PERMISSION','GOOGLEDRIVE_TRASH_FILE']);
+import {flushPointerOutbox} from './pointer-outbox.js';
 const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(a)))),v=>v.toString(16).padStart(2,'0')).join('');
 const leaseToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
 const epoch=()=>Math.floor(Date.now()/1000);
@@ -151,7 +152,139 @@ async function operate(env,raw,trash,fetcher=fetch,dependency={}){
   await db.prepare("UPDATE creator_run_drive SET lease_token=NULL,lease_until=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=?").bind(uncertainWrite?epoch()+180:0,s.pipeline,s.run,s.creation_instance,lease).run();
  }
 }
-export const ensureCreatorRunFolder=(env,s,fetcher=fetch)=>operate(env,s,false,fetcher);
-export const trashCreatorRunFolder=(env,s,fetcher=fetch)=>operate(env,s,true,fetcher);
+// Choose a storage mode from durable evidence before any provider call.
+// Historical creator-owned receipts stay explicitly legacy; an already
+// reserved central generation is never silently recreated on a user account.
+const centralEnabled=env=>env.SERVER_DRIVE_STORAGE_ENABLED==='true';
+// This marker describes committed healthy progress, not authorization. Only
+// the existing authenticated human lifecycle route may consume the exact
+// repair body; every follow-up rechecks current head, revision and creator.
+const healthyPending=()=>({ready:false,continuationRequired:true});
+export function healthyDriveContinuation(q,pipeline,run,creation_instance,expected_head,expected_revision){
+ if(q?.ready!==false||q.continuationRequired!==true||!ID.test(pipeline||'')||!(pipeline==='video'?NATIVE_RUN:ID).test(run||'')||!HEX32.test(creation_instance||'')||!HEX40.test(expected_head||'')||!Number.isSafeInteger(expected_revision)||expected_revision<1)return {};
+ return {drive_pending_reason:'continuation_required',drive_continuation:{action:'repair-drive',pipeline,run,creation_instance,expected_head,expected_revision,confirmed:true,public_safe:true,quote:'Repair Drive '+pipeline+'/'+run}};
+}
+const layoutKeys=['thumbnails','captions','packages','videos','temporary','manifest'];
+function exactLayout(value,folder){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==layoutKeys.length||!layoutKeys.every(k=>Object.hasOwn(value,k)&&DRIVE_ID.test(value[k]||'')&&value[k]!==folder)||new Set(Object.values(value)).size!==layoutKeys.length)return null;return Object.fromEntries(layoutKeys.map(k=>[k,value[k]]))}
+const centralRecord=(db,s)=>db.prepare('SELECT * FROM server_run_drive WHERE pipeline=? AND run=? AND creation_instance=?').bind(s.pipeline,s.run,s.creation_instance).first();
+async function storageReceipt(env,s){
+ let central=null;try{central=await centralRecord(env.DB,s)}catch(e){if(centralEnabled(env)||!/no such table: server_run_drive/i.test(String(e?.message)))throw e;}
+ const legacy=await record(env.DB,s);if(central&&legacy)throw err();
+ return {central,legacy};
+}
+export async function creatorRunStorageStatus(env,s){
+ try{const {central,legacy}=await storageReceipt(env,s),r=central||legacy;return r?.creator_id===s.creator_id?r.status:null}catch{return null}
+}
+// Pin the exact creation commit before publishing a verified ownership
+// receipt. This is metadata only, independent of current provider/grant
+// availability. A subsequent revocation cannot make repair choose legacy.
+export async function pinCentralRunCreation(env,s){
+ if(!centralEnabled(env))return;
+ if(!s||!ID.test(s.pipeline||'')||!(s.pipeline==='video'?NATIVE_RUN:ID).test(s.run||'')||!HEX32.test(s.creation_instance||'')||!HEX64.test(s.creator_id||'')||!HEX40.test(s.source_head||''))throw err();
+ const db=env.DB,params=[s.pipeline,s.run,s.creation_instance];
+ await db.prepare("INSERT OR IGNORE INTO server_run_drive(pipeline,run,creation_instance,creator_id,source_head,created,updated) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM creator_run_drive WHERE pipeline=? AND run=? AND creation_instance=?)").bind(...params,s.creator_id,s.source_head,epoch(),epoch(),...params).run();
+ const row=await centralRecord(db,s);
+ if(!row||row.creator_id!==s.creator_id||row.source_head!==s.source_head||await record(db,s))throw err();
+}
+// Central-only fence: consolidate same-DB registration, journal and legacy
+// exclusion into one read; separately retain the canonical live grant check
+// and exact cross-DB creator/tombstone proof. Legacy path remains unchanged.
+async function centralSnapshot(env,s,trash){
+ const params=[s.pipeline,s.run,s.creation_instance];
+ const r=await env.DB.prepare("SELECT k.email AS registered_email,k.folder_id AS registered_root,k.key_file_id AS registered_key,k.created AS registered_created,c.* FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email AND m.mode='full' LEFT JOIN server_run_drive c ON c.pipeline=? AND c.run=? AND c.creation_instance=? WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 AND NOT EXISTS(SELECT 1 FROM creator_run_drive l WHERE l.pipeline=? AND l.run=? AND l.creation_instance=?)").bind(...params,s.profile,...params).first();
+ if(!r||!DRIVE_ID.test(r.registered_root||'')||!DRIVE_ID.test(r.registered_key||'')||r.registered_root===r.registered_key||typeof r.registered_email!=='string'||r.registered_created!==s.key_created)throw err();
+ const email=r.registered_email.toLowerCase(),live=await workflowKeyGrant(env,{profile:s.profile,email,keyCreated:r.registered_created});if(live?.access!=='full')throw err();
+ const creator=await digest(['workflow-run-creator-v1',r.registered_root,email]);
+ if(live.ownerRef!==creator)throw err(); // reject root rebind between the two exact reads
+ const proof=await env.WORKFLOW_DB.prepare("SELECT o.creator_id,o.creation_commit,d.creator_id AS deletion_creator,d.deletion_commit FROM run_ownership o LEFT JOIN run_ownership_deletions d ON d.pipeline=o.pipeline AND d.run=o.run AND d.creation_instance=o.creation_instance WHERE o.pipeline=? AND o.run=? AND o.creation_instance=? AND o.status='verified'").bind(...params).first();
+ if(!HEX64.test(proof?.creator_id||'')||proof.creator_id!==creator||s.creator_id!==creator||!HEX40.test(proof.creation_commit||'')||(trash?(proof.deletion_creator!==creator||proof.deletion_commit!==s.source_head):proof.deletion_creator!==null))throw err();
+ return {reg:{email,creator,root:r.registered_root,key:r.registered_key},source:proof.creation_commit,row:r.pipeline?r:null};
+}
+async function centralOperate(env,s,trash,dependency={}){
+ const initial=await centralSnapshot(env,s,trash),{reg,source}=initial,db=env.DB;
+ const params=[s.pipeline,s.run,s.creation_instance],remoteScope={pipeline:s.pipeline,run:s.run,creation_instance:s.creation_instance};
+ // Reserve central mode even if the dedicated provider is temporarily down.
+ // An alternate user folder must not be created on retry or rollback.
+ if(!initial.row)await db.prepare("INSERT OR IGNORE INTO server_run_drive(pipeline,run,creation_instance,creator_id,source_head,created,updated) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM creator_run_drive WHERE pipeline=? AND run=? AND creation_instance=?)").bind(...params,reg.creator,source,epoch(),epoch(),...params).run();
+ let row=initial.row;
+ const same=r=>r&&r.creator_id===reg.creator&&r.source_head===source;
+ if(row&&!same(row))throw err();
+ if(row?.status==='trashed'){if(trash)return {trashed:true};throw err()}
+ if(!centralEnabled(env))throw err();
+ const rpc=dependency.serverStorage||env.WORKFLOW_DRIVE_PROVIDER;
+ if(typeof rpc?.serverStorageIdentity!=='function'||typeof rpc?.serverStorageRun!=='function')throw err();
+ const lease=leaseToken(),now=epoch(),lock=await db.prepare("UPDATE server_run_drive SET lease_token=?,lease_until=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND source_head=? AND lease_until<=? AND status<>'trashed' RETURNING creation_instance").bind(lease,now+180,now,...params,reg.creator,source,now).first();
+ if(!lock)throw err();
+ const current=async()=>{const x=await centralSnapshot(env,s,trash),live=x.reg,r=x.row;if(live.creator!==reg.creator||live.root!==reg.root||live.key!==reg.key||x.source!==source||!same(r)||r.lease_token!==lease||r.lease_until<=epoch())throw err();return r};
+ let uncertain=false;
+ try{
+  const identity=await rpc.serverStorageIdentity();
+  if(identity?.ready!==true||!HEX64.test(identity.identity||'')||!Number.isSafeInteger(identity.availableBytes)||identity.availableBytes<0)throw err();
+  const id=identity.identity;
+  row=await current();if(row.storage_identity&&row.storage_identity!==id)throw err();
+  if(!row.storage_identity){const q=await db.prepare("UPDATE server_run_drive SET storage_identity=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=? AND lease_until>? AND storage_identity IS NULL RETURNING creation_instance").bind(id,epoch(),...params,lease,epoch()).first();if(!q)throw err()}
+  const invoke=async(verb,args={})=>{const r=await current();if(r.storage_identity!==id)throw err();const value=await rpc.serverStorageRun(remoteScope,verb,{...args,expectedIdentity:id});if(value?.identity!==id)throw err();return value};
+  const ready=(v,state,folder)=>v?.state===state&&v.folderId===folder;
+  const persist=async(status)=>{const r=await current();if(r.storage_identity!==id)throw err();const q=await db.prepare("UPDATE server_run_drive SET status=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND source_head=? AND storage_identity=? AND lease_token=? AND lease_until>? RETURNING creation_instance").bind(status,epoch(),...params,reg.creator,source,id,lease,epoch()).first();if(!q)throw err();if(r.status!==status)await flushPointerOutbox(env,db,'console')};
+  // Exactly one bounded durable creation phase per invocation. The existing
+  // lifecycle API exposes ready:false as Drive pending/explicit repair. No
+  // new generated IDs are allocated on repair or unknown acknowledgement.
+  let folder=row.folder_id;
+  if(!folder){
+   const seen=await invoke('prepare');if(seen?.state!=='missing'||seen.folderId!==undefined)throw err(); // no unsolicited adoption
+   if(trash){if(row.create_attempted)throw err();await persist('trashed');return {trashed:true}}
+   if(identity.availableBytes===0)throw err();
+   const reserved=await invoke('reserve');if(!DRIVE_ID.test(reserved?.folderId||''))throw err();folder=reserved.folderId;
+   await current();const q=await db.prepare("UPDATE server_run_drive SET folder_id=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND lease_token=? AND lease_until>? AND folder_id IS NULL RETURNING creation_instance").bind(folder,epoch(),...params,id,lease,epoch()).first();if(!q)throw err();
+   return healthyPending();
+  }
+  const observed=await invoke('inspect',{folderId:folder});
+  if(trash){
+   if(ready(observed,'trashed',folder)){await persist('trashed');return {trashed:true}}
+   if(observed?.state==='missing'&&(!observed.folderId||observed.folderId===folder)&&!row.create_attempted){await persist('trashed');return {trashed:true}}
+   if(!ready(observed,'ready',folder))throw err();
+   uncertain=true;const removed=await invoke('trash',{folderId:folder});if(!ready(removed,'trashed',folder))throw err();
+   const confirmed=await invoke('inspect',{folderId:folder});if(!ready(confirmed,'trashed',folder))throw err();await persist('trashed');uncertain=false;return {trashed:true}
+  }
+  if(!ready(observed,'ready',folder)){
+   if(observed?.state!=='missing'||observed.folderId!==undefined&&observed.folderId!==folder||row.create_attempted||identity.availableBytes===0)throw err();
+   // An unknown create response is read back, not replayed. The exact reserved
+   // ID can be inspected after lease expiry; no second mutation on ambiguity.
+   await current();const q=await db.prepare("UPDATE server_run_drive SET create_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND create_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err();
+   uncertain=true;const created=await invoke('create',{folderId:folder});if(!ready(created,'ready',folder))throw err();
+   await current();uncertain=false;return healthyPending(); // exact provider readback already verified, next repair observes again
+  }
+  // Folder readback alone is insufficient: the fixed private artifact
+  // layout and actual run-details manifest must have verified readback.
+  let layout=row.layout_json?exactLayout(JSON.parse(row.layout_json),folder):null;
+  if(row.layout_json&&!layout)throw err();
+  if(!layout){
+   if(identity.availableBytes===0)throw err();const reserved=await invoke('reserveLayout',{folderId:folder});
+   if(reserved?.folderId!==folder||!(layout=exactLayout(reserved.layout,folder)))throw err();
+   await current();const q=await db.prepare("UPDATE server_run_drive SET layout_json=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND layout_json IS NULL RETURNING creation_instance").bind(JSON.stringify(layout),epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err();
+   return healthyPending();
+  }
+  const layoutArgs={folderId:folder,layout},layoutCheck=v=>v?.folderId===folder&&JSON.stringify(exactLayout(v.layout,folder))===JSON.stringify(layout);
+  let layoutState=await invoke('inspectLayout',layoutArgs);if(!layoutCheck(layoutState))throw err();
+  if(layoutState.state!=='ready'){
+   if(!['missing','partial'].includes(layoutState.state)||identity.availableBytes===0)throw err();
+   row=await current();
+   if(!row.layout_attempted){const q=await db.prepare("UPDATE server_run_drive SET layout_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND layout_json=? AND layout_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch(),JSON.stringify(layout)).first();if(!q)throw err()}
+   // Layout repair is idempotent only on these immutable IDs. Provider
+   // reads each exact child first and creates only a verified missing ID;
+   // a conflict must read back the same marker/content, not allocate another.
+   uncertain=true;const result=await invoke('createLayout',layoutArgs);if(!layoutCheck(result)||result.state!=='ready')throw err();
+   await current();uncertain=false;return healthyPending();
+  }
+  await persist('active');uncertain=false;return {ready:true}; // private folder, no public link
+ }finally{await db.prepare("UPDATE server_run_drive SET lease_token=NULL,lease_until=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=?").bind(uncertain?epoch()+180:0,...params,lease).run()}
+}
+async function operateStorage(env,raw,trash,fetcher=fetch,dep={}){
+ const s=scope(raw),{central,legacy}=await storageReceipt(env,s);
+ if(central||!legacy&&centralEnabled(env))return centralOperate(env,s,trash,dep);
+ return operate(env,s,trash,fetcher,dep)
+}
+export const ensureCreatorRunFolder=(env,s,fetcher=fetch)=>operateStorage(env,s,false,fetcher);
+export const trashCreatorRunFolder=(env,s,fetcher=fetch)=>operateStorage(env,s,true,fetcher);
 // Dependency injection is available only to module-level isolated tests.
-export const creatorRunStorageTest=(env,s,trash,dep)=>operate(env,s,trash,fetch,dep);
+export const creatorRunStorageTest=(env,s,trash,dep)=>operateStorage(env,s,trash,fetch,dep);

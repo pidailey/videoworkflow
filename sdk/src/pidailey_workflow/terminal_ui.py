@@ -72,6 +72,31 @@ def _key(value):
     return re.sub("[^a-z0-9]", "", str(value).lower())
 
 
+# Only human-oriented presentation changes. The wire keys and JSON output
+# remain exact and copyable, including reviewed run/account identifiers.
+_FIELD_LABELS = {
+    "emailcode": "Email verification",
+    "checkedat": "Checked at", "syncedat": "Synced at",
+    "todayutc": "Today (UTC)", "last24h": "Last 24 hours",
+    "cpup50ms": "CPU p50 (ms)", "cpup99ms": "CPU p99 (ms)",
+    "d1": "D1 databases", "storagebytes": "Storage (bytes)",
+    "requestsdaily": "Daily requests", "d1readsdaily": "Daily D1 reads",
+    "d1writesdaily": "Daily D1 writes", "d1storagebytes": "D1 storage (bytes)",
+    "d1databases": "D1 databases", "d1singlebytes": "Single database storage (bytes)",
+    "crontriggers": "Cron triggers", "cpums": "CPU time (ms)",
+    "hasreachedbuildminuteslimit": "Build minute limit reached",
+    "buildminutesrefreshon": "Build quota refresh date",
+    "drivepending": "Storage pending", "creationinstance": "Run instance ID",
+    "accountid": "Account ID", "canadminusers": "Can manage users",
+    "sha256": "SHA-256", "sizebytes": "Size (bytes)",
+}
+
+
+def _label(key):
+    label = str(key).replace("_", " ")
+    return _FIELD_LABELS.get(_key(key), label[:1].upper() + label[1:])
+
+
 def _width(stream):
     try:
         width = os.get_terminal_size(stream.fileno()).columns
@@ -163,8 +188,7 @@ class Terminal:
         self.put()
 
     def field(self, key, value, *, indent=2):
-        name = str(key).replace("_", " ")
-        name = name[:1].upper() + name[1:]
+        name = _label(key)
         shown, role = _display(value, key)
         self.put(f"{name}: {shown}", role=role, indent=indent)
 
@@ -426,14 +450,14 @@ def _tree(out, key, value, indent=0):
         for paragraph in value.splitlines():
             out.put(paragraph, indent=indent + 2)
     elif isinstance(value, dict):
-        out.put(str(key).replace("_", " ").capitalize(), role="heading", indent=indent)
+        out.put(_label(key), role="heading", indent=indent)
         if value:
             for subkey, subvalue in value.items():
                 _tree(out, subkey, subvalue, indent + 2)
         else:
             out.put("None recorded", indent=indent + 2)
     elif isinstance(value, list):
-        out.put(str(key).replace("_", " ").capitalize(), role="heading", indent=indent)
+        out.put(_label(key), role="heading", indent=indent)
         if not value:
             out.put("None recorded", indent=indent + 2)
         for i, item in enumerate(value, 1):

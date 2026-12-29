@@ -3,13 +3,14 @@ import re
 from urllib.parse import urlsplit
 
 from .account_tools import HEAD, integer, matches
-from .errors import AccessDeniedError, HTTPStatusError, ProtocolError
+from .errors import AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, WorkflowError
 from .pipeline_tools import IDS, RUN, _id, _state, _text, MAX_TEXT
 
 PATH = "/api/run-lifecycle"
 NATIVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 INSTANCE = re.compile(r"[a-f0-9]{32}")
 USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}")
+_MAX_STORAGE_CONTINUATIONS = 4
 
 
 def valid_run(pipeline, run):
@@ -79,10 +80,96 @@ def _native_fields(format, topic, brief, route, reference, minutes, direction):
     })
 
 
+def _repair_body(pipeline, run, head, revision, instance):
+    return dict(action="repair-drive", pipeline=pipeline, run=run,
+                expected_head=head, expected_revision=revision, confirmed=True,
+                public_safe=True, quote=confirmation("repair-drive", pipeline, run),
+                creation_instance=instance)
+
+
+def _continuation(data, original):
+    # Only a durable, explicitly healthy backend phase can authorize an
+    # automatic storage-only follow-up. Never interpret generic pending as
+    # retry permission. Exact fields, flags, source and instance must agree.
+    if (original["action"] not in ("create", "repair-drive")
+            or not integer(original["revision"], 1)
+            or data.get("drive_pending") is not True
+            or data.get("drive_pending_reason") != "continuation_required"):
+        return None
+    expected = _repair_body(original["pipeline"], original["run"],
+                            original["source_head"], original["revision"],
+                            original["creation_instance"])
+    candidate = data.get("drive_continuation")
+    if (not isinstance(candidate, dict) or candidate.keys() != expected.keys()
+            or candidate.get("confirmed") is not True
+            or candidate.get("public_safe") is not True
+            or type(candidate.get("expected_revision")) is not int
+            or candidate != expected):
+        return None
+    return expected
+
+
+def _repair_result(data, body):
+    _protocol(data.get("action") == "repair-drive"
+              and data.get("pipeline") == body["pipeline"]
+              and data.get("run") == body["run"]
+              and data.get("publication") == "unchanged"
+              and data.get("execution_authorized") is False
+              and data.get("source_head") == body["expected_head"]
+              and integer(data.get("revision"))
+              and data["revision"] == body["expected_revision"]
+              and data.get("creation_instance") == body["creation_instance"]
+              and type(data.get("drive_pending")) is bool)
+    return {k:data[k] for k in ("action","pipeline","run","publication",
+                                "execution_authorized","source_head","revision",
+                                "drive_pending","creation_instance")}
+
+
 class RunLifecycleOperations:
+    def _continue_storage(self, out, data, actor, session):
+        # The user's prior reviewed Create/Repair authorizes only these bounded
+        # healthy storage phases. Keep its verified canonical result unchanged.
+        # No second Create/Delete, reauthentication, polling or blind retry.
+        for _ in range(_MAX_STORAGE_CONTINUATIONS):
+            body = _continuation(data, out)
+            if body is None or not session or self._session != session:
+                return out
+            try:
+                current = self._approved_workspace(full=True)
+                if current.get("email") != actor or self._session != session:
+                    return out
+                reviewed = self._lifecycle_snapshot()
+                if (not reviewed["available"] or reviewed["source_head"] != body["expected_head"]
+                        or self._session != session):
+                    return out
+                row = next((r for r in reviewed["runs"] if r["pipeline"] == body["pipeline"]
+                            and r["run"] == body["run"]), None)
+                if (row is None or row["revision"] != body["expected_revision"]
+                        or row.get("creation_instance") != body["creation_instance"]
+                        or row.get("drive_pending") is not True):
+                    return out
+                data, _ = self._request("POST", PATH, 200, body=body, authenticated=True)
+                result = _repair_result(data, body)
+                out["drive_pending"] = result["drive_pending"]
+            except (AuthenticationError, AccessDeniedError) as exc:
+                # Keep existing session revocation semantics; give callers the
+                # already verified canonical result before surfacing the error.
+                exc.lifecycle_result = dict(out)
+                raise
+            except (WorkflowError, ValueError):
+                # Uncertain follow-up is not a second Git mutation and is not
+                # eligible for another automated phase.
+                return out
+        if _continuation(data, out) is not None:
+            out["drive_pending_reason"] = "continuation_required"
+        return out
+
     def run_lifecycle(self):
         """Get one reviewed, server-sourced run list and exact Git source head."""
         self._approved_workspace()
+        return self._lifecycle_snapshot()
+
+    def _lifecycle_snapshot(self):
         payload, _ = self._request("GET", PATH, 200, authenticated=True)
         available, head, rows = payload.get("available"), payload.get("source_head"), payload.get("runs")
         _protocol(type(available) is bool and isinstance(rows, list) and len(rows) <= 1100)
@@ -129,7 +216,8 @@ class RunLifecycleOperations:
                 or not integer(expected_revision, 0 if action == "create" else 1)
                 or action == "create" and expected_revision != 0):
             raise ValueError("Explicit confirmation, public-safe input and exact reviewed head/revision required")
-        self._approved_workspace(full=True)
+        actor = self._approved_workspace(full=True)["email"]
+        session = self._session
         body = dict(action=action,pipeline=pipeline,run=run,expected_head=expected_head,
                     expected_revision=expected_revision,confirmed=True,public_safe=True,quote=quote,**fields)
         data, _ = self._request("POST", PATH, 200, body=body, authenticated=True)
@@ -146,7 +234,7 @@ class RunLifecycleOperations:
             if "definition" in fields:
                 _protocol(state["definition"] == fields["definition"])
             out["state"] = state
-        return out
+        return self._continue_storage(out, data, actor, session)
 
     def create_video_run(self, run, format, topic, brief, quote, *, expected_head, route=None, reference=None,
                          minutes=None, direction=None, confirmed=False, public_safe=False):
@@ -188,15 +276,9 @@ class RunLifecycleOperations:
                 raise HTTPStatusError(409)
         elif row is None or row["revision"] != expected_revision or row.get("creation_instance") != creation_instance:
             raise HTTPStatusError(409)
-        self._approved_workspace(full=True)
-        body = dict(action="repair-drive",pipeline=pipeline,run=run,expected_head=expected_head,
-                    expected_revision=expected_revision,confirmed=True,public_safe=True,
-                    quote=quote,creation_instance=creation_instance)
-        result,_ = self._request("POST",PATH,200,body=body,authenticated=True)
-        _protocol(result.get("action") == "repair-drive" and result.get("pipeline") == pipeline
-                  and result.get("run") == run and result.get("publication") == "unchanged"
-                  and result.get("execution_authorized") is False and result.get("source_head") == expected_head
-                  and integer(result.get("revision")) and result["revision"] == expected_revision
-                  and result.get("creation_instance") == creation_instance and type(result.get("drive_pending")) is bool)
-        return {k:result[k] for k in ("action","pipeline","run","publication","execution_authorized","source_head",
-                                      "revision","drive_pending","creation_instance")}
+        actor = self._approved_workspace(full=True)["email"]
+        session = self._session
+        body = _repair_body(pipeline, run, expected_head, expected_revision, creation_instance)
+        result, _ = self._request("POST", PATH, 200, body=body, authenticated=True)
+        out = _repair_result(result, body)
+        return self._continue_storage(out, result, actor, session)

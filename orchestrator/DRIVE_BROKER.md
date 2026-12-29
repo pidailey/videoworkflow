@@ -1,6 +1,6 @@
 # Optional private Drive artifact broker (not enabled)
 
-The existing shadow collaboration module requires a private broker and a current account/job lease. This adapter adds a **code-only** direct Google Drive implementation; no live storage, token, account mapping, route, file upload or provider execution is configured.
+The existing shadow collaboration module requires a private broker and a current account/job lease. This optional adapter is separate from [central run storage](../docs/server-drive.md); the new storage namespace does not enable this broker. This adapter adds a **code-only** direct Google Drive implementation; no live storage, token, account mapping, route, file upload or provider execution is configured.
 
 ## Existing connector versus private transport
 

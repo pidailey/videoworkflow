@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-version=sys.argv[1] if len(sys.argv)>1 else "1.5.5"
+version=sys.argv[1] if len(sys.argv)>1 else "1.5.6"
 assert m.version("pidailey")==version
 assert m.packages_distributions()["pidailey_workflow"]==["pidailey"], "Ambiguous import package ownership"
 for old in ("pidailey-workflow","subhajit-workflow"):

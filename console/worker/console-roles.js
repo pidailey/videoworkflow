@@ -99,6 +99,13 @@ export async function pruneCredentialJournals(db,time=Date.now()){
 export async function pruneStepup(db){
  await db.prepare('DELETE FROM console_stepup WHERE id IN (SELECT id FROM console_stepup WHERE expires<=? LIMIT 1000)').bind(now()).run();
  await pruneCredentialJournals(db);
+ await pruneTerminalPushPayloads(db);
+}
+// Preserve receipt identity and status indefinitely for deduplication; only
+// clear payload text from exactly terminal deliveries, in bounded daily work.
+export async function pruneTerminalPushPayloads(db){
+ const r=await db.prepare("UPDATE push_deliveries SET payload='{}' WHERE (event_id,subscription_id) IN (SELECT event_id,subscription_id FROM push_deliveries WHERE status IN ('accepted','failed') AND payload<>'{}' ORDER BY updated,event_id,subscription_id LIMIT 100) AND status IN ('accepted','failed') AND payload<>'{}'").run();
+ return r.meta?.changes??0;
 }
 // The coordinator must also apply this live validity predicate immediately
 // before claiming a delegated request; expiry can occur without a DB trigger.

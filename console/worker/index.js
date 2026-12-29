@@ -17,6 +17,7 @@ import {validateGenericObservation} from './generic-notice-observation.js';
 import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,queueAuthenticationNotice,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive,noticeWorkProbe} from './discord-notifications.js';
 export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
+export {ArtifactRunResolver} from './artifact-run-resolver.js';
 import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
 import {runLifecycle} from './run-lifecycle.js';

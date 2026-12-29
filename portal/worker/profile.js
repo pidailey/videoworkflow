@@ -1,5 +1,6 @@
-import {currentAccount,json,limit,portalReady} from './auth.js';
+import {currentAccount,json,limit,portalReady,readCookie,sessionHash} from './auth.js';
 import {MAX_AVATAR,validAvatar,storedBytes} from './profile-image.js';
+import {serverProfileEnabled,serverProfileRow,readOwnProfileRecord,readServerProfileAvatar,writeServerProfile} from './server-profile-storage.js';
 export {validAvatar} from './profile-image.js';
 
 const MAX_PROFILE_BYTES = 1024;
@@ -37,10 +38,10 @@ async function boundedBody(req,max){
 }
 const bodyError = status => reply({error:status===413?'The profile upload is too large.':'Invalid profile input.'},status);
 async function summary(db,id){
- const row=await db.prepare('SELECT username, avatar_mime IS NOT NULL AND avatar_bytes IS NOT NULL AS hasAvatar FROM portal_key_account_profiles WHERE account_id=?').bind(id).first();
+ const row=await readOwnProfileRecord(db,id);
  if(!row)return {username:null,hasAvatar:false};
  if(!validUsername(row.username))return null;
- return {username:row.username,hasAvatar:row.hasAvatar===1||row.hasAvatar===true};
+ return {username:row.username,hasAvatar:row.hasAvatar};
 }
 async function checkedSummary(req,env,a){
  const data=await summary(env.WORKFLOW_DB,a.id);
@@ -52,6 +53,13 @@ async function allowWrite(env,a,bucket,max){
 }
 const limited = () => reply({error:'Too many profile changes. Try again later.'},429,{'retry-after':'600'});
 
+async function centralWrite(req,env,a,change){
+ const enabled=serverProfileEnabled(env),journal=await serverProfileRow(env.WORKFLOW_DB,a.id);
+ if(!enabled&&!journal)return null;
+ if(!enabled)return unavailable();
+ const check=async()=>sameAccount(a,await currentAccount(req,env));
+ try{await writeServerProfile(env,a,change,check,sessionHash(env,readCookie(req)));return checkedSummary(req,env,a)}catch{return await check()?unavailable():changed()}
+}
 // The account identity is always taken from the existing private session.
 // Pending and None can manage only their own profile; no role/grant is changed.
 export async function profile(req,env){
@@ -68,10 +76,11 @@ export async function profile(req,env){
  try{value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body.bytes))}catch{return bodyError(400)}
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||!Object.hasOwn(value,'username')||!validUsername(value.username))return bodyError(400);
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
+ const central=await centralWrite(req,env,a,{username:value.username});if(central)return central;
  const result=await env.WORKFLOW_DB.prepare(
-  "INSERT INTO portal_key_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
- ).bind(value.username,now(),a.id,a.revision).run();
- if(result.meta?.changes!==1)return changed();
+  "INSERT INTO portal_key_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
+ ).bind(value.username,now(),a.id,a.revision,a.id).run();
+ if(result.meta?.changes!==1)return await serverProfileRow(env.WORKFLOW_DB,a.id)?unavailable():changed();
  return checkedSummary(req,env,a);
 }
 export async function avatar(req,env){
@@ -81,21 +90,29 @@ export async function avatar(req,env){
  const a=await currentAccount(req,env);if(!a)return reply({error:'Sign in required.'},401);
  const db=env.WORKFLOW_DB;
  if(m==='GET'){
-  const row=await db.prepare('SELECT avatar_mime,avatar_bytes FROM portal_key_account_profiles WHERE account_id=?').bind(a.id).first();
+  const row=await readOwnProfileRecord(db,a.id,true);
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
-  if(!row||!row.avatar_mime||!row.avatar_bytes)return reply({error:'No profile picture.'},404);
-  const bytes=storedBytes(row.avatar_bytes);
-  if(!bytes||!validAvatar(row.avatar_mime,bytes))return unavailable();
-  return new Response(bytes,{headers:{...ownHeaders,'content-type':row.avatar_mime,'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"sandbox; default-src 'none'",'x-frame-options':'DENY'}});
+  if(!row||!row.hasAvatar)return reply({error:'No profile picture.'},404);
+  let bytes,mime;
+  if(row.central){
+   try{const photo=await readServerProfileAvatar(env,row.central);bytes=photo?.bytes;mime=photo?.mime}catch{return unavailable()}
+   const latest=await readOwnProfileRecord(db,a.id);
+   if(!sameAccount(a,await currentAccount(req,env)))return changed();
+   if(!latest?.central||latest.central.manifest_id!==row.central.manifest_id||latest.central.avatar_revision!==row.central.avatar_revision)return changed();
+  }else{bytes=storedBytes(row.legacyBytes);mime=row.legacyMime;const latest=await readOwnProfileRecord(db,a.id);if(!sameAccount(a,await currentAccount(req,env)))return changed();if(latest?.central||latest?.legacyProfileRevision!==row.legacyProfileRevision||latest?.legacyAvatarRevision!==row.legacyAvatarRevision)return changed();}
+  if(!bytes||!validAvatar(mime,bytes))return unavailable();
+  return new Response(bytes,{headers:{...ownHeaders,'content-type':mime,'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"sandbox; default-src 'none'",'x-frame-options':'DENY'}});
  }
  if(m!=='POST'&&m!=='DELETE')return reply({error:'Not found.'},404);
  if(!await allowWrite(env,a,'avatar',6))return limited();
  if(m==='DELETE'){
   if(req.body)return bodyError(400);
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
+  const central=await centralWrite(req,env,a,{avatar:null});if(central)return central;
   await db.prepare(
-   "UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved'))"
-  ).bind(now(),a.id,a.id,a.revision).run();
+   "UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved')) AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?)"
+  ).bind(now(),a.id,a.id,a.revision,a.id).run();
+  if(await serverProfileRow(db,a.id))return unavailable();
   return checkedSummary(req,env,a);
  }
  const mime=(req.headers.get('content-type')||'').trim().toLowerCase();
@@ -103,12 +120,14 @@ export async function avatar(req,env){
  const body=await boundedBody(req,MAX_AVATAR);if(body.status)return bodyError(body.status);
  if(!validAvatar(mime,body.bytes))return bodyError(400);
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
+ const central=await centralWrite(req,env,a,{avatar:{mime,bytes:body.bytes}});if(central)return central;
  // Atomic quota and account revision guard; one private BLOB per account.
  const result=await db.prepare(
-  "INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_key_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
- ).bind(mime,body.bytes,now(),a.id,a.revision,a.id,body.bytes.length,AVATAR_BUDGET).run();
+  "INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_key_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
+ ).bind(mime,body.bytes,now(),a.id,a.revision,a.id,a.id,body.bytes.length,AVATAR_BUDGET).run();
  if(result.meta?.changes!==1){
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
+  if(await serverProfileRow(db,a.id))return unavailable();
   return reply({error:'Profile image storage limit reached. Try a smaller picture.'},409);
  }
  return checkedSummary(req,env,a);

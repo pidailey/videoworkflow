@@ -37,7 +37,7 @@ Read only your actual schema/route packet and [Video master](../orchestrator/VID
 
 ## Managed Drive folder convention
 
-Resolve the exact verified creator's linked private `subhajit-workflow/<run-id>/` by IDs; unknown ownership is a blocker, not permission to use the agent's own account. Share authorized individual media as anyone-with-link viewer. Root `auth.subhajitkey` is a separate private Console authentication file, not a Workflow sign-in requirement or artifact. Agents may not delete runs or folders; creator-verified lifecycle/coordinator trashes only that exact managed child after verified canonical deletion, never root, key or unrelated folders.
+Resolve the exact verified [run storage mapping](server-drive.md) by IDs: central `pidailey-server/run/<pipeline>--<run>--<creation_instance>` when enabled and recorded, otherwise the existing verified legacy child. Unknown ownership or unavailable central storage blocks the action; never use the agent's account as fallback. Share only approved individual deliverables as anyone-with-link viewers. `auth.subhajitkey` is a separate private Console authentication file, never an artifact. Agents may not delete runs or folders; only creator-authorized lifecycle/coordinator acts against the exact mapped child after verified canonical deletion.
 
 ## Codevideo reference learning
 

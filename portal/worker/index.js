@@ -1,4 +1,5 @@
 export {WorkflowDriveProvider} from './drive-provider.js';
+export {ServerStorageBootstrap} from './server-storage-bootstrap-entry.js';
 import {bootstrapDriveEnrollmentHook} from './drive-provider.js';
 import {monitoredFetch} from './monitoring.js';
 import {HOOK_PATH,handleDriveHook,runDriveWake,pruneDriveHook} from './drive-hook-runtime.js';

@@ -49,6 +49,28 @@ class TerminalUITests(unittest.TestCase):
             self.assertEqual(stream.getvalue(), expected)
             self.assertFalse(ui.is_interactive(stream))
 
+    def test_human_resource_and_storage_labels_keep_exact_json(self):
+        value = {"checkedAt":"2026-12-30T00:00:00Z",
+                 "workers":{"last24h":{"cpuP50Ms":3,"cpuP99Ms":9}},
+                 "d1":{"storageBytes":1024},
+                 "limits":{"d1ReadsDaily":100,"d1SingleBytes":1000},
+                 "build":{"has_reached_build_minutes_limit":False},
+                 "drive_pending":True,"creation_instance":"a"*32}
+        stream = TTY()
+        ui.emit(value, stream=stream)
+        clean = ANSI.sub("",stream.getvalue())
+        for label in ("Checked at:", "Last 24 hours", "CPU p50 (ms): 3",
+                      "CPU p99 (ms): 9", "D1 databases", "Storage (bytes): 1024",
+                      "Daily D1 reads: 100", "Single database storage (bytes): 1000",
+                      "Build minute limit reached: No", "Storage pending: Yes",
+                      "Run instance ID:", "a"*32):
+            self.assertIn(label,clean)
+        for wire in ("CheckedAt","CpuP50Ms","StorageBytes","Drive pending"):
+            self.assertNotIn(wire,clean)
+        plain=io.StringIO()
+        ui.emit(value,stream=plain)
+        self.assertEqual(plain.getvalue(),json.dumps(value,indent=2,ensure_ascii=True)+"\n")
+
     def test_run_details_actual_states_and_ansi_only_from_palette(self):
         stream = TTY()
         ui.emit(RUN, stream=stream)

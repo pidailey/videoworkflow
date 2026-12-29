@@ -62,6 +62,9 @@ Open the assigned role and exact packet first. This index is not a required agen
 
 ## console
 - [console/README.md](../console/README.md)
+- [console/ACCESS.md](../console/ACCESS.md)
+- [console/MONITOR.md](../console/MONITOR.md)
+- [console/NOTIFICATIONS.md](../console/NOTIFICATIONS.md)
 
 ## docs
 - [docs/ai-gateway.md](../docs/ai-gateway.md)
@@ -69,10 +72,12 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [docs/email-notifications.md](../docs/email-notifications.md)
 - [docs/immutable-snapshot.md](../docs/immutable-snapshot.md)
 - [docs/mcp.md](../docs/mcp.md)
+- [docs/naming.md](../docs/naming.md)
 - [docs/production-reference.md](../docs/production-reference.md)
 - [docs/production-tools.md](../docs/production-tools.md)
 - [docs/production.md](../docs/production.md)
 - [docs/setup.md](../docs/setup.md)
+- [docs/server-drive.md](../docs/server-drive.md)
 - [docs/studio-tools.md](../docs/studio-tools.md)
 
 ## Generic pipelines

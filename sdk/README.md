@@ -7,7 +7,8 @@ itself; account registration and current access levels are evaluated on the serv
 ## Install
 
 ```sh
-python -m pip install pidailey
+python -m pip install --upgrade pidailey
+python -m pidailey_workflow version
 pidailey
 ```
 
@@ -17,7 +18,7 @@ For an existing installation from the earlier split packages, use a clean virtua
 
 ```sh
 python -m pip uninstall pidailey pidailey-workflow subhajit-workflow
-python -m pip install pidailey
+python -m pip install --upgrade pidailey
 ```
 
 Do not install the old distributions alongside the consolidated package or uninstall them after installing it; shared files can be removed. If this occurs, reinstall the consolidated package. The old package names are not part of the consolidated release.
@@ -29,11 +30,15 @@ Installation complete.
 Python package created by Subhajit Maji.
 ```
 
-Use `pidailey-workflow` where executable entry points are supported, or
-`python -m pidailey_workflow` (including on iPhone terminals).
+If the executable is not on your terminal's PATH, use `python -m pidailey_workflow`
+(including iPhone terminals) with the same commands. Check the installed
+release with `python -m pip show pidailey` or `python -m pidailey_workflow version`;
+`pidailey readiness` checks live sign-in availability without sending email.
 
-For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.5 supports 15 Workflow frameworks and the E-commerce module. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+From the root of an exact reviewed source checkout, use
+`python -m pip install --upgrade ./sdk`. Source version 1.5.6 supports 15 Workflow
+frameworks and the E-commerce module. Use the public install only after its
+matching release is verified.
 
 ## A friendlier terminal
 
@@ -70,7 +75,9 @@ or Projects for productivity explicitly when starting a new run.
 
 ## Generic pipeline domains
 
-The universal client in this checkout supports the 15 non-video domains (14 Workflow frameworks and Shopify under E-commerce), alongside native Video. Use the matching published SDK release when it is verified, or install the reviewed source with `python -m pip install ./sdk`. Installation does not grant access or permit automatic agent dispatch. See [generic agent work](../docs/pipelines.md#agent-work).
+The universal client supports 15 non-video domains (14 Workflow frameworks and
+Shopify), alongside native Video. Installation does not grant access or dispatch
+agents. See [generic agent work](../docs/pipelines.md#agent-work).
 
 ```text
 pidailey module workflow education list-runs
@@ -91,7 +98,41 @@ pidailey module workflow education complete RUN REVISION STEP AGENT REPORT --pub
 pidailey module workflow education approve RUN REVISION STEP QUOTE --public-safe
 ```
 
-Replace `education` with the selected Workflow framework ID, or use `pidailey module e-commerce shopify` for E-commerce. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit confirmation. Create/deletion additionally require a verified linked Drive creator identity, current source head, reviewed revision and exact displayed phrase. Create/approve/complete require a public-safe acknowledgment. A committed change with pending Drive work must not be retried as a new Git change. Use the scoped repair-drive command with exact fresh review; if the run has already been deleted, provide the instance ID returned by deletion or listed by repair-list. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False), run_lifecycle(), delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
+Replace `education` with a retained Workflow ID, or use `pidailey module e-commerce shopify`.
+Only Builder accepts `--definition-json JSON`; see [custom definitions](../docs/pipelines.md#builder-custom-definitions)
+for dependency, UTF-8 and inert URL validation. `view RUN VIEW` or direct
+`VIEW RUN` aliases expose agents, recovery, quality, handoffs, review, analytics
+or reports. Report reads verify SHA-256. Release recovers an existing claim,
+retains the selected agent and clears stale approval.
+
+`pipeline-resolve REQUEST` resolves exact domain names or documented synonyms,
+optionally with start/open/select/create and workflow/pipeline. Ambiguity is
+rejected. “Start educational workflow” selects Education; “start music workflow”
+selects Audio. Video resolves its native route. No authentication, creation or
+dispatch occurs; both authorization flags are false.
+
+Writes require Full access, explicit confirmation and reviewed IDs/revisions.
+Create/Delete additionally require the verified linked creator identity, current
+source head and exact displayed phrase. Create/approve/complete require
+`public_safe=True` or `--public-safe`. Git is public: omit private records,
+credentials, personal data, unpublished assets and raw private metrics. Use opaque
+safe references; quotes must be the owner's actual authorization.
+
+A committed change with pending storage work must not be retried as a Git
+mutation. Only an explicit healthy central-storage continuation response permits
+up to four storage-only follow-ups under the same reviewed action and active
+creator scope. Generic pending, changed source, auth loss and ambiguous failure
+never trigger automatic repair. Use `repair-drive` after a fresh review; for deleted runs, supply the
+instance ID returned by Delete or `repair-list`. The server selects the recorded
+storage mode and run instance; the SDK takes no managed-storage provider
+credentials, folder IDs or upload URLs.
+
+Methods: `pipelines()`, `pipeline_run(pipeline,run)`, `run_lifecycle()`,
+`create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False)`,
+`delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`,
+`assign_pipeline_agents(...,expected_revision=...,confirmed=False)`,
+`claim_pipeline_step`, `complete_pipeline_step` and `approve_pipeline_step`.
+Only pass `confirmed=True` after the actual reviewed authorization.
 
 ## Video and account commands
 
@@ -206,7 +247,7 @@ The verified Workflow owner can use `users` (all), or `users all` and the
 returned `next` cursor for another page. Copy the intended account ID and its
 current revision from the listing. The roles are `full`, `read_only`, `none`.
 For example, use `restore ACCOUNT_ID REVISION read_only` only after reviewing a revoked target. Each restoration, permission change or revocation asks for explicit
-`CONFIRM`. New accounts onboard automatically; awaiting-key rows have no active session until verification. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
+`CONFIRM`. New registered accounts onboard automatically; pending registration rows (`awaiting_key`) have no active session until verification. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
 These operations affect only the Workflow portal account system.
 
 ## Python API
@@ -253,7 +294,7 @@ claimed step status is recorded workflow state, not live model telemetry.
 
 Catch `WorkflowError` for request or role failures. `HTTPStatusError.status`
 identifies HTTP status; `RateLimitError.retry_after` gives a retry delay
-when present. Login and OTP are never automatically retried.
+when present. Sign-in and verification-code requests are never automatically retried.
 
 ```sh
 python -m pip install ./sdk

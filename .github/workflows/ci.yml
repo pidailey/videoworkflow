@@ -170,6 +170,19 @@ jobs:
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node --experimental-sqlite orchestrator/tests/test-queue.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
+      - name: Central storage, private profile and pointer contracts
+        if: ${{ needs.classify.outputs.scope == 'full' }}
+        run: |
+          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-server-run-storage.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-artifact-run-resolver.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-storage-provider.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-storage-bootstrap.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-profiles.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-pointer-outbox.mjs
+          node --experimental-sqlite orchestrator/tests/test-collaboration.mjs
+          node --experimental-sqlite orchestrator/tests/test-collaboration-integration.mjs
+          node --experimental-sqlite orchestrator/tests/test-drive-broker.mjs
+          node --experimental-sqlite orchestrator/tests/test-central-artifact-routes.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-full-access-admin.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
       - run: node console/scripts/test-portal-access-ui.mjs

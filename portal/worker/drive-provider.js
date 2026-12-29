@@ -7,6 +7,8 @@ import {driveProviderCredentials} from './drive-provider-config.js';
 import {workflowOwnerEmail} from './portal-user-admin.js';
 import {connectionDigest} from './composio-drive-webhook.js';
 import {driveHookStatus,bootstrapDriveHook,runDriveWake} from './drive-hook-runtime.js';
+import {pushPointerBatch} from './pointer-index.js';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact} from './server-storage-provider.js';
 const ORIGIN='https://backend.composio.dev';
 const PID=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
 const DRIVE_ID=/^[-_A-Za-z0-9]{1,180}$/;
@@ -334,6 +336,12 @@ export async function bootstrapDriveEnrollmentHook(env,fetcher=fetch){
  });
 }
 export class WorkflowDriveProvider extends WorkerEntrypoint {
+ async serverStorageIdentity(){return serverStorageIdentity(this.env)}
+ async serverStorageRun(scope,verb,args){return serverStorageRun(this.env,scope,verb,args)}
+ // Private service binding only, no public routes or caller-provided SQL.
+ async serverStoragePointers(namespace,values){return ['console','orchestrator'].includes(namespace)?pushPointerBatch(this.env,namespace,values):{status:'unavailable',accepted:[]}}
+ async serverStorageProfile(scope,verb,args){return serverStorageProfile(this.env,scope,verb,args)}
+ async serverStorageArtifact(scope,verb,args){return serverStorageArtifact(this.env,scope,verb,args)}
  async driveHookStatus(){return driveHookStatus(this.env)}
  async bootstrapDriveHook(){return bootstrapDriveEnrollmentHook(this.env)}
  async drainDriveWake(){return runDriveWake(this.env)}

@@ -4,7 +4,7 @@ import catalog from './pipeline-catalog.js';
 import {pipelineTransition,checkState,creatorMember,verifyEvidence} from './universal-pipelines.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
 import {supportedWorkflow,workflowGraph} from './creative-projection.js';
-import {ensureCreatorRunFolder,trashCreatorRunFolder} from './creator-run-storage.js';
+import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','__proto__'].includes(s);
@@ -85,9 +85,7 @@ async function creator(env,row){
  }catch{} // Identity remains bound to the verified immutable receipt.
  return {id:row.creator_id,label}
 }
-async function storageStatus(env,p,r,ci,creator){
- try{const row=await env.DB.prepare("SELECT status,creator_id FROM creator_run_drive WHERE pipeline=? AND run=? AND creation_instance=?").bind(p,r,ci).first();return row?.creator_id===creator?row.status:null}catch{return null}
-}
+async function storageStatus(env,p,r,ci,creator){return creatorRunStorageStatus(env,{pipeline:p,run:r,creation_instance:ci,creator_id:creator})}
 async function repairable(env,actor,rows){
  if(actor.access!=='full'||!actor.owner)return [];
  // Only the exact creator's durable tombstones; never expose unrelated
@@ -228,8 +226,8 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
    if(b.action==='repair-drive'){
     if(b.creation_instance!==undefined&&b.creation_instance!==ci)fail(409);
     if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==h)fail(409);
-    let pending=false;try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher);if(q?.ready!==true)pending=true}catch{pending=true}
-    return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending})
+    let pending=false,continuation={};try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher);if(q?.ready!==true)pending=true;continuation=healthyDriveContinuation(q,p,r,ci,h,revision)}catch{pending=true;continuation={}}
+    return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending,...continuation})
    }
    if(!inactive(d.state))fail(409);
    if(p!=='video')await verifyEvidence(env,fetcher,h,base,d.state);
@@ -242,6 +240,9 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
   if(proof.commit?.oid!==c.oid||proof.commit.parents?.nodes?.length!==1||proof.commit.parents.nodes[0].oid!==h)fail(503);
   if(b.action==='create'){
    for(const [path,text] of Object.entries(files))if(await file(env,fetcher,c.oid,base+'/'+path)!==text)fail(503);
+   // The Git commit has been independently verified. Persist the selected
+   // central mode before exposing a verified ownership row to repair.
+   await pinCentralRunCreation(env,{pipeline:p,run:r,creation_instance:ci,creator_id:actor.owner.id,source_head:c.oid});
    await finalize(env,p,r,ci,c.oid)
   }else{
    if(await tree(env,fetcher,c.oid,base)!==null)fail(503);
@@ -250,11 +251,24 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
   }
   // Repository commit is verified independently. Never claim Drive completion
   // before its own readback; an interrupted provider operation is repairable.
-  let drive_pending=false;
+  let drive_pending=false,continuation={};
   try{if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))throw Error();
    const q=await (b.action==='create'?ensureCreatorRunFolder:trashCreatorRunFolder)(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:c.oid},fetcher);
-   if(b.action==='create'?q?.ready!==true:q?.trashed!==true)drive_pending=true
-  }catch{drive_pending=true}
-  return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...(b.action==='create'&&p!=='video'?{state}:{})})
+   if(b.action==='create'?q?.ready!==true:q?.trashed!==true)drive_pending=true;
+   if(b.action==='create')continuation=healthyDriveContinuation(q,p,r,ci,c.oid,revision)
+  }catch{drive_pending=true;continuation={}}
+  return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...continuation,...(b.action==='create'&&p!=='video'?{state}:{})})
  }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Exact state changed or run action unavailable; refresh.':s===403?'Verified creator access required.':s===400?'Invalid confirmed lifecycle action.':'Lifecycle unavailable or outcome unconfirmed; refresh before retry.'},s)}
+}
+
+// Private artifact resolver: verifies immutable current-state and genesis blobs
+// using the same canonical lifecycle checks. No mutation or user-facing route.
+export async function verifiedNativeArtifactSource(env,run,sourceHead,sourceRevision,fetcher=fetch){
+ if(!native(run)||!hex(sourceHead,40)||!Number.isSafeInteger(sourceRevision)||sourceRevision<1)return null;
+ try{
+  const d=await details(env,fetcher,sourceHead,'video',run);
+  if(!d||d.state.revision!==sourceRevision)return null;
+  const proof=await receipt(env,'video',run,d.state,fetcher,d.text);
+  return proof?{creation_instance:proof.creation_instance,creator_id:proof.creator_id,creation_commit:proof.creation_commit,state_sha256:proof.state_sha256}:null;
+ }catch{return null}
 }

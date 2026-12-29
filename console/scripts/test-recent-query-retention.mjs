@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {pruneTerminalPushPayloads} from '../worker/console-roles.js';
+const db=new DatabaseSync(':memory:');
+const directory=new URL('../migrations/',import.meta.url);
+const migration='0030_recent_queries_and_push_retention.sql';
+for(const f of readdirSync(directory).filter(x=>x.endsWith('.sql')&&x<migration).sort())db.exec(readFileSync(new URL(f,directory),'utf8'));
+const stamp='2026-12-29T00:00:00.000Z',text=JSON.stringify({title:'Pidailey Studio',body:'temporary delivery text'});
+const history=db.prepare('INSERT INTO analytics_history(id,payload,updated) VALUES(?,?,?)');
+const handoff=db.prepare('INSERT INTO handoffs(id,run,revision,title,detail,created) VALUES(?,?,?,?,?,?)');
+for(let i=0;i<10000;i++){const t=String(i).padStart(5,'0');history.run(t,'{"n":'+i+'}',t);handoff.run(t,'run-'+(i%100),i,'title','detail',t);}
+const insert=db.prepare('INSERT INTO push_deliveries(event_id,subscription_id,payload,status,attempts,next_attempt,updated,result) VALUES(?,?,?,?,?,?,?,?)');
+for(let i=0;i<105;i++)insert.run('old-'+String(i).padStart(3,'0'),'device',text,i%2?'accepted':'failed',2,stamp,stamp,'recorded');
+insert.run('pending','device',text,'pending',0,stamp,stamp,null);insert.run('sending','device',text,'sending',1,stamp,stamp,null);
+const queries=['SELECT payload,updated FROM analytics_history ORDER BY updated DESC LIMIT 30','SELECT * FROM handoffs ORDER BY created DESC,id DESC LIMIT 80'];
+const before=queries.map(q=>db.prepare(q).all());const plans=queries.map(q=>db.prepare('EXPLAIN QUERY PLAN '+q).all().map(x=>x.detail).join('; '));
+assert(plans.every(p=>p.includes('USE TEMP B-TREE FOR ORDER BY')));
+const audit=()=>db.prepare('SELECT event_id,subscription_id,status,attempts,next_attempt,updated,result FROM push_deliveries ORDER BY event_id,subscription_id').all();
+const receipts=audit();
+db.exec(readFileSync(new URL(migration,directory),'utf8'));
+assert.deepEqual(queries.map(q=>db.prepare(q).all()),before);
+const afterPlans=queries.map(q=>db.prepare('EXPLAIN QUERY PLAN '+q).all().map(x=>x.detail).join('; '));
+assert.match(afterPlans[0],/analytics_history_recent/);assert.match(afterPlans[1],/handoffs_recent/);assert(afterPlans.every(p=>!p.includes('USE TEMP B-TREE')));
+assert.deepEqual(audit(),receipts); // No historical bulk update at migration.
+const pendingDirty=()=>db.prepare("SELECT count(*) n FROM push_deliveries WHERE status IN ('accepted','failed') AND payload<>'{}'").get().n;
+assert.equal(pendingDirty(),105);
+const d1={prepare(sql){const s=db.prepare(sql);return {run:async()=>({meta:{changes:s.run().changes}})}}};
+assert.equal(await pruneTerminalPushPayloads(d1),100);assert.equal(pendingDirty(),5);assert.deepEqual(audit(),receipts);
+assert.equal(await pruneTerminalPushPayloads(d1),5);assert.equal(await pruneTerminalPushPayloads(d1),0);assert.equal(pendingDirty(),0);assert.deepEqual(audit(),receipts);
+const payload=id=>db.prepare('SELECT payload FROM push_deliveries WHERE event_id=?').get(id).payload;
+assert.equal(payload('pending'),text);assert.equal(payload('sending'),text);
+db.prepare("UPDATE push_deliveries SET status='accepted' WHERE event_id='sending'").run();assert.equal(payload('sending'),'{}');
+db.prepare("UPDATE push_deliveries SET status='failed' WHERE event_id='pending'").run();assert.equal(payload('pending'),'{}');
+insert.run('new-terminal','device',text,'accepted',1,stamp,stamp,'accepted');assert.equal(payload('new-terminal'),'{}');
+assert.equal(db.prepare("INSERT OR IGNORE INTO push_deliveries(event_id,subscription_id,payload,status,next_attempt,updated) VALUES('new-terminal','device',?,'pending',?,?)").run(text,stamp,stamp).changes,0);assert.equal(payload('new-terminal'),'{}');
+assert.equal(db.prepare('SELECT COUNT(*) n FROM push_deliveries').get().n,108);
+console.log('PASS recent analytics/handoff index plans + exact results; bounded terminal payload scrub preserves receipts, pending/sending and duplicate fencing.');

@@ -4,7 +4,7 @@ One workspace, 16 active pipeline domains. Video retains its production controll
 
 ## Agents: start here
 
-Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read only the relevant new graph master: [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) or [Clip v9](orchestrator/CLIP_MASTER.md). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop. Agents never create or delete runs; only a verified Full linked human uses the website or SDK to create, and only the exact creator may delete.
+Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read the relevant master sections required by your actual assigned packet: [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) or [Clip v9](orchestrator/CLIP_MASTER.md). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop. Agents never create or delete runs; only a verified Full linked human uses the website or SDK to create, and only the exact creator may delete.
 
 [Gemini](agents/gemini.md) · [ChatGPT](agents/chatgpt.md) · [Claude](agents/claude.md) · [Muse](agents/muse.md)
 
@@ -12,7 +12,8 @@ Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role*
 
 Only your capability setup: [Gemini](agents/gemini.md#your-setup-only-yours) · [ChatGPT](agents/chatgpt.md#your-setup-only-yours) · [Claude](agents/claude.md#your-setup-only-yours) · [Muse](agents/muse.md#your-setup-only-yours).
 
-- Checkout: [pidailey/workflow (main)](https://github.com/pidailey/workflow/tree/main), [setup](docs/setup.md), [dependency checker](scripts/setup.py), [versions](VERSIONS.md), [dependencies](scripts/deps.json).
+- Local agent checkout and role-scoped checks: [pidailey/workflow (main)](https://github.com/pidailey/workflow/tree/main), [setup](docs/setup.md), [dependency checker](scripts/setup.py), [versions](VERSIONS.md), [dependencies](scripts/deps.json).
+- Human website or SDK: [Workflow](https://workflow.pidailey.workers.dev/) · [Python setup](sdk/README.md#install). Only verified human lifecycle controls create/delete runs; agent work begins with an existing assignment.
 - Connector without checkout: [Composio procedure](docs/mcp.md). Generic pipeline work: [checkout, commands and GitHub CAS](docs/pipelines.md#agent-work). Keep credentials private.
 - Production assets: [requirements](docs/production.md), [manifest](references/assets-manifest.md), [restore assets](scripts/fetch-assets.sh), [fonts](codevideo/assets/font.py).
 - Standalone analysis: [Rea Video](references/rea-video.md), [Codevideo setup](codevideo/README.md#setup), [learn/verify](codevideo/presets/README.md). Any agent may study authorized video; production intake (01) requires actual assignment and its schema-specific packet.
@@ -65,7 +66,7 @@ New Clip v9: [01 Muse AutoClip](roles/clip/01-autoclip.md) · [02 Claude upload]
 
 ### Google Drive organization
 
-Use the exact verified run creator's linked Drive `subhajit-workflow/<run-id>/`. Authorized individual artifacts can be anyone-with-link viewer; root and authentication key stay private. Only the creator can delete; coordinator trashes only the exact verified creator-owned child. [Rules](docs/console-sync.md).
+Use the exact [run storage mapping](docs/server-drive.md). Dedicated `pidailey-server` storage is staged and disabled pending provider verification; existing legacy runs retain their mapped creator-account child. Only intended approved individual deliverables may be anyone-with-link viewers; roots, private assets and authentication keys stay private. Only the exact verified creator can authorize deletion or repair; no central-to-legacy fallback. [Rules](docs/console-sync.md).
 
 ## Resource directory
 

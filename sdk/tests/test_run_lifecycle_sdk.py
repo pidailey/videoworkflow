@@ -21,6 +21,25 @@ def committed(action, *, pending=False):
                      "revision":7 if action=="delete" else 1,"publication":"committed",
                      "execution_authorized":False,"drive_pending":pending,"creation_instance":"d"*32})
 
+def healthy(action="create", *, marker=None, pending=True, head=NEW_HEAD,
+            revision=1, instance="d"*32):
+    data = {"action":action,"pipeline":"video","run":"Run-1","source_head":head,
+            "revision":revision,"publication":"committed" if action=="create" or action=="delete" else "unchanged",
+            "execution_authorized":False,"drive_pending":pending,"creation_instance":instance}
+    if pending:
+        body={"action":"repair-drive","pipeline":"video","run":"Run-1",
+              "creation_instance":instance,"expected_head":head,"expected_revision":revision,
+              "confirmed":True,"public_safe":True,"quote":"Repair Drive video/Run-1"}
+        if marker is not None:
+            body.update(marker)
+        data.update(drive_pending_reason="continuation_required",drive_continuation=body)
+    return Response(data)
+
+
+def current_pending(*, head=NEW_HEAD, instance="d"*32, revision=1, pending=True):
+    return snapshot(row(revision=revision,creation_instance=instance,drive_pending=pending),head=head)
+
+
 class LifecycleTests(unittest.TestCase):
     def client(self,*responses):
         o=MockOpener(*responses)
@@ -33,6 +52,123 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(confirmation("delete",pipeline,"new-run"),f"Delete {pipeline}/new-run")
             self.assertIn("create",module_cli.VIDEO if pipeline=="video" else module_cli.UNIVERSAL)
             self.assertIn("delete",module_cli.VIDEO if pipeline=="video" else module_cli.UNIVERSAL)
+
+    def test_pending_repair_display_does_not_claim_another_commit(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch, MagicMock
+        from pidailey_workflow import lifecycle_cli
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        client=MagicMock()
+        client.repair_run_drive.return_value={"publication":"unchanged","drive_pending":True}
+        opts=SimpleNamespace(pipeline="video",run="Run-1",creation_instance=None)
+        out=StringIO()
+        with patch.object(lifecycle_cli,"_review",return_value=({"source_head":HEAD},row(),"Repair Drive video/Run-1")), redirect_stdout(out):
+            self.assertEqual(lifecycle_cli.execute(client,"run-repair-drive",opts,lambda _:None),1)
+        self.assertIn("Storage repair remains pending; no new Git change was made.",out.getvalue())
+        self.assertNotIn("Git change is committed",out.getvalue())
+        client.repair_run_drive.assert_called_once_with("video","Run-1","Repair Drive video/Run-1",
+            creation_instance="d"*32,expected_revision=7,expected_head=HEAD,confirmed=True)
+
+    def create_reviewed(self, c):
+        c._session = "S"*43
+        return c.create_video_run("Run-1","video","Topic","Brief","Create video/Run-1",
+            route="topic",expected_head=HEAD,confirmed=True,public_safe=True)
+
+    def test_healthy_continuations_only_storage_same_scope_and_original_commit(self):
+        c,o=self.client(Response(FULL),healthy(),
+            Response(FULL),current_pending(),healthy("repair-drive"),
+            Response(FULL),current_pending(),healthy("repair-drive",pending=False))
+        r=self.create_reviewed(c)
+        self.assertEqual((r["action"],r["publication"],r["source_head"],r["creation_instance"]),
+                         ("create","committed",NEW_HEAD,"d"*32))
+        self.assertFalse(r["drive_pending"])
+        writes=[json.loads(req.data) for req,_ in o.calls if req.get_method()=="POST"]
+        self.assertEqual([w["action"] for w in writes],["create","repair-drive","repair-drive"])
+        self.assertEqual(writes[1],writes[2])
+        self.assertEqual(writes[1],dict(action="repair-drive",pipeline="video",run="Run-1",
+            creation_instance="d"*32,expected_head=NEW_HEAD,expected_revision=1,confirmed=True,
+            public_safe=True,quote="Repair Drive video/Run-1"))
+        self.assertTrue(all(req.get_header("Cookie")=="__Host-pidailey_workflow="+"S"*43 for req,_ in o.calls))
+
+    def test_invalid_and_missing_marker_never_continue(self):
+        for response in [
+            committed("create",pending=True),
+            healthy(marker={"quote":"Delete video/Run-1"}),
+            healthy(marker={"expected_head":HEAD}),
+            healthy(marker={"creation_instance":"e"*32}),
+            healthy(marker={"confirmed":1}),
+            healthy(marker={"extra":"unexpected"}),
+        ]:
+            with self.subTest(response=response):
+                c,o=self.client(Response(FULL),response)
+                self.assertTrue(self.create_reviewed(c)["drive_pending"])
+                self.assertEqual(len(o.calls),2)
+
+    def test_bounded_four_storage_followups(self):
+        responses=[Response(FULL),healthy()]
+        for _ in range(4):
+            responses.extend([Response(FULL),current_pending(),healthy("repair-drive")])
+        c,o=self.client(*responses);r=self.create_reviewed(c)
+        self.assertTrue(r["drive_pending"])
+        self.assertEqual(r["drive_pending_reason"],"continuation_required")
+        self.assertEqual([json.loads(q.data)["action"] for q,_ in o.calls if q.get_method()=="POST"],
+                         ["create"]+["repair-drive"]*4)
+
+    def test_state_actor_and_ambiguous_failure_never_retry(self):
+        from test_client import failure
+        variants=[
+            ([Response(FULL),current_pending(head=HEAD)],False),
+            ([Response(FULL),current_pending(instance="e"*32)],False),
+            ([Response(FULL),current_pending(pending=False)],False),
+            ([Response(dict(FULL,email="other@example.invalid"))],False),
+            ([Response(FULL),current_pending(),failure(503)],True),
+            ([Response(FULL),current_pending(),healthy("repair-drive",marker={"expected_revision":2})],True),
+        ]
+        for extra,wrote in variants:
+            with self.subTest(extra=extra):
+                c,o=self.client(Response(FULL),healthy(),*extra)
+                r=self.create_reviewed(c)
+                self.assertEqual(r["publication"],"committed")
+                self.assertTrue(r["drive_pending"])
+                self.assertEqual(len([q for q,_ in o.calls if q.get_method()=="POST"]),2 if wrote else 1)
+                self.assertNotIn("drive_pending_reason",r)
+
+    def test_auth_loss_keeps_verified_result_without_followup(self):
+        from pidailey_workflow import AuthenticationError
+        from test_client import failure
+        c,o=self.client(Response(FULL),healthy(),failure(401))
+        with self.assertRaises(AuthenticationError) as raised:
+            self.create_reviewed(c)
+        self.assertEqual(raised.exception.lifecycle_result["publication"],"committed")
+        self.assertTrue(raised.exception.lifecycle_result["drive_pending"])
+        self.assertIsNone(c._session)
+        self.assertEqual(len([q for q,_ in o.calls if q.get_method()=="POST"]),1)
+
+    def test_manual_repair_continues_but_deleted_and_delete_never_do(self):
+        c,o=self.client(Response(FULL),current_pending(),Response(FULL),healthy("repair-drive"),
+                         Response(FULL),current_pending(),healthy("repair-drive",pending=False))
+        c._session="S"*43
+        r=c.repair_run_drive("video","Run-1","Repair Drive video/Run-1",
+            expected_head=NEW_HEAD,expected_revision=1,creation_instance="d"*32,confirmed=True)
+        self.assertEqual(r["publication"],"unchanged")
+        self.assertFalse(r["drive_pending"])
+        self.assertEqual(len([q for q,_ in o.calls if q.get_method()=="POST"]),2)
+
+        c,o=self.client(Response(FULL),snapshot(row()),Response(FULL),healthy("delete",revision=7))
+        c._session="S"*43
+        r=c.delete_run("video","Run-1","Delete video/Run-1",expected_head=HEAD,
+            expected_revision=7,confirmed=True)
+        self.assertTrue(r["drive_pending"])
+        self.assertEqual(len([q for q,_ in o.calls if q.get_method()=="POST"]),1)
+
+        c,o=self.client(Response(FULL),snapshot(head=NEW_HEAD),Response(FULL),healthy("repair-drive",revision=0))
+        c._session="S"*43
+        r=c.repair_run_drive("video","Run-1","Repair Drive video/Run-1",expected_head=NEW_HEAD,
+            expected_revision=0,creation_instance="d"*32,confirmed=True)
+        self.assertTrue(r["drive_pending"])
+        self.assertEqual(len([q for q,_ in o.calls if q.get_method()=="POST"]),1)
 
     def test_exact_creation_and_pending_drive(self):
         c,o=self.client(Response(FULL),committed("create",pending=True))

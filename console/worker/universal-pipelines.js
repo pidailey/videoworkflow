@@ -112,7 +112,7 @@ export async function resolveCurrentCreatorMember(env,pipeline,run,fetcher=fetch
  return member&&(await head(env,fetcher)).oid===h?member:null
 }
 export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
- return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(pipeline,run)=>resolveCurrentCreatorMember(env,pipeline,run,fetcher))
+ return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(pipeline,run)=>resolveCurrentCreatorMember(env,pipeline,run,fetcher),env.WORKFLOW_DRIVE_PROVIDER)
 }
 export async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
  const done=state?Object.entries(state.steps).filter(([,v])=>v.state==='done'):[],targets=done.map(([id,v])=>({id,digest:v.report_sha256}));

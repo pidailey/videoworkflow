@@ -52,8 +52,8 @@ export function createRunLifecycleDialog(deps){
   }}
   return {available:j.available,source_head:j.source_head,runs,repairs};
  }
- async function request(body){
-  const options={credentials:'same-origin',cache:'no-store',method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})};
+ async function request(body,signal){
+  const options={credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})};
   const r=await deps.fetch(path,options);let j=null;try{j=await r.json()}catch{}
   if(!r.ok){if(r.status===401)deps.authLost?.();throw Error(r.status===409?'The repository changed. Refresh and review again.':r.status===403?'This account is not authorized for that run.':r.status===429?'Too many requests. Please wait before retrying.':r.status===503?'Run management is temporarily unavailable.':'Request was not verified. Refresh before retrying.')}
   return j;
@@ -118,7 +118,7 @@ export function createRunLifecycleDialog(deps){
      }
     }
    }
-   const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm this will publish public-safe inputs to GitHub. No credentials, personal data, private metrics or restricted material.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder.'));fields.append(safe);
+   const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm this publishes public-safe inputs and completes only this run’s storage setup. No credentials, personal data, private metrics or restricted material.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder, including any verified remaining setup phases.'));fields.append(safe);
    const phrase=el('p',undefined,'run-lifecycle-confirm'),confirm=field('Type the exact confirmation',{max:180,required:true});fields.insertBefore(phrase,confirm.wrap);confirm.input.autocomplete='off';
    function values(){
     const name=id?id.input.value.trim():run;const expected=(action==='create'?'Create ':action==='delete'?'Delete ':'Repair Drive ')+pipeline+'/'+name;
@@ -151,10 +151,37 @@ export function createRunLifecycleDialog(deps){
     if(!live())return close();
     const repaired=body.action==='repair-drive';
     if(!j||j.publication!==(repaired?'unchanged':'committed')||j.action!==body.action||j.pipeline!==body.pipeline||j.run!==body.run||j.execution_authorized!==false||!headPattern.test(j.source_head||'')||(repaired?(j.source_head!==body.expected_head||j.revision!==body.expected_revision||j.creation_instance!==body.creation_instance||typeof j.drive_pending!=='boolean'):j.source_head===body.expected_head)||body.action==='create'&&!Number.isSafeInteger(j.revision))throw Error('Publication could not be confirmed. Refresh before retrying.');
-    done=true;tell(body.action==='create'?'Run created. No agent was assigned.':repaired?(j.drive_pending?'Drive repair remains pending.':'Managed Drive operation verified.'):'Run deletion verified.');cancel.disabled=false;cancel.textContent='Done';snapshot=null;scope=null;++seq;
-    // Refresh only the human-requested view after verified publication. No
-    // retry, additional mutation, or selection of an agent is performed.
-    close();deps.completed?.(body.action,body.pipeline,body.run,j);sync();
+    // Only an independently verified healthy server pause may continue. The
+    // original reviewed Git outcome stays intact even if storage later fails.
+    // Do not auto-repair a deletion, a generic pending/ambiguous write, or a
+    // different revision/instance/head; the server rechecks actor each time.
+    let result=j;
+    if((body.action==='create'||repaired&&body.expected_revision>0)&&j.drive_pending===true&&j.drive_pending_reason==='continuation_required'){
+     const {pipeline:fixedPipeline,run:fixedRun,source_head:fixedHead,revision:fixedRevision,creation_instance:fixedInstance}=j;
+     const exactContinuation=q=>q&&q.drive_pending===true&&q.drive_pending_reason==='continuation_required'&&q.pipeline===fixedPipeline&&q.run===fixedRun&&q.source_head===fixedHead&&q.revision===fixedRevision&&q.creation_instance===fixedInstance&&q.execution_authorized===false&&Number.isSafeInteger(fixedRevision)&&fixedRevision>0&&/^[a-f0-9]{32}$/.test(fixedInstance||'')&&q.drive_continuation&&Object.keys(q.drive_continuation).sort().join(',')==='action,confirmed,creation_instance,expected_head,expected_revision,pipeline,public_safe,quote,run'&&q.drive_continuation.action==='repair-drive'&&q.drive_continuation.pipeline===fixedPipeline&&q.drive_continuation.run===fixedRun&&q.drive_continuation.expected_head===fixedHead&&q.drive_continuation.expected_revision===fixedRevision&&q.drive_continuation.creation_instance===fixedInstance&&q.drive_continuation.confirmed===true&&q.drive_continuation.public_safe===true&&q.drive_continuation.quote==='Repair Drive '+fixedPipeline+'/'+fixedRun;
+     let phase=j;
+     for(let n=0;n<4&&exactContinuation(phase);n++){
+      if(!live())return close();
+      tell('Completing verified storage setup…');
+      const next={action:'repair-drive',pipeline:fixedPipeline,run:fixedRun,expected_head:fixedHead,expected_revision:fixedRevision,creation_instance:fixedInstance,confirmed:true,public_safe:true,quote:'Repair Drive '+fixedPipeline+'/'+fixedRun};
+      // Timeout is ambiguous, not a retry signal. Stop while preserving the
+      // verified Git outcome, and let the user review Repair Drive later.
+      let q;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),30000);
+      try{q=await request(next,controller.signal)}catch{break}finally{clearTimeout(deadline)}
+      if(!live())return close();
+      if(!q||q.action!=='repair-drive'||q.publication!=='unchanged'||q.pipeline!==fixedPipeline||q.run!==fixedRun||q.source_head!==fixedHead||q.revision!==fixedRevision||q.creation_instance!==fixedInstance||q.execution_authorized!==false||typeof q.drive_pending!=='boolean')break;
+      phase=q;result={...j,drive_pending:q.drive_pending};
+      if(!q.drive_pending)break;
+     }
+     // A stopped sequence must be manually reviewed; don't hand a stale
+     // continuation marker to another UI component.
+     result={...result};delete result.drive_pending_reason;delete result.drive_continuation;
+    }
+    if(!live())return close();
+    done=true;tell(body.action==='create'?(result.drive_pending?'Run created. Storage setup is pending. No agent was assigned.':'Run created. No agent was assigned.'):repaired?(result.drive_pending?'Drive repair remains pending.':'Managed Drive operation verified.'):'Run deletion verified.');cancel.disabled=false;cancel.textContent='Done';snapshot=null;scope=null;++seq;
+    // Refresh only the human-requested view after verified publication and
+    // the bounded healthy storage sequence. No agent selection or dispatch.
+    close();deps.completed?.(body.action,body.pipeline,body.run,result);sync();
    }catch(e){if(live()){done=true;tell(e.message||'Request was not confirmed. Refresh before retrying.',true);cancel.disabled=false;cancel.textContent='Close';snapshot=null;scope=null;++seq}}
    finally{pending=false;if(live())cancel.disabled=false}
   };

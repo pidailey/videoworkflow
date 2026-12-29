@@ -6,7 +6,7 @@ Resolve requests to the active [catalog](pipelines/catalog.json); retired IDs ar
 
 - **Generic pipeline:** one actual assigned step in an explicit non-video pipeline and run. [Agent work and safety](docs/pipelines.md#agent-work).
 - **Native video production (Short, Video or Clip):** one actual assigned step, not the whole repo. New v7 Short follows [Short master](orchestrator/SHORT_MASTER.md); new v8 long-form Video follows the immutable-route [Video master](orchestrator/VIDEO_MASTER.md); new v9 Clip follows [Clip master](orchestrator/CLIP_MASTER.md). Only these native schemas are supported. [Fresh install](README.md#fresh-install) only for setup; [resource index](docs/resource-directory.md) lookup-only.
-- **Maintenance:** inspect only task-owned code/docs/tests; no production claim. Generated agent cards come from `workflow.json`; regenerate with `python scripts/cards.py` rather than editing cards directly. Console: [source guide](console/README.md).
+- **Maintenance or installation:** no active run needed for a task explicitly about repository setup, bugs or docs. Follow [setup](docs/setup.md) for a local or connector-only path; inspect only task-owned code/docs/tests; no production claim. Generated agent cards come from `workflow.json`; regenerate with `python scripts/cards.py` rather than editing cards directly. Console: [source guide](console/README.md).
 - **Standalone video study:** [reference studies](#reference-studies); never a production claim.
 
 Canonical GitHub: `pidailey/workflow`, owner ID 316597086, repo ID 1510420184. Verify authenticated identity when needed. Public Git: no secrets, private metrics, video IDs, emails, Drive inventory, studio URLs or raw private data. No invented results/assets/analytics. Stop on request; verify authorized deletions.
@@ -49,7 +49,7 @@ For v7 Short, assigned 03-production follows [the master](orchestrator/SHORT_MAS
 
 ### Drive
 
-No media commits except small JPEG previews. Use only the run creator's verified linked private Drive account and exact managed `subhajit-workflow/<run>` child; don't guess the account from an email, agent or previous folder. Share authorized individual run artifacts as anyone-with-link viewer; never share the root or the separate Console authentication file. Never read/commit/share/move `subhajit-workflow/auth.subhajitkey`. Agents never delete runs or their Drive folders; the authorized creator lifecycle and coordinator verify Git removal and trash only the exact creator-owned managed child. Unknown ownership blocks deletion and Drive routing.
+No media commits except small JPEG previews. Follow the verified [run storage mapping](docs/server-drive.md): central-enabled runs use the exact private `pidailey-server/run/<pipeline>--<run>--<creation_instance>`; existing legacy runs retain their recorded creator-account child. Never guess an account or fall back from a central mapping. Only authorized individual deliverables may be anyone-with-link viewers; never share roots, folders, private user assets or authentication keys. Agents never read/commit/share/move `subhajit-workflow/auth.subhajitkey`, delete runs or trash folders. The creator-authorized lifecycle verifies canonical deletion and exact recorded storage mapping. Unknown ownership blocks actions.
 
 ## Reference studies
 

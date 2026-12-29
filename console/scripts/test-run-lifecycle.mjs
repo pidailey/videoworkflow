@@ -129,6 +129,31 @@ accounts.exec("UPDATE drive_access_keys SET created='generation-1' WHERE profile
 for(const [script,args] of [['workflow.py',['init','--run','blocked-production-fixture','--format','clip','--topic','Synthetic','--owner-authorized','--quote','Synthetic']],['pipelines.py',['init','--pipeline','research','--run','blocked-production-fixture','--objective','Synthetic','--inputs','{}','--confirmed','--public-safe','--quote','Synthetic']]]){
  assert.throws(()=>execFileSync('python',['scripts/'+script,...args],{cwd:root,stdio:'pipe'}),e=>String(e.stderr).includes('Production run creation is restricted'));
 }
+// A fresh central run pins its mode before the post-Git actor recheck.
+for(const name of ['0018_creator_run_drive.sql','0028_server_run_drive.sql'])accounts.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+env.SERVER_DRIVE_STORAGE_ENABLED='true';
+let centralChecks=0;
+const revokedAfterGit={actor:async()=>{
+ if(++centralChecks===4){
+  const owner=db.prepare("SELECT status,creation_instance,creation_commit FROM run_ownership WHERE run='central-revoked'").get();
+  assert.equal(owner.status,'verified');
+  const pinned=accounts.prepare("SELECT creation_instance,source_head,status FROM server_run_drive WHERE run='central-revoked'").get();
+  assert.deepEqual({...pinned},{creation_instance:owner.creation_instance,source_head:owner.creation_commit,status:'pending'});
+  return null;
+ }
+ return {profile:'googledrive_a',access:'full'};
+}};
+const central=await call(action('create','research','central-revoked',0,generic(def)),revokedAfterGit);
+assert.equal(central.status,200,await central.clone().text());
+const centralResult=await central.json();
+assert.equal(centralResult.drive_pending,true);
+assert.equal(centralChecks,4);
+env.SERVER_DRIVE_STORAGE_ENABLED='false';
+const repairCentral=await call(action('repair-drive','research','central-revoked',1,{creation_instance:centralResult.creation_instance}));
+assert.equal(repairCentral.status,200,await repairCentral.clone().text());
+assert.equal((await repairCentral.json()).drive_pending,true);
+assert.equal(accounts.prepare("SELECT COUNT(*) n FROM creator_run_drive WHERE run='central-revoked'").get().n,0);
+assert.equal(accounts.prepare("SELECT status FROM server_run_drive WHERE run='central-revoked'").get().status,'pending');
 const lost=action('create','research','lost',0,generic(catalog.pipelines.find(x=>x.id==='research')));failCommit=true;assert.equal((await call(lost)).status,503);failCommit=false;
 assert.equal(db.prepare("SELECT status FROM run_ownership WHERE run='lost'").get().status,'pending');
 assert.equal((await call(action('delete','research','lost',1))).status,403);

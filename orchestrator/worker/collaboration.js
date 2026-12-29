@@ -31,7 +31,7 @@ const storageScope=at=>Object.fromEntries(fields.split(',').map(k=>[k,at[k]]));
 // Broker is private injected service; putChunk must be immutable/idempotent by transfer+index+digest;
 // verifyAndSeal must independently stream/check full bytes (not trust supplied digest), seal immutably,
 // and return an opaque reference. No default storage/provider or URL access.
-export function createCollaboration({db,broker,leaseFence,authorizePath=()=>false,verifyFile=()=>false,authorizeArtifact=()=>false,clock=()=>Math.floor(Date.now()/1000)}={}){
+export function createCollaboration({db,broker,leaseFence,authorizePath=()=>false,verifyFile=()=>false,authorizeArtifact=()=>false,clock=()=>Math.floor(Date.now()/1000),pointerFlush}={}){
  if(!db||typeof leaseFence!=='function')err('private collaboration unavailable');
  const stmt=(sql,args)=>db.prepare(sql).bind(...args);
  const first=(sql,args)=>stmt(sql,args).first();
@@ -103,7 +103,8 @@ export function createCollaboration({db,broker,leaseFence,authorizePath=()=>fals
    [...cols(j),aid,tid,t.sha256,t.size_bytes,t.mime_type,result.storage_ref,t.source_head,t.source_revision,t.source_artifact_ids,clock()],
    '(SELECT count(*) FROM orch_transfer_chunks WHERE transfer_id=?)=?',[tid,rows.length]);
   await current(actor,job);existing=await first('SELECT * FROM orch_artifact_manifests WHERE artifact_id=?',[aid]);if(!existing||!same(j,existing))err('manifest unavailable');
-  return publicManifest(existing);
+  if(typeof pointerFlush==='function')try{await pointerFlush()}catch{}
+  await current(actor,job);return publicManifest(existing);
  }
  async function readableManifest(actor,job,aid){
   if(!sha(aid))err('invalid artifact');

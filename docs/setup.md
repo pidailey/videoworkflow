@@ -1,14 +1,25 @@
 # Setup
 
-`python3 scripts/setup.py --profile research|writing|packaging|production|analytics [--install]`
-Exits non-zero when a requirement is missing or too old. Versions and pins: `scripts/deps.json`. Connector-only agents need nothing installed. Only `production` needs Node, FFmpeg and rendering tools.
+Choose one path after reading [agent policy](../AGENTS.md) and your own card:
 
-`bash scripts/fetch-assets.sh` downloads the fonts, B2 references and audio and restores the logo (see `references/assets-manifest.md`). Use a local `.env` for keys.
+- **Connector-only agent:** no checkout or dependency install. Follow [MCP procedure](mcp.md), pin current main and fetch only the required files from the actual assigned packet.
+- **Local agent or maintainer:** clone the public repository into an isolated working directory, then check only the required profile. Example:
 
-Install only the skills your step lists in `workflow.json` (copy the `skills/<name>` folder into your agent's skill directory).
+  ```sh
+  git clone https://github.com/pidailey/workflow.git
+  cd workflow
+  python3 scripts/setup.py --profile research
+  ```
+
+  Choose one profile: `research`, `writing`, `packaging`, `production`, or `analytics`. The checker exits nonzero for missing/old requirements. Use `--install` only for authorized production dependencies; it is not a universal installer. Versions and pins: [dependencies](../scripts/deps.json) and [versions](../VERSIONS.md).
+- **Human website/SDK:** use [Workflow](https://workflow.pidailey.workers.dev/) or the [Python SDK install](../sdk/README.md#install) with registered email and inbox code. These are the only supported run create/delete entrypoints; agents do not perform lifecycle actions.
+
+`bash scripts/fetch-assets.sh` downloads the fonts, B2 references and audio and restores the logo (see `references/assets-manifest.md`). Use a local `.env` for keys. See [canonical names and private references](naming.md) before matching any provider or storage identity.
+
+Install only the skills the current assigned packet lists (copy the `skills/<name>` folder into your agent's skill directory).
 
 ## Media storage
-Binaries (audio, video) stay out of Git (`.gitignore`). Keep them in `runs/<run>/assets/` locally and share them as Google Drive links (upload to Google Drive with the Composio Drive connector, share as "Anyone with the link: Viewer"), and record them in `runs/<run>/artifacts.json`. A link is "stored", not "verified": whoever downloads the file runs `workflow.py artifact verify`.
+Binaries (audio, video) stay out of Git (`.gitignore`). Keep them in `runs/<run>/assets/` locally. Use the exact verified [run storage mapping](server-drive.md) and authorized transfer path; only approved individual deliverables may receive anyone-with-link viewer permissions. Keep actual private links out of public Git; record the required public-safe artifact evidence in `runs/<run>/artifacts.json`. A link is "stored", not "verified": whoever downloads the file runs `workflow.py artifact verify`.
 
 Native Short and Video render only on Internal Hardware after the exact owner authorization and current claim. Verify actual available free local resources and reviewed dependencies; report missing capability rather than dispatching a remote provider or incurring a charge. Clip uses local AutoClip without a backend selection.
 

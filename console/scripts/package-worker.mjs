@@ -16,7 +16,7 @@ export function workerModules(){
  // the generated upload-only module is never checked into the repository.
  modules.set('style-catalog.js','export default JSON.parse('+JSON.stringify(catalog)+');\n');
  for(const [name,source] of modules)for(const match of source.matchAll(/^import\s+.*?\s+from\s+['"]([^'"]+)['"]/gm)){
-  if(['discord-setup-entry.js','workflow-portal.js'].includes(name)&&match[1]==='cloudflare:workers')continue;
+  if(['discord-setup-entry.js','workflow-portal.js','artifact-run-resolver.js'].includes(name)&&match[1]==='cloudflare:workers')continue;
   if(!match[1].startsWith('./')||!modules.has(match[1].slice(2)))throw Error('Unresolved upload import '+name+': '+match[1]);
  }
  return modules;

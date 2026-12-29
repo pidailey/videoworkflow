@@ -1,0 +1,325 @@
+// Dedicated server Drive only. No public routes, auth-roster enrollment, raw
+// provider credentials, arbitrary tool execution, or caller-supplied URLs.
+import {pipelineLabels} from './pipeline-navigation.js';
+import {createHash} from 'node:crypto';
+const ORIGIN='https://backend.composio.dev';
+const GOOGLE='https://www.googleapis.com/drive/v3';
+const FOLDER='application/vnd.google-apps.folder';
+const ID=/^[-_A-Za-z0-9]{1,180}$/;
+const CONFIG=/^ac_[A-Za-z0-9_-]{1,180}$/;
+const CONNECTION=/^ca_[A-Za-z0-9_-]{1,180}$/;
+const PROJECT=/^pr_[A-Za-z0-9_-]{1,180}$/;
+const PIPELINE=/^[a-z0-9][a-z0-9-]{0,63}$/;
+const VIDEO_RUN=/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const INSTANCE=/^[a-f0-9]{32}$/;
+const FIELDS='id,name,mimeType,parents,ownedByMe,shared,trashed,description';
+const PERMS='nextPageToken,permissions(id,type,role,allowFileDiscovery)';
+const OBJECT_FIELDS=FIELDS+',size,sha256Checksum,md5Checksum';
+const SHA=/^[a-f0-9]{64}$/;
+const MD5=/^[a-f0-9]{32}$/;
+const MIME=/^[a-z0-9][a-z0-9+.-]{0,63}\/[a-z0-9][a-z0-9+.-]{0,95}$/;
+const SAFE_NAME=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
+const ACCOUNT=/^[A-Za-z0-9_-]{22}$/;
+const LAYOUT=['thumbnails','captions','packages','videos','temporary','manifest'];
+const CHUNK=1024*1024,ALIGN=256*1024,MAX_ARTIFACT=512*1024*1024;
+const SESSION_TTL=24*60*60*1000;
+const MAX_FREE_BYTES=15_000_000_000;
+const HEADROOM=256*1024*1024;
+const denied=()=>Error('Dedicated server storage unavailable or operation outside scope.');
+const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
+const exact=(o,k)=>object(o)&&Object.keys(o).sort().join(',')===k;
+const isId=x=>typeof x==='string'&&ID.test(x);
+const clean=(v,max=200)=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v);
+const num=v=>typeof v==='string'&&/^\d{1,20}$/.test(v)&&Number.isSafeInteger(Number(v))?Number(v):typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null;
+const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),v=>v.toString(16).padStart(2,'0')).join('');
+function config(e){
+ const c={key:e.SERVER_DRIVE_COMPOSIO_API_KEY,user:e.SERVER_DRIVE_COMPOSIO_USER_ID,project:e.SERVER_DRIVE_COMPOSIO_PROJECT_ID,auth:e.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,account:e.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,owner:e.SERVER_DRIVE_OWNER_PERMISSION_ID,root:e.SERVER_DRIVE_ROOT_ID,run:e.SERVER_DRIVE_RUN_ROOT_ID,assets:e.SERVER_DRIVE_USER_ASSETS_ROOT_ID,temp:e.SERVER_DRIVE_TEMP_ROOT_ID};
+ if(!clean(c.key,1000)||c.key.length<=16||!clean(c.user)||typeof c.project!=='string'||!PROJECT.test(c.project)||typeof c.auth!=='string'||!CONFIG.test(c.auth)||typeof c.account!=='string'||!CONNECTION.test(c.account)||!isId(c.owner)||[c.root,c.run,c.assets,c.temp].some(x=>!isId(x))||new Set([c.root,c.run,c.assets,c.temp]).size!==4)throw denied();
+ // Never accidentally alias the existing auth provider's project or user.
+ if([e.WORKFLOW_DRIVE_COMPOSIO_API_KEY,e.WORKFLOW_COMPOSIO_API_KEY,e.COMPOSIO_DRIVE_API_KEY,e.COMPOSIO_API_KEY].includes(c.key)||[e.WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID,e.COMPOSIO_DRIVE_AUTH_CONFIG_ID,e.DRIVE_COMPOSIO_AUTH_CONFIG_ID].includes(c.auth)||[e.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID,e.WORKFLOW_COMPOSIO_PROJECT_ID].includes(c.project))throw denied();
+ return c;
+}
+function runScope(s){
+ if(!exact(s,'creation_instance,pipeline,run')||Object.values(s).some(x=>typeof x!=='string')||!PIPELINE.test(s.pipeline)||s.pipeline!=='video'&&!Object.hasOwn(pipelineLabels,s.pipeline)||!(s.pipeline==='video'?VIDEO_RUN:PIPELINE).test(s.run)||!INSTANCE.test(s.creation_instance))throw denied();
+ return {name:s.pipeline+'--'+s.run+'--'+s.creation_instance,marker:'Pidailey server run '+s.pipeline+'/'+s.run+' '+s.creation_instance};
+}
+async function json(c,path,opts,fetcher){
+ let r;
+ try{r=await fetcher(ORIGIN+path,{...opts,headers:{...opts.headers,'x-api-key':c.key},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});}catch{throw denied()}
+ if(!r.ok)throw denied();
+ let body;try{const reader=r.body?.getReader();if(!reader)throw denied();let size=0,raw='';const decoder=new TextDecoder('utf-8',{fatal:true});try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>256000)throw denied();raw+=decoder.decode(value,{stream:true});}}finally{await reader.cancel().catch(()=>{});}body=JSON.parse(raw+decoder.decode());}catch{throw denied()}
+ if(!object(body))throw denied();return body;
+}
+async function upstream(c,method,path,body,fetcher,statuses=[200]){
+ // This is intentionally private and called exclusively by the fixed methods
+ // below. Composio injects OAuth; no OAuth credential is accessed.
+ const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:GOOGLE+path,method,...(body?{body}:{})})},fetcher);
+ if(!statuses.includes(res.status)||!object(res.data))throw denied();return res;
+}
+async function tool(c,slug,args,fetcher){
+ const res=await json(c,'/api/v3.1/tools/execute/'+slug,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,arguments:args})},fetcher);
+ if(res.successful!==true||res.error||!object(res.data))throw denied();return res.data;
+}
+const q=x=>'?'+new URLSearchParams(x);
+async function account(c,fetcher){
+ const data=await json(c,'/api/v3/connected_accounts'+q({toolkit_slugs:'googledrive',user_ids:c.user,auth_config_ids:c.auth,account_type:'PRIVATE',limit:'100'}),{},fetcher);
+ if(data.next_cursor||!Array.isArray(data.items)||data.items.length!==1)throw denied();
+ const a=data.items[0];
+ if(a.id!==c.account||a.user_id!==c.user||a.auth_config?.id!==c.auth||a.toolkit?.slug!=='googledrive'||String(a.status).toLowerCase()!=='active'||a.is_disabled||[a.account_type,a.experimental?.account_type].some(x=>x!==undefined&&String(x).toUpperCase()!=='PRIVATE')||[data.project_id,a.project_id,a.auth_config?.project_id].some(x=>x!==undefined&&x!==null&&x!==c.project))throw denied();
+ const about=(await upstream(c,'GET','/about'+q({fields:'user(permissionId),storageQuota(limit,usage)'}),null,fetcher)).data;
+ if(about.user?.permissionId!==c.owner)throw denied();
+ const limit=num(about.storageQuota?.limit),usage=num(about.storageQuota?.usage);
+ if(limit===null||usage===null||limit<=0)throw denied();
+ const ceiling=Math.min(limit,MAX_FREE_BYTES);
+ return {identity:await digest(['pidailey-server-drive-v1',c.project,c.auth,c.account,c.user,c.owner,c.root,c.run,c.assets,c.temp]),limitBytes:ceiling,usageBytes:usage,availableBytes:Math.max(0,ceiling-usage-HEADROOM)};
+}
+async function metadata(c,id,fetcher){return (await upstream(c,'GET','/files/'+id+q({fields:FIELDS}),null,fetcher,[200,404]));}
+async function privateACL(c,id,fetcher){
+ const data=(await upstream(c,'GET','/files/'+id+'/permissions'+q({fields:PERMS,pageSize:'100'}),null,fetcher)).data;
+ if(data.nextPageToken||!Array.isArray(data.permissions)||data.permissions.length!==1)throw denied();
+ const p=data.permissions[0];if(p.id!==c.owner||p.type!=='user'||p.role!=='owner')throw denied();
+}
+function folder(m,id,name,parent,description,trashed=false){
+ if(m?.id!==id||m.name!==name||m.mimeType!==FOLDER||m.ownedByMe!==true||m.shared!==false||m.trashed!==trashed||!Array.isArray(m.parents)||m.parents.length!==1||m.parents[0]!==parent||description!==null&&m.description!==description)throw denied();
+}
+async function roots(c,fetcher){
+ const my=(await upstream(c,'GET','/files/root'+q({fields:'id,mimeType,ownedByMe,shared,trashed'}),null,fetcher)).data;
+ if(!isId(my.id)||[c.root,c.run,c.assets,c.temp].includes(my.id)||my.mimeType!==FOLDER||my.ownedByMe!==true||my.shared!==false||my.trashed!==false)throw denied();await privateACL(c,my.id,fetcher);
+ for(const [id,name,parent] of [[c.root,'pidailey-server',my.id],[c.run,'run',c.root],[c.assets,'user_assets',c.root],[c.temp,'temporary',c.root]]){
+  const m=await metadata(c,id,fetcher);if(m.status!==200)throw denied();folder(m.data,id,name,parent,'Pidailey dedicated server storage v1: '+name);await privateACL(c,id,fetcher);
+ }
+}
+async function verified(c,fetcher){const a=await account(c,fetcher);await roots(c,fetcher);return a;}
+export async function serverStorageIdentity(env,fetcher=fetch){
+ try{return {ready:true,...await verified(config(env),fetcher)}}catch{return {ready:false}}
+}
+const forbidden=(c,id)=>!isId(id)||[c.root,c.run,c.assets,c.temp].includes(id);
+async function inspect(c,s,id,fetcher,allowMissing=false,allowTrashed=false){
+ if(forbidden(c,id))throw denied();const m=await metadata(c,id,fetcher);
+ if(m.status===404&&allowMissing)return null;if(m.status!==200)throw denied();
+ const trashed=allowTrashed&&m.data.trashed===true;folder(m.data,id,s.name,c.run,s.marker,trashed);await privateACL(c,id,fetcher);return trashed?'trashed':'ready';
+}
+async function generated(c,count,fetcher){
+ const r=(await upstream(c,'GET','/files/generateIds'+q({count:String(count),space:'drive',type:'files'}),null,fetcher)).data;
+ if(!Array.isArray(r.ids)||r.ids.length!==count||r.ids.some(x=>forbidden(c,x))||new Set(r.ids).size!==count)throw denied();return r.ids;
+}
+async function child(c,id,name,parent,marker,fetcher,create=false){
+ if(forbidden(c,id)||id===parent)throw denied();let m=await metadata(c,id,fetcher);
+ if(m.status===404){if(!create)return false;await upstream(c,'POST','/files'+q({fields:'id'}),{id,name,mimeType:FOLDER,parents:[parent],description:marker},fetcher,[200,201,409]);m=await metadata(c,id,fetcher);}
+ if(m.status!==200)throw denied();folder(m.data,id,name,parent,marker);await privateACL(c,id,fetcher);return true;
+}
+function hashes(bytes){
+ if(!(bytes instanceof Uint8Array))throw denied();
+ return {sha256:createHash('sha256').update(bytes).digest('hex'),md5:createHash('md5').update(bytes).digest('hex')};
+}
+function signedObjectURL(raw){
+ if(typeof raw!=='string'||raw.length>3500)throw denied();let u;try{u=new URL(raw)}catch{throw denied()}
+ const s3=/^(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+ if(u.protocol!=='https:'||!s3.test(u.hostname)||u.username||u.password||u.port||u.hash||!u.pathname||u.pathname==='/')throw denied();
+ const date=u.searchParams.get('X-Amz-Date'),seconds=Number(u.searchParams.get('X-Amz-Expires'));
+ if(!/^\d{8}T\d{6}Z$/.test(date||'')||!Number.isInteger(seconds)||seconds<=0||seconds>3600||!u.searchParams.get('X-Amz-Signature'))throw denied();
+ const iso=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6,8)+'T'+date.slice(9,11)+':'+date.slice(11,13)+':'+date.slice(13,15)+'Z';
+ const expires=Date.parse(iso)+seconds*1000;if(!Number.isFinite(expires)||expires<=Date.now())throw denied();return {url:u.href,expires};
+}
+async function stage(c,name,mime,md5,fetcher){
+ const d=await json(c,'/api/v3.1/files/upload/request',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({toolkit_slug:'googledrive',tool_slug:'GOOGLEDRIVE_RESUMABLE_UPLOAD',filename:name,mimetype:mime,md5})},fetcher);
+ const key=d.key;if(!clean(key,600)||key.includes('..')||d.metadata?.storage_backend!=='s3'||d.type!=='new')throw denied();
+ const signed=signedObjectURL(d.newPresignedUrl||d.new_presigned_url);if(!decodeURIComponent(new URL(signed.url).pathname).endsWith('/'+key))throw denied();
+ return {key,...signed};
+}
+async function putSmall(c,o,bytes,fetcher){
+ const already=await objectReadback(c,o,fetcher,false,true);if(already)return;
+ const h=hashes(bytes);if(bytes.length!==o.size||h.sha256!==o.sha256||h.md5!==o.md5)throw denied();
+ const st=await stage(c,o.name,o.mime,o.md5,fetcher);let put;try{put=await fetcher(st.url,{method:'PUT',headers:{'content-type':o.mime},body:bytes,redirect:'error',signal:AbortSignal.timeout(30000)})}catch{throw denied()}if(!put.ok)throw denied();
+ await finishObject(c,o,st.key,fetcher);
+}
+async function objectReadback(c,o,fetcher,publicView=false,allowMissing=false){
+ if(forbidden(c,o.id)||o.id===o.parent)throw denied();const m=await upstream(c,'GET','/files/'+o.id+q({fields:OBJECT_FIELDS}),null,fetcher,[200,404]);
+ if(m.status===404&&allowMissing)return false;
+ const f=m.data;if(m.status!==200||f.id!==o.id||f.name!==o.name||f.mimeType!==o.mime||f.description!==o.marker||f.ownedByMe!==true||f.trashed!==false||f.shared!==publicView||!Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==o.parent||num(f.size)!==o.size||f.sha256Checksum!==o.sha256||o.md5&&f.md5Checksum!==o.md5)throw denied();
+ if(!publicView)await privateACL(c,o.id,fetcher);else{
+  const a=(await upstream(c,'GET','/files/'+o.id+'/permissions'+q({fields:PERMS,pageSize:'100'}),null,fetcher)).data;
+  if(a.nextPageToken||!Array.isArray(a.permissions)||a.permissions.length!==2||!a.permissions.some(p=>p.id===c.owner&&p.role==='owner'&&p.type==='user')||!a.permissions.some(p=>p.type==='anyone'&&p.role==='reader'&&p.allowFileDiscovery===false))throw denied();
+ }
+ return true;
+}
+async function finishObject(c,o,key,fetcher){
+ await tool(c,'GOOGLEDRIVE_RESUMABLE_UPLOAD',{file_to_upload:{name:o.name,mimetype:o.mime,s3key:key},metadata:{id:o.id,name:o.name,parents:[o.parent],description:o.marker,mimeType:o.mime},chunkSize:256*1024},fetcher);
+ await objectReadback(c,o,fetcher);
+}
+function manifestObject(raw,s,folderId,id){
+ const bytes=new TextEncoder().encode(JSON.stringify({schema:1,pipeline:raw.pipeline,run:raw.run,creation_instance:raw.creation_instance,state_ref:'workflow-authoritative-run'})+'\n');
+ return {bytes,o:{id,name:'run-details.json',parent:folderId,marker:s.marker+' manifest',mime:'application/json',size:bytes.length,...hashes(bytes)}};
+}
+async function layoutRun(c,raw,s,verb,args,identity,availableBytes,fetcher){
+ const folderId=args.folderId;if(await inspect(c,s,folderId,fetcher)!=='ready')throw denied();
+ if(verb==='reserveLayout'){const ids=await generated(c,LAYOUT.length,fetcher);if(ids.includes(folderId))throw denied();return {identity,folderId,layout:Object.fromEntries(LAYOUT.map((k,i)=>[k,ids[i]]))};}
+ const layout=args.layout;if(!exact(layout,[...LAYOUT].sort().join(','))||Object.values(layout).some(x=>forbidden(c,x)||x===folderId)||new Set(Object.values(layout)).size!==LAYOUT.length)throw denied();
+ let done=0;for(const k of LAYOUT.slice(0,-1))if(await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,verb==='createLayout'))done++;
+ const {bytes,o}=manifestObject(raw,s,folderId,layout.manifest);
+ if(verb==='createLayout'){if(!await objectReadback(c,o,fetcher,false,true)){if(availableBytes<bytes.length)throw denied();await putSmall(c,o,bytes,fetcher);}done++;}else if(await objectReadback(c,o,fetcher,false,true))done++;
+ return {identity,folderId,layout,state:done===LAYOUT.length?'ready':done?'partial':'missing'};
+}
+async function readSmall(c,o,fetcher){
+ await objectReadback(c,o,fetcher);
+ const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:GOOGLE+'/files/'+o.id+q({alt:'media'}),method:'GET'})},fetcher);
+ if(res.status!==200||num(res.binary_data?.size)!==o.size)throw denied();
+ const st=signedObjectURL(res.binary_data?.url);let r;try{r=await fetcher(st.url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})}catch{throw denied()}if(!r.ok||!r.body)throw denied();
+ const reader=r.body.getReader(),bytes=new Uint8Array(o.size);let offset=0;try{while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.length>bytes.length)throw denied();bytes.set(value,offset);offset+=value.length;}}finally{await reader.cancel().catch(()=>{});}
+ if(offset!==o.size||hashes(bytes).sha256!==o.sha256)throw denied();return bytes;
+}
+function profileObject(scope,args){
+ if(!['profile','avatar'].includes(args.kind)||!Number.isSafeInteger(args.revision)||args.revision<1||typeof args.sha256!=='string'||!SHA.test(args.sha256)||!Number.isSafeInteger(args.size)||args.size<1||args.size>(args.kind==='profile'?4096:1048576)||args.kind==='profile'&&args.mime!=='application/json'||args.kind==='avatar'&&!['image/jpeg','image/png','image/webp'].includes(args.mime))throw denied();
+ const ext=args.kind==='profile'?'json':{'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[args.mime];
+ return {id:args.fileId,parent:args.folderId,name:args.kind+'-'+args.revision+'-'+args.sha256+'.'+ext,marker:'Pidailey server user '+scope.accountId+' '+args.kind+' '+args.revision+' '+args.sha256,mime:args.mime,size:args.size,sha256:args.sha256};
+}
+export async function serverStorageProfile(env,scope,verb,args,fetcher=fetch){
+ if(!exact(scope,'accountId')||typeof scope.accountId!=='string'||!ACCOUNT.test(scope.accountId))throw denied();
+ const c=config(env),s={name:scope.accountId,marker:'Pidailey server user '+scope.accountId};
+ const objectVerb=['reserve-object','put-object','get-object'].includes(verb);
+ if(!objectVerb&&!['prepare','reserve','create','inspect'].includes(verb))throw denied();
+ const keys=objectVerb?'expectedIdentity,folderId,kind,mime,revision,sha256,size'+(verb==='reserve-object'?'':',fileId')+(verb==='put-object'?',bytes':''):'expectedIdentity'+(['create','inspect'].includes(verb)?',folderId':'');
+ if(!exact(args,keys.split(',').sort().join(',')))throw denied();
+ if(Object.hasOwn(args,'folderId')&&forbidden(c,args.folderId)||Object.hasOwn(args,'fileId')&&(forbidden(c,args.fileId)||args.folderId===args.fileId))throw denied();
+ const a=await verified(c,fetcher),identity=a.identity;if(args.expectedIdentity!==identity)throw denied();
+ if(verb==='prepare'){
+  const result=(await upstream(c,'GET','/files'+q({q:`trashed = false and mimeType = '${FOLDER}' and '${c.assets}' in parents and name = '${s.name}'`,fields:'nextPageToken,incompleteSearch,files('+FIELDS+')',pageSize:'100',corpora:'user'}),null,fetcher)).data;
+  if(result.incompleteSearch||result.nextPageToken||!Array.isArray(result.files)||result.files.length>1)throw denied();if(!result.files.length)return {identity,state:'missing'};
+  const folderId=result.files[0].id;if(!await child(c,folderId,s.name,c.assets,s.marker,fetcher))throw denied();return {identity,folderId,state:'ready'};
+ }
+ if(verb==='reserve'){if(a.availableBytes<=0)throw denied();return {identity,folderId:(await generated(c,1,fetcher))[0]};}
+ const folderId=args.folderId;
+ if(verb==='create'||verb==='inspect'){if(verb==='create'&&a.availableBytes<=0)throw denied();return {identity,folderId,state:await child(c,folderId,s.name,c.assets,s.marker,fetcher,verb==='create')?'ready':'missing'};}
+ if(!await child(c,folderId,s.name,c.assets,s.marker,fetcher))throw denied();
+ const o=profileObject(scope,args);
+ if(verb==='reserve-object'){if(a.availableBytes<o.size)throw denied();const [fileId]=await generated(c,1,fetcher);if(fileId===folderId)throw denied();return {identity,fileId};}
+ if(verb==='get-object')return {identity,fileId:o.id,bytes:await readSmall(c,o,fetcher)};
+ if(!(args.bytes instanceof Uint8Array)||args.bytes.length!==o.size)throw denied();const h=hashes(args.bytes);if(h.sha256!==o.sha256)throw denied();o.md5=h.md5;
+ if(!await objectReadback(c,o,fetcher,false,true)){if(a.availableBytes<o.size)throw denied();await putSmall(c,o,args.bytes,fetcher);}
+ return {identity,fileId:o.id,state:'ready'};
+}
+// Native resumable transport remains opt-in pending a controlled provider
+// canary. The raw Google upload URI is never returned to an agent/client.
+// Only the private broker may hold the authenticated encrypted receipt.
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
+async function receiptKey(c,identity){
+ const material=await crypto.subtle.importKey('raw',enc.encode(c.key),'HKDF',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode('pidailey-server-resumable-v1'),info:enc.encode(identity)},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function sealUpload(c,identity,payload){
+ const iv=crypto.getRandomValues(new Uint8Array(12)),key=await receiptKey(c,identity),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(identity)},key,enc.encode(JSON.stringify(payload)));
+ return b64(iv)+'.'+b64(cipher);
+}
+async function openUpload(c,identity,receipt){
+ if(typeof receipt!=='string'||receipt.length<50||receipt.length>8192||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(receipt))throw denied();
+ try{const parts=receipt.split('.');if(parts.length!==2)throw denied();const iv=unb64(parts[0]);if(iv.length!==12)throw denied();const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode(identity)},await receiptKey(c,identity),unb64(parts[1]));return JSON.parse(dec.decode(plain));}catch{throw denied()}
+}
+function uploadSession(raw){
+ if(typeof raw!=='string'||raw.length>3000)throw denied();let u;try{u=new URL(raw)}catch{throw denied()}
+ if(u.origin!=='https://www.googleapis.com'||u.username||u.password||u.port||u.hash||u.pathname!=='/upload/drive/v3/files')throw denied();
+ const keys=[...u.searchParams.keys()].sort().join(',');if(keys!=='uploadType,upload_id'||u.searchParams.get('uploadType')!=='resumable'||!/^[-._~A-Za-z0-9]{8,2048}$/.test(u.searchParams.get('upload_id')||''))throw denied();return u.href;
+}
+function artifactObject(raw,s,args,id){
+ if(!LAYOUT.slice(0,-1).includes(args.kind)||typeof args.name!=='string'||!SAFE_NAME.test(args.name)||args.name.includes('..')||args.name==='auth.subhajitkey'||typeof args.mime!=='string'||!MIME.test(args.mime)||!Number.isSafeInteger(args.size)||args.size<1||args.size>MAX_ARTIFACT||typeof args.sha256!=='string'||!SHA.test(args.sha256)||typeof args.md5!=='string'||!MD5.test(args.md5)||typeof args.publicSafe!=='boolean'||args.kind==='temporary'&&args.publicSafe)throw denied();
+ return {id,parent:args.containerId,name:args.name,marker:s.marker+' artifact '+args.kind+' '+args.sha256,mime:args.mime,size:args.size,sha256:args.sha256,md5:args.md5};
+}
+async function checkArtifactContainer(c,s,args,fetcher){
+ if(forbidden(c,args.folderId)||forbidden(c,args.containerId)||args.folderId===args.containerId||await inspect(c,s,args.folderId,fetcher)!=='ready'||!await child(c,args.containerId,args.kind,args.folderId,s.marker+' '+args.kind,fetcher))throw denied();
+}
+async function initiateArtifact(c,o,fetcher){
+ const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',method:'POST',body:{id:o.id,name:o.name,parents:[o.parent],description:o.marker,mimeType:o.mime},parameters:[{name:'Content-Type',value:'application/json; charset=UTF-8',type:'header'},{name:'X-Upload-Content-Type',value:o.mime,type:'header'},{name:'X-Upload-Content-Length',value:String(o.size),type:'header'}]})},fetcher);
+ if(res.status!==200||!object(res.headers))throw denied();const locations=Object.entries(res.headers).filter(([name])=>name.toLowerCase()==='location');if(locations.length!==1)throw denied();return uploadSession(locations[0][1]);
+}
+async function putSession(url,headers,body,fetcher){
+ let r;try{r=await fetcher(uploadSession(url),{method:'PUT',headers,body,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(30000)})}catch{throw denied()}
+ if(r.headers.has('location'))throw denied();return r;
+}
+function readRange(r,size){
+ if(r.status!==308)throw denied();const range=r.headers.get('range');if(!range)return 0;
+ const m=/^bytes=0-(\d{1,10})$/.exec(range);if(!m)throw denied();const n=Number(m[1])+1;if(!Number.isSafeInteger(n)||n<=0||n>=size)throw denied();return n;
+}
+async function checkUploaded(c,o,fetcher){
+ // Read current sharing state before applying exact two-permission checks.
+ const m=await upstream(c,'GET','/files/'+o.id+q({fields:'id,shared'}),null,fetcher,[200,404]);
+ if(m.status!==200||m.data.id!==o.id||typeof m.data.shared!=='boolean')throw denied();
+ await objectReadback(c,o,fetcher,m.data.shared);return m.data.shared;
+}
+async function sessionStatus(c,p,o,fetcher){
+ const r=await putSession(p.url,{'Content-Length':'0','Content-Range':'bytes */'+o.size},new Uint8Array(),fetcher);
+ if(r.status===308)return {state:'pending',offset:readRange(r,o.size)};
+ if([200,201].includes(r.status)){if(await checkUploaded(c,o,fetcher)&&!p.publicSafe)throw denied();return {state:'complete',offset:o.size};}
+ if(r.status===404){const m=await upstream(c,'GET','/files/'+o.id+q({fields:'id,shared'}),null,fetcher,[200,404]);if(m.status===404)return {state:'expired',offset:0};if(await checkUploaded(c,o,fetcher)&&!p.publicSafe)throw denied();return {state:'complete',offset:o.size};}throw denied();
+}
+export async function serverStorageArtifact(env,raw,verb,args,fetcher=fetch){
+ if(env.SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED!=='1')throw denied();
+ const s=runScope(raw),c=config(env);
+ const initial=['reserve','start'].includes(verb),base='containerId,expectedIdentity,folderId,kind,md5,mime,name,publicSafe,sha256,size';
+ const keys=initial?(base+(verb==='start'?',fileId':'')).split(',').sort().join(','):verb==='chunk'?'bytes,expectedIdentity,offset,receipt':['inspect','finalize'].includes(verb)?'expectedIdentity,receipt':null;
+ if(!keys||!exact(args,keys))throw denied();const a=await verified(c,fetcher),identity=a.identity;if(args.expectedIdentity!==identity)throw denied();
+ if(initial){
+  const o=artifactObject(raw,s,args,args.fileId);await checkArtifactContainer(c,s,args,fetcher);if(a.availableBytes<o.size)throw denied();
+  if(verb==='reserve'){const [fileId]=await generated(c,1,fetcher);if([args.folderId,args.containerId].includes(fileId))throw denied();return {identity,fileId};}
+  if(forbidden(c,o.id)||[args.folderId,args.containerId].includes(o.id)||await objectReadback(c,o,fetcher,false,true))throw denied();
+  // Broker must already have the exact generated ID and bytes reservation
+  // durably journaled. No automatic repeat after an ambiguous start.
+  const url=await initiateArtifact(c,o,fetcher),expiresAt=Date.now()+SESSION_TTL;
+  const payload={scope:raw,folderId:args.folderId,containerId:args.containerId,kind:args.kind,name:args.name,mime:args.mime,size:args.size,sha256:args.sha256,md5:args.md5,publicSafe:args.publicSafe,fileId:o.id,url,expiresAt};
+  return {identity,fileId:o.id,receipt:await sealUpload(c,identity,payload),offset:0,expiresAt};
+ }
+ const p=await openUpload(c,identity,args.receipt);
+ if(!exact(p,'containerId,expiresAt,fileId,folderId,kind,md5,mime,name,publicSafe,scope,sha256,size,url')||!exact(p.scope,'creation_instance,pipeline,run')||p.scope.pipeline!==raw.pipeline||p.scope.run!==raw.run||p.scope.creation_instance!==raw.creation_instance||!Number.isSafeInteger(p.expiresAt)||p.expiresAt<=Date.now()||p.expiresAt>Date.now()+SESSION_TTL)throw denied();
+ const o=artifactObject(raw,s,p,p.fileId);uploadSession(p.url);await checkArtifactContainer(c,s,p,fetcher);
+ if(verb==='finalize'){
+  let shared=await checkUploaded(c,o,fetcher);if(shared&&!p.publicSafe)throw denied();
+  if(p.publicSafe&&!shared){await upstream(c,'POST','/files/'+o.id+'/permissions'+q({fields:'id,type,role,allowFileDiscovery'}),{type:'anyone',role:'reader',allowFileDiscovery:false},fetcher);shared=await checkUploaded(c,o,fetcher);if(!shared)throw denied();}
+  return {identity,folderId:p.folderId,fileId:o.id,state:'ready',size:o.size,sha256:o.sha256,...(shared?{viewLink:'https://drive.google.com/open?id='+o.id}:{})};
+ }
+ if(verb==='chunk'&&(!(args.bytes instanceof Uint8Array)||args.bytes.length<1||args.bytes.length>CHUNK||!Number.isSafeInteger(args.offset)||args.offset<0||args.offset>=o.size||args.offset+args.bytes.length>o.size||args.offset+args.bytes.length<o.size&&args.bytes.length%ALIGN!==0))throw denied();
+ const before=await sessionStatus(c,p,o,fetcher);if(verb==='inspect'||before.state!=='pending'||before.offset!==args.offset)return {identity,fileId:o.id,...before};
+ const end=args.offset+args.bytes.length-1;
+ const r=await putSession(p.url,{'Content-Type':o.mime,'Content-Length':String(args.bytes.length),'Content-Range':`bytes ${args.offset}-${end}/${o.size}`},args.bytes,fetcher);
+ if([200,201].includes(r.status)){if(end+1!==o.size)throw denied();if(await checkUploaded(c,o,fetcher)&&!p.publicSafe)throw denied();return {identity,fileId:o.id,state:'complete',offset:o.size};}
+ if(r.status===308){const offset=readRange(r,o.size);if(offset<args.offset||offset>end+1)throw denied();return {identity,fileId:o.id,state:'pending',offset};}
+ // No guess about accepted data; the next private caller first probes Range.
+ throw denied();
+}
+export async function serverStorageRun(env,raw,verb,args={},fetcher=fetch){
+ const s=runScope(raw),c=config(env);
+ if(!['prepare','reserve','create','inspect','trash','reserveLayout','createLayout','inspectLayout'].includes(verb))throw denied();
+ const layout=['createLayout','inspectLayout'].includes(verb);
+ if(verb==='prepare'?!(exact(args,'expectedIdentity')||exact(args,'expectedIdentity,folderId')&&!forbidden(c,args.folderId)):verb==='reserve'?!exact(args,'expectedIdentity'):!exact(args,layout?'expectedIdentity,folderId,layout':'expectedIdentity,folderId')||forbidden(c,args.folderId))throw denied();
+ const a=await verified(c,fetcher),identity=a.identity;
+ if(args.expectedIdentity!==identity)throw denied();
+ if(layout||verb==='reserveLayout'){if(verb!=='inspectLayout'&&a.availableBytes<=0)throw denied();return layoutRun(c,raw,s,verb,args,identity,a.availableBytes,fetcher);}
+ if(verb==='prepare'){
+  if(Object.hasOwn(args,'folderId')){const folderId=args.folderId,state=await inspect(c,s,folderId,fetcher,true);return {state:state||'missing',identity,folderId};}
+  const result=(await upstream(c,'GET','/files'+q({q:`trashed = false and mimeType = '${FOLDER}' and '${c.run}' in parents and name = '${s.name}'`,fields:'nextPageToken,incompleteSearch,files('+FIELDS+')',pageSize:'100',corpora:'user'}),null,fetcher)).data;
+  if(result.incompleteSearch||result.nextPageToken||!Array.isArray(result.files)||result.files.length>1)throw denied();
+  if(!result.files.length)return {state:'missing',identity};
+  const folderId=result.files[0].id;if(await inspect(c,s,folderId,fetcher)!=='ready')throw denied();return {state:'ready',identity,folderId};
+ }
+ if(verb==='reserve'){
+  if(a.availableBytes<=0)throw denied();
+  const result=(await upstream(c,'GET','/files/generateIds'+q({count:'1',space:'drive',type:'files'}),null,fetcher)).data;
+  if(!Array.isArray(result.ids)||result.ids.length!==1||forbidden(c,result.ids[0]))throw denied();return {identity,folderId:result.ids[0]};
+ }
+ const folderId=args.folderId;
+ if(verb==='inspect')return {state:await inspect(c,s,folderId,fetcher,true,true)||'missing',identity,folderId};
+ if(verb==='create'){
+  const existing=await inspect(c,s,folderId,fetcher,true);
+  if(existing==='ready')return {state:'ready',identity,folderId};
+  if(a.availableBytes<=0)throw denied();
+  // Caller must durably journal the generated ID before this request; even a
+  // lost acknowledgement is recoverable by that ID and never a new create.
+  await upstream(c,'POST','/files'+q({fields:'id'}),{id:folderId,name:s.name,mimeType:FOLDER,parents:[c.run],description:s.marker},fetcher,[200,201,409]);
+  if(await inspect(c,s,folderId,fetcher)!=='ready')throw denied();return {state:'ready',identity,folderId};
+ }
+ // Caller has already verified the precise creator deletion receipt. Do not
+ // permanently delete, touch auth files, or infer deletion from missing data.
+ const state=await inspect(c,s,folderId,fetcher,false,true);
+ if(state!=='trashed')await upstream(c,'PATCH','/files/'+folderId+q({fields:'id,trashed'}),{trashed:true},fetcher);
+ if(await inspect(c,s,folderId,fetcher,false,true)!=='trashed')throw denied();
+ return {state:'trashed',identity,folderId};
+}

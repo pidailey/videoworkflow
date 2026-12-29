@@ -3,6 +3,7 @@ import {MODE,QueueError,retiredDraft,ingestSnapshot,claimJob,heartbeat,completeJ
 import {getPlan,savePlanChoice,getSelectionReceipts} from './planner.js';
 import {buildBlueprint,validBlueprintHead} from './blueprint.js';
 import {displayPlan} from './display-plan.js';
+import {artifactRoute,handleArtifactRoute} from './artifact-routes.js';
 
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','content-security-policy':"default-src 'none'"};
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers});
@@ -33,6 +34,7 @@ export function createWorker({time=clock}={}){
   const db=env.ORCHESTRATION_DB,p=u.pathname;
   try{
    if(method==='GET'&&p==='/v1/readiness')return json({ok:true,mode:MODE,production_execution:false});
+   if(artifactRoute(p))return await handleArtifactRoute(req,env,actor,time);
    if(method==='POST'&&p==='/v1/runs/snapshot')return json(await ingestSnapshot(db,actor,await body(req),t));
    const draft=/^\/v1\/blueprints\/current-(short-v7|video-v8-topic|video-v8-reference|clip-v9)$/.exec(p);
    if(method==='POST'&&draft){

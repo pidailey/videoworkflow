@@ -1,7 +1,7 @@
 """Human-reviewed canonical creation/deletion; never dispatch or retry."""
 from . import terminal_ui
 import sys
-from .errors import HTTPStatusError, ProtocolError, TransportError
+from .errors import AccessDeniedError, HTTPStatusError, ProtocolError, TransportError
 from .run_lifecycle import INSTANCE, confirmation, valid_run
 from .account_tools import matches
 
@@ -23,11 +23,11 @@ def register(sub):
     p.add_argument("pipeline", metavar="WORKFLOW")
     p.add_argument("run", metavar="RUN")
 
-    p = sub.add_parser("run-repair-drive",help="Repair a confirmed creator-owned run's pending Drive operation.")
+    p = sub.add_parser("run-repair-drive",help="Repair pending storage for a confirmed creator-owned run.")
     p.add_argument("pipeline",metavar="WORKFLOW")
     p.add_argument("run",metavar="RUN")
     p.add_argument("--creation-instance",metavar="ID",help="Previous Delete result's opaque instance ID when the run is gone.")
-    p = sub.add_parser("run-repair-list",help="List pending managed Drive operations for your owned runs.")
+    p = sub.add_parser("run-repair-list",help="List pending storage repairs for your owned runs.")
     p.add_argument("pipeline",metavar="WORKFLOW")
 
 
@@ -60,7 +60,7 @@ def _review(client, action, pipeline, run, instance=None):
     if action == "create":
         message += " Creates a PUBLIC Git run; use only public-safe data. No agent is dispatched."
     elif action == "repair-drive":
-        message += " Retry only the previously committed managed Drive action; no Git run is created or deleted."
+        message += " Retry only the pending managed storage action; no Git run is created or deleted."
         if row is None:
             message += f" Reviewed deleted instance: {instance}."
     else:
@@ -76,9 +76,9 @@ def _review(client, action, pipeline, run, instance=None):
 def execute(client, command, opts, emit):
     pipeline = "video" if command == "native-create" else opts.pipeline
     if command == "run-repair-list":
-        review=terminal_ui.spinner(client.run_lifecycle,label="Reviewing pending Drive work")
+        review=terminal_ui.spinner(client.run_lifecycle,label="Reviewing pending storage repairs")
         if not review["available"]:
-            terminal_ui.message("Managed Drive repairs require a verified linked Full-access creator account.",kind="warning")
+            terminal_ui.message("Storage repairs require a verified linked Full-access creator account.",kind="warning")
             return 1
         emit({"source_head":review["source_head"],"repairs":[r for r in review.get("repairs",[]) if r["pipeline"]==pipeline]})
         return 0
@@ -99,7 +99,7 @@ def execute(client, command, opts, emit):
         elif action == "repair-drive":
             result=terminal_ui.spinner(client.repair_run_drive,pipeline,opts.run,phrase,
                                        creation_instance=row["creation_instance"] if row else opts.creation_instance,
-                                       expected_revision=row["revision"] if row else 0, label="Repairing confirmed Drive operation",**kw)
+                                       expected_revision=row["revision"] if row else 0, label="Repairing confirmed storage operation",**kw)
         elif command == "native-create":
             result=terminal_ui.spinner(client.create_video_run,opts.run,opts.format,opts.topic,opts.brief,phrase,
                                       route=opts.route,reference=opts.reference,minutes=opts.minutes,direction=opts.direction,
@@ -107,12 +107,20 @@ def execute(client, command, opts, emit):
         else:
             result=terminal_ui.spinner(client.create_pipeline_run,pipeline,opts.run,opts.objective,opts.inputs,phrase,
                                       definition=opts.definition_json,public_safe=True,label="Creating confirmed run",**kw)
-    except (TransportError, ProtocolError, HTTPStatusError) as exc:
-        if isinstance(exc,(TransportError,ProtocolError)) or exc.status >= 500:
+    except (AccessDeniedError, TransportError, ProtocolError, HTTPStatusError) as exc:
+        committed = getattr(exc, "lifecycle_result", None)
+        if committed is not None:
+            emit(committed)
+            terminal_ui.message("Reviewed run result verified; storage remains pending. Sign in and review before repair.",kind="warning",stream=sys.stderr)
+            raise
+        if isinstance(exc,(TransportError,ProtocolError)) or isinstance(exc,HTTPStatusError) and exc.status >= 500:
             terminal_ui.message("Run change outcome unconfirmed. Review current runs before any retry.",kind="warning",stream=sys.stderr)
         raise
     emit(result)
     if result.get("drive_pending"):
-        terminal_ui.message("Git change is committed; managed Drive work remains pending. Use the reviewed repair-drive command, not another Git change.",kind="warning")
+        message = ("Storage repair remains pending; no new Git change was made. Review the run before another repair."
+                   if action == "repair-drive" else
+                   "Git change is committed; managed storage work remains pending. Use the reviewed repair-drive command, not another Git change.")
+        terminal_ui.message(message,kind="warning")
         return 1
     return 0
