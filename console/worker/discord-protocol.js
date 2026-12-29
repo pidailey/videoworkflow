@@ -6,7 +6,7 @@ export const NOTICE_TEMPLATES=Object.freeze({
   handoff:'**Pidailey Workflow**\nA workflow handoff is ready for review in your private Console.',
   approval_waiting:'**Pidailey Workflow**\nAn approval is awaiting your review in your private Console.',
   workflow_complete:'**Pidailey Workflow**\nA workflow run is complete. Open your private Console for details.',
-  authentication_success:'**Pidailey Workflow**\nAuthentication successful. A Pidailey sign-in was verified.',
+  authentication_success:'An authentication flow succeeded at Workflow.',
   test:'**Pidailey Workflow**\nThis is the notification test you requested. No workflow information is included.'
 });
 export function snowflake(v){return typeof v==='string'&&/^[1-9][0-9]{16,19}$/.test(v)&&BigInt(v)<=18446744073709551615n}
@@ -95,21 +95,23 @@ export function validNoticeDetails(d,category){
 }
 const stepName=(d,id)=>id.slice(0,2)+' · '+noticeStepLabel(d.format,d.total,id,d.schema===2?d.route:undefined);
 const displayName=a=>a??'Unassigned';
-const colors={run_connected:0x8a8a8a,stage_completed:0x36b37e,handoff:0x5791eb,approval_waiting:0xe9b949,workflow_complete:0x36b37e,authentication_success:0x36b37e,test:0x8a8a8a};
-const titles={run_connected:'Run connected',stage_completed:'Stage completed',handoff:'Agent handoff',approval_waiting:'Approval required',workflow_complete:'Workflow complete',authentication_success:'Authentication successful',test:'Notification test'};
+const colors={run_connected:0x8a8a8a,stage_completed:0x36b37e,handoff:0x5791eb,approval_waiting:0xe9b949,workflow_complete:0x36b37e,authentication_success:0xffdf43,test:0x8a8a8a};
+const titles={run_connected:'Run connected',stage_completed:'Stage completed',handoff:'Agent handoff',approval_waiting:'Approval required',workflow_complete:'Workflow complete',authentication_success:'Auth Success',test:'Notification test'};
 export function noticeEmbed(n){
  if(!validNotice(n))return null;
  const d=n.details,fields=[];
- if(!d)return {title:titles[n.category],description:n.category==='test'?'This is your requested notification test. No workflow data included.':NOTICE_TEMPLATES[n.category].split('\n')[1],color:colors[n.category],footer:{text:'Pidailey Workflow'}};
  if(n.category==='authentication_success'){
+  const authCard={title:titles[n.category],description:NOTICE_TEMPLATES[n.category],color:colors[n.category],footer:{text:'Pidailey, created by Subhajit.'}};
+  if(!d)return authCard;
   // Resolve region codes using a local locale table only; never geocode or
   // make an external search. The wire still carries only the trusted code.
   let country=d.country;if(country)try{country=new Intl.DisplayNames(['en'],{type:'region'}).of(country)||country}catch{}
   const parts=[d.city,country].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i);
   if(d.email!==null)fields.push({name:'Email',value:'`'+d.email+'`',inline:false});
   fields.push({name:'Location',value:parts.length?parts.join(', '):'Location unavailable',inline:false});
-  return {title:titles[n.category],description:NOTICE_TEMPLATES[n.category].split('\n')[1],color:colors[n.category],fields,footer:{text:'Pidailey Workflow'}};
+  return {...authCard,fields};
  }
+ if(!d)return {title:titles[n.category],description:n.category==='test'?'This is your requested notification test. No workflow data included.':NOTICE_TEMPLATES[n.category].split('\n')[1],color:colors[n.category],footer:{text:'Pidailey Workflow'}};
  if(d.schema===3){
   const [label,labels]=genericCatalog[d.pipeline],stepLabel=n=>d.custom?'Stage '+n:String(n).padStart(2,'0')+' · '+labels[n-1];
   fields.push({name:'Workflow',value:label,inline:false},{name:'Progress',value:d.completed.length+' / '+d.total+' stages · '+Math.round(d.completed.length/d.total*100)+'%',inline:true});
@@ -132,7 +134,7 @@ export function noticeEmbed(n){
 export function noticeCard(n){
  const card=noticeEmbed(n);if(!card)return null;
  const text=content=>({type:10,content});
- const children=[text('### PIDAILEY WORKFLOW\n# '+card.title),{type:14,divider:true,spacing:1}];
+ const children=[text(n.category==='authentication_success'?'# '+card.title:'### PIDAILEY WORKFLOW\n# '+card.title),{type:14,divider:true,spacing:1}];
  if(card.description)children.push(text(card.description));
  for(const f of card.fields||[])children.push(text('**'+f.name+'**\n'+f.value));
  children.push({type:14,divider:true,spacing:1},text('-# '+card.footer.text));
