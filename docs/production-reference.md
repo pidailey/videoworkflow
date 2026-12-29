@@ -16,7 +16,7 @@ python3 -m pidailey review --run RUN --gate storyline
 python3 -m pidailey desk --run RUN
 ```
 
-Replace RUN with a live run, STEP and AGENT with its verified current assignment. New runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). If the current run is new Short v7, read [the master](../orchestrator/SHORT_MASTER.md) and use its four designated locks rather than assuming old numerical IDs. Existing v6 Short/Video/Clip remain on their original graph. Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
+Replace RUN with a live run, STEP and AGENT with its verified current assignment. New runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). If the current run is new Short v7, read [Short master](../orchestrator/SHORT_MASTER.md); for v8 Video follow the [immutable route/master](../orchestrator/VIDEO_MASTER.md), for v9 Clip the [Clip master](../orchestrator/CLIP_MASTER.md). Use actual schema-specific designated locks rather than assuming old numerical IDs. Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
 is private and temporary. Open it on the same computer. It binds only to
 loopback and saves script reviews outside the repository. It is separate from
 the hosted console. Keep private output, links, exports and analytics off GitHub.
@@ -52,7 +52,7 @@ the hosted console. Keep private output, links, exports and analytics off GitHub
   an ambiguous push. Reconcile on main before retrying. Controller evidence-bound state; claims require an actual trusted assignment and reviewed revision. `pidailey render` requires explicit `--agent AGENT`.
 - Immediately before an authorized upload, the assigned human-supervised uploader
   can use `reserve-upload --run RUN --head HEAD --revision N --agent AGENT`
-  in the shared private channel journal. This requires the actual schema-specific claimed upload (v6 12 or v7 Short 04) and live final evidence. A previous reservation for those bytes blocks another attempt.
+  in the shared private channel journal. This requires the actual schema-specific claimed upload (v7 04, v8 topic 06/reference 04, v9 02) and live final evidence. A previous reservation for those bytes blocks another attempt.
   It never sends media. Always reconcile against the actual channel, especially
   across separate instances that do not share a journal.
 - `checkpoint` takes the claim flags plus `--input FILE` with
@@ -114,7 +114,7 @@ Use `preflight --run RUN --step STEP`, `health --run RUN` and
 listing full step IDs in `dispatch_steps`, then use `dispatch --run RUN --execute`.
 Only ready assignments are dispatched. Each worker must deduplicate keys and
 refuse stale work. Agents can start independent ready steps concurrently.
-Step 12 stays manual. Queue receipt means accepted, never finished.
+The designated upload stage stays manual. Queue receipt means accepted, never finished.
 `tick` processes due measurements and enabled ready work for configured runs.
 A private scheduler can invoke it after verified changes or periodically.
 No worker, hosted scheduler, provider account or credits are enabled by installation.
@@ -145,20 +145,8 @@ changes in an object's `intentional` list. Example input follows.
   Use only authorized media. Low-resolution frame differences, transcript
   mismatches, level comparisons and contrast are review cues. They cannot
   certify pronunciation, readability, natural motion or editorial quality.
-- `render --run RUN --head HEAD --revision N --agent AGENT --input FILE` requires the
-  verified matching schema-specific claimed render step (v6 09; v7 Short 03 only when supported by the current runner) and matching profile backend. Internal remains the local renderer. Google Colab uses the owner-run notebook and verified managed Drive outputs ([setup](colab.md)). For Internal Hardware supply
-  `{"scenes":[{"id":"intro","seconds":3,"source":"/path/scene.mp4","complexity":1}]}`.
-  Omit source for an authorized scene adapter. Include every dependency in
-  `assets` and the full visual specification in the scene. Supply both
-  `audio` (finished authorized mix) and an unused `output` path to assemble
-  a video. Current segment assembly uses 30 fps. Reuse the same private
-  segment directory after interruption. Progress includes estimated remaining
-  time. Re-run full production QA and artifact registration afterwards. For v7 Short's live local render, `--input` JSON instead requires explicit private local `draft_dir`, `narration_path`, `alignment_path`, `scenes` (actual original private local source for every scene), authorized mix `audio` and unused `output`. Verify the private approved draft, actual narration/alignment and independent `short_voice_current` on the exact claimed 03-production; no scene provider dispatch. Colab uses the owner-run explicit private inputs in [its procedure](colab.md).
-- The desk's Workflow tab allows dragging prerequisites and exporting reviewed
-  drafts. Run `blueprint --input FILE` before any activation. Only the owner
-  should run `activate --input FILE --owner-confirmed-digest DIGEST` on a
-  clean, current, complete checkout without active runs. This applies reviewed
-  additions locally and regenerates cards. Inspect, test and commit separately.
+- `render --run RUN --head HEAD --revision N --agent AGENT --input FILE` requires the exact current owner-approved Internal Hardware claim (Short v7 03-production, Video v8 topic 05-render or reference 03-production) and matching local profile. Verify actual free available local dependencies and authorized private inputs. No remote provider or paid fallback. For Short supply private `draft_dir`, `narration_path`, `alignment_path`, `scenes`, authorized complete audio mix `audio` and unused MP4 `output`; independently review actual narration via `short_voice_current`. For Video supply private `draft_dir`, `takes_dir`, `takes_manifest`, `audio_path` (master narration), `alignment_path`, `scenes`, authorized mix `audio` and unused MP4 `output`; verify exact chapter/voice evidence against the approved source. Scenes require actual original private local MP4 source, ID and seconds, plus any needed private dependencies in `assets`. Never omit source to dispatch a provider. Current assembly uses 30 fps, with private segment progress and actual technical verification; preserve partial outputs and re-review before rerendering. Clip v9 uses local AutoClip, not this animated render. Complete actual independent playback QA and artifact registration before final approval; successful assembly is not publication.
+- The desk displays the selected exact current [native format catalog](../workflow.json) for review only. The format, route, stage dependencies, owner gates and designated locks are fixed; viewing or selecting a graph never edits it or creates a run. Actual assignments and owner approvals remain separate canonical actions.
 
 ## Measurements
 

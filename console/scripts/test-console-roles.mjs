@@ -31,7 +31,7 @@ assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,b)).status,403);
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,master)).status,503,'portal DB not configured in existing fixture');
 const dashboard=async(who,profile)=>{const r=await call('/api/dashboard'+(profile?'?profile='+profile:''),'GET',undefined,who);assert.equal(r.status,200);return r.json()};
-const run=currentRun({run:'fixture-run',doneThrough:'08-motion'});
+const run=currentRun({run:'fixture-run',doneThrough:'02-voiceover'});
 await ingest(DB,{runs:[run]},env);
 const head='c'.repeat(40);raw.prepare("INSERT INTO workspace VALUES('github_observation',?,?)").run(JSON.stringify({sha:head,observedAt:new Date().toISOString(),runs:[{run:run.run,revision:1}]}),new Date().toISOString());
 raw.prepare("INSERT INTO run_lifecycle VALUES(?,1,1,?)").run(run.run,new Date().toISOString());
@@ -70,11 +70,16 @@ const otherMaster=await call('/auth/unlock','POST',{proof:body.newProof});const 
 assert.equal((await call('/api/dashboard','GET',undefined,master3+'; '+a)).status,403);
 assert.equal((await call('/auth/session','POST',{},master3+'; '+a)).status,403);
 // Exact Full workflow request source and generation-bound claim. No live provider call.
-const request={profile:B.id,run:run.run,revision:1,kind:'render_backend',value:'colab',confirmed:true};
-assert.equal((await call('/api/request','POST',{...request,value:'better_colab_mcp'},a)).status,400);
+const request={profile:B.id,run:run.run,revision:1,kind:'render_backend',value:'internal',confirmed:true};
+for(const retired of ['better_colab_mcp','colab'])assert.equal((await call('/api/request','POST',{...request,value:retired},a)).status,400);
 assert.equal((await call('/api/request','POST',request,b)).status,403);assert.equal((await call('/api/request','POST',request,c)).status,403);
-const r=await call('/api/request','POST',request,a);assert.equal(r.status,200);const queued=await r.json();
-assert(!queued.id.includes(a));assert.equal((await call('/api/request','POST',request,a)).status,200);
+assert.equal((await call('/api/request','POST',request,a)).status,409);
+assert.equal(raw.prepare("SELECT count(*) n FROM requests").get().n,0);
+let seedIndex=0;
+// Historical queued request fixture only. Current V7 native requests cannot be created by this API.
+function seedHistorical(){const id='historical-delegated-'+(++seedIndex),now=new Date().toISOString(),session=raw.prepare('SELECT id,key_created FROM drive_access_sessions WHERE profile=? ORDER BY expires DESC LIMIT 1').get(A.id),permission=raw.prepare('SELECT updated FROM monitor_permissions WHERE profile=?').get(A.id),target=raw.prepare('SELECT email,created FROM drive_access_keys WHERE profile=?').get(B.id);
+raw.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created,actor_target_email,actor_target_key_created,actor_run_epoch,actor_run_head) VALUES(?,?,?,?,1,'render_backend','colab','pending',?,?,?,?,?,?,?,1,?)").run(id,'cloudflare-drive:'+A.id,B.id,run.run,now,now,session.id,permission.updated,session.key_created,target.email,target.created,head);return {id}}
+const queued=seedHistorical();
 const stored=raw.prepare('SELECT * FROM requests WHERE id=?').get(queued.id);assert.equal(stored.actor,'cloudflare-drive:'+A.id);assert.equal(stored.actor_target_email,B.email);assert.equal(stored.actor_run_epoch,1);assert.equal(stored.actor_run_head,head);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM requests WHERE id=? AND "+delegatedRequestGuard).get(queued.id).n,1);
 let claim='fixture-claim-1';
@@ -84,12 +89,12 @@ assert(raw.prepare(DELEGATED_PREAPPLY_SQL).get(stored.id,claim));
 role(A,'read_only');assert.equal(raw.prepare(DELEGATED_PREAPPLY_SQL).get(stored.id,claim),undefined);
 assert.equal(raw.prepare(DELEGATED_RESOLVE_SQL).run('cancelled','No external action',stored.id,claim).changes,1);
 role(A,'full');
-const r2=await call('/api/request','POST',request,a);const queued2=await r2.json();assert.equal(r2.status,200);const s2=raw.prepare('SELECT * FROM requests WHERE id=?').get(queued2.id);claim='fixture-claim-2';
+assert.equal((await call('/api/request','POST',request,a)).status,409);const queued2=seedHistorical();const s2=raw.prepare('SELECT * FROM requests WHERE id=?').get(queued2.id);claim='fixture-claim-2';
 assert(raw.prepare(DELEGATED_CLAIM_SQL).get(claim,s2.id,s2.profile,s2.run,s2.revision,s2.kind,s2.value,s2.created,head));
 raw.prepare('UPDATE requests SET claim_expires=? WHERE id=?').run(epoch()-1,s2.id);await cancelInvalidDelegatedRequests(DB);assert.equal(raw.prepare('SELECT status FROM requests WHERE id=?').get(s2.id).status,'blocked');
 assert.equal(raw.prepare(DELEGATED_RESOLVE_SQL).run('applied','unverified',s2.id,claim).changes,0);
 // Exact target change or source revision invalidates pending authority.
-role(A,'full');const r3=await call('/api/request','POST',request,a);assert.equal(r3.status,200);const q3=await r3.json();
+role(A,'full');assert.equal((await call('/api/request','POST',request,a)).status,409);const q3=seedHistorical();
 raw.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run('replacement-generation',B.id);await cancelInvalidDelegatedRequests(DB);assert.equal(raw.prepare('SELECT status FROM requests WHERE id=?').get(q3.id).status,'cancelled');
 // Signed delegated setup uses the same exact step-up and still-live role at
 // interaction consumption, not a forged master principal.

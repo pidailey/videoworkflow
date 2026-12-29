@@ -10,7 +10,7 @@ import {projectCloudflare} from '../worker/monitor.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const DB={prepare(sql){const p=raw.prepare(sql);const bind=(...a)=>({first:async()=>p.get(...a),all:async()=>({results:p.all(...a)}),run:async()=>({meta:p.run(...a)})});return{bind,...bind()}},batch:async items=>{raw.exec('BEGIN');try{for(const i of items)await i.run();raw.exec('COMMIT')}catch(e){raw.exec('ROLLBACK');throw e}}};
-const env={DB},data=currentRun({run:'example',topic:'Test',format:'clip',doneThrough:'02-research',approvals:{topic:'approved'}});
+const env={DB},data=currentRun({run:'example',topic:'Test',format:'short',approvals:{topic:'approved'}});
 const profile={id:'googledrive_test',email:'one@example.test',label:'Test'};
 await ingest(DB,{runs:[data],qa:{example:{verdict:'pass'}},roster:[profile],drives:[{...profile,files:[{id:'old',name:'Old inventory'}]}]},env);
 const fake=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
@@ -31,16 +31,17 @@ const gh=async url=>{
 };
 const snap=await githubReconcile(DB,githubSnapshot,gh);assert.equal(snap.runs[0].revision,2);assert.equal(snap.runs[0].minutes,8);assert.equal(githubCalls,6);
 assert.equal(snap.nativeEvidence.schema,1);assert.equal(snap.nativeEvidence.runsTree,runsTree);assert.match(snap.nativeEvidence.projectionSha256,/^[a-f0-9]{64}$/);
-assert.equal(snap.nativeEvidence.creativeProjection,2);
-assert(!Object.hasOwn(snap.runs[0],'creative'));
+assert.equal(snap.nativeEvidence.creativeProjection,3);
+assert.deepEqual(snap.runs[0].creative.presets,data.creative.presets);
 const creative=fixtureCreative;
-const creativeState=currentRun({run:'example',topic:'Test',format:'short',revision:2,doneThrough:'02-research',creative});
+const creativeState=currentRun({run:'example',topic:'Test',format:'short',revision:2,doneThrough:'01-reference',creative});
+
 const projected=projectRunCreative(creativeState);
 assert.deepEqual(projected.creative.presets,{style:creative.presets.style,motion:creative.presets.motion});
 assert.deepEqual(Object.keys(projected.creative.transitions),['cut','jump']);
 // Private report fields are now stripped, never published or exposed.
-const withPrivate={...creativeState,steps:{...creativeState.steps,'02-research':{...creativeState.steps['02-research'],creative:{Gap:'Synthetic gap',Audience:'Synthetic audience',Voice:'Wrong owner',Private:'synthetic'}}}};
-assert(!Object.hasOwn(projectRunCreative(withPrivate).steps['02-research'],'creative'));
+const withPrivate={...creativeState,steps:{...creativeState.steps,'02-voiceover':{...creativeState.steps['02-voiceover'],creative:{Gap:'Synthetic gap',Audience:'Synthetic audience',Voice:'Wrong owner',Private:'synthetic'}}}};
+assert(!Object.hasOwn(projectRunCreative(withPrivate).steps['02-voiceover'],'creative'));
 assert.deepEqual(projectRunCreative(projected),projected);
 assert.deepEqual(projectRunCreative(currentRun({run:'example',format:'short',topic:'',creative:{mode:'reference'}})).creative,{mode:'reference'});
 const withState=state=>async(url,opts)=>url.endsWith('/state.json')?fake(state):gh(url,opts);
@@ -60,10 +61,10 @@ for(const invalid of [
  {...creativeState,version:5},
  {...creativeState,manual_assignments:{...creativeState.manual_assignments,'01-reference':null}},
  {...creativeState,intake:{...creativeState.intake,source_kind:'reference'}},
- {...creativeState,steps:{...creativeState.steps,'01-reference':{state:'pending'}}},
+ {...creativeState,steps:{...creativeState.steps,'01-reference':{state:'done',agent:'ChatGPT'}}},
  {...creativeState,steps:{...creativeState.steps,'01-reference':{state:'skipped'}}},
  {...creativeState,steps:{'01-research':{state:'done',creative:{Voice:'Wrong owner'}}}}
-])await assert.rejects(githubReconcile(DB,githubSnapshot,withState(invalid)),/Invalid creative run projection/);
+])await assert.rejects(githubReconcile(DB,githubSnapshot,withState(invalid)),/Invalid creative run projection|Unsupported active native workflow/);
 
 for(const malformed of [
  {sha:runsTree,truncated:true,tree:[]},{sha:'f'.repeat(40),truncated:false,tree:[]},
@@ -221,7 +222,7 @@ await assert.rejects(invalidRepo('https://api.github.com/repos/pidailey/workflow
 const oldObservation=obs(),oldMarker={...oldObservation,nativeEvidence:{...oldObservation.nativeEvidence}};
 delete oldMarker.nativeEvidence.creativeProjection;
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(oldMarker));
-calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,2);
+calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,3);
 const mismatch={...oldObservation,runs:[{run:'example',revision:1}]};
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(mismatch));
 calls=githubCalls;await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);
@@ -249,7 +250,7 @@ const ingestCreative=async(id,runs)=>{
 assert.equal(await ingestCreative('coord-creative-upgrade',[authoritative.runs[0]]),'done');
 const upgrade=JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload);
 assert.deepEqual(upgrade.runs[0].creative,projected.creative);
-assert.equal(obs().creativeProjection,2);assert(!obs().nativeEvidence);
+assert.equal(obs().creativeProjection,3);assert(!obs().nativeEvidence);
 assert.equal(await ingestCreative('coord-creative-change',[{...authoritative.runs[0],creative:{...projected.creative,palette:['#111111','#EEEEEE']}}]),'done');
 assert.deepEqual(JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload).runs[0].creative,projected.creative);
 assert.equal(await ingestCreative('coord-creative-private',[{...authoritative.runs[0],creative:{...projected.creative,privateReference:'synthetic'}}]),'failed');

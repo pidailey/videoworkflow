@@ -23,10 +23,8 @@ const demo=currentRun({run:'demo-run',topic:'private title',format:'short',revis
 // The complete current graph is required at both projection boundaries. Seed
 // raw private fields and a non-authoritative agent hint to verify redaction.
 demo.steps['01-reference'].artifact='PRIVATE_FILE';
-demo.steps['03-hooks'].agent='SECRET_AGENT';demo.steps['03-hooks'].note='SECRET_INFO';
-demo.manual_assignments['03-hooks']=null;demo.assignment_log=demo.assignment_log.filter(a=>a.step!=='03-hooks');
-demo.steps['04-script'].agent='Claude';demo.manual_assignments['04-script'].agent='Claude';
-demo.assignment_log.find(a=>a.step==='04-script').to='Claude';
+demo.steps['03-production'].agent='SECRET_AGENT';demo.steps['03-production'].note='SECRET_INFO';
+demo.manual_assignments['03-production']=null;demo.assignment_log=demo.assignment_log.filter(a=>a.step!=='03-production');
 demo.ownerEmail='private@example.test';demo.media='https://drive.google.com/secret';
 craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('workflow',JSON.stringify({runs:[demo]}),new Date().toISOString());
 const shared=new WorkflowSharedRuns({},cenv);
@@ -49,10 +47,11 @@ try{
  let approvedList=await admin();assert.equal(approvedList.status,200);let l=await approvedList.json();assert.equal(l.accounts.length,1);const a=l.accounts[0];assert.equal(a.status,'pending');assert.deepEqual(Object.keys(a).sort(),['access','created','email','id','revision','status','updated']);
  assert.equal((await portalAdminApi(new Request(consoleOrigin+'/api/workflow-portal/users'),cenv,{scope:'drive',role:'full',id:'a'.repeat(64)},null)).status,403);
  r=await admin(undefined,'POST',{id:a.id,action:'approve',revision:a.revision,confirmed:true,access:'read_only'});assert.equal(r.status,200);
- const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:6,revision:9,steps:[
-  {id:'01-reference',state:'done',agent:'Gemini'},{id:'02-research',state:'pending',agent:'Gemini'},
-  {id:'03-hooks',state:'pending',agent:'Unassigned'},{id:'04-script',state:'pending',agent:'Claude'},
-  ...['05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload'].map(id=>({id,state:'pending',agent:'Gemini'}))
+ const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:7,revision:9,steps:[
+  {id:'01-reference',state:'done',agent:'ChatGPT',required_agent:'ChatGPT',deps:[]},
+  {id:'02-voiceover',state:'pending',agent:'Gemini',required_agent:'Gemini',deps:['01-reference']},
+  {id:'03-production',state:'pending',agent:'Unassigned',required_agent:'ChatGPT',deps:['02-voiceover']},
+  {id:'04-upload',state:'pending',agent:'Claude',required_agent:'Claude',deps:['03-production']}
  ]}]);assert(!JSON.stringify(summary).includes('SECRET_AGENT'));assert(!JSON.stringify(summary).includes('private@example.test'));assert(!JSON.stringify(summary).includes('https://drive.google.com/secret'));assert(!JSON.stringify(summary).includes('PRIVATE_FILE'));assert(!JSON.stringify(summary).includes('private title'));assert(!JSON.stringify(summary).includes('SECRET_INFO'));assert.equal(projectSharedRuns('not-json'),null);
  // Second projection preserves only safe canonical revision/mode for
  // both apps' post-commit freshness fence; no receipt, raw proof or identities.
@@ -62,7 +61,7 @@ try{
  const unchanged=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(unchanged.status,304);assert.equal(await unchanged.text(),'');
  assert.equal((await call('/api/workspace','GET',undefined,undefined,{'If-None-Match':tag})).status,401);
  const sourceRow=craw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get();
- const changed=JSON.parse(sourceRow.payload);changed.runs[0].steps['02-research'].state='done';
+ const changed={runs:[currentRun({run:'demo-run',topic:'private title',format:'short',revision:10,doneThrough:'02-voiceover'})]};
  craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(changed));
  const updated=await call('/api/workspace','GET',undefined,session,{'If-None-Match':tag});assert.equal(updated.status,200);assert.notEqual(updated.headers.get('etag'),tag);assert.equal((await updated.json()).runs[0].steps[1].state,'done');
  craw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(sourceRow.payload);
@@ -71,15 +70,25 @@ try{
  assert.equal((await admin('/api/dashboard','GET',undefined,'',{'If-None-Match':ownerTag})).status,401);
  console.log('PASS: authenticated exact ETag, changed source invalidation, denied anonymous matching validator; unchanged bodies '+Buffer.byteLength(wsText)+' and '+Buffer.byteLength(ownerText)+' bytes -> 0');
  // Retired graph records fail closed instead of leaking a legacy workflow.
- env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'retired',format:'short',version:5,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-research',state:'pending',agent:'Gemini',assignment_mode:'manual_external',receipt:'SECRET'}]}]})};
- const retired=await call('/api/workspace','GET',undefined,session);assert.equal(retired.status,503);assert(!/SECRET|DO_NOT_COPY|retired/.test(await retired.text()));
- const clipIds=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
- const runV6={name:'native-current',format:'clip',version:6,revision:2,private_receipt:'DO_NOT_COPY',steps:clipIds.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':id==='04-script'?'Claude':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external',receipt:'PRIVATE_V6'}:id==='02-research'?{assignment_mode:'manual_external'}:id==='04-script'?{assignment_mode:'fake'}:{})}))};
- env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[runV6]})};
+ for(const version of [5,6]){
+  env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[{name:'retired',format:'short',version,revision:9,private_receipt:'DO_NOT_COPY',steps:[{id:'01-reference',state:'pending',agent:'ChatGPT',assignment_mode:'manual_external',receipt:'SECRET'}]}]})};
+  const retired=await call('/api/workspace','GET',undefined,session);assert.equal(retired.status,503);assert(!/SECRET|DO_NOT_COPY|retired/.test(await retired.text()));
+ }
+ const runV9={name:'native-current',format:'clip',version:9,revision:2,private_receipt:'DO_NOT_COPY',steps:[
+  {id:'01-autoclip',state:'pending',agent:'Muse',required_agent:'Muse',deps:[],assignment_mode:'manual_external',receipt:'PRIVATE_NATIVE'},
+  {id:'02-upload',state:'pending',agent:'Claude',required_agent:'Claude',deps:['01-autoclip'],assignment_mode:'fake'}
+ ]};
+ env.CONSOLE_SHARED={listSharedRuns:async()=>({runs:[runV9]})};
  const currentWorkspace=await call('/api/workspace','GET',undefined,session);assert.equal(currentWorkspace.status,200);const currentView=await currentWorkspace.json();
- assert.deepEqual(currentView.runs,[{name:'native-current',format:'clip',version:6,revision:2,steps:clipIds.map(id=>({id,state:'pending',agent:id==='01-reference'?'Gemini':id==='04-script'?'Claude':'Unassigned',...(id==='01-reference'?{assignment_mode:'manual_external'}:{})}))}]);
- assert(!/PRIVATE_V6|DO_NOT_COPY|fake/.test(JSON.stringify(currentView))); runV6.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required current intake cannot be skipped');
- runV6.steps[0].state='pending';runV6.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing current stage fails closed');
+ assert.deepEqual(currentView.runs,[{name:'native-current',format:'clip',version:9,revision:2,steps:[
+  {id:'01-autoclip',state:'pending',agent:'Muse',required_agent:'Muse',deps:[],assignment_mode:'manual_external'},
+  {id:'02-upload',state:'pending',agent:'Claude',required_agent:'Claude',deps:['01-autoclip']}
+ ]}]);
+ assert(!/PRIVATE_NATIVE|DO_NOT_COPY|fake/.test(JSON.stringify(currentView)));
+ runV9.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required current intake cannot be skipped');
+ runV9.steps[0].state='pending';runV9.steps[0].agent='Gemini';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'wrong fixed role fails closed');
+ runV9.steps[0].agent='Muse';runV9.steps[1].deps=[];assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'wrong current dependency fails closed');
+ runV9.steps[1].deps=['01-autoclip'];runV9.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing current stage fails closed');
  env.CONSOLE_SHARED=shared;
  assert.equal((await admin(undefined,'POST',{id:a.id,action:'revoke',revision:a.revision,confirmed:true})).status,409);
  assert.equal((await call('/api/resources')).status,401);

@@ -28,13 +28,22 @@ def ff(*args, timeout=600):
     ).stdout
 
 
-def frames(path):
-    # Six samples/second at 32 x 32, bounded to a 20-minute production.
+def _review_duration(path,*,reference=False):
+    _,duration=wf.media_probe(path)
+    if not math.isfinite(duration) or duration<=0 or (not reference and duration>1500):
+        raise ValueError("Review media exceeds current 25-minute maximum; do not silently truncate.")
+    return duration
+
+
+def frames(path,*,reference_sample=False):
+    # Six samples/second at 32x32 over the complete current export; this is
+    # numerical sampling only, never proof of complete perceptual playback.
+    duration=min(_review_duration(path,reference=reference_sample),1500)
     raw = ff(
         "-i",
         Path(path).resolve(),
         "-t",
-        1201,
+        duration,
         "-vf",
         "fps=6,scale=32:32",
         "-pix_fmt",
@@ -43,8 +52,8 @@ def frames(path):
         "rawvideo",
         "-",
     )
-    if len(raw) < 1024:
-        raise ValueError("no video samples")
+    if len(raw)<1024 or len(raw)%1024 or len(raw)//1024 < max(1,math.floor(duration*6)-2):
+        raise ValueError("Missing or incomplete video sample timeline")
     return [raw[i : i + 1024] for i in range(0, len(raw), 1024)]
 
 
@@ -79,7 +88,9 @@ def motion(path, reference=None):
         high_motion_fraction=round(sum(d > 0.15 for d in diffs) / max(1, len(diffs)), 3),
     )
     if reference:
-        ref = frames(reference)
+        reference_duration=_review_duration(reference,reference=True)
+        ref=frames(reference,reference_sample=True)
+        result["reference_sample_scope"]={"source_duration_seconds":reference_duration,"sample_start_seconds":0,"sample_end_seconds":min(reference_duration,1500),"status":"partial" if reference_duration>1500 else "complete_timeline_sampling"}
         result["frame_count_delta"] = len(samples) - len(ref)
         result["regressions"] = [
             dict(at=round(i / 6, 2), delta=round(d, 3))
@@ -90,13 +101,14 @@ def motion(path, reference=None):
 
 
 def audio(path):
+    duration=_review_duration(path)
     pcm = array("h")
     pcm.frombytes(
         ff(
             "-i",
             Path(path).resolve(),
             "-t",
-            1201,
+            duration,
             "-vn",
             "-ac",
             1,
@@ -109,8 +121,8 @@ def audio(path):
     )
     if sys.byteorder != "little":
         pcm.byteswap()
-    if not pcm:
-        raise ValueError("audio missing")
+    if not pcm or abs(len(pcm)/16000-duration)>.25:
+        raise ValueError("missing or incomplete audio sample timeline")
     envelope = []
     for i in range(0, len(pcm), 1600):
         part = pcm[i : i + 1600]

@@ -15,9 +15,28 @@ import re
 import subprocess
 import time
 
-VERSION = 6  # legacy native controller integrity schema
 SHORT_VERSION = 7
+VIDEO_VERSION = 8
+CLIP_VERSION = 9
 SHORT_ROLES = {"01-reference":"ChatGPT","02-voiceover":"Gemini","03-production":"ChatGPT","04-upload":"Claude"}
+VIDEO_TOPIC_ROLES={"01-research":"Gemini","02-storyboard":"ChatGPT","03-voiceover":"Gemini","04-assembly":"ChatGPT","05-render":"ChatGPT","06-upload":"Claude"}
+VIDEO_REFERENCE_ROLES={"01-reference":"ChatGPT","02-voiceover":"Gemini","03-production":"ChatGPT","04-upload":"Claude"}
+CLIP_ROLES={"01-autoclip":"Muse","02-upload":"Claude"}
+
+def fixed_roles(state):
+    version=state.get("version")
+    if version==SHORT_VERSION:
+        if state.get("format")!="short" or "route" in state:raise ValueError("invalid Short schema")
+        return SHORT_ROLES
+    if version==VIDEO_VERSION:
+        route=state.get("route")
+        if state.get("format")!="video" or route not in ("topic","reference"):raise ValueError("invalid immutable video route")
+        return VIDEO_TOPIC_ROLES if route=="topic" else VIDEO_REFERENCE_ROLES
+    if version==CLIP_VERSION:
+        if state.get("format")!="clip" or "route" in state:raise ValueError("invalid Clip schema")
+        return CLIP_ROLES
+    raise ValueError("unsupported or retired native run integrity schema")
+
 MANUAL_EXTERNAL = "manual_external"
 CAPABILITY = "capability"
 MANUAL_AUDIENCE = "pidailey-controller-manual-handoff-v1"
@@ -71,10 +90,8 @@ def configured(config):
     return roster
 
 
-LEGACY_MUSE = "Muse/Subhajit"
-
 def canonical_agent(value):
-    return "Muse" if value == LEGACY_MUSE else value
+    return value
 
 
 def assignment_record(state, sid, roster):
@@ -134,17 +151,23 @@ def checkout_head(root, expected_head, run_name):
     tracked=["AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",f"runs/{run_name}/state.json",f"runs/{run_name}/artifacts.json"]
     state=json.loads((root/"runs"/run_name/"state.json").read_text())
     version=state.get("version")
-    if type(version) is not int or version not in (VERSION,SHORT_VERSION) or (version==SHORT_VERSION and state.get("format")!="short") or state.get("intake",{}).get("version") != 2:
+    if type(version) is not int or version not in (SHORT_VERSION,VIDEO_VERSION,CLIP_VERSION) or (version==SHORT_VERSION and state.get("format")!="short") or state.get("intake",{}).get("version") != 2:
         raise ValueError("unsupported run integrity schema")
+    fixed_roles(state)
     tracked.extend(("scripts/style_manifest.py","scripts/canonical_repo.py"))
-    if version==SHORT_VERSION: tracked.extend(("scripts/short_contract.py","orchestrator/SHORT_MASTER.md"))
+    extra=()
+    if version==SHORT_VERSION:extra=("scripts/native_formats.py","scripts/short_contract.py","orchestrator/SHORT_MASTER.md")
+    if version in (VIDEO_VERSION,CLIP_VERSION):
+        extra=("scripts/native_formats.py","scripts/short_contract.py","scripts/long_contract.py","orchestrator/VIDEO_MASTER.md" if version==VIDEO_VERSION else "orchestrator/CLIP_MASTER.md")
+        if version==CLIP_VERSION:extra+=("scripts/clip_contract.py",)
+    tracked.extend(extra)
     git("ls-files","--error-unmatch","--",*tracked)
-    for name in ("workflow.py","assignment_policy.py","style_manifest.py","canonical_repo.py")+(("short_contract.py",) if version==SHORT_VERSION else ()):
+    for name in ("workflow.py","assignment_policy.py","style_manifest.py","canonical_repo.py")+tuple(Path(n).name for n in extra if n.startswith("scripts/")):
         if (root/"scripts"/name).read_bytes()!=Path(__file__).with_name(name).read_bytes():
             raise ValueError("local controller code differs from reviewed source")
     dirty=git("status","--porcelain=v1","-z","--untracked-files=all","--",
               "AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py",
-              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,"scripts/style_manifest.py","scripts/canonical_repo.py",*(("scripts/short_contract.py","orchestrator/SHORT_MASTER.md") if version==SHORT_VERSION else ()))
+              "roles","agents","skills","codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","runs/"+run_name,"scripts/style_manifest.py","scripts/canonical_repo.py",*extra)
     lock=("?? runs/"+run_name+"/.lock").encode()
     if any(item and item!=lock for item in dirty.split(b"\0")):
         raise ValueError("source inputs changed; commit/review before assignment")
@@ -159,8 +182,9 @@ def intent(run, sid, agent, head, quote, mode=CAPABILITY):
     roster = configured(run.wf)
     if agent not in roster and not (mode == MANUAL_EXTERNAL and agent is None):
         raise ValueError("agent is not in configured manual roster")
-    if run.state.get("version")==SHORT_VERSION and (sid not in SHORT_ROLES or agent is not None and agent!=SHORT_ROLES[sid]):
-        raise ValueError("Short stage assignment must match its fixed agent")
+    fixed=fixed_roles(run.state)
+    if fixed and (sid not in fixed or agent is not None and agent!=fixed[sid]):
+        raise ValueError("native stage assignment must match its fixed agent")
     if not isinstance(quote,str) or not quote.strip():
         raise ValueError("exact owner authorization words required")
     scope = {"run":run.name,"step":sid,"agent":agent,"head":head,

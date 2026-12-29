@@ -33,7 +33,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.0 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.5.1 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
@@ -128,7 +128,7 @@ already have reached the server; wait for email before retrying.
 - `video assignments [RUN]`: recorded AI agent assignments and step states.
 - `account resources`: authorized aggregate resource monitor (Full access only).
 - `video plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
-- `video draft FORMAT`: create/refresh your unassigned short, video or clip draft (Full; confirm).
+- `video draft FORMAT`: create/refresh your separate unassigned current Short v7, Video v8 (explicit `--route topic|reference`) or Clip v9 draft (Full; confirm).
 - `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
 - `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
 - `account users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
@@ -155,16 +155,24 @@ private Console retains its existing master/Drive authentication.
 
 ### Plan and user management
 
-Inside `pidailey login`, use `draft short` (Full) to create an all-Unassigned
-reference-first account draft. `plan draft-current-short` returns its current `plan_revision`,
-`source_revision`, layers, assignments and candidate agent availability.
-Choose an eligible agent explicitly and use the returned revisions, for example:
+Inside `pidailey login`, the guided menu or explicit commands select separate all-Unassigned private drafts (Full; confirm):
+
+| Command | Exact draft ID |
+|---|---|
+| `draft short` | `draft-current-short-v7` |
+| `draft video --route topic` | `draft-current-video-v8-topic` |
+| `draft video --route reference` | `draft-current-video-v8-reference` |
+| `draft clip` | `draft-current-clip-v9` |
+
+Video v8 requires the explicit immutable route; no silent fallback or downgrade. Read current source/schema/route and required agents as returned by the reviewed plan. No native run creation or automatic assignment.
+
+Use `plan DRAFT_ID` to inspect the actual `plan_revision`, `source_revision`, layers, required and recorded agents and availability. Choose only the designated eligible agent for each step. For example, review and substitute actual revisions first:
 
 ```text
-assign draft-current-short 01-reference Gemini 0 0
+assign draft-current-short-v7 01-reference ChatGPT PLAN_REV SOURCE_REV
 ```
 
-Use `draft short`, `draft video` or `draft clip`. Only use the displayed revisions; the example is not a default selection.
+No example is a default selection, real assignment or capability. Only use the returned reviewed revisions.
 Planned choices need separate canonical review and may be unverified. No agent
 is dispatched. The CLI asks for exact `CONFIRM` before a draft or assignment change.
 
@@ -177,8 +185,8 @@ The two web interfaces stage multiple pending changes and publish them atomicall
 assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW
 ```
 
-Replace all placeholders with the displayed run, pending step, chosen configured
-agent (ChatGPT, Claude, Gemini, or Muse), and actual review fields; use
+Replace all placeholders with the displayed run, pending step, actual eligible
+agent (designated by the current Short v7, Video v8 or Clip v9 step), and reviewed source fields; use
 `Unassigned` only to explicitly clear a pending choice. Do not use a draft or
 reuse stale review data. The canonical handoff requires `CONFIRM`, fresh Full
 access, and the server's exact-head write guard. A failed, unavailable or
@@ -217,7 +225,7 @@ finally:
     client.logout()
 ```
 
-The methods `assignment_plan(run)`, `create_assignment_draft(format, confirmed=True)`,
+The methods `assignment_plan(run)`, `create_assignment_draft(format, route=..., confirmed=True)` (explicit topic/reference route for current Video v8; omit route for Short/Clip),
 `assign_agent(run, assignment_id, agent_id, expected_plan_revision=...,
 expected_source_revision=..., expected_source_review=..., confirmed=True)`
 (the source review is only supplied for a live private plan),

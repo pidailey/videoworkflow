@@ -22,7 +22,7 @@ def parser():
     sub = p.add_subparsers(dest="task", required=True)
     for name in (
         "prepare status handoff impact review claim complete dispatch preflight health tick "
-        "blueprint activate record report editorial media render learn desk lint resume checkpoint reserve-upload"
+        "record report editorial media render learn desk lint resume checkpoint reserve-upload"
     ).split():
         c = sub.add_parser(name)
         if name in {
@@ -49,7 +49,7 @@ def parser():
         if name in ("prepare", "claim", "complete", "checkpoint", "resume", "reserve-upload"):
             c.add_argument("--agent", required=True)
         if name == "render":
-            c.add_argument("--agent", help="explicit selected renderer")
+            c.add_argument("--agent", required=True, help="explicit selected renderer")
         if name in ("claim", "complete", "checkpoint", "render", "reserve-upload"):
             c.add_argument("--revision", required=True, type=int)
             c.add_argument("--head", required=True)
@@ -58,8 +58,6 @@ def parser():
             "editorial",
             "media",
             "render",
-            "blueprint",
-            "activate",
             "checkpoint",
         ):
             c.add_argument("--input", required=True, type=Path)
@@ -79,9 +77,8 @@ def parser():
         if name == "complete":
             c.add_argument("--report", required=True, type=Path)
             c.add_argument("--artifacts", type=Path)
-            c.add_argument("--publication-evidence", type=Path, help="private verified delivery receipt for Short v7 upload")
-        if name == "activate":
-            c.add_argument("--owner-confirmed-digest", required=True)
+            c.add_argument("--publication-evidence", type=Path, help="private verified delivery receipt for native upload")
+            c.add_argument("--analysis-evidence", type=Path, help="private actual research evidence for V8 original topic")
         if name == "desk":
             c.add_argument("--port", type=int, default=0)
         if name == "dispatch":
@@ -97,10 +94,6 @@ def execute(a):
     if a.task == "lint":
         return packets.lint(desk.ROOT)
     data = wf.jload(a.input) if hasattr(a, "input") else {}
-    if a.task == "blueprint":
-        return desk.proposal(data)
-    if a.task == "activate":
-        return desk.activate(data, a.owner_confirmed_digest)
     if a.home.expanduser().resolve().is_relative_to(desk.ROOT):
         raise ValueError("store channel data outside the repository")
     j = Journal(a.home, a.channel)

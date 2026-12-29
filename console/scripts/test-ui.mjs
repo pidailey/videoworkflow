@@ -385,20 +385,30 @@ const initial=currentRun({run:'example',revision:1,approvals:{topic:'approved'}}
 let view=statusFor(initial);
 assert.equal(view.completed,0);assert.equal(view.skipped,0);assert.equal(view.done,0);
 assert.equal(view.next.id,'01-reference');assert(view.next.ready);
-assert.deepEqual(view.steps.find(s=>s.id==='02-research').deps,['01-reference']);
+assert.equal(view.next.required_agent,'ChatGPT');
+assert.deepEqual(view.steps.find(s=>s.id==='02-voiceover').deps,['01-reference']);
 assert.equal(view.steps.find(s=>s.id==='01-reference').gate,null);
-const afterIntake=currentRun({run:'example',revision:2,doneThrough:'01-reference',approvals:{topic:'approved'}});
+const afterIntake=currentRun({run:'example',revision:2,doneThrough:'01-reference',approvals:{topic:'approved',storyline:'approved'}});
 view=statusFor(afterIntake);
 assert.equal(view.completed,1);assert.equal(view.done,1);assert.equal(view.skipped,0);
-assert.equal(view.next.id,'02-research');assert(view.next.ready);
-assert(!view.steps.find(s=>s.id==='06-art').ready);
-const beforeStory=currentRun({run:'example',revision:3,doneThrough:'05-critic'});
+assert.equal(view.next.id,'02-voiceover');assert(view.next.ready);
+assert.equal(view.next.required_agent,'Gemini');
+assert(!view.steps.find(s=>s.id==='03-production').ready);
+const beforeStory=currentRun({run:'example',revision:3,doneThrough:'01-reference'});
 assert.equal(statusFor(beforeStory).waiting,'Storyline approval required');
-assert.deepEqual(statusFor(beforeStory).steps.find(s=>s.id==='06-art').deps,['05-critic','01-reference']);
-const modern=currentRun({run:'example',revision:4,doneThrough:'12-upload'});
+const beforeRender=currentRun({run:'example',revision:3,doneThrough:'02-voiceover'});
+assert.equal(statusFor(beforeRender).waiting,'Internal Hardware approval required');
+assert.deepEqual(statusFor(beforeRender).steps.find(s=>s.id==='03-production').deps,['02-voiceover']);
+assert.equal(statusFor(beforeRender).next.ready,false);
+const modern=currentRun({run:'example',revision:4,doneThrough:'04-upload'});
 assert.equal(statusFor(modern).percent,100);assert.equal(statusFor(modern).next,undefined);
-assert.equal(statusFor({...modern,version:5}).total,0);
-console.log('PASS: mandatory intake, current dependency readiness, owner gates, completion, and retired graph rejection.');
+for(const version of [5,6])assert.equal(statusFor({...modern,version}).total,0);
+const clip=currentRun({run:'clip-sample',format:'clip',revision:2});
+assert.equal(statusFor(clip).next.id,'01-autoclip');assert.equal(statusFor(clip).next.required_agent,'Muse');
+assert(!statusFor(clip).steps.find(s=>s.id==='02-upload').ready);
+const unassigned=currentRun({run:'unassigned-sample',assigned:false});
+assert.equal(statusFor(unassigned).next.agent,'Unassigned');assert(!statusFor(unassigned).next.ready);
+console.log('PASS: mandatory current intake, fixed role, true readiness, owner gates, completion, and retired graph rejection.');
 
 const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
 const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(opened=false){'));
@@ -406,49 +416,47 @@ const techCode=app.slice(app.indexOf('function monitorRole()'),app.indexOf('func
 const techFixture="let monitorPermissions=null;"+techCode;
 const dctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
 dctx.qa=()=>'<p>Read-only QA</p>';vm.runInContext(techFixture+toolsCode,dctx);
-assert(vm.runInContext('validGraph(graphDependencies(null))',dctx));
-assert(!vm.runInContext('validGraph({"01-reference":["02-research"],"02-research":["01-reference"]})',dctx));
-assert(!vm.runInContext('validGraph({"01-reference":["unknown"]})',dctx));
-assert.equal(vm.runInContext('graphDependencies(null)["02-research"][0]',dctx),'01-reference');assert(!vm.runInContext('validGraph({"01-research":[]})',dctx));assert.equal(vm.runInContext('persistedDesk({blueprint:{"01-research":[]}}).blueprint["01-research"].length',dctx),0);
+assert(!vm.runInContext('validGraph(graphDependencies(null))',dctx));
+assert(!vm.runInContext('validGraph({"01-reference":["02-voiceover"],"02-voiceover":["01-reference"]},{version:7,format:"short"})',dctx));
+assert(!vm.runInContext('validGraph({"01-reference":["unknown"]},{version:7,format:"short"})',dctx));
+assert(vm.runInContext('validGraph({"01-reference":[],"02-voiceover":["01-reference"],"03-production":["02-voiceover"],"04-upload":["03-production"]},{version:7,format:"short"})',dctx));
+assert.equal(vm.runInContext('persistedDesk({blueprint:{"01-research":[]}}).blueprint["01-research"].length',dctx),0);
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtu.be/abcdefghijk"}).reference',dctx),'https://youtu.be/abcdefghijk');
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"clip",brief:"B",reference:"https://youtu.be/abcdefghijk"}).reference',dctx),'https://youtu.be/abcdefghijk');
 assert.equal(vm.runInContext('normalizeDraft("templates",{name:"A",format:"short",brief:"B",reference:"https://youtube.com/"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("assets",{name:"A",kind:"Footage",rights:"Owner authorized",source:"javascript:alert(1)"})',dctx),null);
 assert.equal(vm.runInContext('normalizeDraft("ideas",{title:"A",why:"B",hook:4,fit:3,confidence:2}).score',dctx),9);
 assert.equal(vm.runInContext('normalizeDraft("ideas",{title:"A",why:"B",hook:6,fit:3,confidence:2})',dctx),null);
-const rendererFixture={task:'Render',primary:'Google Colab',fallback:'Internal hardware',cost:'Unknown – hold',note:'Awaiting verified connector setup'};
+const rendererFixture={task:'Render',primary:'Internal hardware',fallback:'None',cost:'Unknown – hold',note:'Awaiting verified connector setup'};
 dctx.rendererFixture=rendererFixture;
-assert.equal(vm.runInContext('normalizeDraft("provider",rendererFixture).primary',dctx),'Google Colab');
+assert.equal(vm.runInContext('normalizeDraft("provider",rendererFixture).primary',dctx),'Internal hardware');
 assert.equal(vm.runInContext('normalizeDraft("provider",{...rendererFixture,primary:"Better Colab MCP"})',dctx),null);
-assert.equal(vm.runInContext('persistedDesk({provider:[{...rendererFixture,primary:"Google Colab"}]}).provider[0].primary',dctx),'Google Colab');
-assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Google Colab');
-assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Existing Colab MCP approval (retired)');
+assert.equal(vm.runInContext('normalizeDraft("provider",{...rendererFixture,primary:"Google Colab"})',dctx),null);
+assert.equal(vm.runInContext('persistedDesk({provider:[{...rendererFixture,primary:"Google Colab"}]}).provider[0].primary',dctx),'Other');
+assert.equal(vm.runInContext('renderBackendLabel("colab")',dctx),'Backend choice not approved');
+assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Backend choice not approved');
 {
  const source=app.slice(app.indexOf('function current(){const s=activeRun(),w=data?.workspace;'),app.indexOf('function handoffs(){'));
- const sample={run:'example',format:'short',revision:1,render_backend:'colab',topic:'Sample',view:{done:0,total:1,percent:0,next:null,steps:[{id:'09-render-qa',state:'pending'}],waiting:'Choose rendering backend'}};
- const renderCtx=vm.createContext({sample,activeRun:()=>sample,data:{workspace:{runs:[sample]}},esc:x=>String(x??''),card:(t,b)=>t+b,link:()=>'',pill:(v,l)=>l||v,pipeline:()=>'',inspector:()=>'',technicalRead:()=>false,consoleCreatorBadge:()=>''});
+ const sample={run:'example',version:7,format:'short',revision:1,render_backend:'internal',approvals:{render:'pending'},topic:'Sample',view:{done:0,total:4,percent:0,next:null,steps:[{id:'03-production',state:'pending'}],waiting:'Internal Hardware approval required'}};
+ const renderCtx=vm.createContext({technicalWrite:()=>true,sample,activeRun:()=>sample,data:{workspace:{runs:[sample]}},esc:x=>String(x??''),card:(t,b)=>t+b,link:()=>'',pill:(v,l)=>l||v,pipeline:()=>'',inspector:()=>'',technicalRead:()=>false,consoleCreatorBadge:()=>''});
  const out=vm.runInContext(renderBackendCode+source+';current()',renderCtx);
- assert.match(out,/data-kind="render_backend" data-value="internal">Internal Hardware/);
- assert.match(out,/data-kind="render_backend" data-value="colab">Google Colab/);
- assert(!out.includes('data-value="better_colab_mcp"'));assert(out.includes('Google Colab'));
- for(const statement of ['execution is unavailable until a permitted runtime is connected and verified','Free T4 is not guaranteed','Free T4 only; no paid compute or unpermitted remote automation','Runtime not verified','execution unverified'])assert(!out.includes(statement),statement);
- sample.render_backend='better_colab_mcp';assert(vm.runInContext('current()',renderCtx).includes('Existing Colab MCP approval (retired)'));
- sample.view.waiting=null;sample.view.next={id:'09-render-qa',state:'pending',ready:true,label:'Render QA',agent:'Muse'};const chosen=vm.runInContext('current()',renderCtx);assert(!chosen.includes('data-kind="render_backend"'));assert(chosen.includes('Pending'));assert(!chosen.includes('Ready'));assert(!chosen.includes('In progress'));assert(!chosen.includes('Runtime not verified'));assert(!chosen.includes('Free T4 is not guaranteed'));
- sample.render_backend='internal';const internal=vm.runInContext('current()',renderCtx);assert(internal.includes('Pending'));assert(!internal.includes('Ready'));assert.equal(chosen.replace('Existing Colab MCP approval (retired)','Internal Hardware'),internal);
- sample.render_backend='better_colab_mcp';sample.view.next={...sample.view.next,state:'blocked',ready:false,note:'Actual runtime error: job returned 503'};const failure=vm.runInContext('current()',renderCtx);assert(failure.includes('Actual runtime error: job returned 503'));assert(failure.includes('Blocked'));
+ assert(!out.includes('data-kind="render_backend"'));assert(out.includes('canonical controller'));assert(out.includes('Internal Hardware approval required'));assert(!out.includes('Google Colab'));
+ sample.view.waiting=null;sample.view.next={id:'03-production',state:'pending',ready:true,label:'Production',agent:'ChatGPT'};
+ assert(vm.runInContext('current()',renderCtx).includes('Ready'));assert(!vm.runInContext('current()',renderCtx).includes('Internal Hardware'));
+ sample.view.next={...sample.view.next,state:'blocked',ready:false,note:'Actual runtime error: job returned 503'};const failure=vm.runInContext('current()',renderCtx);assert(failure.includes('Actual runtime error: job returned 503'));assert(failure.includes('Blocked'));
  sample.view.next={...sample.view.next,state:'failed'};assert(vm.runInContext('current()',renderCtx).includes('Failed'));
  sample.view.next={...sample.view.next,state:'claimed',note:''};assert(vm.runInContext('current()',renderCtx).includes('In progress'));
- sample.view.next=null;sample.view.steps[0].state='done';assert(vm.runInContext('current()',renderCtx).includes('Complete'));
+ sample.view.next=null;assert(vm.runInContext('current()',renderCtx).includes('Complete'));
+ sample.version=9;sample.format='clip';delete sample.render_backend;assert(!vm.runInContext('current()',renderCtx).includes('Internal Hardware'));
  const nodeSource=app.slice(app.indexOf('function nodeClass('),app.indexOf('function pipeline('));
- assert.equal(vm.runInContext(nodeSource+";nodeClass({id:'09-render-qa',state:'pending',ready:true},null)",renderCtx),'pending');
- assert.equal(vm.runInContext("nodeClass({id:'01-reference',state:'pending',ready:true},null)",renderCtx),'ready');
+ assert.equal(vm.runInContext(nodeSource+";nodeClass({id:'03-production',state:'pending',ready:true},null)",renderCtx),'ready');
 }
 {
  const source=app.slice(app.indexOf('async function request(kind'),app.indexOf('function requests(){'));
- const confirms=[],writes=[];const context=vm.createContext({activeRun:()=>({run:'example',revision:21}),technicalWrite:()=>true,confirm:message=>{confirms.push(message);return false},toast(){},fetch(){writes.push(1)}});
- vm.runInContext(renderBackendCode+source,context);await vm.runInContext('request("render_backend","colab")',context);await vm.runInContext('request("render_backend","internal")',context);
- assert.deepEqual(confirms.map(x=>x.replace('Google Colab','Internal Hardware')),[confirms[1],confirms[1]]);assert.equal(writes.length,0);
+ const writes=[];const context=vm.createContext({technicalWrite:()=>true,fetch(){writes.push(1)}});
+ vm.runInContext(source,context);assert.equal(await vm.runInContext('request("render_backend")',context),false);assert.equal(await vm.runInContext('request("recovery_review")',context),false);assert.equal(writes.length,0);
 }
+
 {
  const source=app.slice(app.indexOf('function current(){const s=activeRun(),w=data?.workspace;'),app.indexOf('function handoffs(){'));
  const c=vm.createContext({data:{workspace:{runs:[]},runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}},activeRun:()=>null,esc:String,card:(t,b)=>t+b});
@@ -457,7 +465,7 @@ assert.equal(vm.runInContext('renderBackendLabel("better_colab_mcp")',dctx),'Exi
  c.data.runFreshness.pending=true;assert(vm.runInContext('current()',c).includes('not yet verified'));
 }
 assert(!app.includes('betterColabPolicy'));assert(!app.includes('Runtime not verified'));assert(!app.includes('Choice approved · execution unverified'));
-console.log('PASS: normal equivalent backend choice/approval flow, truthful pending and recorded failures, legacy label readable, retired choice unavailable.');
+console.log('PASS: Internal Hardware only with explicit approval, truthful pending and recorded failures, obsolete renderer rejected, Clip has no render selection.');
 
 vm.runInContext('desk().ideas.push({title:"<script>private</script>",why:"original",hook:4,fit:3,confidence:2,score:9})',dctx);
 assert(vm.runInContext('persistedDesk(desk()).ideas.length',dctx)===1);

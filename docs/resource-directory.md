@@ -65,8 +65,6 @@ Open the assigned role and exact packet first. This index is not a required agen
 
 ## docs
 - [docs/ai-gateway.md](../docs/ai-gateway.md)
-- [docs/colab.md](../docs/colab.md)
-- [Google Colab notebook](../notebooks/colab_render.ipynb) · [render script](../scripts/colab.sh) · [existing approval compatibility](../docs/colab-existing-approval.md)
 - [docs/console-sync.md](../docs/console-sync.md)
 - [docs/email-notifications.md](../docs/email-notifications.md)
 - [docs/immutable-snapshot.md](../docs/immutable-snapshot.md)
@@ -94,6 +92,8 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [orchestrator/DRIVE_BROKER.md](../orchestrator/DRIVE_BROKER.md)
 - [orchestrator/INTAKE.md](../orchestrator/INTAKE.md)
 - [orchestrator/SHORT_MASTER.md](../orchestrator/SHORT_MASTER.md) — new Short v7 only
+- [orchestrator/VIDEO_MASTER.md](../orchestrator/VIDEO_MASTER.md) — new Video v8 immutable route
+- [orchestrator/CLIP_MASTER.md](../orchestrator/CLIP_MASTER.md) — new Clip v9
 - [orchestrator/ISSUER.md](../orchestrator/ISSUER.md)
 - [orchestrator/NATIVE_ASSIGNMENT.md](../orchestrator/NATIVE_ASSIGNMENT.md)
 - [orchestrator/README.md](../orchestrator/README.md)
@@ -110,25 +110,24 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [references/assets-manifest.md](../references/assets-manifest.md)
 - [references/benchmarks.md](../references/benchmarks.md)
 - [references/rea-video.md](../references/rea-video.md)
-- [references/render-status-card.html](../references/render-status-card.html)
 
 ## roles
+- [roles/video/topic/01-research.md](../roles/video/topic/01-research.md)
+- [roles/video/topic/02-storyboard.md](../roles/video/topic/02-storyboard.md)
+- [roles/video/topic/03-voiceover.md](../roles/video/topic/03-voiceover.md)
+- [roles/video/topic/04-assembly.md](../roles/video/topic/04-assembly.md)
+- [roles/video/topic/05-render.md](../roles/video/topic/05-render.md)
+- [roles/video/topic/06-upload.md](../roles/video/topic/06-upload.md)
+- [roles/video/reference/01-reference.md](../roles/video/reference/01-reference.md)
+- [roles/video/reference/02-voiceover.md](../roles/video/reference/02-voiceover.md)
+- [roles/video/reference/03-production.md](../roles/video/reference/03-production.md)
+- [roles/video/reference/04-upload.md](../roles/video/reference/04-upload.md)
+- [roles/clip/01-autoclip.md](../roles/clip/01-autoclip.md)
+- [roles/clip/02-upload.md](../roles/clip/02-upload.md)
 - [roles/short/01-reference.md](../roles/short/01-reference.md)
 - [roles/short/02-voiceover.md](../roles/short/02-voiceover.md)
 - [roles/short/03-production.md](../roles/short/03-production.md)
 - [roles/short/04-upload.md](../roles/short/04-upload.md)
-- [roles/01-reference.md](../roles/01-reference.md)
-- [roles/02-researcher.md](../roles/02-researcher.md)
-- [roles/03-hook.md](../roles/03-hook.md)
-- [roles/04-script.md](../roles/04-script.md)
-- [roles/05-critic.md](../roles/05-critic.md)
-- [roles/06-art.md](../roles/06-art.md)
-- [roles/07-voice.md](../roles/07-voice.md)
-- [roles/08-motion.md](../roles/08-motion.md)
-- [roles/09-render-qa.md](../roles/09-render-qa.md)
-- [roles/10-package.md](../roles/10-package.md)
-- [roles/11-quality-check.md](../roles/11-quality-check.md)
-- [roles/12-upload.md](../roles/12-upload.md)
 
 ## runs
 - [runs/README.md](../runs/README.md)
@@ -136,19 +135,20 @@ Open the assigned role and exact packet first. This index is not a required agen
 ## scripts
 - [scripts/README.md](../scripts/README.md)
 - [scripts/assignment_policy.py](../scripts/assignment_policy.py)
-- [scripts/blueprint.py](../scripts/blueprint.py)
 - [scripts/canonical_repo.py](../scripts/canonical_repo.py)
 - [scripts/cards.py](../scripts/cards.py)
 - [scripts/deps.json](../scripts/deps.json)
 - [scripts/fetch-assets.sh](../scripts/fetch-assets.sh)
 - [scripts/memory.py](../scripts/memory.py)
-- [scripts/render_provenance.py](../scripts/render_provenance.py)
 - [scripts/setup-claude.sh](../scripts/setup-claude.sh)
 - [scripts/setup.py](../scripts/setup.py)
 - [scripts/studio_tools.py](../scripts/studio_tools.py)
 - [scripts/style_manifest.py](../scripts/style_manifest.py)
 - [scripts/workflow.py](../scripts/workflow.py)
 - [scripts/short_contract.py](../scripts/short_contract.py) — v7 private draft/audio/video contract
+- [scripts/long_contract.py](../scripts/long_contract.py) — v8 private chapter/draft/takes/master/output contract
+- [scripts/clip_contract.py](../scripts/clip_contract.py) — v9 private source/rights/skill and output contract
+- [scripts/native_formats.py](../scripts/native_formats.py) — v8/v9 native route and lock policy
 
 ## sdk
 - [sdk/README.md](../sdk/README.md)

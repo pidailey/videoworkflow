@@ -17,20 +17,20 @@ def is_short_v7(run):
 
 def _private(path, root, *, directory=False):
     if not path:
-        raise ValueError("Provide the verified private Short input")
+        raise ValueError("Provide the verified private media input")
     p = Path(path)
     if p.is_symlink() or not (p.is_dir() if directory else p.is_file()):
-        raise ValueError("Require a regular private Short input")
+        raise ValueError("Require a regular private media input")
     p = p.resolve(strict=True)
     if p.is_relative_to(root.resolve()):
-        raise ValueError("Private Short inputs must stay outside the checkout")
+        raise ValueError("Private media inputs must stay outside the checkout")
     return p
 
 
 def verify_inputs(run, draft_dir, audio_path, alignment_path, *, measured=True):
     from scripts import short_contract as contract
     if not is_short_v7(run):
-        raise ValueError("The Short v7 input verifier is not a legacy renderer")
+        raise ValueError("The current Short v7 input verifier requires Short v7")
     if not run.short_voice_current():
         raise ValueError("Independent ChatGPT listening and measured audio verification required before rendering")
     d = _private(draft_dir, run.root, directory=True)
@@ -57,13 +57,13 @@ def verify_inputs(run, draft_dir, audio_path, alignment_path, *, measured=True):
 
 def private_output(path, root):
     if not path:
-        raise ValueError("Provide a new private Short MP4 output path")
+        raise ValueError("Provide a new private MP4 output path")
     p=Path(path)
     if p.suffix.lower() != ".mp4" or p.exists() or p.is_symlink() or not p.parent.is_dir() or p.parent.is_symlink():
         raise ValueError("Use a new MP4 in an existing private output directory")
     parent=p.parent.resolve(strict=True)
     if parent.is_relative_to(root.resolve()):
-        raise ValueError("Private Short video output must stay outside the checkout")
+        raise ValueError("Private video output must stay outside the checkout")
     return parent/p.name
 
 def check_render_plan(run, data, *, measured=True, output_written=False, checkout=None):

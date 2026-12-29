@@ -109,7 +109,7 @@ or bundle is required.
   An inspiration credit line in the upload kit is fine.
 
 ### Voice
-Step 07 only; format and checks are in `roles/07-voice.md`.
+The designated Gemini voiceover stage owns narration; use the current master for exact scope and verification.
 Trim to the last word's end + ~40 ms, then fade out over 90 ms; verify the
 waveform (peak, sample jumps) in the final mix.
 
@@ -198,7 +198,7 @@ waveform (peak, sample jumps) in the final mix.
 ## Production workflow
 
 1. **Script + hook** per Hard rules; scene-map 4–6 scenes against script beats.
-2. **Voice** (step 07), then trim the tail and take word timestamps.
+2. **Voice** (designated Gemini role), then trim the tail and take word timestamps.
 3. **Assets** in one style pass per Visuals; key sprites, measure subjects, note paper borders.
 4. **Animation code:** Node + `@napi-rs/canvas`, motion kit, deterministic `renderFrame(t)`, seeded RNG for particles.
 5. **Render** every frame at 30 fps to FFmpeg `image2pipe` (libx264 crf ~21); mix with `b-audio-mixer.mjs`; mux AAC.
@@ -221,7 +221,7 @@ waveform (peak, sample jumps) in the final mix.
 ## Constraints
 
 - **Never publish, post, schedule, or upload** without the user's
-  explicit approval (in this repo, only step 12 uploads). **Never use paid credits** (image/TTS providers,
+  explicit approval (only the designated Claude upload stage). **Never use paid credits** (image/TTS providers,
   billed Gemini) without explicit approval; the host agent's built-in
   image generation and the Gemini free tier are the default routes.
 - Report remaining quality gaps honestly (e.g. pose-interpolated acting

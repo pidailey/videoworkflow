@@ -10,7 +10,7 @@ import warnings
 from .client import WorkflowClient
 from .session_store import open_session_store, SessionStoreError
 from . import pipeline_cli, module_cli, terminal_ui, guided_cli
-from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent
+from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
@@ -46,7 +46,7 @@ def _parser():
     plan.add_argument("run", metavar="RUN")
     draft = sub.add_parser("draft", help="Create or refresh an unassigned account draft (Full; confirm).")
     draft.add_argument("format", choices=("short", "video", "clip"))
-    draft.add_argument("--legacy-short", action="store_true", help="Explicitly refresh the legacy private Short v6 draft only.")
+    draft.add_argument("--route", choices=("topic", "reference"), help="Required for current Video v8 drafts.")
     assign = sub.add_parser("assign", help="Save a reviewed shadow plan choice (Full; confirm, no dispatch).")
     assign.add_argument("run", metavar="RUN")
     assign.add_argument("step", metavar="STEP")
@@ -266,13 +266,14 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     elif command == "plan":
         _json(_spinner(client.assignment_plan, run, label="Loading assignment plan"))
     elif command == "draft":
-        if options.legacy_short and options.format != "short":
-            raise ValueError("--legacy-short is valid only with Short.")
-        kind = ("legacy Short v6" if options.legacy_short else "Short v7" if options.format == "short" else options.format)
-        if not _confirm(f"Create or refresh your {kind} shadow draft? No canonical run is created."):
+        kwargs = {}
+        if options.route is not None:
+            kwargs["route"] = options.route
+        run = new_draft_id(options.format, **kwargs)
+        if not _confirm(f"Create or refresh the {run} private shadow draft? No canonical run is created."):
             return 1
         _json(_spinner(client.create_assignment_draft, options.format, confirmed=True,
-                      **({"legacy_short": True} if options.legacy_short else {}), label="Creating reviewed draft"))
+                       **kwargs, label="Creating reviewed draft"))
     elif command == "assign":
         if not _confirm(f"Save {options.agent} for {options.run}/{options.step} "
                         f"(plan {options.plan_revision}, source {options.source_revision})? No agent is dispatched."):

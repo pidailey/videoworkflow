@@ -8,7 +8,7 @@ import json
 import sys
 
 from . import module_cli, terminal_ui, pipeline_tools
-from .account_tools import SHORT_SCHEMA
+from .account_tools import SHORT_SCHEMA, VIDEO_SCHEMA, CLIP_SCHEMA
 
 
 def available():
@@ -67,8 +67,13 @@ def _run_choice(rows, module):
         title = terminal_ui.line(name)
         kind = terminal_ui.line(str(row.get("format") or module)).upper()
         steps = row.get("steps")
-        if module == "video" and row.get("format") == "short" and isinstance(steps, list):
-            kind += " | Four-lock Short" if row.get("version") == SHORT_SCHEMA else " | Legacy Short"
+        if module == "video" and isinstance(steps, list):
+            if row.get("format") == "short":
+                kind += " | Four-lock Short" if row.get("version") == SHORT_SCHEMA else ""
+            elif row.get("format") == "video":
+                kind += (" | Topic Video" if row.get("route") == "topic" else " | Reference Video") if row.get("version") == VIDEO_SCHEMA else ""
+            elif row.get("format") == "clip":
+                kind += " | Two-lock Clip" if row.get("version") == CLIP_SCHEMA else ""
         if isinstance(steps, list) and steps and all(isinstance(step, dict) for step in steps):
             done = sum(step.get("state") == "done" for step in steps)
             kind += f" | {done}/{len(steps)} completed"
@@ -150,12 +155,13 @@ class WorkspaceNavigation:
             return []
         if self.module == "video":
             terminal_ui.message("Native Video run creation is not enabled in this terminal. A private draft is not a run.", kind="warning")
-            kind = _pick("Create a private video draft instead?",
-                         [(name.title(), ("Current versioned Short plan; no run or agent dispatch."
-                                         if name == "short" else "No canonical run or agent dispatch."), name)
-                          for name in ("short", "video", "clip")],
-                         hint="Back cancels.")
-            return ["video", "draft", kind] if kind is not None else []
+            kind = _pick("Create a private video draft instead?", [
+                ("Short", "Four-lock Short v7; no canonical run or dispatch.", ["short"]),
+                ("Video (topic)", "Six-lock Video v8, original topic.", ["video", "--route", "topic"]),
+                ("Video (reference)", "Four-lock Video v8, authorized reference.", ["video", "--route", "reference"]),
+                ("Clip", "Two-lock Clip v9; no canonical run or dispatch.", ["clip"]),
+            ], hint="Back cancels.")
+            return ["video", "draft", *kind] if kind is not None else []
         definitions = terminal_ui.spinner(client.pipelines, label="Loading workflow definition")
         definition = next((item for item in definitions["catalog"]["pipelines"]
                            if item["id"] == self.module), None)

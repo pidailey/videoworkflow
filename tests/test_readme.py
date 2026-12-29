@@ -32,6 +32,31 @@ class ReadmeTests(unittest.TestCase):
                     }
                     self.assertIn(anchor, slugs)
 
+    def test_current_native_roles_and_docs(self):
+        from scripts.cards import card, AGENTS
+        graph = json.loads((ROOT / "workflow.json").read_text())
+        self.assertEqual(graph["schema"], "pidailey.native.formats.v1")
+        self.assertFalse(list((ROOT / "roles").glob("[0-9][0-9]-*.md")))
+        for name in AGENTS:
+            self.assertEqual((ROOT / "agents" / f"{name}.md").read_text(), card(graph, name))
+        for path in [ROOT / "README.md", ROOT / "AGENTS.md", *ROOT.glob("agents/*.md"),
+                     *ROOT.glob("docs/*.md"), *ROOT.glob("orchestrator/*.md"),
+                     *ROOT.glob("templates/*/README.md"), *ROOT.glob("roles/**/*.md"),
+                     ROOT / "codevideo/README.md", ROOT / "codevideo/presets/README.md",
+                     ROOT / "skills/short/SKILL.md"]:
+            self.assertNotRegex(path.read_text(), r"(?i)\bv6\b|roles/[0-9]{2}-|01 Intake before 02 Research", path)
+
+    def test_retired_render_routes_and_cosmetic_card_absent(self):
+        for name in ("docs/colab.md","scripts/colab.sh","notebooks/colab_render.ipynb",
+                     "pidailey/colab_runtime.py","references/render-status-card.html"):
+            self.assertFalse((ROOT / name).exists(), name)
+        paths = [ROOT / "README.md", ROOT / "AGENTS.md", *ROOT.glob("agents/*.md"),
+                 *ROOT.glob("docs/*.md"), *ROOT.glob("orchestrator/*.md"),
+                 *ROOT.glob("roles/**/*.md"), *ROOT.glob("templates/*/README.md"),
+                 ROOT / "skills/short/SKILL.md"]
+        for path in paths:
+            self.assertNotRegex(path.read_text(), r"(?i)colab|render-status-card|render status card|matching (?:configured )?status card|backend card|GPU connected", path)
+
     def test_installation_directory(self):
         # Index stable resources. Generated run reports and new individual
         # presets belong in their run folder and catalog respectively.

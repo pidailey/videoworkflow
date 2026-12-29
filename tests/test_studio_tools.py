@@ -35,6 +35,23 @@ class StudioTools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 studio.templates({"id": "short-explainer", "overrides": overrides}, self.root)
 
+    def test_native_template_duration_bounds(self):
+        catalog=studio.templates({},self.root)
+        for preset in catalog["templates"]:
+            if preset["format"]=="short":
+                self.assertGreaterEqual(preset["duration_s"],38)
+                self.assertLessEqual(preset["duration_s"],42)
+        for id_,lo,hi in (("short-explainer",30,45),("short-story",30,45),
+                           ("video-explainer",1,1500),("short-clip",30,50)):
+            for good in (lo,hi,(lo+hi)/2):
+                with self.subTest(id=id_,duration=good):
+                    spec=studio.templates({"id":id_,"overrides":{"duration_s":good}},self.root)
+                    self.assertEqual(spec["template"]["duration_s"],good)
+                    self.assertFalse(spec["creates_run"])
+            for bad in (lo-.001,hi+.001,True,False,"42",float("inf"),float("nan")):
+                with self.subTest(id=id_,duration=bad),self.assertRaises(ValueError):
+                    studio.templates({"id":id_,"overrides":{"duration_s":bad}},self.root)
+
     def test_evidence_first_idea_ranking(self):
         r = {"audience_fit": 4, "novelty": 5, "visual_potential": 4, "feasibility": 4}
         high = dict.fromkeys(r, 5)
@@ -204,7 +221,11 @@ class StudioTools(unittest.TestCase):
         p=subprocess.run([sys.executable,str(ROOT/"scripts/studio_tools.py"),"templates","--root",str(self.root)],
                          input='{"id":"short-story"}',text=True,capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr)
-        self.assertEqual(json.loads(p.stdout)["template"]["duration_s"],60)
+        self.assertEqual(json.loads(p.stdout)["template"]["duration_s"],42)
+        p=subprocess.run([sys.executable,str(ROOT/"scripts/studio_tools.py"),"templates","--root",str(self.root)],
+                         input='{"id":"short-story","overrides":{"duration_s":60}}',text=True,capture_output=True)
+        self.assertEqual(p.returncode,2)
+        self.assertIn("short duration",p.stderr)
         p=subprocess.run([sys.executable,str(ROOT/"scripts/studio_tools.py"),"ideas","--root",str(self.root)],
                          input='{"ideas":[]}',text=True,capture_output=True)
         self.assertEqual(p.returncode,2)

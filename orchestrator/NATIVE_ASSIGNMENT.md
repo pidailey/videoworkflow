@@ -1,7 +1,7 @@
 # Native controller manual assignments
 
 New runs initialize **every active layer as Unassigned**. Agents are configured
-candidates, not defaults. In existing v6 runs, 01 Intake is required before 02 Research. For new Short v7, the designated sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload; [the master](SHORT_MASTER.md) defines the handoffs and separate owner gates/independent QA. A designated chat is not an assignment or provider capability. The owner explicitly confirms each actual canonical pending selection; v7 allows only its designated agent or Unassigned. Downstream gates and artifact registry remain intact. No automatic reassignment.
+designated per-stage selections, not defaults. For Short v7, the designated sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload; [the master](SHORT_MASTER.md) defines the handoffs and separate owner gates/independent QA. A designated chat is not an assignment or provider capability. The owner explicitly confirms each actual canonical pending selection; v7, v8 (immutable [topic/reference Video route](VIDEO_MASTER.md)) and v9 ([Clip](CLIP_MASTER.md)) allow only each route-specific designated agent or Unassigned. Downstream gates and artifact registry remain intact. No automatic reassignment.
 
 ## Owner-reviewed initialization
 
@@ -13,10 +13,9 @@ python scripts/workflow.py init --run RUN --format clip \
   --topic 'confirmed topic' --brief 'reviewed brief' --owner-authorized --quote '<exact owner authorization>'
 ```
 
-For v7 Short use the format-specific [master](SHORT_MASTER.md) and exact controller intake; for existing v6 Short/Video use the reviewed direction flag (`--direction default`,
+For v7 Short use the [master](SHORT_MASTER.md); for new v8 Video pin actual route and follow [Video master](VIDEO_MASTER.md); for v9 Clip use [Clip master](CLIP_MASTER.md) and source/rights approval. Use the reviewed current direction flag (`--direction default`,
 `--direction original`, or saved style selection), or the validated public
-`--reference URL`. A supplied YouTube reference keeps the canonical
-`01-reference` intake before research but does **not** assign any agent. The workflow requires topic-only intake rather than skipping it; clips use rights-cleared source intake. Do not pass `--agent` during initialization. No automatic assignment.
+`--reference URL` as specified by the format master. A supplied YouTube reference does **not** assign an agent or permit reuse. Do not pass `--agent` during initialization. No automatic assignment.
 
 ## Explicit manual external handoff (Full Access live-run control)
 
@@ -60,7 +59,7 @@ python scripts/workflow.py assign --mode manual_external \
   --expect-head SHA --expect-revision N --receipt-file /private/manual-receipt
 ```
 
-Use exact configured candidate names. For v6, all configured agents may be explicitly selected, never automatically. For v7 Short, only the designated agent for that stage or Unassigned is eligible. To clear a pending assignment use
+Use exact configured candidate names. For v7 Short, v8 Video and v9 Clip, only the designated agent for the exact schema/immutable route stage or Unassigned is eligible. To clear a pending assignment use
 `--agent Unassigned` and the matching confirmation, which binds a null target.
 It records a new revision and a clear event; no prior receipt is replayed.
 Claimed, done, blocked and skipped steps cannot be changed by the pending
@@ -151,7 +150,7 @@ python -m unittest discover -s tests -p test_orchestration_bridge.py -v
 The tests use local temporary Git repositories, synthetic account IDs, keys and
 HMAC fixtures. They check no default agent or provider dispatch, owner
 authorization and capability/receipt integrity, stale input or revision
-rejection, explicit non-default assignment, unchanged legacy behavior, and
+rejection, explicit designated assignment, and
 no production writes or external provider calls.
 
-For v7 Short see [Short master](SHORT_MASTER.md); all four assignments remain real confirmed selections. For v6 animation intake, see [Reference / intake](INTAKE.md): recommended host/agent choices do not assign any step. Reference → verified style publication → explicit topic confirmation → assigned research, preserving all gates.
+For v7 Short see [Short master](SHORT_MASTER.md), v8 Video [Video master](VIDEO_MASTER.md), v9 Clip [Clip master](CLIP_MASTER.md); all assignments remain real confirmed selections. See [Reference / intake](INTAKE.md) for current format checkpoints.

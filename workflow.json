@@ -1,5 +1,5 @@
 {
- "version": 6,
+ "schema": "pidailey.native.formats.v1",
  "manual_assignment_policy": {
   "version": 1,
   "require_signed_capability": true,
@@ -11,432 +11,22 @@
   ]
  },
  "gates": {
-  "topic": "Owner picks the topic",
-  "storyline": "Owner approves the final script",
-  "render": "Owner chooses Internal Hardware (Muse sandbox) or Google Colab before render",
-  "final": "Owner approves the quality-checked video and says upload now or the schedule time"
+  "topic": "Owner confirms the exact topic or authorized source selection",
+  "storyline": "Owner approves the exact private spoken script and production brief",
+  "render": "Owner explicitly authorizes Internal Hardware before rendering",
+  "final": "Owner approves the quality-checked actual output and exact upload or schedule instruction"
  },
  "stale_claim_hours": 6,
- "steps": [
-  {
-   "id": "01-reference",
-   "role": "Reference / Intake",
-   "agent": "Muse",
-   "deps": [],
-   "gate": null,
-   "inputs": [],
-   "skills": [],
-   "report": "01-reference.md",
-   "done": "Ask owner to select format (video, short, clip), then an original/manual topic or authorized public YouTube reference. Record explicit choice, confirmed topic or pending follow-up, direction, and a meaningful handoff. For a visual reference, use the existing Rea Video and Codevideo pipeline with actual authorized analysis, publish and verify both style/motion control records and manifest; no invented receipt, no protected media copied. If no reference, record confirmed topic and selected style direction; complete intake without skipping.",
-   "role_file": "roles/01-reference.md"
-  },
-  {
-   "id": "02-research",
-   "role": "Researcher",
-   "agent": "Gemini",
-   "deps": [
-    "01-reference"
-   ],
-   "gate": null,
-   "inputs": [
-    "01-reference:full"
-   ],
-   "skills": [
-    "yt_viral",
-    "vyral_youtube_shorts"
-   ],
-   "report": "02-research.md",
-   "done": "≥5 ranked topics with primary-source evidence links, outlier ratio, risk note, recommended pick. Name the visible event that makes each topic worth animating.",
-   "role_file": "roles/02-researcher.md"
-  },
-  {
-   "id": "03-hooks",
-   "role": "Hook Writer",
-   "agent": "ChatGPT",
-   "deps": [
-    "02-research"
-   ],
-   "gate": "topic",
-   "inputs": [
-    "02-research:full"
-   ],
-   "skills": [
-    "yt_script",
-    "vyral_hooks"
-   ],
-   "report": "03-hooks.md",
-   "done": "≥5 hooks of different archetypes, scores (heuristic), chosen hook, first-frame visual. Show the scored hooks and ask the owner to choose one (recommend one). After the choice, finish in the same turn: report, complete, verify. The owner's pick stands even below the score target. For each opening, give the moving subject and question it raises.",
-   "role_file": "roles/03-hook.md"
-  },
-  {
-   "id": "04-script",
-   "role": "Scriptwriter",
-   "agent": "Gemini",
-   "deps": [
-    "03-hooks"
-   ],
-   "gate": null,
-   "inputs": [
-    "03-hooks:full",
-    "02-research"
-   ],
-   "skills": [
-    "yt_script",
-    "vyral_short_form"
-   ],
-   "report": "04-script.md",
-   "done": "Spoken script + beat sheet, open curiosity gap, loop ending, comment trigger, on-screen text. Give stable beat IDs, exact spoken action words and visible consequences.",
-   "role_file": "roles/04-script.md"
-  },
-  {
-   "id": "05-critic",
-   "role": "Critic",
-   "agent": "ChatGPT",
-   "deps": [
-    "04-script"
-   ],
-   "gate": null,
-   "inputs": [
-    "04-script:full"
-   ],
-   "skills": [
-    "yt_retention",
-    "yt_script"
-   ],
-   "report": "05-critic.md",
-   "done": "pass/fix verdict, ranked issues by beat, exact line changes, final approved script text. Score the script out of 100; pass is 80 or more. Below 80: `workflow.py block` with the reasons, which sends it back to the scriptwriter once. Carry corrected beats, opening promise and payoff into the final script handoff.",
-   "role_file": "roles/05-critic.md"
-  },
-  {
-   "id": "06-art",
-   "role": "Art Director",
-   "agent": "Claude",
-   "deps": [
-    "05-critic",
-    "01-reference"
-   ],
-   "gate": "storyline",
-   "inputs": [
-    "05-critic:full",
-    "01-reference"
-   ],
-   "skills": [
-    "short"
-   ],
-   "report": "06-art.md",
-   "done": "Storyboard and code-drawn original art as SVG committed under runs/<run>/art/, including thumbnail base, informed by optional visual research if completed. Register the SVG as artifact thumbnail with its repo path as --location. Muse renders it. Include art/plan.json with pidailey-ink-v1, the required pair of Codevideo IDs from the packet, beat IDs, layer paths, pivots and reactions. Check with node codevideo/check.mjs.",
-   "produces": [
-    "thumbnail"
-   ],
-   "role_file": "roles/06-art.md"
-  },
-  {
-   "id": "07-voice",
-   "role": "Voice Producer",
-   "agent": "Gemini",
-   "deps": [
-    "06-art"
-   ],
-   "gate": "storyline",
-   "inputs": [
-    "05-critic:full",
-    "06-art"
-   ],
-   "skills": [],
-   "report": "07-voice.md",
-   "done": "Charon narration at natural pace (1–2 requests, stop on 429); upload audio to Google Drive (never to GitHub), register the Drive link as the narration artifact + exact transcript. Complete only after `artifact verify` passes (verified: true). Never hand-edit state.json or artifacts.json to mark it done; if you cannot run code, leave the step claimed and tell the owner. Preserve the action words and report exact take deviations by beat.",
-   "produces": [
-    "narration"
-   ],
-   "role_file": "roles/07-voice.md"
-  },
-  {
-   "id": "08-motion",
-   "role": "Motion Designer",
-   "agent": "Muse",
-   "deps": [
-    "07-voice"
-   ],
-   "gate": null,
-   "inputs": [
-    "06-art:full",
-    "07-voice"
-   ],
-   "skills": [
-    "short"
-   ],
-   "report": "08-motion.md",
-   "done": "Animation code committed under runs/<run>/motion/, timed to the narration duration in artifacts.json and its transcript. Muse runs and renders it; say what you could not preview. Use the original visual style brief if provided, never recreate protected footage, music or artwork. Use both verified Codevideo controls through the shared camera and stage. For pidailey-ink-v1 bind art/plan.json to word times using codevideo/motion/timeline.mjs. Hand off the sync table, contacts and any gaps.",
-   "needs": [
-    "narration"
-   ],
-   "role_file": "roles/08-motion.md"
-  },
-  {
-   "id": "09-render-qa",
-   "role": "Render / QA",
-   "agent": "Muse",
-   "deps": [
-    "08-motion"
-   ],
-   "gate": "render",
-   "inputs": [
-    "08-motion:full",
-    "07-voice"
-   ],
-   "skills": [
-    "ffmpeg_skill",
-    "short"
-   ],
-   "report": "09-render-qa.md",
-   "done": "Ask the owner to choose Internal Hardware (Muse sandbox) or Google Colab before showing the render status card, claiming, or rendering; wait for explicit choice and record with workflow.py approve --gate render --backend internal|colab --owner-authorized --quote \"<exact words>\". Verify the recorded choice, then present references/render-status-card.html configured for that backend (before claim/render). Render only on the selected backend. Then: Final MP4 + thumbnail + upload kit (with the music credit), ffprobe specs, loudness, QA list, honest gaps. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts. Render the committed art and motion code, register timestamps, and commit a text evidence file (checksum, specs, loudness, transcript, seam check) plus a small frame sheet and thumbnail JPEG under runs/<run>/preview/. Report the selected backend. Artifact verification automatically checks media streams, dimensions, FPS, duration and measured loudness; resolve failing checks before completion. In the handoff give actual first-frame and thumbnail evidence, style and sync exceptions.",
-   "needs": [
-    "narration",
-    "thumbnail"
-   ],
-   "produces": [
-    "timestamps",
-    "final_video"
-   ],
-   "role_file": "roles/09-render-qa.md"
-  },
-  {
-   "id": "10-package",
-   "role": "Packager",
-   "agent": "ChatGPT",
-   "deps": [
-    "09-render-qa"
-   ],
-   "gate": "storyline",
-   "inputs": [
-    "03-hooks",
-    "05-critic:full",
-    "06-art",
-    "09-render-qa"
-   ],
-   "skills": [
-    "yt_package",
-    "vyral_captions_and_ctas"
-   ],
-   "report": "10-package.md",
-   "done": "≥5 titles, pick, thumbnail text (view the thumbnail from the Google Drive link if there is one, else runs/<run>/art/; if it will not open, ask its producer), caption, pinned comment, lint results. Preliminary until thumbnail verified at render. Use runs/<run>/art/ and preview files; mark anything you cannot see NOT CHECKED. Check the chosen title against the actual first frame and payoff.",
-   "role_file": "roles/10-package.md"
-  },
-  {
-   "id": "11-quality-check",
-   "role": "Quality Check",
-   "agent": "Muse",
-   "deps": [
-    "10-package"
-   ],
-   "gate": null,
-   "inputs": [
-    "09-render-qa:full",
-    "10-package:full",
-    "05-critic",
-    "08-motion"
-   ],
-   "skills": [],
-   "report": "11-quality-check.md",
-   "done": "Watch the final video with sound and check it against script, captions and thumbnail. PASS or FAIL; mark anything you could not see or hear NOT CHECKED. The owner's final watch is the independent check. End with a line Verdict: PASS or Verdict: FAIL (PASS only after full audiovisual review; otherwise block or mark the limitation). Check motion contacts and caption timing against the sync table for original animations.",
-   "needs": [
-    "final_video"
-   ],
-   "role_file": "roles/11-quality-check.md"
-  },
-  {
-   "id": "12-upload",
-   "role": "Uploader",
-   "agent": "Claude",
-   "deps": [
-    "11-quality-check"
-   ],
-   "gate": "final",
-   "inputs": [
-    "09-render-qa:full",
-    "10-package:full",
-    "11-quality-check",
-    "03-hooks:full",
-    "05-critic:full"
-   ],
-   "skills": [],
-   "report": "12-upload.md",
-   "done": "Upload or schedule the approved video to YouTube exactly as the owner's approval words say. Report the YouTube link, visibility and time.",
-   "role_file": "roles/12-upload.md"
-  }
- ],
- "formats": {
-  "short": {
-   "note": "Short: vertical 9:16. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when no reference is selected. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic."
-  },
-  "clip": {
-   "note": "Clip: cut existing footage, no voiceover. Follow the canonical assignment for each step. Never guess time ranges; watch the footage.",
-   "skip": [
-    "03-hooks",
-    "05-critic",
-    "06-art",
-    "08-motion",
-    "07-voice"
-   ],
-   "steps": {
-    "02-research": {
-     "agent": "Muse",
-     "skills": [
-      "clip"
-     ],
-     "done": "Any topic the owner asks for: ranked real clips with source links, dates, rights/footage limits, recommended pick.",
-     "deps": [
-      "01-reference"
-     ],
-     "inputs": [
-      "01-reference:full"
-     ]
-    },
-    "04-script": {
-     "agent": "Muse",
-     "skills": [
-      "clip"
-     ],
-     "deps": [
-      "02-research"
-     ],
-     "gate": "topic",
-     "inputs": [
-      "02-research:full"
-     ],
-     "done": "Watch the footage. Clip plan: source, verified time ranges, hook overlay, context text, credit, self-check (context, accuracy, rights)."
-    },
-    "10-package": {
-     "deps": [
-      "09-render-qa"
-     ],
-     "inputs": [
-      "04-script:full"
-     ],
-     "done": "≥5 titles, pick, thumbnail text, caption, pinned comment, lint results. No art step: thumbnail comes from the clip footage at render; mark it NOT CHECKED until then."
-    },
-    "09-render-qa": {
-     "deps": [
-      "04-script"
-     ],
-     "needs": [],
-     "inputs": [
-      "04-script:full"
-     ],
-     "skills": [
-      "clip",
-      "ffmpeg_skill"
-     ],
-     "done": "Present references/render-status-card.html configured for internal before claim/render (no backend choice for clips). Cut with the clip skill from authorized footage, original audio, captions, ffprobe specs, QA list. Upload the MP4 and thumbnail to Google Drive with the Composio Drive connector (Anyone with the link: Viewer) and put the Drive links in the report and artifacts.",
-     "gate": null,
-     "produces": [
-      "final_video",
-      "thumbnail"
-     ]
-    },
-    "11-quality-check": {
-     "inputs": [
-      "09-render-qa:full",
-      "10-package:full",
-      "05-critic"
-     ]
-    },
-    "01-reference": {
-     "done": "Ask owner to select format and topic or authorized public YouTube source lead. Document the exact topic/lead, source access and rights restrictions (a public link is not authorization to copy), no style extraction or voiceover for clips. Complete intake with handoff to research."
-    }
-   }
-  },
-  "video": {
-   "note": "Video: landscape 16:9, 1920x1080, never vertical; overrides Shorts/vertical wording in skills and role files. Length: owner target if set, else research suggests minutes that fit the topic; never over 20. No padding. New original animations use pidailey-ink-v1 with the verified reference presets or the shared pair when no reference is selected. Follow your step in codevideo/README.md. Keep the visual language and create fresh art, actions and timing for the topic.",
-   "steps": {
-    "02-research": {
-     "done": "≥5 ranked topics with primary-source evidence links, outlier ratio, risk note, recommended pick, and suggested minutes (≤20) with reason for each. Name the visible event that makes each topic worth animating."
-    },
-    "03-hooks": {
-     "done": "≥5 opening hooks (first 15 s), scores (heuristic), chosen hook, first-frame visual. For each opening, give the moving subject and question it raises."
-    },
-    "04-script": {
-     "done": "Long-form script in chapters + beat sheet at the target length, open loops between chapters, payoff, on-screen text. Give stable beat IDs, exact spoken action words and visible consequences."
-    },
-    "07-voice": {
-     "done": "Charon narration at natural pace, in chapter chunks (stop on 429); upload to Google Drive (never to GitHub), register one joined narration artifact + exact transcript. Complete only after `artifact verify` passes (verified: true). Never hand-edit state.json or artifacts.json to mark it done; if you cannot run code, leave the step claimed and tell the owner. Preserve the action words and report exact take deviations by beat."
-    },
-    "10-package": {
-     "done": "≥5 titles, pick, 16:9 thumbnail text, description with chapters, pinned comment, lint results. Preliminary until thumbnail verified at render. Check the chosen title against the actual first frame and payoff."
-    }
-   }
-  }
- },
- "intake_policy": {
-  "version": 2,
-  "host": "Muse",
-  "recommended_agents": {
-   "short": {
-    "02-research": "Gemini",
-    "03-hooks": "ChatGPT",
-    "04-script": "ChatGPT",
-    "05-critic": "Claude",
-    "01-reference": "Muse",
-    "06-art": "Muse",
-    "07-voice": "Gemini",
-    "08-motion": "Muse",
-    "09-render-qa": "Muse",
-    "10-package": "ChatGPT",
-    "11-quality-check": "Claude",
-    "12-upload": "Muse"
-   },
-   "video": {
-    "02-research": "Gemini",
-    "03-hooks": "ChatGPT",
-    "04-script": "ChatGPT",
-    "05-critic": "Claude",
-    "01-reference": "Muse",
-    "06-art": "Muse",
-    "07-voice": "Gemini",
-    "08-motion": "Muse",
-    "09-render-qa": "Muse",
-    "10-package": "ChatGPT",
-    "11-quality-check": "Claude",
-    "12-upload": "Muse"
-   },
-   "clip": {
-    "01-reference": "Muse",
-    "02-research": "Muse",
-    "04-script": "Muse",
-    "09-render-qa": "Muse",
-    "10-package": "ChatGPT",
-    "11-quality-check": "Muse",
-    "12-upload": "Muse"
-   }
-  },
-  "recommendation_only": true
- },
  "render_backend_policy": {
   "version": 2,
   "choices": [
-   "internal",
-   "colab"
-  ],
-  "historical_read_only": [
-   "better_colab_mcp"
+   "internal"
   ]
- },
- "creative_flow": {
-  "02-research": {
-   "deps": [
-    "01-reference"
-   ]
-  },
-  "01-reference": {
-   "deps": [],
-   "inputs": [],
-   "gate": null
-  }
  },
  "short_cycle": {
   "version": 7,
   "format": "short",
-  "note": "Short only: four stages; 1080x1920 9:16, natural 30–45 seconds (38–42 preferred). New reference-led original production with explicit owner choice; no invented evidence or copied protected content. Existing v6 runs and other formats unchanged.",
+  "note": "Short only: four stages; 1080x1920 9:16, natural 30–45 seconds (38–42 preferred). New reference-led original production with explicit owner choice; no invented evidence or copied protected content.",
   "steps": [
    {
     "id": "01-reference",
@@ -495,7 +85,7 @@
      "vyral_captions_and_ctas"
     ],
     "report": "03-production.md",
-    "done": "Obtain explicit owner render backend choice before claim/render. Create original art, motion, synchronized captions and final 1080x1920 Short (30–45s). Preserve the approved narration and beat sheet. Register and verify thumbnail, timestamps and final video, with actual independent audiovisual QA evidence and packaging. Do not publish in this stage.",
+    "done": "Obtain explicit owner Internal Hardware authorization before claim/render. Create original art, motion, synchronized captions and final 1080x1920 Short (30–45s). Preserve the approved narration and beat sheet. Register and verify thumbnail, timestamps and final video, with actual independent audiovisual QA evidence and packaging. Do not publish in this stage.",
     "needs": [
      "narration"
     ],
@@ -526,6 +116,276 @@
      "final_video"
     ],
     "role_file": "roles/short/04-upload.md"
+   }
+  ]
+ },
+ "video_cycle": {
+  "version": 8,
+  "format": "video",
+  "note": "Long-form landscape 1920×1080, maximum 1500 seconds including all frames, audio and credits. Explicit immutable topic/reference route; independent QA, original work and private artifact receipts.",
+  "routes": {
+   "topic": {
+    "steps": [
+     {
+      "id": "01-research",
+      "role": "Research & Chaptered Story",
+      "agent": "Gemini",
+      "deps": [],
+      "gate": null,
+      "inputs": [],
+      "skills": [
+       "yt_viral",
+       "yt_script"
+      ],
+      "report": "01-research.md",
+      "done": "Research original owner topic, source-qualified claims and original chaptered script proposal, chapter budgets, hook and payoff. Keep private draft/source outside Git.",
+      "role_file": "roles/video/topic/01-research.md"
+     },
+     {
+      "id": "02-storyboard",
+      "role": "Storyboard & Voice Brief",
+      "agent": "ChatGPT",
+      "deps": [
+       "01-research"
+      ],
+      "gate": "topic",
+      "inputs": [
+       "01-research:full"
+      ],
+      "skills": [
+       "yt_script",
+       "short"
+      ],
+      "report": "02-storyboard.md",
+      "done": "Independently check narrative and evidence, prepare approved exact five-file private long-form draft including chapter voice brief; obtain explicit storyline approval before asset production. Maintain original storyboard/assets/continuity.",
+      "role_file": "roles/video/topic/02-storyboard.md"
+     },
+     {
+      "id": "03-voiceover",
+      "role": "Chapter Voiceover",
+      "agent": "Gemini",
+      "deps": [
+       "02-storyboard"
+      ],
+      "gate": "storyline",
+      "inputs": [
+       "02-storyboard:full"
+      ],
+      "skills": [],
+      "report": "03-voiceover.md",
+      "done": "Perform only approved private chapter text; generate numbered actual takes, recording continuity and manifest. Verify actual local/private audio bytes and measured take durations; no master/animation or invented take.",
+      "role_file": "roles/video/topic/03-voiceover.md",
+      "produces": [
+       "narration_takes"
+      ]
+     },
+     {
+      "id": "04-assembly",
+      "role": "Narration Review & Assembly",
+      "agent": "ChatGPT",
+      "deps": [
+       "03-voiceover"
+      ],
+      "gate": null,
+      "inputs": [
+       "02-storyboard:full",
+       "03-voiceover:full"
+      ],
+      "skills": [
+       "short",
+       "ffmpeg_skill"
+      ],
+      "report": "04-assembly.md",
+      "done": "Independently review actual accepted takes, create and verify master narration plus actual word/chapter alignment. Original synchronized animation/captions, chapter checkpoints, continuity and assembly. No animation timing before actual narration verification.",
+      "role_file": "roles/video/topic/04-assembly.md",
+      "needs": [
+       "narration_takes"
+      ],
+      "produces": [
+       "narration",
+       "timestamps"
+      ]
+     },
+     {
+      "id": "05-render",
+      "role": "Render & QA",
+      "agent": "ChatGPT",
+      "deps": [
+       "04-assembly"
+      ],
+      "gate": "render",
+      "inputs": [
+       "02-storyboard:full",
+       "03-voiceover:full",
+       "04-assembly:full"
+      ],
+      "skills": [
+       "ffmpeg_skill",
+       "yt_package"
+      ],
+      "report": "05-render.md",
+      "done": "Owner authorizes Internal Hardware before claim/render. Render assembled landscape MP4 1920×1080 maximum 1500 seconds incl all tails; verified exact captions/chapter times and private QA, actual independent audiovisual review and package.",
+      "role_file": "roles/video/topic/05-render.md",
+      "needs": [
+       "narration",
+       "timestamps"
+      ],
+      "produces": [
+       "thumbnail",
+       "final_video"
+      ]
+     },
+     {
+      "id": "06-upload",
+      "role": "Upload",
+      "agent": "Claude",
+      "deps": [
+       "05-render"
+      ],
+      "gate": "final",
+      "inputs": [
+       "05-render:full"
+      ],
+      "skills": [],
+      "report": "06-upload.md",
+      "done": "Only after exact owner final approval and independent QA, use authorized connector and record independently verified actual private/public channel receipt; never retry uncertain publication.",
+      "role_file": "roles/video/topic/06-upload.md",
+      "needs": [
+       "final_video"
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "steps": [
+     {
+      "id": "01-reference",
+      "role": "Reference & Chaptered Production Brief",
+      "agent": "ChatGPT",
+      "deps": [],
+      "gate": null,
+      "inputs": [],
+      "skills": [
+       "yt_viral",
+       "yt_script",
+       "short"
+      ],
+      "report": "01-reference.md",
+      "done": "Verify accessible authorized Rea Video actual reference/control evidence; confirm new subject, research original chaptered story, prepare exact five-file private long-form draft and owner topic/storyline approval. No fabricated media or copied protected assets.",
+      "role_file": "roles/video/reference/01-reference.md"
+     },
+     {
+      "id": "02-voiceover",
+      "role": "Chapter Voiceover",
+      "agent": "Gemini",
+      "deps": [
+       "01-reference"
+      ],
+      "gate": "storyline",
+      "inputs": [
+       "01-reference:full"
+      ],
+      "skills": [],
+      "report": "02-voiceover.md",
+      "done": "Perform only approved private chapter text, record numbered actual takes and manifest of measured audio. No original reference access, no rewrite or fabricated results.",
+      "role_file": "roles/video/reference/02-voiceover.md",
+      "produces": [
+       "narration_takes"
+      ]
+     },
+     {
+      "id": "03-production",
+      "role": "Narration Review, Assembly & Render",
+      "agent": "ChatGPT",
+      "deps": [
+       "02-voiceover"
+      ],
+      "gate": "render",
+      "inputs": [
+       "01-reference:full",
+       "02-voiceover:full"
+      ],
+      "skills": [
+       "short",
+       "ffmpeg_skill",
+       "yt_package"
+      ],
+      "report": "03-production.md",
+      "done": "Owner authorizes Internal Hardware before claim/render; independently verify actual master/alignment first, original assets and synchronized chapter animation/captions, chapter checkpoints, assemble/render landscape 1920×1080 maximum 1500 seconds, actual QA and package.",
+      "role_file": "roles/video/reference/03-production.md",
+      "needs": [
+       "narration_takes"
+      ],
+      "produces": [
+       "narration",
+       "timestamps",
+       "thumbnail",
+       "final_video"
+      ]
+     },
+     {
+      "id": "04-upload",
+      "role": "Upload",
+      "agent": "Claude",
+      "deps": [
+       "03-production"
+      ],
+      "gate": "final",
+      "inputs": [
+       "03-production:full"
+      ],
+      "skills": [],
+      "report": "04-upload.md",
+      "done": "Only after exact owner final approval and independent QA, use authorized connector and record verified actual result; never repeat uncertain publication.",
+      "role_file": "roles/video/reference/04-upload.md",
+      "needs": [
+       "final_video"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "clip_cycle": {
+  "version": 9,
+  "format": "clip",
+  "note": "Rights-authorized pidailey-autoclip vertical 1080×1920, actual 30–50 seconds; Muse then separately authorized Claude upload. No fabricated skill or source rights.",
+  "steps": [
+   {
+    "id": "01-autoclip",
+    "role": "Autoclip",
+    "agent": "Muse",
+    "deps": [],
+    "gate": null,
+    "inputs": [],
+    "skills": [
+     "clip"
+    ],
+    "report": "01-autoclip.md",
+    "done": "Use only verified repo-approved pidailey-autoclip skill and actual rights-authorized source. Confirm exact source/selection and owner approval before clipping. Produce vertical 1080×1920 result 30–50 seconds, verified source range/output, actual independent audiovisual QA and package. No claimed unavailable skill, invented media or unauthorized reuse.",
+    "role_file": "roles/clip/01-autoclip.md",
+    "produces": [
+     "final_video"
+    ]
+   },
+   {
+    "id": "02-upload",
+    "role": "Upload",
+    "agent": "Claude",
+    "deps": [
+     "01-autoclip"
+    ],
+    "gate": "final",
+    "inputs": [
+     "01-autoclip:full"
+    ],
+    "skills": [],
+    "report": "02-upload.md",
+    "done": "Only after verified source, actual result/independent QA and explicit exact final owner authorization, upload/schedule through authorized connector. Record actual receipt without private IDs; never retry uncertain result.",
+    "role_file": "roles/clip/02-upload.md",
+    "needs": [
+     "final_video"
+    ]
    }
   ]
  }

@@ -110,7 +110,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | POST /api/assignment-plan | Own private draft/plan only, confirmed | No | No |
 | POST /api/manual-assignment | Atomic staged pending live handoffs/clears, exact source review/revision | No | No |
 | GET /api/manual-assignment/readiness | Explicit authenticated credential metadata check; never proves write | No | No |
-| POST /api/assignment-blueprint?format=short\|video\|clip | Create/open own unassigned pre-run plan, `{confirmed:true}` | No | No |
+| POST /api/assignment-blueprint (explicit schema/route format) | Create/open own unassigned pre-run plan, `{confirmed:true}` | No | No |
 | GET /api/discord/notifications | Full setup status | Safe status, no guild/channel IDs | No |
 | GET /api/reliability/checkpoint | Yes | No | No |
 | POST /api/request, /api/planner-drafts, /api/native-sync, /api/reliability/retry, /api/push/*, /api/discord/verify | Explicit Full controls | No | No |
@@ -422,6 +422,12 @@ Detailed notices are rendered as Discord cards with run ID, format, revision,
 progress, completed step and actual canonical assigned agent, next assignment,
 and approval/blocker status. The native video workflow does not persist a
 verified account creator, so it shows Creator not recorded rather than guessing.
+For new Video v8, format and graph size distinguish topic (six locks) and
+reference (four locks); Clip v9 is the two-lock AutoClip workflow. Forward
+event titles and opt-in Discord details use exact route stage labels and
+reject unsupported formats/graphs and mismatched agent details; existing stored schema-1
+event histories are unchanged. No historical entries are regenerated or
+replayed.
 Enable details only in a trusted channel. The card uses Discord’s native text-only Containers; no external media or
 links are required. The existing generic setting remains available; rebinding
 clears details consent. Event-time details are cleared on terminal delivery.
@@ -441,7 +447,7 @@ Run `npm test` for the Node synthetic runtime/SQLite suite. Individual Worker
 entrypoint tests use `node --import ./scripts/test-workers-runtime.mjs <test>`;
 the runtime hook is test-only and is never part of the deployed Worker package.
 
-Console Assignments supports durable canonical manual handoffs for verified live runs and separate Full-only pre-run draft creation (`POST /api/assignment-blueprint?format=current-short|current-video|current-clip`, exact `{confirmed:true}`). Full and Read only may GET their existing own `draft-current-<format>` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual Full account read-only credential verification has passed; a live canonical write requires the owner-confirmed assignment action.
+Console Assignments supports durable canonical manual handoffs for verified live runs and separate Full-only pre-run draft creation (`POST /api/assignment-blueprint?format=current-short-v7|current-video-v8-topic|current-video-v8-reference|current-clip-v9`, exact `{confirmed:true}`). Full and Read only may GET their existing own exact schema/route `draft-current-...` via `/api/assignment-plan`; only Full can create or save confirmed revision-checked choices. All assignments start Unassigned. V7/V8/V9 accept only their actual designated pending role selections or explicit clearing. There is no automatic plan reuse across accounts, run creation, dispatch or native approval. Focused actual private Worker/gateway and UI tests passed for draft parity; existing live public entry and private-route denial were verified. Actual Full account read-only credential verification has passed; a live canonical write requires the owner-confirmed assignment action.
 
 ### Canonical manual handoff setup
 

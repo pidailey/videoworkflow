@@ -8,10 +8,26 @@ except NameError:
     from project_mail_delivery import send_verified_event
     from project_mail import exact_email, short, VERSION
 
-IMPORTANT={"04-script":"Script","05-critic":"Script review","08-motion":"Motion","09-render-qa":"Render and QA","11-quality-check":"Quality check","12-upload":"Upload"}
-STAGES={"01-reference":"Reference / Intake","02-research":"Topic research","03-hooks":"Hooks","04-script":"Script","05-critic":"Script review","06-art":"Art","07-voice":"Voice","08-motion":"Motion","09-render-qa":"Render and QA","10-package":"Packaging","11-quality-check":"Quality check","12-upload":"Upload"}
 SHORT_V7={"01-reference":"Reference intelligence and script","02-voiceover":"Voiceover","03-production":"Production and verified QA","04-upload":"Upload"}
+# Native steps are disambiguated by exact schema + format + immutable route,
+# never by ID or stage count alone (v7 Short and v8 reference Video share IDs).
+VIDEO_V8_TOPIC={"01-research":"Research and chaptered story","02-storyboard":"Storyboard and voice brief","03-voiceover":"Chapter voiceover","04-assembly":"Narration review and assembly","05-render":"Render and QA","06-upload":"Upload"}
+VIDEO_V8_REFERENCE={"01-reference":"Reference and chaptered production brief","02-voiceover":"Chapter voiceover","03-production":"Narration review, assembly and render","04-upload":"Upload"}
+CLIP_V9={"01-autoclip":"AutoClip","02-upload":"Upload"}
 GATES={"Topic approval required":"topic","Storyline approval required":"storyline","Choose rendering backend":"render","Final approval required":"final"}
+def stage_policy(run):
+    version,fmt,route=run.get("version"),run.get("format"),run.get("route")
+    if type(version) is not int:return None
+    if version==7 and fmt=="short" and route is None:
+        return SHORT_V7,SHORT_V7,set(GATES.values())
+    if version==8 and fmt=="video" and route in ("topic","reference"):
+        labels=VIDEO_V8_TOPIC if route=="topic" else VIDEO_V8_REFERENCE
+        return labels,labels,set(GATES.values())
+    if version==9 and fmt=="clip" and route is None:
+        return CLIP_V9,CLIP_V9,{"topic","final"}
+    # Unsupported or contradictory current state must never fall back to
+    # another graph and accidentally mail a different workflow stage.
+    return None
 def stamp(v):
     try:
         t=dt.datetime.fromisoformat(v.replace("Z","+00:00"))
@@ -40,9 +56,9 @@ def plan_updates(events,runs,stages,approved_at):
             if not isinstance(e.get("id"),str) or not e["id"].startswith(prefix):continue
             suffix=e["id"][len(prefix):]
             kind="run_update";status=None;stage=None
-            short_v7=r.get("version")==7 and r.get("format")=="short"
-            important=SHORT_V7 if short_v7 else IMPORTANT
-            labels=SHORT_V7 if short_v7 else STAGES
+            policy=stage_policy(r)
+            if policy is None:continue
+            important,labels,allowed_gates=policy
             if suffix in important and e.get("title","").endswith(" completed") and stage_map.get((run,suffix))=="done":
                 status="Completed";stage=important[suffix]
             elif suffix=="handoff" and revision==r["revision"]:
@@ -51,8 +67,9 @@ def plan_updates(events,runs,stages,approved_at):
                 title=e.get("title","")
                 detail=e.get("detail","")
                 gate=next((g for label,g in GATES.items() if detail.endswith(" · "+label)),None)
+                if gate is not None and gate not in allowed_gates:continue
                 if gate and r.get("approval_"+gate)!="approved":
-                    kind="owner_review";status="Owner review pending";stage={"topic":"Topic","storyline":"Storyline","render":"Render backend","final":"Final review"}[gate]
+                    kind="owner_review";status="Owner review pending";stage=("Source and rights" if gate=="topic" and r.get("version")==9 else {"topic":"Topic","storyline":"Storyline","render":"Render backend","final":"Final review"}[gate])
                 elif title.endswith(" · blocked"):
                     blocked=[s for (rid,s),v in stage_map.items() if rid==run and v=="blocked" and s in labels]
                     if len(blocked)==1:status="Blocked";stage=labels[blocked[0]]
@@ -80,7 +97,7 @@ def scheduled_notifications(*,roster,sender_email,sender_account,approved_at,own
     previously_welcomed={x["recipient"] for x in db("SELECT DISTINCT recipient FROM project_mail_events WHERE kind='welcome' AND status IN ('sent','sending','uncertain') AND recipient IN (SELECT value FROM json_each(?))",
         (json.dumps([x["email"].lower() for x in safe_targets]),))} if safe_targets else set()
     rotations=db("SELECT id,profile,email,updated FROM drive_key_rotations WHERE status='completed' AND updated>=? ORDER BY updated DESC LIMIT 30",(approved_at,)) if safe_targets else []
-    runs=db("""SELECT json_extract(r.value,'$.run') run,json_extract(r.value,'$.topic') topic,json_extract(r.value,'$.revision') revision,json_extract(r.value,'$.version') version,json_extract(r.value,'$.format') format,
+    runs=db("""SELECT json_extract(r.value,'$.run') run,json_extract(r.value,'$.topic') topic,json_extract(r.value,'$.revision') revision,json_extract(r.value,'$.version') version,json_extract(r.value,'$.format') format,json_extract(r.value,'$.route') route,
         json_extract(r.value,'$.approvals.topic') approval_topic,json_extract(r.value,'$.approvals.storyline') approval_storyline,
         json_extract(r.value,'$.approvals.render') approval_render,json_extract(r.value,'$.approvals.final') approval_final,
         l.generation,l.active FROM workspace w,json_each(json_extract(w.payload,'$.runs')) r

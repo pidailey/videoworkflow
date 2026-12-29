@@ -26,9 +26,7 @@ def short_run(name="short-v7", assigned=False):
 
 
 def workspace(access="full", assigned=False):
-    return dict(FULL, access=access, runs=[short_run(assigned=assigned),
-                current_shared("legacy-short"), current_shared("native-video", fmt="video"),
-                current_shared("legacy-clip", fmt="clip")])
+    return dict(FULL, access=access, runs=[short_run(assigned=assigned)])
 
 
 def v7plan(run="short-v7", full=True, revision=0, selected=False):
@@ -60,16 +58,15 @@ class ShortV7SDK(unittest.TestCase):
         client._session = SESSION
         return client, opener
 
-    def test_native_workspace_distinguishes_v7_v6_video_clip_and_required_vs_assigned(self):
+    def test_native_workspace_current_v7_required_vs_assigned(self):
         client, opener = self.client(Response(workspace()), Response(workspace()), Response(workspace(assigned=True)))
         result = client.workspace()
-        current, legacy, video, clip = result["runs"]
-        self.assertEqual([len(r["steps"]) for r in result["runs"]], [4, 12, 12, 7])
+        current, = result["runs"]
+        self.assertEqual([len(r["steps"]) for r in result["runs"]], [4])
         self.assertEqual(current["version"], 7)
         self.assertEqual([s["id"] for s in current["steps"]], list(SHORT_AGENTS))
         self.assertEqual([s["required_agent"] for s in current["steps"]], list(SHORT_AGENTS.values()))
         self.assertTrue(all(s["agent"] is None for s in current["steps"]))
-        self.assertTrue(all("version" not in r for r in (legacy, video, clip)))
         self.assertNotIn("DO_NOT_PROJECT", json.dumps(result))
         rows = client.assignments("short-v7")
         self.assertEqual([r["agent"] for r in rows], [None] * 4)
@@ -125,7 +122,7 @@ class ShortV7SDK(unittest.TestCase):
             with self.assertRaises(ProtocolError):
                 client.assignment_plan("short-v7")
             self.assertEqual(len(opener.calls), 2)
-        client, _ = self.client(Response(workspace()), Response(plan("short-v7")))
+        client, _ = self.client(Response(workspace()), Response(dict(plan("short-v7"),workflow_version=6)))
         with self.assertRaises(ProtocolError):
             client.assignment_plan("short-v7")
 
@@ -135,12 +132,12 @@ class ShortV7SDK(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.assign_live_agent("short-v7", sid, agent, expected_source_revision=4,
                                          expected_source_review="b" * 64, confirmed=True)
-            self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET"])
+            self.assertEqual([r.get_method() for r, _ in opener.calls], [] if sid=="02-research" else ["GET"])
             client, opener = self.client(Response(workspace()))
             with self.assertRaises(ValueError):
                 client.assign_agent("short-v7", sid, agent, expected_plan_revision=0,
                                     expected_source_revision=4, confirmed=True)
-            self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET"])
+            self.assertEqual([r.get_method() for r, _ in opener.calls], [] if sid=="02-research" else ["GET"])
         for access in ("read_only", "none"):
             data = workspace(access)
             if access == "none":
@@ -181,7 +178,7 @@ class ShortV7SDK(unittest.TestCase):
         with self.assertRaises(HTTPStatusError):
             client.create_assignment_draft("short", confirmed=True)
         self.assertEqual(len(opener.calls), 2)
-        client, opener = self.client(Response(workspace()), Response(plan()))
+        client, opener = self.client(Response(workspace()), Response(dict(plan(),run_id="draft-current-short",workflow_version=6)))
         with self.assertRaises(ProtocolError):
             client.create_assignment_draft("short", confirmed=True)
         self.assertEqual(len(opener.calls), 2)
@@ -195,15 +192,12 @@ class ShortV7SDK(unittest.TestCase):
                                      expected_source_revision=0, confirmed=True)
         self.assertEqual(chosen["workflow_version"], 7)
         self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET", "POST"])
-        client, opener = self.client(Response(workspace()), Response(plan()))
-        old = client.create_assignment_draft("short", confirmed=True, legacy_short=True)
-        self.assertEqual(old["run_id"], "draft-current-short")
-        self.assertEqual(len(old["layers"]), 12)
-        self.assertTrue(opener.calls[-1][0].full_url.endswith("/api/assignment-blueprint?format=current-short"))
-        client, opener = self.client(Response(workspace()), Response(v7plan(run)))
-        with self.assertRaises(ProtocolError):
-            client.assignment_plan("draft-current-short")
-        self.assertEqual(len(opener.calls), 2)
+        client,opener=self.client()
+        for kwargs in ({"legacy_short":True},{"legacy":True}):
+            with self.assertRaises(TypeError):
+                client.create_assignment_draft("short",confirmed=True,**kwargs)
+        with self.assertRaises(ValueError):client.assignment_plan("draft-current-short")
+        self.assertEqual(opener.calls,[])
 
     def test_guided_menu_and_cli_use_read_only_four_lock_summary(self):
         client, opener = self.client(Response(workspace("read_only")))
@@ -213,7 +207,7 @@ class ShortV7SDK(unittest.TestCase):
             self.assertEqual(nav.choose("3", client, lambda c: c._approved_workspace()), ["video", "assignments", "short-v7"])
             descriptions = menu.call_args.args[1]
             self.assertIn("Four-lock Short | 0/4 completed", descriptions[0][2])
-            self.assertIn("Legacy Short | 0/12 completed", descriptions[1][2])
+            self.assertEqual(len(descriptions),1)
         self.assertEqual(len(opener.calls), 1)
         # The same canonical assignment CLI used by the real terminal must
         # accept the exact IDs. Parsing alone never contacts any service.

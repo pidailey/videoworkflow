@@ -4,7 +4,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from secrets import token_urlsafe
 import json
-from scripts import workflow as wf, blueprint, cards
+from scripts import workflow as wf
 from .operations import timeline
 from codevideo.library import listing
 from .store import now
@@ -13,55 +13,16 @@ from .packets import changes
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def proposal(draft, root=ROOT):
-    cfg = wf.jload(root / "workflow.json")
-    result = blueprint.validate(cfg, draft)
-    earlier = set()
-    for step in result["candidate"]["steps"]:
-        old = next(s for s in cfg["steps"] if s["id"] == step["id"])
-        if not set(old["deps"]).issubset(step["deps"]) or not set(step["deps"]) <= earlier:
-            raise ValueError("keep existing direct prerequisites and forward order")
-        earlier.add(step["id"])
-    result["digest"] = wf.digest(result["candidate"])
-    return result
-
-
-def activate(draft, expected, root=ROOT):
-    """Explicit local activation for future runs. No implicit commit, push or data migration."""
-    r = proposal(draft, root)
-    if not expected or r["digest"] != expected or not r["changes"]:
-        raise ValueError("review this changed blueprint and confirm its digest")
-    if list(root.glob("runs/*/state.json")):
-        raise ValueError("do not change the graph during active runs")
-    cfg = wf.jload(root / "workflow.json")
-    out = {root / "workflow.json": json.dumps(r["candidate"], ensure_ascii=False, indent=1) + "\n"}
-    for name in cards.AGENTS:
-        p = root / "agents" / (name + ".md")
-        if p.read_text() != cards.card(cfg, name):
-            raise ValueError("resolve modified cards first")
-        out[p] = cards.card(r["candidate"], name)
-    before = {p: p.read_text() for p in out}
-    try:
-        for p, s in out.items():
-            wf.write(p, s)
-        errors, _ = wf.validate(root)
-        if errors:
-            raise ValueError(errors)
-    except Exception:
-        for p, s in before.items():
-            wf.write(p, s)
-        raise
-    return {"activated_local": expected, "files": [str(p.relative_to(root)) for p in out]}
-
-
 def dashboard(journal, session, name):
     if name:
         with session.snapshot(name) as run:
             view = timeline(run)
             view["head"] = run.head
             view["checked"] = now().isoformat()
+            graph={key:list(step["deps"]) for key,step in run.steps.items()}
     else:
         view = None
+        graph={}
     reviews = {}
     if name:
         for entry in journal.rows("review"):
@@ -85,7 +46,7 @@ def dashboard(journal, session, name):
         catalog=listing(ROOT),
         library=journal.library(),
         performance=journal.style_report(),
-        graph=blueprint.graph(wf.jload(ROOT / "workflow.json")),
+        graph=graph,
     )
 
 
@@ -149,9 +110,6 @@ def server(journal, session, name, port=0):
                 if not 0 < size <= 500000:
                     raise ValueError("invalid size")
                 data = json.loads(self.rfile.read(size))
-                if self.path.endswith("/validate"):
-                    result = proposal(data)
-                    return self.reply(200, {k: result[k] for k in ("digest", "changes")})
                 if self.path.endswith("/library"):
                     model = data["library"]
                     versions = model["versions"]

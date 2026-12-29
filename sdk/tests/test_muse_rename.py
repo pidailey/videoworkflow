@@ -18,12 +18,12 @@ class MuseRename(unittest.TestCase):
         return WorkflowClient(_opener=opener),opener
 
     def test_plan_projection_reads_old_without_mutating_source(self):
-        raw=plan("demo-run")
+        raw=plan("demo-run",fmt="clip")
         row=raw["layers"][0]["assignments"][0]
         row.update(effective_agent=OLD,canonical_agent=OLD,planned_agent=OLD)
         row["eligible_agents"][0]["agent_id"]=OLD
         before=copy.deepcopy(raw)
-        result=plan_projection(raw,"demo-run",full=True,format="short")
+        result=plan_projection(raw,"demo-run",full=True,format="clip",version=9)
         self.assertEqual(raw,before)
         out=result["layers"][0]["assignments"][0]
         self.assertEqual([out[k] for k in ("effective_agent","canonical_agent","planned_agent")],["Muse"]*3)
@@ -33,7 +33,7 @@ class MuseRename(unittest.TestCase):
         clone=duplicate["layers"][0]["assignments"][0]["eligible_agents"][0]
         duplicate["layers"][0]["assignments"][0]["eligible_agents"].append(dict(clone,agent_id="Muse"))
         with self.assertRaises(ProtocolError):
-            plan_projection(duplicate,"demo-run",full=True,format="short")
+            plan_projection(duplicate,"demo-run",full=True,format="clip",version=9)
 
     def test_universal_historical_assignment_and_approval(self):
         historic=state(4,agent=OLD,status="claimed",approved=True)

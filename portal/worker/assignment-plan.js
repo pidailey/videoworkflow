@@ -22,28 +22,28 @@ async function limitedJson(response,max=BOUNDS){
 }
 function safeProjection(j,run){
  if(!j||j.ok!==true||j.mode!=='shadow'||j.run_id!==run||!validRev(j.plan_revision)||!validRev(j.source_revision)||typeof j.fresh!=='boolean'||j.fresh&&!/^[a-f0-9]{40}$/.test(j.source_head||'')||!Array.isArray(j.layers)||j.layers.length>64)throw Error('invalid plan');
- if(j.workflow_version!==undefined&&j.workflow_version!==7)throw Error('invalid plan version');
- const short=j.workflow_version===7,required={'01-reference':'ChatGPT','02-voiceover':'Gemini','03-production':'ChatGPT','04-upload':'Claude'};
+ if(![7,8,9].includes(j.workflow_version)||j.workflow_version===8&&!['topic','reference'].includes(j.workflow_route)||j.workflow_version!==8&&j.workflow_route!==undefined)throw Error('invalid plan version');
+ const v=j.workflow_version,route=j.workflow_route,fixed=v>=7,required=v===9?{'01-autoclip':'Muse','02-upload':'Claude'}:v===8&&route==='topic'?{'01-research':'Gemini','02-storyboard':'ChatGPT','03-voiceover':'Gemini','04-assembly':'ChatGPT','05-render':'ChatGPT','06-upload':'Claude'}:{'01-reference':'ChatGPT','02-voiceover':'Gemini','03-production':'ChatGPT','04-upload':'Claude'};
  const seen=new Set(),layers=j.layers.map(l=>{
   if(!l||!scopeId(l.layer_id)||!Array.isArray(l.assignments)||l.assignments.length>64)throw Error('invalid layer');
   const assignments=l.assignments.map(a=>{
    if(!a||!assignmentId(a.assignment_id)||seen.has(a.assignment_id)||!assignmentId(a.step_id)||!(a.effective_agent===null||agentId(a.effective_agent))||!(a.planned_agent===null||agentId(a.planned_agent))||!['pending','claimed','blocked','done','skipped','failed','cancelled'].includes(a.state)||!Array.isArray(a.deps)||a.deps.length>64||!a.deps.every(assignmentId)||!(a.selection_revision===null||Number.isSafeInteger(a.selection_revision)&&a.selection_revision>=0)||!['unassigned','planned','authorized','needs_review'].includes(a.selection_state)||typeof a.requires_canonical_review!=='boolean'||!Array.isArray(a.eligible_agents)||a.eligible_agents.length>32)throw Error('invalid assignment');
-   if(short&&(!Object.hasOwn(required,a.step_id)||a.required_agent!==required[a.step_id]||JSON.stringify(a.deps)!==JSON.stringify(Object.keys(required).indexOf(a.step_id)?[Object.keys(required)[Object.keys(required).indexOf(a.step_id)-1]]:[])||a.assignment_id!==a.step_id||[a.effective_agent,a.canonical_agent,a.planned_agent].some(x=>x!==null&&x!==a.required_agent)||a.eligible_agents.some(x=>x?.agent_id!==a.required_agent)))throw Error('invalid Short plan');
-   seen.add(a.assignment_id);return {assignment_id:a.assignment_id,step_id:a.step_id,effective_agent:a.effective_agent,canonical_agent:agentId(a.canonical_agent)?a.canonical_agent:null,...(short?{required_agent:a.required_agent}:{}),planned_agent:a.planned_agent,state:a.state,shadow_state:['queued','leased','retry_wait','shadow_done','dead','superseded'].includes(a.shadow_state)?a.shadow_state:null,deps:a.deps,selection_revision:a.selection_revision,selection_state:a.selection_state,requires_canonical_review:a.requires_canonical_review,eligible_agents:a.eligible_agents.map(x=>{
+   if(fixed&&(!Object.hasOwn(required,a.step_id)||a.required_agent!==required[a.step_id]||JSON.stringify(a.deps)!==JSON.stringify(Object.keys(required).indexOf(a.step_id)?[Object.keys(required)[Object.keys(required).indexOf(a.step_id)-1]]:[])||a.assignment_id!==a.step_id||[a.effective_agent,a.canonical_agent,a.planned_agent].some(x=>x!==null&&x!==a.required_agent)||a.eligible_agents.some(x=>x?.agent_id!==a.required_agent)))throw Error('invalid Short plan');
+   seen.add(a.assignment_id);return {assignment_id:a.assignment_id,step_id:a.step_id,effective_agent:a.effective_agent,canonical_agent:agentId(a.canonical_agent)?a.canonical_agent:null,...(fixed?{required_agent:a.required_agent}:{}),planned_agent:a.planned_agent,state:a.state,shadow_state:['queued','leased','retry_wait','shadow_done','dead','superseded'].includes(a.shadow_state)?a.shadow_state:null,deps:a.deps,selection_revision:a.selection_revision,selection_state:a.selection_state,requires_canonical_review:a.requires_canonical_review,eligible_agents:a.eligible_agents.map(x=>{
     if(!x||!agentId(x.agent_id)||!['verified','unknown','unavailable'].includes(x.availability)||!['verified','unknown','incompatible'].includes(x.capability_status)||typeof x.selectable!=='boolean')throw Error('invalid agent');
     return {agent_id:x.agent_id,availability:x.availability,capability_status:x.capability_status,selectable:x.selectable}
    })}
   });return {layer_id:l.layer_id,assignments};
  });
- if(short&&(seen.size!==4||Object.keys(required).some(x=>!seen.has(x))))throw Error('invalid Short graph');
+ if(fixed&&(seen.size!==Object.keys(required).length||Object.keys(required).some(x=>!seen.has(x))))throw Error('invalid Short graph');
  if(seen.size>128)throw Error('too many assignments');
- return {ok:true,mode:'shadow',run_id:run,...(short?{workflow_version:7}:{}),plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,...(reviewToken(j.source_review)?{source_review:j.source_review}:{}),fresh:j.fresh,layers}
+ return {ok:true,mode:'shadow',run_id:run,...(fixed?{workflow_version:v,...(v===8?{workflow_route:route}:{})}:{}),plan_revision:j.plan_revision,source_revision:j.source_revision,source_head:typeof j.source_head==='string'&&/^[a-f0-9]{40}$/.test(j.source_head)?j.source_head:null,...(reviewToken(j.source_review)?{source_review:j.source_review}:{}),fresh:j.fresh,layers}
 }
 
-const formats=new Set(['current-short-v7','current-short','current-video','current-clip']),draftId=run=>/^draft-current-(short-v7|short|video|clip)$/.test(run);
+const formats=new Set(['current-short-v7','current-video-v8-topic','current-video-v8-reference','current-clip-v9']),draftId=run=>/^draft-current-(short-v7|video-v8-topic|video-v8-reference|clip-v9)$/.test(run);
 function sameLiveSource(a,b){
  if(!a||!b)return a===b;
- const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
+ const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,...(x.workflow_version===8?{workflow_route:x.workflow_route}:{}),source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
  return JSON.stringify(fence(a))===JSON.stringify(fence(b));
 }
 async function liveReview(env,run){
@@ -76,7 +76,7 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
   const parameter=blueprint?'format':'run',input=url.searchParams.get(parameter);
   if(url.searchParams.getAll(parameter).length!==1||[...url.searchParams.keys()].some(x=>x!==parameter)||(blueprint?!formats.has(input):!scopeId(input)))return err(400,'Invalid request');
   const run=blueprint?'draft-'+input:input;
-  if(!blueprint&&run.startsWith('draft-')&&!/^draft-current-(short-v7|short|video|clip)$/.test(run))return err(404,'Plan unavailable');
+  if(!blueprint&&run.startsWith('draft-')&&!/^draft-current-(short-v7|video-v8-topic|video-v8-reference|clip-v9)$/.test(run))return err(404,'Plan unavailable');
   let account;try{account=await resolve(req,env)}catch{return err(503,'Assignment planning unavailable')}
   if(!account)return err(401,'Sign in required');
   if(!approved(account,write))return err(403,'Assignment access denied');
@@ -114,7 +114,8 @@ export function createAssignmentPlanHandler(resolve=currentAccount){
    if(!await recheck())return err(403,'Access denied');
    if(!upstream.ok){const allowed=[400,403,404,409,503].includes(upstream.status)?upstream.status:503;return err(allowed,allowed===409?'Plan changed. Refresh and review.':allowed===404?'Plan unavailable.':'Assignment planning unavailable')}
    const projected=safeProjection(await limitedJson(upstream),run);
-   if((source?.workflow_version===7||run==='draft-current-short-v7')!==(projected.workflow_version===7))return err(503,'Assignment source unavailable');
+   const draftMeta={'draft-current-short-v7':[7,null],'draft-current-video-v8-topic':[8,'topic'],'draft-current-video-v8-reference':[8,'reference'],'draft-current-clip-v9':[9,null]}[run],expected=source?[source.workflow_version,source.workflow_route??null]:draftMeta;
+  if(!expected||projected.workflow_version!==expected[0]||(projected.workflow_route??null)!==expected[1])return err(503,'Assignment source unavailable');
    if(source&&!reviewToken(projected.source_review))return err(503,'Assignment source unavailable');
    if(!await recheck())return err(403,'Access denied');
    let ready=null;

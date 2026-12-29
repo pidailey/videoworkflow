@@ -3,7 +3,6 @@
 import json
 import math
 from pathlib import Path
-import shutil
 import subprocess
 from scripts import workflow as wf
 from .store import instant, now
@@ -40,8 +39,6 @@ def adapter(profile, name, request):
                 raise ValueError("wrong worker")
             rows.append(response)
         return rows
-    if name == "enqueue" and "workers" in profile:
-        return adapter(profile, "worker." + request["agent"], request)
     argv = profile["adapters"][name]
     if not isinstance(argv, list) or not argv or not Path(argv[0]).is_absolute():
         raise ValueError("configure an absolute executable and arguments")
@@ -104,61 +101,20 @@ def discover(profile):
     ]
 
 
-def preflight(run, sid, profile, providers, health, directory):
-    s = run.step(sid)
-    cfg = profile.get("steps", {}).get(s["id"], {})
-    errors = list(run.blockers(s))
-    if wf.manual_policy.external_step(run, s["id"]):
-        # Explicit manual handoff is not a provider capability or a queue job.
-        return dict(errors=[*errors,"manual external handoff"], model=None, eligible_cover_for_owner_review=[])
-    if s["id"]=="09-render-qa" and run.state.get("render_backend")=="better_colab_mcp":
-        from . import better_colab_mcp
-        try: better_colab_mcp.host_config(profile)
-        except (ValueError,KeyError,TypeError,OSError) as exc: errors.append(str(exc))
-    if run.st(s["id"])["state"] not in ("pending", "claimed"):
+def preflight(run, sid, profile, providers=(), health=(), directory=None):
+    """Current native preflight is a manual, exact-gate readiness review.
+
+    Explicit selected-agent capability issuance remains separate; this
+    never discovers, queues or chooses an agent/provider on its own.
+    """
+    s=run.step(sid)
+    errors=list(run.blockers(s))
+    if run.st(s["id"])["state"] not in ("pending","claimed"):
         errors.append("not pending or claimed")
-    if shutil.disk_usage(directory).free < cfg.get("min_bytes", 64 * 1024 * 1024):
-        errors.append("storage")
-    for exe in cfg.get("local_tools", []):
-        if not shutil.which(exe):
-            errors.append("missing " + exe)
-    for key in s.get("needs", []):
-        if not any(a["type"] == key and a["status"] == "ok" and a.get("scope") != "local mirror" for a in health):
-            errors.append("recheck " + key)
-    level = cfg.get(
-        "level",
-        "reasoning"
-        if s["id"][:2] in {"01", "02", "03", "04", "05", "06", "08", "11"}
-        else "standard",
-    )
-    candidates = [
-        p
-        for p in providers
-        if s["id"] in p["steps"]
-        and set(cfg.get("tools", [])) <= set(p["tools"])
-        and available_units(p.get("remaining"))
-        and p["remaining"] >= cfg.get("units", 1)
-    ]
-    matching = [
-        p
-        for p in candidates
-        if p["agent"] == s["agent"] and (level == "standard" or p["level"] == "reasoning")
-    ]
-    matching.sort(key=lambda p: p["level"] != level)
-    if not matching:
-        errors.append("no authorized available zero-cost route")
-    covers = [] if run.manual() else sorted(
-        {
-            p["agent"]
-            for p in candidates
-            if p["agent"] in wf.COVER.get(s["id"], ()) and p["agent"] != s["agent"]
-        }
-    )
-    return dict(
-        errors=errors,
-        model=matching[0]["model"] if matching else None,
-        eligible_cover_for_owner_review=covers,
-    )
+    if s["id"]==run.upload_step()["id"]:
+        errors.append("explicit authorized upload handoff")
+    else:errors.append("manual external handoff")
+    return dict(errors=errors,model=None,eligible_cover_for_owner_review=[])
 
 
 def timeline(run):
@@ -190,68 +146,17 @@ def timeline(run):
         ready=[s["id"] for s in run.available()],
         changed=changed,
         affected=impact(run, changed),
-        completed=sum(r["state"] in ("done", "skipped") for r in rows),
+        completed=sum(r["state"]=="done" for r in rows),
     )
 
 
 def dispatch(session, journal, profile, name, execute=False):
-    """Start independent ready jobs in the connected queue. Queue workers must recheck on dequeue."""
-    if profile["channel"] != journal.channel:
-        raise ValueError("channel mismatch")
+    """Read-only integrity check; every current native step is manual.
+
+    Retain the status command without any autonomous provider probe, queue,
+    or upload operation. A stale source still fails closed.
+    """
+    if profile["channel"] != journal.channel:raise ValueError("channel mismatch")
     with session.snapshot(name) as run:
-        if timeline(run)["changed"]:
-            raise ValueError("modified evidence, review impact")
-        ready = [s for s in run.available() if not wf.manual_policy.external_step(run,s["id"])]
-        if run.state.get("version")==7 and run.state.get("format")=="short":
-            return []  # Short v7 requires explicit human/agent handoffs; no provider dispatch.
-        if run.manual() and not ready:
-            return []  # No provider probe/enqueue before explicit verified assignment.
-        providers = discover(profile)
-        health = check_health(
-            run, lambda a: adapter(profile, "artifact", {"run": name, "artifact": a}),
-            kinds={kind for step in ready for kind in step.get("needs", [])},
-        )
-        results = []
-        for s in ready:
-            sid = s["id"]
-            check = preflight(run, sid, profile, providers, health, journal.dir)
-            result = dict(step=sid, agent=s["agent"], **check)
-            results.append(result)
-            # Upload always requires a human handoff. The render card is shown by Muse first.
-            if sid in ("12-upload","04-upload") or sid not in profile.get("dispatch_steps", []) or (sid=="09-render-qa" and run.state.get("render_backend") in ("colab","better_colab_mcp")):
-                result["errors"].append("manual handoff")
-            if not execute or check["errors"]:
-                continue
-            if session.source.current() != run.head:
-                raise ValueError("refresh before scheduling")
-            key = wf.digest(
-                [
-                    journal.channel,
-                    name,
-                    sid,
-                    run.state["revision"],
-                    run.tree["runs/" + name + "/state.json"],
-                ]
-            )
-            payload = dict(
-                action="enqueue",
-                key=key,
-                run=name,
-                step=sid,
-                agent=s["agent"],
-                model=check["model"],
-                head=run.head,
-                revision=run.state["revision"],
-                require_fresh_claim=True,
-                allow_paid=False,
-                allow_upload=False,
-            )
-
-            def submit():
-                receipt = adapter(profile, "enqueue", payload)
-                if receipt.get("accepted") is not True or receipt.get("key") != key:
-                    raise ValueError("unconfirmed queue request")
-                return receipt
-
-            result["receipt"] = journal.once(key, submit)
-        return results
+        if timeline(run)["changed"]:raise ValueError("modified evidence, review impact")
+        return []

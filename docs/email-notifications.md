@@ -29,6 +29,19 @@ three per recipient each sync. Stale, deleted, superseded or reset run events
 are not mailed. Approval notices do not grant any agent or recipient
 authority to approve or publish. No actual user run is created by email.
 
+Forward production event labels use the verified run's exact schema, format
+and immutable Video route. Only Short v7, Video v8 and Clip v9 are eligible; historical journal entries
+and event keys remain untouched. Video v8 topic has six milestone labels (research/story,
+storyboard/brief, chapter voiceover, narration review/assembly, render/QA,
+upload); reference has four (reference/chaptered brief, chapter voiceover,
+production/render, upload). Clip v9 has AutoClip and upload; its topic gate
+is the actual source/rights approval, not a screenplay or render-backend
+choice. Unknown or contradictory schema/route combinations do not fall back
+to another graph. The source roster, owner authorization threshold,
+recipient caps, journal deduplication and stale/deleted-run checks remain
+unchanged. This update does not rewrite, backfill or resend historical or
+uncertain notices.
+
 The `drive_login` event uses the existing journal and a separate explicit
 owner authorization timestamp and exact authorized sender. The guarded
 Drive session transaction enqueues it only after verified session issuance;

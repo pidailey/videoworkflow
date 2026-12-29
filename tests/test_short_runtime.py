@@ -45,7 +45,7 @@ class ShortRuntimeTests(unittest.TestCase):
                 private_source=repo/"source.mp4";private_source.write_bytes(b"synthetic")
                 with self.assertRaisesRegex(ValueError,"outside the checkout"):runtime.check_render_plan(run,{**data,"scenes":[{"id":"scene1","source":private_source,"seconds":40}]})
                 run.state["version"]=6
-                with self.assertRaisesRegex(ValueError,"not a legacy renderer"):runtime.check_render_plan(run,data)
+                with self.assertRaisesRegex(ValueError,"requires Short v7"):runtime.check_render_plan(run,data)
 
 
 if __name__=="__main__":unittest.main()

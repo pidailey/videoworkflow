@@ -39,16 +39,16 @@ function pinnedManifest(v,presets,step){
  if(publicDigest(canon(core))!==v.digest)fail();return {...core,digest:v.digest};
 }
 // Single canonical workflow; mandatory intake precedes all production.
-const fullSteps=Object.freeze(['01-reference','02-research','03-hooks','04-script','05-critic','06-art','07-voice','08-motion','09-render-qa','10-package','11-quality-check','12-upload']);
-const clipSteps=Object.freeze(['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload']);
 const shortCycle=Object.freeze([['01-reference','ChatGPT',null],['02-voiceover','Gemini','storyline'],['03-production','ChatGPT','render'],['04-upload','Claude','final']]);
-export function fixedStepAgent(version,id){return version===7?shortCycle.find(x=>x[0]===id)?.[1]??null:null}
-export function supportedWorkflow(run){return run?.version===6&&['short','video','clip'].includes(run.format)||run?.version===7&&run.format==='short'}
-export function workflowStepIds(format,version=6){return version===7&&format==='short'?shortCycle.map(x=>x[0]):version===6?(format==='clip'?clipSteps:(format==='short'||format==='video')?fullSteps:[]):[]}
-export function workflowGraph(format,version=6){
- if(version===7&&format==='short')return shortCycle.map(([id,agent,gate],i)=>({id,deps:i?[shortCycle[i-1][0]]:[],gate}));
- const ids=workflowStepIds(format,version),clip=format==='clip',gates=clip?{'04-script':'topic','10-package':'storyline','12-upload':'final'}:{'03-hooks':'topic','06-art':'storyline','07-voice':'storyline','09-render-qa':'render','10-package':'storyline','12-upload':'final'};
- return ids.map((id,i)=>({id,deps:id==='06-art'?['05-critic','01-reference']:i?[ids[i-1]]:[],gate:gates[id]||null}));
+const videoTopic=Object.freeze([['01-research','Gemini',null],['02-storyboard','ChatGPT','topic'],['03-voiceover','Gemini','storyline'],['04-assembly','ChatGPT',null],['05-render','ChatGPT','render'],['06-upload','Claude','final']]);
+const clipCycle=Object.freeze([['01-autoclip','Muse',null],['02-upload','Claude','final']]);
+const cycle=(version,route)=>version===7?shortCycle:version===8?(route==='topic'?videoTopic:route==='reference'?shortCycle:null):version===9?clipCycle:null;
+export function fixedStepAgent(version,id,route){return cycle(version,route)?.find(x=>x[0]===id)?.[1]??null}
+export function supportedWorkflow(run){return run?.version===7&&run.format==='short'&&run.route==null||run?.version===8&&run.format==='video'&&['topic','reference'].includes(run.route)||run?.version===9&&run.format==='clip'&&run.route==null}
+export function workflowStepIds(format,version,route){return supportedWorkflow({version,format,route})?cycle(version,route).map(x=>x[0]):[]}
+export function workflowGraph(format,version,route){
+ const c=supportedWorkflow({format,version,route})?cycle(version,route):null;
+ return c?c.map(([id,agent,gate],i)=>({id,deps:i?[c[i-1][0]]:[],gate})):[];
 }
 // Safe V7 evidence summaries, never private script/audio/QA quote bytes.
 function reviewShort(run,out){
@@ -75,22 +75,64 @@ function shortArtifact(a){
  else if(!['narration','timestamps'].includes(a.type))fail();
  if(!exact(c,keys))fail();return Object.fromEntries(keys.map(k=>[k,c[k]]));
 }
+// Long and Clip proof summaries retain measured scalars/opaque hashes only.
+const mediaFields=['video_sha256','width','height','frame_rate','actual_video_duration_seconds','video_codec','video_audio_codec','technical_timing_status'];
+const takesFields=['schema','draft_sha256','script_sha256','takes_manifest_sha256','take_count','chapter_count','actual_total_duration_seconds'];
+const longVoiceFields=[...takesFields,'audio_sha256','actual_duration_seconds','sample_rate_hz','channels','codec','decoded_peak_dbfs','decoded_rms_dbfs','leading_silence_seconds','trailing_silence_seconds','silence_seconds','alignment_sha256','word_count','beat_count','alignment_status','audio_review','timing_status'];
+const sourceFields=['schema','source_receipt_sha256','source_sha256','source_duration_seconds','source_start_seconds','source_end_seconds','skill_sha256','rights_status'];
+const codec=v=>typeof v==='string'&&/^[a-zA-Z0-9_+-]{1,64}$/.test(v);
+const seconds=(x,max=1500)=>range(x,.001,max);
+function mediaProof(c,w,h,min,max){if(!nonzero(c.video_sha256,64)||c.width!==w||c.height!==h||!range(c.actual_video_duration_seconds,min,max)||!codec(c.video_codec)||!codec(c.video_audio_codec)||c.technical_timing_status!=='measured'||typeof c.frame_rate!=='string'||!/^\d{1,10}(?:\/\d{1,10})?$/.test(c.frame_rate))fail();const [a,b=1]=c.frame_rate.split('/').map(Number);if(!(b>0&&a/b>0&&a/b<=120))fail()}
+function sourceProof(c){const fields=own(c||{},'source_url_sha256')?[...sourceFields,'source_url_sha256']:sourceFields;if(!exact(c,fields)||own(c,'source_url_sha256')&&!nonzero(c.source_url_sha256,64)||c.schema!==1||!['source_receipt_sha256','source_sha256','skill_sha256'].every(k=>nonzero(c[k],64))||!seconds(c.source_duration_seconds,86400)||!range(c.source_start_seconds,0,c.source_duration_seconds)||!range(c.source_end_seconds,c.source_start_seconds,c.source_duration_seconds)||c.source_end_seconds-c.source_start_seconds<30||c.rights_status!=='attested')fail();return Object.fromEntries(fields.map(k=>[k,c[k]]))}
+function formatArtifact(a,version){const c=a.format_contract;if(!plain(c)||c.schema!==1)fail();
+ if(version===9){const srcKeys=own(c,'source_url_sha256')?[...sourceFields,'source_url_sha256']:sourceFields,fields=[...srcKeys,...mediaFields,'qa_sha256','visual_playback_review'];if(a.type!=='final_video'||!exact(c,fields)||!nonzero(c.qa_sha256,64)||c.visual_playback_review!=='attested')fail();sourceProof(Object.fromEntries(srcKeys.map(k=>[k,c[k]])));mediaProof(c,1080,1920,30,50);if(c.source_sha256===c.video_sha256)fail();return Object.fromEntries(fields.map(k=>[k,c[k]]))}
+ let fields;if(a.type==='narration_takes')fields=takesFields;else if(['narration','timestamps'].includes(a.type))fields=longVoiceFields;else if(a.type==='final_video')fields=[...longVoiceFields,...mediaFields,'captions_sha256','chapter_times_sha256','qa_sha256','visual_playback_review'];else fail();
+ if(!(exact(c,fields)||exact(c,[...fields,'take_sha256s'])&&Array.isArray(c.take_sha256s)&&c.take_sha256s.length===c.take_count&&c.take_sha256s.every(x=>nonzero(x,64)))||!['draft_sha256','script_sha256','takes_manifest_sha256'].every(k=>nonzero(c[k],64))||!integer(c.take_count,1)||c.take_count>5000||!integer(c.chapter_count,1)||c.chapter_count>c.take_count||!seconds(c.actual_total_duration_seconds))fail();
+ if(a.type!=='narration_takes'&&(!['audio_sha256','alignment_sha256'].every(k=>nonzero(c[k],64))||!seconds(c.actual_duration_seconds)||!integer(c.sample_rate_hz,1)||!integer(c.channels,1)||!codec(c.codec)||!range(c.decoded_peak_dbfs,-120,0)||!range(c.decoded_rms_dbfs,-120,0)||!['leading_silence_seconds','trailing_silence_seconds','silence_seconds'].every(k=>range(c[k],0,c.actual_duration_seconds))||!integer(c.word_count,1)||!integer(c.beat_count,1)||c.alignment_status!=='audio-derived'||c.audio_review!=='attested'||c.timing_status!=='measured'))fail();
+ if(a.type==='final_video'){mediaProof(c,1920,1080,.001,1500);if(!['captions_sha256','chapter_times_sha256','qa_sha256'].every(k=>nonzero(c[k],64))||c.visual_playback_review!=='attested'||c.actual_video_duration_seconds+.25<c.actual_duration_seconds)fail()}
+ return Object.fromEntries(fields.map(k=>[k,c[k]]));
+}
+function reviewFormat(run,out){
+ const q=run.format_review;if(!plain(q)||Object.keys(q).some(k=>!(run.version===9?['source','qa']:run.route==='topic'?['research','draft','voice','qa']:['reference','draft','voice','qa']).includes(k)))fail();
+ const review={},first=workflowStepIds(run.format,run.version,run.route)[0],started=id=>['claimed','done'].includes(out.steps[id]?.state),done=id=>out.steps[id]?.state==='done',verified=kind=>out.artifacts.filter(a=>a.type===kind&&a.verified===true);
+ if(q.source!==undefined){review.source=sourceProof(q.source);if(out.intake.source_kind==='clip_source'&&(!review.source.source_url_sha256||typeof run.reference==='string'&&publicDigest(run.reference)!==review.source.source_url_sha256))fail()}
+ for(const k of ['research','reference'])if(q[k]!==undefined){const r=q[k];if(!exact(r,['report_sha256','analysis_sha256'])||!nonzero(r.report_sha256,64)||!nonzero(r.analysis_sha256,64))fail();review[k]={...r}}
+ if(q.draft!==undefined){const d=q.draft,files=['script.md','chapters.json','voice-direction.md','beat-sheet.json','gemini-prompt.md'];if(!exact(d,['schema','draft_sha256','files','language','word_count','chapter_count','beat_count','target_duration_seconds','estimated_duration_seconds','timing_status'])||d.schema!==1||!nonzero(d.draft_sha256,64)||!exact(d.files,files)||!files.every(k=>nonzero(d.files[k],64))||typeof d.language!=='string'||!d.language.trim()||d.language.length>64||!['word_count','chapter_count','beat_count'].every(k=>integer(d[k],1))||!seconds(d.target_duration_seconds)||!seconds(d.estimated_duration_seconds)||d.timing_status!=='estimated')fail();review.draft={...d,files:Object.fromEntries(files.map(k=>[k,d.files[k]]))}}
+ if(q.voice!==undefined){const a=q.voice,fields=['audio_sha256','alignment_sha256','takes_manifest_sha256','draft_sha256','proof_sha256','reviewer','revision','at'];if(!exact(a,fields)||!fields.slice(0,5).every(k=>nonzero(a[k],64))||a.reviewer!=='ChatGPT'||!integer(a.revision,1)||a.revision>=run.revision||!timestamp(a.at))fail();review.voice=Object.fromEntries(fields.map(k=>[k,a[k]]))}
+ if(q.qa!==undefined){const a=q.qa,fields=['report_sha256','private_review_sha256','scope_sha256','quote_sha256','reviewer','revision','at'];if(!exact(a,fields)||!fields.slice(0,4).every(k=>nonzero(a[k],64))||!['Owner','Claude'].includes(a.reviewer)||!integer(a.revision,1)||a.revision>=run.revision||!timestamp(a.at))fail();review.qa=Object.fromEntries(fields.map(k=>[k,a[k]]))}
+ if(run.version===9){if((done(first)||started('02-upload'))&&(!review.source||out.approvals.topic!=='approved'||!out.intake.topic_confirmed))fail();if(done(first)||started('02-upload')){const v=verified('final_video');if(v.length!==1||!v[0].format_contract||!review.qa||[...sourceFields,'source_url_sha256'].some(k=>v[0].format_contract[k]!==review.source?.[k]))fail()}return review}
+ const branch=run.route==='topic',head=branch?'research':'reference',vstep=branch?'03-voiceover':'02-voiceover',assembly=branch?'04-assembly':'03-production',render=branch?'05-render':'03-production',upload=branch?'06-upload':'04-upload';
+ if(done(first)&&review[head]?.report_sha256!==out.steps[first].report_sha256)fail();
+ if(workflowStepIds(run.format,run.version,run.route).slice(1).some(id=>started(id))&&out.approvals.topic!=='approved')fail();
+ if(done(branch?'02-storyboard':'01-reference')&&(!review.draft||out.approvals.topic!=='approved'||out.approvals.storyline!=='approved'))fail();
+ if(started(vstep)&&out.approvals.storyline!=='approved')fail();
+ if(started(vstep)&&(!review[head]||!review.draft))fail();
+ const takes=verified('narration_takes'),voice=verified('narration'),times=verified('timestamps'),video=verified('final_video');
+ if(done(vstep)||started(assembly)){if(takes.length!==1||!takes[0].format_contract)fail()}
+ for(const a of out.artifacts)if(a.format_contract&&(!review.draft||a.format_contract.draft_sha256!==review.draft.draft_sha256||a.format_contract.script_sha256!==review.draft.files['script.md']||takes.length===1&&a.format_contract.takes_manifest_sha256!==takes[0].format_contract?.takes_manifest_sha256))fail();
+ if(done(assembly)||branch&&started(render)||started(upload)){if(!review.voice||voice.length!==1||times.length!==1||!voice[0].format_contract||!times[0].format_contract||['audio_sha256','alignment_sha256','takes_manifest_sha256','draft_sha256'].some(k=>review.voice[k]!==voice[0].format_contract[k]||times[0].format_contract[k]!==voice[0].format_contract[k]))fail()}
+ if(done(render)||started(upload)){if(!review.qa||video.length!==1||!video[0].format_contract||verified('thumbnail').length!==1||['audio_sha256','alignment_sha256','takes_manifest_sha256','draft_sha256'].some(k=>video[0].format_contract[k]!==voice[0]?.format_contract?.[k]))fail()}
+ return review;
+}
 function projectManual(run){
- const referenceId='01-reference';
+ const referenceId=workflowStepIds(run.format,run.version,run.route)[0];
  if(!plain(run.steps)||!plain(run.manual_assignments)||!exact(run.manual_assignments,Object.keys(run.steps))||!Object.keys(run.steps).length||Object.keys(run.steps).length>12||!integer(run.revision,1)||!['short','video','clip'].includes(run.format)||typeof run.run!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(run.run)||typeof run.topic!=='string'||[...run.topic].length>10000||!plain(run.approvals)||!Array.isArray(run.artifacts)||run.artifacts.length>250)fail();
- if(!exact(run.steps,workflowStepIds(run.format,run.version))||!plain(run.intake))fail();
+ if(!exact(run.steps,workflowStepIds(run.format,run.version,run.route))||!plain(run.intake))fail();
  const logs=run.assignment_log===undefined?[]:run.assignment_log;if(!Array.isArray(logs)||logs.length>1000||logs.some(x=>!plain(x)))fail();
- const out={run:run.run,topic:run.topic,format:run.format,version:run.version};
- if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,20))fail();out.minutes=run.minutes}
+ const out={run:run.run,topic:run.topic,format:run.format,version:run.version,...(run.version===8?{route:run.route}:{})};
+ if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,run.version===8?25:20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
- if(run.render_backend!==undefined){if(!['internal','colab','better_colab_mcp'].includes(run.render_backend))fail();out.render_backend=run.render_backend}
+ if(run.version===9&&(run.render_backend!==undefined||!exact(run.approvals,['topic','final'])))fail();
+ if(run.version===8&&!exact(run.approvals,['topic','storyline','render','final']))fail();
+ if(run.approvals.render==='approved'&&run.render_backend!=='internal')fail();
+ if(run.render_backend!==undefined){if(run.render_backend!=='internal')fail();out.render_backend=run.render_backend}
  for(const [id,s] of Object.entries(run.steps)){
   if(!validID(id,stepPattern)||!plain(s)||!states.has(s.state))fail();
   const a=run.manual_assignments[id],step={state:s.state};
   if(a!==null){
    const external=a?.mode==='manual_external',fields=external?manualRecFields:recFields,digests=['input_digest','receipt_sha256','owner_quote_sha256',...(external?[]:['capability_digest'])];
-   if(!exact(a,fields)||!agents.has(a.agent)||run.version===7&&fixedStepAgent(7,id)!==a.agent||!hex(a.source_head,40)||!digests.every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
+   if(!exact(a,fields)||!agents.has(a.agent)||run.version>=7&&fixedStepAgent(run.version,id,run.route)!==a.agent||!hex(a.source_head,40)||!digests.every(k=>hex(a[k],64))||!integer(a.source_revision,1)||a.source_revision>run.revision||!integer(a.selection_revision,1)||!integer(a.iat)||!integer(a.exp)||a.exp<=a.iat||a.exp-a.iat>300||!timestamp(a.at))fail();
    const confirmation='Full Access confirmed manual handoff of '+id+' to '+a.agent+' at revision '+a.source_revision;
    if(external&&(a.source_revision>=run.revision||publicDigest(confirmation)!==a.owner_quote_sha256))fail();
    const log=logs.findLast(x=>x.step===id);
@@ -111,6 +153,7 @@ function projectManual(run){
   if(!plain(i)||i.version!==2||typeof i.topic_confirmed!=='boolean'||i.topic_confirmed!==!!run.topic.trim()||!(i.direction_authorized===true||typeof i.direction_authorized==='string'&&i.direction_authorized.trim()))fail();
   if(own(i,'topic_quote')&&(typeof i.topic_quote!=='string'||!i.topic_quote.trim()))fail();
   if(!['topic','reference','clip_source'].includes(i.source_kind)||i.source_kind==='reference'&&run.format==='clip'||i.source_kind==='clip_source'&&run.format!=='clip')fail();
+  if(run.version===8&&i.source_kind!==run.route||run.version===9&&!['clip_source','topic'].includes(i.source_kind))fail();
   out.intake={version:i.version,topic_confirmed:i.topic_confirmed,direction_authorized:true,source_kind:i.source_kind};
  }
  if(run.creative!==undefined){
@@ -126,13 +169,14 @@ function projectManual(run){
   const intake=out.intake,ref=out.steps[referenceId];
   if(run.format==='clip'&&out.creative!==undefined||run.format!=='clip'&&(!out.creative||(intake.source_kind==='reference')!==(out.creative.mode==='reference')))fail();
   if(ref.state==='done'&&(!ref.report_sha256||intake.source_kind==='topic'&&!intake.topic_confirmed))fail();
-  for(const node of workflowGraph(run.format,run.version))if(node.id!==referenceId&&['claimed','done'].includes(out.steps[node.id].state)&&(!intake.topic_confirmed||node.deps.some(d=>out.steps[d].state!=='done')||node.gate&&out.approvals[node.gate]!=='approved'))fail();
+  for(const node of workflowGraph(run.format,run.version,run.route))if(node.id!==referenceId&&['claimed','done'].includes(out.steps[node.id].state)&&(!intake.topic_confirmed||node.deps.some(d=>out.steps[d].state!=='done')||node.gate&&out.approvals[node.gate]!=='approved'))fail();
  }
  out.artifacts=run.artifacts.map(a=>{
   if(!plain(a)||typeof a.type!=='string'||!/^[a-z][a-z0-9_]{0,63}$/.test(a.type))fail();
-  const x={type:a.type};if(a.verified!==undefined){if(typeof a.verified!=='boolean')fail();x.verified=a.verified}if(a.duration!==undefined){if(a.duration!==null&&!range(a.duration,0,Number.MAX_SAFE_INTEGER))fail();x.duration=a.duration}if(run.version===7&&a.short_contract!==undefined)x.short_contract=shortArtifact(a);return x;
+  const x={type:a.type};if(a.verified!==undefined){if(typeof a.verified!=='boolean')fail();x.verified=a.verified}if(a.duration!==undefined){if(a.duration!==null&&!range(a.duration,0,Number.MAX_SAFE_INTEGER))fail();x.duration=a.duration}if(run.version===7&&a.short_contract!==undefined)x.short_contract=shortArtifact(a);if(run.version>=8&&a.format_contract!==undefined)x.format_contract=formatArtifact(a,run.version);return x;
  });
  if(run.version===7)out.short_review=reviewShort(run,out);
+ if(run.version>=8)out.format_review=reviewFormat(run,out);
  return out;
 }
 
