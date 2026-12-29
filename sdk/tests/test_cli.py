@@ -362,8 +362,8 @@ class CLITests(unittest.TestCase):
                 else:
                     self.assertEqual(cli._spinner(request), "ok")
             self.assertEqual(calls, [True])
-            self.assertTrue(out.getvalue().startswith("\rOo:......  Connecting to Workflow"))
-            self.assertIn("\roO.......  Connecting to Workflow", out.getvalue())
+            self.assertTrue(out.getvalue().startswith("\rO          Connecting to Workflow"))
+            self.assertIn("\r O         Connecting to Workflow", out.getvalue())
             self.assertTrue(out.getvalue().endswith("\r" + " " * 33 + "\r"))
 
     def test_non_tty_spinner_never_retries_and_never_animates(self):

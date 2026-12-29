@@ -33,13 +33,15 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.4.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.4.4 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
-Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Choose your workspace,
-open an existing run by number, see assigned agents, or explore any of the 21
-workflows. Explicit commands still work unchanged, including all reviewed
+Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Open the workspace and select one of the 21 workflows. Each workflow has a Runs menu,
+agent assignments, and its own command help. Full-access users can create
+reviewed non-Video runs using guided fields and explicit public-safe confirmation.
+Native Video creation and protected run deletion are not enabled in the SDK;
+a private Video draft is never a canonical run. Explicit commands still work unchanged, including all reviewed
 revision and approval gates. Interactive cards show real progress and agents;
 animations indicate actual waiting, never fake processing. Redirected output
 retains the original JSON/CLI compatibility and emits no terminal escapes.

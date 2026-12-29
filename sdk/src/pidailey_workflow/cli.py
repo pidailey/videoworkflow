@@ -309,18 +309,18 @@ def _action(client, command, run=None, *, workspace=None, options=None):
 
 def _interactive(client):
     terminal_ui.welcome()
-    guided = guided_cli.available()
-    if guided:
-        guided_cli.dashboard()
+    navigation = guided_cli.WorkspaceNavigation() if guided_cli.available() else None
+    if navigation is not None and not navigation.select():
+        return 0
     while True:
         try:
             command_line = input(terminal_ui.prompt())
         except EOFError:
             return 0
         try:
-            selected = (guided_cli.choose(command_line, client,
-                        lambda c: _spinner(_approved_workspace, c, label="Loading current runs"))
-                        if guided else None)
+            selected = (navigation.choose(command_line, client,
+                        lambda c: _spinner(_approved_workspace, c, label="Checking workflow access"))
+                        if navigation is not None else None)
             parts = shlex.split(command_line) if selected is None else selected
         except AuthenticationError:
             raise
