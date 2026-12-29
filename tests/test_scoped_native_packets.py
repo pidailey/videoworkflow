@@ -28,6 +28,7 @@ class ScopedNativePackets(unittest.TestCase):
         self.assertIn('runs/fixture/art/scene.mjs',paths);self.assertIn('runs/fixture/motion/timeline.mjs',paths);self.assertNotIn('runs/fixture/unrelated-note.md',paths)
         self.assertNotIn('VERIFICATION_TREE_ONLY_SENTINEL',packet['packet'])
         return packet
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_topic_video_render_scoped_tree_target_and_artifacts(self):
         f=self.fixture('test_new_topic_v8_complete_and_private_proofs');m=f.private_long();self.assertEqual(f.init('video','--topic','Synthetic topic','--minutes','20'),0,f.error)
         f.begin('01-research','Gemini');(f.run_obj().dir/'01-research.md').write_text('## Handoff\n- Topic: Synthetic topic\n- Evidence: synthetic fixture only')
@@ -47,6 +48,7 @@ class ScopedNativePackets(unittest.TestCase):
         with patch.object(session.source,'read',wraps=session.source.read) as wrong:
             with self.assertRaises(W.Err):session.prepare('fixture','02-voiceover','Claude')
         self.assertNotIn('roles/video/reference/02-voiceover.md',{key for call in wrong.call_args_list for key in call.args[1]})
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_clip_upload_scoped_tree_final_exact_owner_receipt_and_media(self):
         f=self.fixture('test_clip_v9_skill_rights_output_and_upload');m=media.TestClip();m.setUp();self.addCleanup(m.tearDown);url='https://www.youtube.com/watch?v=abcdefghijk';self.assertEqual(f.init('clip','--reference',url,'--topic','Synthetic source'),0,f.error);f.begin('01-autoclip','Muse')
         shutil.copyfile(f.root/'skills/clip/SKILL.md',m.skill);m.r['skill']['sha256']=media.digest(m.skill);m.r['source_url_sha256']=W.manual_policy.hash_text(url);media.write(m.receipt,m.r);m.q['skill_sha256']=media.digest(m.skill);m.q['source_receipt_sha256']=media.digest(m.receipt);media.write(m.qa,m.q);args=('--source-receipt',str(m.receipt),'--source-path',str(m.source));f.ok('clip-source','--agent','Muse',*args);f.approve('topic');extra=args+('--qa-path',str(m.qa));f.add_verify('final_video','Muse',m.clip,*extra);self.tree_files(f);m.q['notes']='Separate synthetic observed fixture only';media.write(m.review,m.q);f.independent_qa('01-autoclip',m.clip,m.review,*extra);f.assign('02-upload','Claude');f.approve('final',quote='upload now, private');session=self.session(f)

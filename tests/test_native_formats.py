@@ -99,6 +99,7 @@ class NativeFormats(unittest.TestCase):
         self.done(sid,"Claude","--publication-evidence",str(receipt))
         self.assertEqual(W.validate(self.root),([],[]))
         self.assertNotIn("xYzABcdEfGH",p.read_text())
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_new_topic_v8_complete_and_private_proofs(self):
         m=self.private_long()
         self.assertEqual(self.init("video","--topic",fixture.TOPIC,"--minutes","25.1"),2)
@@ -129,6 +130,7 @@ class NativeFormats(unittest.TestCase):
         self.assign("05-render","ChatGPT");self.assertEqual(self.claim("05-render","ChatGPT"),2)
         self.approve_internal_render();self.assertEqual(self.claim("05-render","ChatGPT"),0,self.error)
         self.long_output("05-render");self.upload("06-upload",m.video)
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_reference_v8_complete_preserves_explicit_subject(self):
         m=self.private_long();url="https://www.youtube.com/watch?v=abcdefghijk"
         self.assertEqual(self.init("video","--reference",url,"--topic",fixture.TOPIC),0,self.error)
@@ -143,6 +145,7 @@ class NativeFormats(unittest.TestCase):
         self.assign("03-production","ChatGPT");self.approve_internal_render();self.assertEqual(self.claim("03-production","ChatGPT"),0,self.error)
         self.assertEqual(self.cmd("artifact","add","--agent","ChatGPT","--id","final_video","--type","final_video","--file","fake.mp4","--location","https://drive.google.com/file/d/fake/view","--expect-revision",self.rev()),2)
         self.actual_voice();self.long_output("03-production");self.upload("04-upload",m.video)
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_clip_v9_skill_rights_output_and_upload(self):
         m=media.TestClip();m.setUp();self.addCleanup(m.tearDown)
         link="https://www.youtube.com/watch?v=abcdefghijk"

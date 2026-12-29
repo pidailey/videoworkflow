@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -85,6 +86,7 @@ class TestLong(unittest.TestCase):
     def make_final(self):
         a=self.make_alignment();mp4(self.video,1920,1080,6,self.audio);self.captions.write_text('\n\n'.join(f'{i+1}\n{fmt(row["start_seconds"])} --> {fmt(row["end_seconds"])}\n{row["text"]}' for i,row in enumerate(a['sentences']))+'\n');write(self.times,{'schema':1,'video_sha256':digest(self.video),'chapters':[{'id':c['id'],'start_seconds':i*3,'end_seconds':(i+1)*3} for i,c in enumerate(self.chapters)]})
         q={k:True for k in lc.QA_FIELDS[5:-2]};q.update({'label':'OBSERVED','video_sha256':digest(self.video),'audio_sha256':digest(self.audio),'captions_sha256':digest(self.captions),'chapter_times_sha256':digest(self.times),'notes':'Synthetic schema fixture; not actual visual QA.','chapter_reviews':[{'id':c['id'],'label':'OBSERVED','notes':'Synthetic chapter review.'} for c in self.chapters]});write(self.qa,q);return q
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_draft_and_takes_and_master(self):
         d=lc.validate_draft(self.directory);self.assertEqual(d['chapter_count'],2);t=lc.validate_takes(self.directory,self.takes,self.manifest);self.assertEqual(t['actual_total_duration_seconds'],6);self.make_alignment();v=lc.validate_voice(self.directory,self.takes,self.manifest,self.audio,self.alignment);self.assertEqual(v['audio_sha256'],digest(self.audio));self.assertEqual(v['actual_duration_seconds'],6);self.assertNotIn('spoken_text',json.dumps(v));self.assertNotIn('C01-P01',json.dumps(v))
     def test_draft_refuses_over_budget_and_different_text(self):
@@ -92,33 +94,43 @@ class TestLong(unittest.TestCase):
         with self.assertRaises(ValueError):lc.validate_draft(self.directory)
         make_draft(self.directory);(self.directory/'script.md').write_text('## C01\nWrong words.\n## C02\nThe breeze makes the leaf turn.')
         with self.assertRaises(ValueError):lc.validate_draft(self.directory)
-    def test_takes_scope_and_bytes_and_calibration(self):
-        for key,value in [('file','../outside.wav'),('sha256','1'*64),('actual_duration_seconds',2),('spoken_text','Different sentence.')]:
+    def test_takes_scope_rejects_outside_path(self):
+        m=copy.deepcopy(self.manifest_data);m['takes'][0]['file']='../outside.wav';write(self.manifest,m)
+        with self.assertRaisesRegex(ValueError,'Numbered take identity'):lc.validate_takes(self.directory,self.takes,self.manifest)
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
+    def test_takes_bytes_text_and_calibration(self):
+        for key,value in [('sha256','1'*64),('actual_duration_seconds',2),('spoken_text','Different sentence.')]:
             m=copy.deepcopy(self.manifest_data);m['takes'][0][key]=value;write(self.manifest,m)
             with self.assertRaises(ValueError):lc.validate_takes(self.directory,self.takes,self.manifest)
         m=copy.deepcopy(self.manifest_data);m['calibration']['accepted']=False;write(self.manifest,m)
         with self.assertRaises(ValueError):lc.validate_takes(self.directory,self.takes,self.manifest)
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_alignment_rejects_estimate_or_wrong_word(self):
         a=self.make_alignment();a['timing_status']='estimated';write(self.alignment,a)
         with self.assertRaises(ValueError):lc.validate_voice(self.directory,self.takes,self.manifest,self.audio,self.alignment)
         a['timing_status']='measured';a['words'][0]['word']='different';write(self.alignment,a)
         with self.assertRaises(ValueError):lc.validate_voice(self.directory,self.takes,self.manifest,self.audio,self.alignment)
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_final_and_independent_review(self):
         q=self.make_final();v=lc.validate_final(self.directory,self.takes,self.manifest,self.audio,self.alignment,self.video,self.qa,self.captions,self.times);self.assertEqual((v['width'],v['height']),(1920,1080));self.assertEqual(v['actual_video_duration_seconds'],6)
         write(self.review,q)
         with self.assertRaises(ValueError):lc.validate_observed_review(self.directory,self.takes,self.manifest,self.audio,self.alignment,self.video,self.qa,self.captions,self.times,self.review)
         q['notes']='Separate synthetic fixture review.';write(self.review,q);self.assertEqual(lc.validate_observed_review(self.directory,self.takes,self.manifest,self.audio,self.alignment,self.video,self.qa,self.captions,self.times,self.review)['report_sha256'],digest(self.review))
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
     def test_captions_drift_and_actual_dimensions(self):
         self.make_final();self.captions.write_text('1\n00:00:00,000 --> 00:00:01,000\nWrong words.\n')
         with self.assertRaises(ValueError):lc.validate_final(self.directory,self.takes,self.manifest,self.audio,self.alignment,self.video,self.qa,self.captions,self.times)
         mp4(self.video,640,480,6,self.audio)
         with self.assertRaises(ValueError):lc._video(self.video,1920,1080,.001,1500)
-    def test_reject_missing_and_clipped_audio(self):
-        with self.assertRaises(ValueError):lc._audio(self.root/'missing.wav')
+    def test_missing_audio_rejected_before_decoder(self):
+        with self.assertRaisesRegex(ValueError,'Actual local media is missing'):lc._audio(self.root/'missing.wav')
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
+    def test_reject_clipped_audio(self):
         pcm(self.root/'clipped.wav',2,clipped=True)
         with self.assertRaises(ValueError):lc._audio(self.root/'clipped.wav')
 
 
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "local multimedia tools unavailable")
 class TestClip(unittest.TestCase):
     def setUp(self):
         self.tmp=TemporaryDirectory();self.root=Path(self.tmp.name);self.source=self.root/'source.mp4';self.clip=self.root/'clip.mp4';self.receipt=self.root/'source.json';self.qa=self.root/'qa.json';self.review=self.root/'review.json';self.skill=self.root/cc.SKILL_ARTIFACT
