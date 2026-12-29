@@ -27,6 +27,7 @@ import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
 import {projectProviderCapabilities,readProviderCapabilitySupplement} from './provider-capabilities.js';
 import {readDriveStorageObservation,readPortalDriveStorageObservation} from './drive-storage-observations.js';
+import {getUptimeMonitor} from './uptime-monitor.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
 import {authNoticeLocation} from './discord-protocol.js';
@@ -753,6 +754,17 @@ async function portalApiMonitorSnapshot(env,auth){
  return response.json();
 }
 installApiMonitorReader(portalApiMonitorSnapshot);
+// Read-only, on-demand public service uptime. Never trigger from cron, the
+// generic infrastructure snapshot, anonymous requests or cross-origin pages.
+async function consoleUptimeMonitor(req,env,actor){
+ const url=new URL(req.url);
+ if(req.method!=='GET'||url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.headers.get('sec-fetch-site')==='cross-site'||!canViewTechnical(actor))return denied(403);
+ const authorize=()=>sameConsoleActor(env.DB,actor);
+ if(!await authorize())return denied(403);
+ const data=await getUptimeMonitor(env,authorize);
+ return data&&await authorize()?json(data):denied(403);
+}
+
 async function ownerInfrastructure(db,canonicalOwnerId=null){
  const cf=await db.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats'").first();
  let cu=null,identity=null;try{cu=await db.prepare("SELECT payload,updated FROM workspace WHERE id='composio_usage' AND length(payload)<=16384").first()}catch{}
@@ -1086,6 +1098,13 @@ async function nativeApi(req,env,ctx,monitorSessionId=null){
 async function handleRequest(req,env,ctx){
   try{
    const url=new URL(req.url),path=url.pathname;
+   // Public edge reachability only: no authentication, private metadata,
+   // database/provider checks or state changes. Support HTTP monitor HEAD too.
+   if(path==='/healthz'){
+    if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||!['GET','HEAD'].includes(req.method))return json({error:'Not found'},404);
+    return new Response(req.method==='HEAD'?null:'ok\n',{status:200,headers:{...headers,'content-type':'text/plain;charset=utf-8'}});
+   }
+
    if(path==='/discord-privacy.html')return discordPrivacy(req);
    if(path==='/hooks/github')return await receiveGithub(req,env,ctx);
    if(path==='/hooks/snapshot')return await receiveGithubSnapshot(req,env,ctx);
@@ -1137,6 +1156,7 @@ async function handleRequest(req,env,ctx){
     const actor=await resolveConsoleActor(env.DB,'drive',ds.id);
     if(!actor)return await driveRosterFresh(env.DB)?denied():rosterUnavailable();
     const canonical=url.origin===CONSOLE_BROWSER_ORIGIN,write=req.method!=='GET';
+    if(path==='/api/uptime-monitor')return consoleUptimeMonitor(req,env,actor);
     if(write&&(!sameOrigin(req)||!canChange(actor)))return denied(403);
     if(canonical&&path==='/api/security/step-up/challenge'&&req.method==='POST'){
      if(url.search)return denied(400);
@@ -1193,6 +1213,7 @@ async function handleRequest(req,env,ctx){
     return denied();
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};
+   if(path==='/api/uptime-monitor')return consoleUptimeMonitor(req,env,ownerActor);
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
    if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.origin!==CONSOLE_BROWSER_ORIGIN||url.hash||!await sameConsoleActor(env.DB,ownerActor))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,ownerActor))):json({error:'Not found'},404)}
    if(path==='/api/run-lifecycle'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.method!=='GET')return denied(403);return runLifecycle(env,req.method,null,{actor:async write=>!write&&await sameConsoleActor(env.DB,ownerActor)?{profile:null,access:'full'}:null})}

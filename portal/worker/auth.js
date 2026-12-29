@@ -1,3 +1,4 @@
+import {normalizeUptimeMonitor} from './uptime-monitor.js';
 import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
 import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
@@ -293,6 +294,14 @@ export async function apiMonitor(req,env){
  if(!data||!['ok','pending'].includes(data.status))return json({error:'API monitor temporarily unavailable'},503);
  const out={status:data.status,checkedAt:data.checkedAt??null,window:{todayUTC:data.window?.todayUTC??null},workers:{today:{requests:data.workers?.today?.requests??null,errors:data.workers?.today?.errors??null,subrequests:data.workers?.today?.subrequests??null}},composioUsage:data.composioUsage??null,composioAccountIdentities:data.composioAccountIdentities??null,providerObservations:data.providerObservations??null,driveProviderObservations:data.driveProviderObservations??null,providerCapabilities:data.providerCapabilities??null};
  return json(out);
+}
+export async function uptimeMonitor(req,env){
+ const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
+ if(effectiveAccess(a)!=='full')return json({error:'Full access required'},403);
+ const token=readCookie(req);if(!token)return json({error:'Sign in required'},401);
+ let snapshot=null;try{if(typeof env.CONSOLE_SHARED?.uptimeMonitorSnapshot==='function')snapshot=await env.CONSOLE_SHARED.uptimeMonitorSnapshot({id:a.id,revision:a.revision,sessionHash:sessionHash(env,token)})}catch{}
+ if(!currentGrant(a,await currentAccount(req,env)))return json({error:'Account access changed'},403);
+ return json(normalizeUptimeMonitor(snapshot));
 }
 export async function prune(env){
  if(!env.WORKFLOW_DB)return;

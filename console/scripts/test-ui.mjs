@@ -1,9 +1,11 @@
+import './test-uptime-monitor-ui.mjs';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {currentRun} from './current-run-fixture.mjs';
 import catalog from '../worker/pipeline-catalog.js';
 import {providerDirectory} from '../worker/provider-directory.js';
 import {createApiMonitorPresentation} from '../worker/api-monitor-presentation.js';
+import {createUptimeMonitorView} from '../worker/uptime-monitor-ui.js';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -30,7 +32,7 @@ assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'))
 assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,ERROR_POLL_MS=120000'));assert(!app.includes('createScopedPollScheduler'));assert(!app.includes('ASSIGNMENT_REVIEW_MS'));
 assert(app.includes('function assignmentLayers'));assert(app.includes('function manualSelector'));assert(!app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
-const statsCode='const providerDirectory='+providerDirectory.toString()+';const createApiMonitorPresentation='+createApiMonitorPresentation.toString()+';'+app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
+const statsCode='const createUptimeMonitorView='+createUptimeMonitorView.toString()+';var consoleRouteEpoch=0, profile="fixture";const providerDirectory='+providerDirectory.toString()+';const createApiMonitorPresentation='+createApiMonitorPresentation.toString()+';'+app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
 const statsContext=vm.createContext({consolePanelVisible:()=>true,accessMode:'owner',data:{role:'full',access:'owner'},canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
 Object.assign(statsContext,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,statsContext);
 const fixture={status:'ok',checkedAt:new Date().toISOString(),window:{todayUTC:'2026-12-25',start:'2026-12-25T06:00:00Z',end:'2026-12-26T06:00:00Z'},workers:{count:1,today:{requests:42},last24h:{requests:42,errors:0,subrequests:2,cpuP50Ms:2.4,cpuP99Ms:8.9},studio:{requests:12,errors:0,cpuP50Ms:1.2,cpuP99Ms:6.8},hourly:[{time:'2026-12-25T21:00Z',requests:42,cpuP50Ms:2.1,cpuP99Ms:9.2},{time:'2026-12-25T22:00Z',requests:0,cpuP50Ms:null,cpuP99Ms:null}],outcomes:[{status:'success',requests:42,errors:0}],items:[{name:'synthetic-worker',publicEndpoint:true}]},d1:{count:1,storageBytes:131072,days:[{date:'2026-12-25',database:'example',rowsRead:88,rowsWritten:11,readQueries:5,writeQueries:2,p90Ms:0.5}],items:[]},limits:{requestsDaily:100000,d1ReadsDaily:5000000,d1WritesDaily:100000,d1StorageBytes:5000000000,cpuMs:10},deployments:[],cron:[],build:{has_reached_build_minutes_limit:false}};

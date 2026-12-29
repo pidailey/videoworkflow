@@ -1,6 +1,7 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
+import {getUptimeMonitor} from './uptime-monitor.js';
 import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {projectRunCreative,workflowGraph,fixedStepAgent} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
@@ -61,6 +62,13 @@ let apiMonitorReader=null;
 export function installApiMonitorReader(read){apiMonitorReader=read}
 export class WorkflowSharedRuns extends WorkerEntrypoint {
  async apiMonitorSnapshot(auth){try{return apiMonitorReader?await apiMonitorReader(this.env,auth):null}catch{return null}}
+ async uptimeMonitorSnapshot(auth){
+  // Same exact verified Portal Full-session authority as API Monitor.
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return null;
+  const authorize=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'};
+  try{if(!await authorize())return null;const data=await getUptimeMonitor(this.env,authorize);return await authorize()?data:null}catch{return null}
+ }
+
  async reconcileDriveActivation(targetDigest){return reconcileDriveActivation(this.env,targetDigest)}
  async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}

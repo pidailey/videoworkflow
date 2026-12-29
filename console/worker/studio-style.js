@@ -641,6 +641,11 @@ html{overflow-x:clip}
 #workflow-shell .flowlist button.activity-layout-row.selected{background:#383838;border-color:#525252}
 #workflow-shell .activity-list-legend .dot{background:#ffdf43}#workflow-shell .activity-list-legend .dot.done{background:#64cf93}#workflow-shell .activity-list-legend .dot.blocked{background:#f08a8a}
 #workflow-shell .activity-layout-actions{display:grid;gap:8px;min-width:0}
+#workflow-shell .uptime-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:10px;margin:12px 0 4px;min-width:0}
+#workflow-shell .uptime-metrics span{display:flex;flex-direction:column;gap:4px;min-width:0}
+#workflow-shell .uptime-metrics small{color:var(--muted);font-size:11px}
+#workflow-shell .uptime-metrics strong{font-size:16px;overflow-wrap:anywhere}
+
 `+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+pipelineDeskCss+providerDirectoryCss;
 
 export {css};

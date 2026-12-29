@@ -35,6 +35,15 @@ const view=async cookie=>{const res=await call('/api/dashboard','GET',undefined,
 const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw Error('No live provider calls in fixture')};
 try{
  const a=await login(A),b=await login(B),c=await login(C);
+ const health=await call('/healthz');assert.equal(health.status,200);assert.equal(await health.text(),'ok\n');assert.match(health.headers.get('cache-control'),/no-store/);
+ const head=await call('/healthz','HEAD');assert.equal(head.status,200);assert.equal(await head.text(),'');
+ assert.equal((await call('/healthz?anything=1')).status,404);assert.equal((await call('/healthz','POST')).status,404);
+ assert.equal((await call('/api/uptime-monitor')).status,401);
+ assert.equal((await call('/api/uptime-monitor','GET',undefined,a)).status,403);
+ const ownerUptime=await call('/api/uptime-monitor','GET',undefined,ownerCookie);assert.equal(ownerUptime.status,200);assert.equal((await ownerUptime.json()).status,'unavailable');
+ assert.equal((await call('/api/uptime-monitor?refresh=1','GET',undefined,ownerCookie)).status,403);
+ assert.equal((await call('/api/uptime-monitor','GET',undefined,ownerCookie,{'sec-fetch-site':'cross-site'})).status,403);
+
  const initial=await rows();assert.equal(initial.length,3);assert(initial.every(x=>x.mode==='none'&&/^[a-f0-9]{64}$/.test(x.revision)&&x.updated===null));assert(!JSON.stringify(initial).includes('@'));assert(!JSON.stringify(initial).includes(keys.get(A.id).hash));
  assert.equal((await view(a)).monitorAccess,'none');assert.equal((await read(a)).status,403);assert.equal((await read(c)).status,403);
  assert.equal((await read(null)).status,401);assert.equal((await call('/api/monitor-permissions','GET',undefined,a)).status,403);
@@ -45,10 +54,15 @@ try{
  for(const p of [A,B])assert.equal(seed.run(now(),p.id,p.email,keys.get(p.id).created,...bounds).changes,1);
  assert.equal(seed.run(now(),A.id,A.email,keys.get(A.id).created,...bounds).changes,0);
  assert.equal((await view(a)).monitorAccess,'full');assert.equal((await view(b)).monitorAccess,'full');assert.equal((await view(c)).monitorAccess,'none');
+ assert.equal((await call('/api/uptime-monitor','GET',undefined,a)).status,200);
+ assert.equal((await call('/api/uptime-monitor','GET',undefined,c)).status,403);
+
  const mailCount=raw.prepare("SELECT COUNT(*) n FROM project_mail_events").get().n;
  const previous=(await rows()).find(x=>x.profile===B.id).revision;
  assert.equal((await set(B.id,'read_only',previous)).status,200);assert.equal((await set(B.id,'full',previous)).status,409,'stale role CAS must not overwrite later policy');
  assert.equal((await view(b)).monitorAccess,'read_only');
+ assert.equal((await call('/api/uptime-monitor','GET',undefined,b)).status,200);
+
  // A role update may not overwrite an in-flight concurrent role change.
  const concurrent=(await rows()).find(x=>x.profile===A.id).revision;
  beforeRun=async sql=>{if(sql.includes('INSERT INTO monitor_permissions')){beforeRun=null;raw.prepare("UPDATE monitor_permissions SET mode='read_only',updated=? WHERE profile=?").run(new Date(Date.now()+10).toISOString(),A.id)}};
