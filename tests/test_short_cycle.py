@@ -169,13 +169,47 @@ class ShortCycleTests(unittest.TestCase):
         self.assertEqual(self.cmd("recover","--step","03-production","--owner-authorized","--quote","retry","--reason","fixture","--expect-revision",self.rev()),2)
         self.ok("block","--step","04-upload","--agent","Claude","--reason","Synthetic uncertain upload; reconcile only")
         self.assertEqual(self.claim("04-upload","Claude"),2)
-        receipt=self.scratch/"private-receipt.json";at=W.now().isoformat()
-        write_json(receipt,{"connector_readback":"verified","video_id":"aBcDEfGHijK","media_sha256":W.file_sha256(video),"visibility":"private","published_at":at})
-        self.report.write_text("## Handoff\n- Result: synthetic private publication receipt only\nVisibility: private\nPublished at: "+at+"\nConnector receipt SHA256: "+W.file_sha256(receipt)+"\nConnector readback: VERIFIED\n")
+        receipt=self.scratch/"private-receipt.json"
+        def publication_receipt(at):
+            write_json(receipt,{"connector_readback":"verified","video_id":"aBcDEfGHijK","media_sha256":W.file_sha256(video),"visibility":"private","published_at":at})
+            self.report.write_text("## Handoff\n- Result: synthetic private publication receipt only\nVisibility: private\nPublished at: "+at+"\nConnector receipt SHA256: "+W.file_sha256(receipt)+"\nConnector readback: VERIFIED\n")
+        claim_at=W.dt.datetime.fromisoformat(self.run_obj().st("04-upload")["claimed_at"].replace("Z","+00:00"))
+        publication_receipt((claim_at-W.dt.timedelta(seconds=1)).isoformat())
+        before=self.rev()
+        self.assertEqual(self.cmd("complete","--step","04-upload","--agent","Claude","--report",str(self.report),"--publication-evidence",str(receipt),"--expect-revision",before),2)
+        self.assertIn("predates the current authorized upload claim",self.error)
+        self.assertEqual(self.rev(),before)
+        self.assertEqual(self.run_obj().st("04-upload")["state"],"blocked")
+        publication_receipt(W.now().isoformat())
         self.assertEqual(self.cmd("complete","--step","04-upload","--agent","Claude","--report",str(self.report),"--expect-revision",self.rev()),2)
         self.ok("complete","--step","04-upload","--agent","Claude","--report",str(self.report),"--publication-evidence",str(receipt))
         self.assertEqual(self.run_obj().st("04-upload")["state"],"done")
         self.assertNotIn("aBcDEfGHijK",(self.run_obj().dir/"04-upload.md").read_text())
         self.assertEqual(W.validate(self.root),([],[]))
+
+    def test_scheduled_receipt_creation_time_bound_to_claim(self):
+        from types import SimpleNamespace
+        claim=W.now()-W.dt.timedelta(seconds=10)
+        target=(W.now()+W.dt.timedelta(days=1)).isoformat()
+        video_digest="a"*64
+        run=SimpleNamespace(root=self.root,state={"publication":{"mode":"schedule","at":target}},
+            arts={"artifacts":[{"type":"final_video","verified":True,"sha256":video_digest}]},
+            st=lambda sid:{"claimed_at":claim.isoformat()})
+        receipt=self.scratch/"private-scheduled-receipt.json"
+        def verify(created):
+            details={"connector_readback":"verified","video_id":"aBcDEfGHijK","media_sha256":video_digest,
+                "visibility":"private","scheduled_at":target}
+            if created is not None: details["scheduled_created_at"]=created
+            write_json(receipt,details)
+            body="## Handoff\n- Synthetic scheduled receipt only\nVisibility: private\nScheduled at: "+target+"\nConnector receipt SHA256: "+W.file_sha256(receipt)+"\nConnector readback: VERIFIED\n"
+            W.check_short_upload_report(run,body,receipt)
+        with self.assertRaisesRegex(W.Err,"predates the current authorized upload claim"):
+            verify((claim-W.dt.timedelta(seconds=1)).isoformat())
+        with self.assertRaisesRegex(W.Err,"schedule creation time"):
+            verify(None)
+        with self.assertRaisesRegex(W.Err,"schedule creation time"):
+            verify((W.now()+W.dt.timedelta(minutes=6)).isoformat())
+        verify(claim.isoformat())
+        verify(W.now().isoformat())
 
 if __name__=="__main__": unittest.main()

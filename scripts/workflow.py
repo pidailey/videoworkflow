@@ -1322,12 +1322,19 @@ def check_short_upload_report(r,body,evidence):
         raise Err("publication visibility differs from exact owner approval")
     if mode=="schedule":
         if receipt.get("scheduled_at")!=r.state["publication"]["at"] or label("Scheduled at")!=r.state["publication"]["at"]: raise Err("schedule differs from exact owner approval")
+        observed=receipt.get("scheduled_created_at")
     else:
-        try:
-            published=label("Published at")
-            when=dt.datetime.fromisoformat(published.replace("Z","+00:00"))
-            if receipt.get("published_at")!=published or when.tzinfo is None or when>now()+dt.timedelta(minutes=5): raise ValueError()
-        except ValueError: raise Err("actual publication time with timezone required") from None
+        observed=label("Published at")
+        if receipt.get("published_at")!=observed: raise Err("publication time differs from verified connector readback")
+    try:
+        claimed=r.st("04-upload")["claimed_at"]
+        if not isinstance(observed,str) or not isinstance(claimed,str): raise ValueError()
+        when=dt.datetime.fromisoformat(observed.replace("Z","+00:00"))
+        claim=dt.datetime.fromisoformat(claimed.replace("Z","+00:00"))
+        if (when.tzinfo is None or when.utcoffset() is None or claim.tzinfo is None or claim.utcoffset() is None
+            or when>now()+dt.timedelta(minutes=5)): raise ValueError()
+    except (ValueError,TypeError,KeyError): raise Err("actual publication or schedule creation time and current claim with timezone required") from None
+    if when<claim: raise Err("publication receipt predates the current authorized upload claim")
     if label("Connector receipt SHA256")!=receipt_sha or file_sha256(evidence)!=receipt_sha or label("Connector readback")!="VERIFIED":
         raise Err("exact authorized connector receipt digest required")
     if mode=="now":
