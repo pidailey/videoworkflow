@@ -1164,7 +1164,11 @@ async function handleRequest(req,env,ctx){
      if(!canonical||!canChange(actor)){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);if(!view||!await sameConsoleActor(env.DB,actor))return await driveRosterFresh(env.DB)?denied():rosterUnavailable();return canonical?conditionalDashboard(req,actor,view):json(view)}
      h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,actor));
      if(!response.ok)return response;
-     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);if(!await sameConsoleActor(env.DB,actor))return denied(403);return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile,can_admin_users:await consolePortalAdminAccess(env,actor)});
+     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);
+     const canAdminUsers=await consolePortalAdminAccess(env,actor);
+     if(!await sameConsoleActor(env.DB,actor))return denied(403);
+     // Current scoped actor verification is distinct from the legacy global roster.
+     return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile,actorAccessVerified:true,can_admin_users:canAdminUsers});
     }
     if(req.method==='GET'&&(path==='/'||path==='/stats'||path==='/app.js')){h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await studio.fetch(new Request(req,{headers:h}),env);if(path!=='/app.js'&&response.ok)await noteSession(env.DB,req,'drive',ds.id);return response}
     if(canonical&&canChange(actor)&&['/api/request','/api/push/config','/api/push/subscribe','/api/push/unsubscribe','/api/push/test'].includes(path)){

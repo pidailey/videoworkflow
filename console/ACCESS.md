@@ -25,6 +25,8 @@ Legacy Console roles remain their explicit grants; do not infer a changed roster
   No Monitoring or Settings, no workflow mutation. Do not infer run
   access from mirrored Drive folders.
 
+The server revalidates the exact Full Drive actor before setting `actorAccessVerified` in its dashboard response. A stale legacy roster still blocks unverified legacy identities but must not hide Monitoring or Users from an independently verified managed Full account. The global roster timestamp remains unchanged and visible as stale.
+
 | Canonical browser route | Full | Read-only | None |
 | --- | --- | --- | --- |
 | GET /api/dashboard | All selected profiles | Own inventory + existing workflow | Own inventory + existing workflow |

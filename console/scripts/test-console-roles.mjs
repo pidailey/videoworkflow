@@ -39,6 +39,23 @@ raw.prepare("INSERT INTO run_lifecycle VALUES(?,1,1,?)").run(run.run,new Date().
 for(const [who,mode] of [[master,'full'],[a,'full'],[b,'read_only'],[c,'none']])assert.equal((await dashboard(who)).role,mode);
 assert.equal((await dashboard(a,B.id)).account,B.id);
 assert.equal((await dashboard(a,B.id)).actorProfile,A.id);
+// Managed enrollment is independently verified even if the global legacy roster ages out.
+{
+ const original=raw.prepare("SELECT updated FROM workspace WHERE id='drive_roster'").get().updated;
+ raw.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) VALUES(?,?,?,?,?,1,1)").run(A.id,A.email,'folder-'+A.id,'generation-'+A.id,Date.now());
+ const stale=new Date(Date.now()-90*60000).toISOString();
+ raw.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(stale);
+ const managed=await dashboard(a);
+ assert.equal(managed.role,'full');assert.equal(managed.actorProfile,A.id);assert.equal(managed.actorAccessVerified,true);
+ assert.equal(managed.roster.accessState,'paused','legacy telemetry remains honestly stale');
+ assert.equal((await call('/api/cloudflare-stats','GET',undefined,a)).status,200);
+ assert.notEqual((await call('/api/dashboard','GET',undefined,b)).status,200,'legacy stale roster still denies unverified actor');
+ raw.prepare("UPDATE workflow_drive_membership SET connected=0 WHERE profile=?").run(A.id);
+ assert.notEqual((await call('/api/dashboard','GET',undefined,a)).status,200,'lost managed membership still denies');
+ raw.prepare("DELETE FROM workflow_drive_membership WHERE profile=?").run(A.id);
+ raw.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(original);
+}
+
 for(const [who,profile,file] of [[b,B.id,'private-b'],[c,C.id,'none-c']]){
  const d=await dashboard(who,A.id);assert.equal(d.account,profile);assert.equal(d.actorProfile,profile);assert.equal(d.drive.files[0].name,file);assert.equal(d.profiles.length,1);assert(!JSON.stringify(d).includes('@'));assert.equal(d.workspace.runs[0].run,run.run);
 }

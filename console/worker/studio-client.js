@@ -387,7 +387,7 @@ async function savedGet(path,readUnavailableBody=false,headers=null){
  try{return await Promise.race([read,deadline])}finally{clearTimeout(timer)}
 }
 let nativeSources=null,nativeBusy=false,nativeAwaiting=false,nativeReadFailed=false,nativeLoading=false,lastNativePoll=0,telemetryEpoch=0;
-function monitorRole(){const role=typeof data!=='undefined'?data?.role:null;return ['full','read_only','none'].includes(role)&&['owner','drive'].includes(accessMode)&&!(accessMode==='drive'&&(data?.access!=='drive'||data?.roster?.accessState==='paused'))&&!(accessMode==='owner'&&data?.access==='drive')?role:'none'}
+function monitorRole(){const role=typeof data!=='undefined'?data?.role:null;return ['full','read_only','none'].includes(role)&&['owner','drive'].includes(accessMode)&&!(accessMode==='drive'&&(data?.access!=='drive'||data?.roster?.accessState==='paused'&&!(role==='full'&&data?.actorAccessVerified===true&&typeof data?.actorProfile==='string'&&data.actorProfile.length>0)))&&!(accessMode==='owner'&&data?.access==='drive')?role:'none'}
 function monitorAccess(){return monitorRole()!=='none'}
 function technicalRead(){return monitorAccess()}
 function technicalWrite(){return monitorRole()==='full'}

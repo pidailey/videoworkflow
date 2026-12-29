@@ -58,6 +58,13 @@ assert.equal((await call(route,'GET',undefined,master)).status,403,'unlinked mas
 assert.equal((await call(route,'GET',undefined,cookies[0])).status,200);
 assert.equal((await call(route,'GET',undefined,cookies[1])).status,403);
 assert.equal((await call(route,'GET',undefined,cookies[2])).status,403);assert.equal((await call(route,'GET',undefined,cookies[3])).status,403,'nonowner Drive Full cannot approve');
+// The owner's dedicated membership remains authoritative when the legacy roster expires.
+cenv.WORKFLOW_DRIVE_PROVIDER={};
+c.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) VALUES(?,?,?,?,?,1,1)").run(ownerProfile,ownerEmail,'folder-0','generation-0',Date.now());
+c.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(new Date(Date.now()-90*60000).toISOString());
+const ownerDashboard=await call('/api/dashboard','GET',undefined,cookies[0]);assert.equal(ownerDashboard.status,200);
+const ownerView=await ownerDashboard.json();assert.equal(ownerView.roster.accessState,'paused');assert.equal(ownerView.actorAccessVerified,true);assert.equal(ownerView.can_admin_users,true);
+assert.equal((await call(route,'GET',undefined,cookies[0])).status,200);
 const b=action(third,'full');
 assert.equal((await call(route,'POST',b,cookies[0])).status,403,'Drive Full requires fresh own key proof');
 const step=await call('/api/security/step-up/challenge','POST',{action:route,payloadHash:hash(JSON.stringify(b))},cookies[0]);assert.equal(step.status,200);
