@@ -282,6 +282,18 @@ export async function resources(req,env){
  if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
+export async function apiMonitor(req,env){
+ const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
+ if(effectiveAccess(a)!=='full')return json({error:'Full access required'},403);
+ if(typeof env.CONSOLE_SHARED?.apiMonitorSnapshot!=='function')return json({error:'API monitor temporarily unavailable'},503);
+ const token=readCookie(req);if(!token)return json({error:'Sign in required'},401);
+ const data=await env.CONSOLE_SHARED.apiMonitorSnapshot({id:a.id,revision:a.revision,sessionHash:sessionHash(env,token)});
+ if(!currentGrant(a,await currentAccount(req,env)))return json({error:'Account access changed'},403);
+ // The named RPC applies the canonical, fixed Console projections. Do not forward arbitrary RPC fields.
+ if(!data||!['ok','pending'].includes(data.status))return json({error:'API monitor temporarily unavailable'},503);
+ const out={status:data.status,checkedAt:data.checkedAt??null,window:{todayUTC:data.window?.todayUTC??null},workers:{today:{requests:data.workers?.today?.requests??null,errors:data.workers?.today?.errors??null,subrequests:data.workers?.today?.subrequests??null}},composioUsage:data.composioUsage??null,composioAccountIdentities:data.composioAccountIdentities??null,providerObservations:data.providerObservations??null,driveProviderObservations:data.driveProviderObservations??null};
+ return json(out);
+}
 export async function prune(env){
  if(!env.WORKFLOW_DB)return;
  const t=now(),db=env.WORKFLOW_DB;

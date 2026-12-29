@@ -67,3 +67,17 @@ export async function readDriveStorageObservation(db,actor){
   if(!ok)return null;const data=projectDriveStorageObservation(row);return includeEmail?data:{...data,accounts:data.accounts.map(({email,...safe})=>safe)}
  }catch{return null}
 }
+
+// The private Portal binding has independently validated the exact registered
+// session and Full role. Recheck live authority and paired source before returning.
+export async function readPortalDriveStorageObservation(db,recheck){
+ try{
+  if(!await recheck())return null;
+  const bounds=driveRosterBounds();
+  const row=await db.prepare("SELECT o.payload,o.updated,r.updated AS rosterUpdated,"+activeProfilesSql+" AS rosterProfiles FROM workspace r LEFT JOIN workspace o ON o.id=? AND length(o.payload)<=? WHERE r.id='drive_roster' AND julianday(r.updated) BETWEEN julianday(?) AND julianday(?)").bind(DRIVE_STORAGE_ROW,MAX,...bounds).first();
+  const value=verified(row,Date.now());if(!value)return null;
+  const current=driveRosterBounds();
+  const ok=await db.prepare("SELECT 1 AS ok WHERE EXISTS(SELECT 1 FROM workspace WHERE id='drive_roster' AND updated=? AND julianday(updated) BETWEEN julianday(?) AND julianday(?)) AND EXISTS(SELECT 1 FROM workspace WHERE id=? AND updated=? AND payload=?) AND NOT EXISTS(SELECT 1 FROM json_each(?) AS e WHERE NOT EXISTS(SELECT 1 FROM drive_profiles p WHERE p.active=1 AND p.id=json_extract(e.value,'$.profile') AND lower(p.email)=json_extract(e.value,'$.email')) OR (SELECT COUNT(*) FROM drive_profiles p WHERE p.active=1 AND lower(p.email)=json_extract(e.value,'$.email'))<>1)").bind(row.rosterUpdated,...current,DRIVE_STORAGE_ROW,row.updated,row.payload,JSON.stringify(value.pairs)).first();
+  return ok&&await recheck()?projectDriveStorageObservation(row):null;
+ }catch{return null}
+}

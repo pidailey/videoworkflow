@@ -1,10 +1,12 @@
 import './test-workflow-drawer.mjs';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {Script,createContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import portal from '../worker/index.js';
 import {pipelineLabels} from '../worker/pipeline-navigation.js';
 import {logoPng} from '../../console/worker/studio-assets.js';
+for(const f of ['api-monitor-presentation.js','provider-directory.js'])assert.deepEqual(readFileSync(new URL('../worker/'+f,import.meta.url)),readFileSync(new URL('../../console/worker/'+f,import.meta.url)),'Canonical monitor modules must remain byte-identical');
 
 // No external provider calls, mail, account records or browser dependencies.
 // These tests use the Worker entrypoint and execute actual served JavaScript
@@ -231,7 +233,7 @@ function makeHarness(html,path,ready){
  const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-api-monitor','nav-users','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
  let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
- const navigations=[];const loc={assign:url=>navigations.push(url),get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
+ const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
  const updatePath=(p)=>currentPath=new URL(p,currentPath);
  const document={
   body,documentElement:new Element('html'), title:'', visibilityState:'visible', createElementNS:(_,tag)=>new Element(tag),
@@ -244,12 +246,13 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},apiMonitorResult={status:200,json:{status:'ok',checkedAt:'2026-12-29T19:00:00Z',workers:{today:{requests:42,errors:0,subrequests:5}}}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
   if(path==='/api/workspace')r=await result;
   else if(path==='/api/resources')r=await resourceResult;
+  else if(path==='/api/api-monitor')r=await apiMonitorResult;
   else if(path==='/api/pipelines'&&opts.method==='GET')r={status:200,json:{catalog:{pipelines:[]},runs:[]}};
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
   else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
@@ -267,12 +270,11 @@ function makeHarness(html,path,ready){
  }
  let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,AbortController,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,navigations,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
-const canonicalApiUrl='https://console.pidailey.workers.dev/?app=pidailey&view=api';
 {
  const apiNav=makeHarness(login,'/login',{emailCode:true});await flush();
  for(const [status,access,can_admin_users,visible] of [
@@ -281,13 +283,12 @@ const canonicalApiUrl='https://console.pidailey.workers.dev/?app=pidailey&view=a
  ]){
   apiNav.setWorkspace({status:200,json:{status,access,can_admin_users,email:'fixture@example.test',runs:[]}});await apiNav.open('refresh');await flush();
   assert.equal(apiNav.nodes['nav-api-monitor'].hidden,!visible);
-  const before=apiNav.navigations.length;await apiNav.open('nav-api-monitor');assert.equal(apiNav.navigations.length,before+(visible?1:0));
-  if(visible)assert.equal(apiNav.navigations.at(-1),canonicalApiUrl,'Owner and Full Access use the identical original Console view');
-  assert(!apiNav.requests.some(([p])=>p==='/api/api-monitor'),'no duplicate monitor requests');
+  const before=apiNav.requests.filter(([p])=>p==='/api/api-monitor').length;await apiNav.open('nav-api-monitor');await flush();await apiNav.pollResources();await flush();
+  if(visible){assert(apiNav.requests.filter(([p])=>p==='/api/api-monitor').length>before);const section=apiNav.nodes['workspace-content'].children.find(x=>x.id==='portal-api-monitor');assert(section?.innerHTML?.includes('Composio usage &amp; billing'),JSON.stringify({children:apiNav.nodes['workspace-content'].children.map(x=>({id:x.id,cls:x.className,txt:x.textContent,html:String(x.innerHTML||'').slice(0,80)})),requests:apiNav.requests.map(x=>x[0])}));assert(section.innerHTML.includes('Provider usage'));assert(section.innerHTML.includes('provider-directory'));}
+  else assert.equal(apiNav.requests.filter(([p])=>p==='/api/api-monitor').length,before);
  }
- console.log('PASS: canonical API Monitor link for both Full Access and owner; lower roles cannot launch it');
+ console.log('PASS: native canonical API Monitor for owner and Full Access; hidden and unfetched for other roles');
 }
-
 const h=makeHarness(login,'/login',{emailCode:true});
 await flush();
 const n=h.nodes;

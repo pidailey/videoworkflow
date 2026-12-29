@@ -74,7 +74,7 @@ try{
  let code=sends[0].code;assert.equal((await call('/api/auth/key/verify','POST',{challenge:j.challenge,code:code==='000000'?'111111':'000000'})).status,400);assert.equal(praw.prepare('SELECT attempts FROM portal_key_challenges').get().attempts,1);
  let pair=await Promise.all([call('/api/auth/key/verify','POST',{challenge:j.challenge,code}),call('/api/auth/key/verify','POST',{challenge:j.challenge,code})]);assert.deepEqual(pair.map(x=>x.status).sort(),[200,400]);let first=pair.find(x=>x.status===200);let session=first.headers.get('set-cookie').split(';')[0];assert.match(first.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert(!JSON.stringify(praw.prepare('SELECT * FROM portal_key_accounts WHERE email=?').get(email)).includes(key));assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE a.email=?').get(email).n,1);
  assert.equal(praw.prepare('SELECT id FROM portal_key_accounts WHERE email=?').get(email).id,enrollmentId);assert.equal(praw.prepare('SELECT status FROM portal_drive_enrollments WHERE id=?').get(enrollmentId).status,'registered');
- let pending=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(pending.status,'approved');assert.equal(pending.access,'none');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(pending.runs,[]);
+ let pending=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(pending.status,'approved');assert.equal(pending.access,'none');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.equal((await call('/api/api-monitor','GET',undefined,session)).status,403);assert.deepEqual(pending.runs,[]);
  assert.equal((await admin(undefined,'GET',undefined,'')).status,401);assert.equal((await admin(undefined,'POST',{action:'approve',confirmed:true,id:'A'.repeat(22),revision:1},undefined,{origin:'https://evil.test'})).status,403);
  let approvedList=await admin();assert.equal(approvedList.status,200);let l=await approvedList.json();assert.equal(l.accounts.length,2);const a=l.accounts.find(x=>x.email===email);assert.equal(a.status,'approved');assert.equal(a.protected,false);
  assert.equal((await portalAdminApi(new Request(consoleOrigin+'/api/workflow-portal/users'),cenv,{scope:'drive',role:'full',id:'a'.repeat(64)},null)).status,403);
@@ -124,14 +124,21 @@ try{
  runV9.steps[1].deps=['01-autoclip'];runV9.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing current stage fails closed');
  env.CONSOLE_SHARED=shared;
  assert.equal((await admin(undefined,'POST',{id:a.id,action:'revoke',revision:a.revision,confirmed:true})).status,409);
- assert.equal((await call('/api/resources')).status,401);
+ assert.equal((await call('/api/resources')).status,401);assert.equal((await call('/api/api-monitor')).status,401);assert.equal(await shared.apiMonitorSnapshot({id:'A'.repeat(22),revision:1,sessionHash:'a'.repeat(64)}),null);
  const change=(revision,access)=>admin(undefined,'POST',{id:a.id,action:'access',revision,confirmed:true,access});
  assert.equal((await change(2,'root')).status,400);
  assert.equal((await change(1,'full')).status,409);
  assert.equal((await change(2,'full')).status,200);
  assert.deepEqual(await (await call('/api/resources','GET',undefined,session)).json(),{status:'pending'});
+ const stamp=new Date().toISOString();
+ craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('composio_usage',JSON.stringify({schema:2,source:'dashboard_observation',observedAt:stamp,accounts:[{id:'account-1',observedAt:stamp,toolCallsTotal:7,toolCallsPeriod:'last_7_days',walletBalanceUsdCents:200,private:'DO_NOT_COPY'}]}),stamp);
+ const api=await call('/api/api-monitor','GET',undefined,session);assert.equal(api.status,200);const apiData=await api.json();assert.equal(apiData.composioUsage.accounts[0].toolCallsTotal,7);assert.equal(apiData.composioUsage.accounts[0].walletBalanceUsdCents,200);assert(!JSON.stringify(apiData).includes('DO_NOT_COPY'));
+
  craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('cloudflare_stats',JSON.stringify({status:'ok',checkedAt:'2026-12-26T00:00:00Z',workers:{count:3,today:{requests:42,cost:100},items:[{name:'PRIVATE_NAME',url:'https://private.example.test'}]},d1:{count:2,storageBytes:1024,items:[{name:'PRIVATE_DB'}]},deployments:[{at:'2026-12-26T00:00:00Z',source:'api',message:'PRIVATE_NOTE'}],cron:[{schedule:'0 * * * *'}],sources:{provider:'Direct scoped metadata API'},composioUsage:{secret:'PRIVATE'}}),'2026-12-26T00:00:01Z');
  const result=await (await call('/api/resources','GET',undefined,session)).json();assert.equal(result.status,'ok');assert.deepEqual(result.workers,{count:3,today:{requests:42}});assert.deepEqual(result.d1,{count:2,storageBytes:1024});assert.deepEqual(result.cron,{count:1});assert(!JSON.stringify(result).includes('PRIVATE'));assert(!JSON.stringify(result).includes('https:'));assert(!('sources' in result));
+ // The private RPC proof is mandatory; a Portal downgrade during the read must reject the response.
+ env.CONSOLE_SHARED=overridden({apiMonitorSnapshot:async auth=>{assert.equal(auth.id,a.id);assert.match(auth.sessionHash,/^[a-f0-9]{64}$/);praw.prepare("UPDATE portal_key_accounts SET access='read_only' WHERE id=?").run(a.id);return {status:'ok',composioUsage:{accounts:[]}}}});
+ assert.equal((await call('/api/api-monitor','GET',undefined,session)).status,403);praw.prepare("UPDATE portal_key_accounts SET access='full' WHERE id=?").run(a.id);env.CONSOLE_SHARED=shared;
  // Role mutation during a service call must reject the snapshot even when it was initially authorized.
  env.CONSOLE_SHARED=overridden({sharedResources:async()=>{assert.equal((await change(3,'none')).status,200);return {status:'ok',workers:{count:1}}}});
  assert.equal((await call('/api/resources','GET',undefined,session)).status,403);env.CONSOLE_SHARED=shared;

@@ -18,7 +18,7 @@ import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNot
 export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
 export {ArtifactRunResolver} from './artifact-run-resolver.js';
-import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake} from './workflow-portal.js';
+import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake,installApiMonitorReader} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
 import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
@@ -26,14 +26,14 @@ import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
 import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
-import {readDriveStorageObservation} from './drive-storage-observations.js';
+import {readDriveStorageObservation,readPortalDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
 import {authNoticeLocation} from './discord-protocol.js';
 import {aiGatewayApi} from './ai-gateway.js';
 import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
 import {runDriveEnrollmentSchedule,reconcileRegisteredWorkflowOwnerRoles} from './workflow-drive-enrollments.js';
-import {refreshWorkflowKeyMembership} from './workflow-key-auth.js';
+import {refreshWorkflowKeyMembership,portalSessionGrant} from './workflow-key-auth.js';
 const encoder=new TextEncoder();
 const now=()=>Math.floor(Date.now()/1000);
 const iso=()=>new Date().toISOString();
@@ -743,6 +743,16 @@ function projectComposioIdentities(row,usage){
  }catch{return null}
 }
 function infrastructureResponse(cf,cu,identity,providerObservations=null,driveProviderObservations=null){const composioUsage=projectComposioUsage(cu),composioAccountIdentities=projectComposioIdentities(identity,composioUsage);return json({...projectCloudflare(cf),composioUsage,...(composioAccountIdentities?{composioAccountIdentities}:{}),...(providerObservations?{providerObservations}:{}),...(driveProviderObservations?{driveProviderObservations}:{})})}
+async function portalApiMonitorSnapshot(env,auth){
+ const recheck=async()=>{const a=await portalSessionGrant(env,auth);return a?.status==='approved'&&a.access==='full'};
+ if(!await recheck())return null;
+ const db=env.DB,read=(id,max)=>db.prepare("SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=?").bind(id,max).first();
+ const [cf,cu,ci,po,drive]=await Promise.all([read('cloudflare_stats',500000),read('composio_usage',16384),read('composio_account_identities',8192),read(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES),readPortalDriveStorageObservation(db,recheck)]);
+ if(!await recheck())return null;
+ const response= infrastructureResponse(cf,cu,ci,projectProviderObservations(po),drive);
+ return response.json();
+}
+installApiMonitorReader(portalApiMonitorSnapshot);
 async function ownerInfrastructure(db,canonicalOwnerId=null){
  const cf=await db.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats'").first();
  let cu=null,identity=null;try{cu=await db.prepare("SELECT payload,updated FROM workspace WHERE id='composio_usage' AND length(payload)<=16384").first()}catch{}

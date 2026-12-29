@@ -58,7 +58,10 @@ export function projectSharedResources(row){
 // from a cyclic dependency on the inbox processor.
 let wakeAuthenticationInbox=null;
 export function installAuthenticationInboxWake(wake){wakeAuthenticationInbox=wake}
+let apiMonitorReader=null;
+export function installApiMonitorReader(read){apiMonitorReader=read}
 export class WorkflowSharedRuns extends WorkerEntrypoint {
+ async apiMonitorSnapshot(auth){try{return apiMonitorReader?await apiMonitorReader(this.env,auth):null}catch{return null}}
  async reconcileDriveActivation(targetDigest){return reconcileDriveActivation(this.env,targetDigest)}
  async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
