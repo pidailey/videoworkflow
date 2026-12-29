@@ -547,6 +547,13 @@ def _authenticated_command(client, args):
 
 
 def main(argv=None):
+    if not os.getenv("PIDAILEY_SDK_SENTRY_DSN"):
+        return _main(argv)
+    from .monitoring import monitored
+    return monitored(lambda: _main(argv), "Workflow CLI", "PIDAILEY_SDK_SENTRY_DSN")
+
+
+def _main(argv=None):
     """Run a guided interactive launch or preserve existing scripted commands."""
     parts = list(sys.argv[1:] if argv is None else argv)
     if parts in (["version"], ["--version"]):

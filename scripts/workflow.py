@@ -1403,4 +1403,17 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     except (Err, json.JSONDecodeError, KeyError, ValueError, TypeError, subprocess.TimeoutExpired) as e:
         print(e, file=sys.stderr); return 2
 
-if __name__ == "__main__": sys.exit(main())
+def _entrypoint():
+    # Partial controller checkouts may omit the optional SDK source tree.
+    if not os.getenv("PIDAILEY_PIPELINE_SENTRY_DSN"):
+        return main()
+    path = Path(__file__).resolve().parents[1] / "sdk/src/pidailey_workflow/monitoring.py"
+    import runpy
+    try:
+        monitored = runpy.run_path(str(path))["monitored"]
+    except (OSError, ImportError, KeyError, SyntaxError):
+        return main()
+    return monitored(main, "Video controller", "PIDAILEY_PIPELINE_SENTRY_DSN")
+
+
+if __name__ == "__main__": sys.exit(_entrypoint())
