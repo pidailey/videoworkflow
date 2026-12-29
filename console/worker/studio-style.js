@@ -3,6 +3,7 @@ import {assignmentLayoutCss} from './assignment-layout.js';
 import {activityLayoutCss} from './activity-layout.js';
 import {creatorBadgeCss} from './creator-badge.js';
 import {runLifecycleCss} from './run-lifecycle-ui.js';
+import {pipelineDeskCss} from './pipeline-ui.js';
 const css=`
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#000;--panel:#101010;--panel2:#181818;--line:#383838;--text:#fff;--muted:#b8b8b8;--accent:#c1c1c1;--blue:#b7b7b7;--warn:#bcbcbc;--red:#acacac;--radius:7px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -573,13 +574,6 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .pipeline-folder>button>.nav-chevron{flex:none}
 #workflow-shell .pipeline-folder summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:760px),(pointer:coarse){#workflow-shell .nav button,#workflow-shell .pipeline-folder[open]>button,#workflow-shell .pipeline-folder summary{min-height:44px}}
-.universal-view{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px;width:100%}
-.universal-form{display:grid;gap:12px}.universal-form label,.universal-label{display:grid;gap:5px;width:100%;min-width:0}
-.universal-form input,.universal-form textarea,.universal-stage textarea{width:100%;font:inherit;color:var(--text);background:#121212;border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
-.universal-stage{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0;min-width:0}
-.universal-agent-mark{display:inline-flex;align-items:center;gap:5px;vertical-align:middle}.universal-agent-mark img{object-fit:contain;flex:none;width:24px;height:24px}
-.universal-stage>div{min-width:0;overflow-wrap:anywhere}.universal-stage select{max-width:50%;min-width:100px}.universal-stage.control{flex-wrap:wrap;align-items:flex-start}.universal-stage.control label{display:grid;gap:6px;width:100%}
-@media(max-width:760px){.universal-stage{align-items:flex-start}.universal-stage select{max-width:50%}}
 
 /* Console workflow chooser; matches the real Portal drawer and fresh-entry landing. */
 /* Right-side workflow chooser; same modal surface and motion rhythm as left navigation. */
@@ -623,13 +617,12 @@ body{background:var(--bg);color:var(--text)}
 @media(max-width:760px){#workflow-shell .workflow-start{margin-left:0;margin-top:2px;padding:0 0 28px}}
 
 #workflow-shell .top .framework-heading{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px;letter-spacing:.02em}
-.universal-report-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--bg)}
 
 /* Selected list buttons retain the inspector affordance; all row styling is shared. */
 #workflow-shell .flowlist button.activity-layout-row{width:100%;min-height:50px;text-align:left;cursor:pointer}
 #workflow-shell .flowlist button.activity-layout-row.selected{background:#383838;border-color:#525252}
 #workflow-shell .activity-list-legend .dot{background:#ffdf43}#workflow-shell .activity-list-legend .dot.done{background:#64cf93}#workflow-shell .activity-list-legend .dot.blocked{background:#f08a8a}
 #workflow-shell .activity-layout-actions{display:grid;gap:8px;min-width:0}
-`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss;
+`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+pipelineDeskCss;
 
 export {css};
