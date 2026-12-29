@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {discoverDriveIdentities,provisionDriveEnrollment,keyMetadata} from '../worker/drive-provider.js';
-import {syncWorkflowDriveEnrollments,pruneVerifiedEnrollmentJournals} from '../../console/worker/workflow-drive-enrollments.js';
+import {syncWorkflowDriveEnrollments,pruneVerifiedEnrollmentJournals,reconcileRegisteredWorkflowOwnerRoles} from '../../console/worker/workflow-drive-enrollments.js';
 import {workflowKeyGrant,verifyWorkflowKey,resolveWorkflowKey,workflowKeyRebind,portalSessionGrant} from '../../console/worker/workflow-key-auth.js';
 import {reconcileWorkflowOwnerRoles} from '../../console/worker/workflow-owner-role-install.js';
 import {resolveKey,begin,verify as verifyOtp,currentAccount,readCookie,sessionHash} from '../worker/auth.js';
@@ -154,7 +154,7 @@ for(const role of ['read_only','full']){
  f.p.prepare("UPDATE portal_drive_enrollments SET status='registered' WHERE email=?").run(email);
  const roster={authConfig:config,identities:[{email,profile}]};assert.equal(await reconcileWorkflowOwnerRoles(f.cenv,roster),0,'prior pending account must not grant without its exact verified connection migration');
  const response=await portalUserAdmin(new Request(f.origin+'/api/users',{method:'POST',headers:{origin:f.origin}}),f.pdb,f.auth,{action:'approve',id:member,revision:1,confirmed:true,access:'read_only'});assert.equal(response.status,200);
- assert.equal(await reconcileWorkflowOwnerRoles(f.cenv,roster),1);assert.equal(f.c.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(profile).mode,'read_only');f.close();
+ const roleRun=await reconcileRegisteredWorkflowOwnerRoles({...f.cenv,WORKFLOW_DRIVE_PROVIDER:{discoverDriveIdentities:()=>{throw Error('must not scan enrollment roster')}}});assert.equal(roleRun.applied,1);assert.equal(f.c.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(profile).mode,'read_only');f.close();
 }
 {
  const f=await fixture(true);await f.approve('full');

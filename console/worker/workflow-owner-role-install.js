@@ -42,20 +42,25 @@ async function finishInstallation(env,record){
  else await env.DB.prepare('INSERT OR IGNORE INTO workflow_owner_role_reverts VALUES(?,?)').bind(record.id,new Date().toISOString()).run();
  return confirmed;
 }
-export async function reconcileWorkflowOwnerRoles(env,roster){
+export async function reconcileWorkflowOwnerRoles(env,roster,scope=null){
  if(!env.DB||!env.WORKFLOW_DB||!Array.isArray(roster?.identities))return 0;
  // Reconcile any previously interrupted cross-D1 post-check before new
  // decisions. The exact timestamp guard prevents reverting a newer change.
- const uncertain=(await env.DB.prepare("SELECT i.* FROM workflow_owner_role_installations i WHERE i.outcome='applied' AND NOT EXISTS(SELECT 1 FROM workflow_owner_role_confirmations c WHERE c.installation_id=i.id) AND NOT EXISTS(SELECT 1 FROM workflow_owner_role_reverts r WHERE r.installation_id=i.id) ORDER BY i.installed_at LIMIT 4").all()).results;
- for(const row of uncertain)await finishInstallation(env,row);
+ const guard=scope?.guard|| (async()=>true);
+ if(scope?.targetOnly&&roster.identities.length!==1)return 0;
+ if(!await guard())return 0;
+ const uncertainQuery="SELECT i.* FROM workflow_owner_role_installations i WHERE i.outcome='applied' AND NOT EXISTS(SELECT 1 FROM workflow_owner_role_confirmations c WHERE c.installation_id=i.id) AND NOT EXISTS(SELECT 1 FROM workflow_owner_role_reverts r WHERE r.installation_id=i.id)"+(scope?.targetOnly?" AND i.email=?":"")+(scope?.manualOnly?" AND i.authorization_source='manual_owner'":"")+" ORDER BY i.installed_at LIMIT 4";
+ const uncertainStmt=env.DB.prepare(uncertainQuery);
+ const uncertain=(await (scope?.targetOnly?uncertainStmt.bind(roster.identities[0].email):uncertainStmt).all()).results;
+ for(const row of uncertain){if(!await guard())return 0;await finishInstallation(env,row)}
  const ownerEmail=workflowOwnerEmail(env);if(!ownerEmail)return 0;
  const owner=await verifiedOwner(env);
  let applied=0,checked=0;
  // Current exact dedicated roster only, max 12 connections and four actual
  // previously unprocessed approvals per cron. No stale/disconnected grant.
  for(const identity of roster.identities){
-  if(checked>=4)break;if(identity.email===ownerEmail)continue;
-  const decision=await intent(env.WORKFLOW_DB,identity.email,owner,roster);if(!decision)continue;
+  if(checked>=4||!await guard())break;if(identity.email===ownerEmail)continue;
+  const decision=await intent(env.WORKFLOW_DB,identity.email,owner,roster);if(!decision||scope?.manualOnly&&decision.source!=='manual_owner')continue;
   const {kind,source,action,account}=decision,id=(source==='provider_connection'?'connection':kind)+':'+action.id;
   if(await env.DB.prepare('SELECT 1 AS seen FROM workflow_owner_role_installations WHERE id=?').bind(id).first())continue;
   checked++;
@@ -63,7 +68,7 @@ export async function reconcileWorkflowOwnerRoles(env,roster){
   if(key.length!==1)continue;const k=key[0],grant=await workflowKeyGrant(env,{profile:k.profile,email:k.email,keyCreated:k.created});
   if(!grant||account&&(account.drive_profile!==k.profile||account.owner_ref!==grant.ownerRef))continue;
   const currentOwner=source==='provider_connection'?null:await verifiedOwner(env),latest=await intent(env.WORKFLOW_DB,k.email,currentOwner,roster);
-  if(!latest||latest.kind!==kind||latest.source!==source||latest.action.id!==action.id||latest.action.to_access!==action.to_access)continue;
+  if(!latest||latest.kind!==kind||latest.source!==source||latest.action.id!==action.id||latest.action.to_access!==action.to_access||!await guard())continue;
   const stamp=new Date().toISOString();
   // The exact immutable decision is consumed once. A newer or non-None
   // Console grant is recorded as preserved, never overwritten or replayed.

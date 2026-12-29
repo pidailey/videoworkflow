@@ -53,8 +53,7 @@ Direct Cloudflare metadata reads are optional and must be constrained to
 the configured account. Check authenticated API and provider health before
 claiming a source is available. See [sync and access documentation](../docs/console-sync.md).
 
-Drive accounts are automatically onboarded by the authorized reconciliation
-coordinator. It runs `scripts/drive_onboarding.py` within the Composio
+Dedicated Workflow Drive enrollment retains its existing reconciliation before webhook readiness. Once established, verified activation events and bounded event retries replace the enrollment sweep even if the webhook is temporarily unavailable. Membership checks remain separate; see [sync and access documentation](../docs/console-sync.md). Legacy Console Drive accounts retain the authorized reconciliation coordinator. It runs `scripts/drive_onboarding.py` within the Composio
 workbench with a fresh private active account roster and verified D1 selectors.
 Key replacement is owner-confirmed for an explicit profile. The coordinator
 runs `scripts/drive_rotation.py` inside the same workbench to process pending

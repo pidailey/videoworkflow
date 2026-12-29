@@ -13,6 +13,7 @@ import {applyRoster} from '../../console/worker/studio.js';
 await import('./test-auth-retries.mjs');
 await import('./test-drive-enrollments.mjs');
 await import('./test-drive-provisioning.mjs');
+await import('./test-composio-drive-webhook.mjs');
 await import('./test-key-registration.mjs');
 const origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev';
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{let out=[];for(let s of stmts)out.push(s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}

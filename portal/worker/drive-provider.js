@@ -5,6 +5,8 @@ import {WorkerEntrypoint} from 'cloudflare:workers';
 import {createHash,randomBytes} from 'node:crypto';
 import {driveProviderCredentials} from './drive-provider-config.js';
 import {workflowOwnerEmail} from './portal-user-admin.js';
+import {connectionDigest} from './composio-drive-webhook.js';
+import {driveHookStatus,bootstrapDriveHook,runDriveWake} from './drive-hook-runtime.js';
 const ORIGIN='https://backend.composio.dev';
 const PID=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
 const DRIVE_ID=/^[-_A-Za-z0-9]{1,180}$/;
@@ -303,7 +305,39 @@ export async function provisionDriveEnrollment(env,requestedId,fetcher=fetch){
   await db.prepare('UPDATE portal_drive_provisioning SET lease_token=NULL,lease_until=? WHERE enrollment_id=? AND lease_token=?').bind(uncertain?epoch()+180:0,enrollment.id,lease).run();
  }
 }
+// The signed hook only carries an opaque target. Re-read the complete exact
+// dedicated private active roster before identifying an independently verified
+// email. Missing target in a successful complete roster is terminal.
+export async function discoverDriveHookTarget(env,target,fetcher=fetch){
+ const creds=driveProviderCredentials(env);
+ if(!creds?.dedicated||typeof target!=='string'||!/^[a-f0-9]{64}$/.test(target)||!(await driveHookStatus(env)).ready)throw denied();
+ const accounts=await listDriveAccounts(env,fetcher);
+ const matching=(await Promise.all(accounts.map(async a=>({a,digest:await connectionDigest(a.id)})))).filter(x=>x.digest===target);
+ if(matching.length>1)throw denied();
+ if(!matching.length)return {configured:true,authConfig:creds.config,identities:[]};
+ // Preserve the existing duplicate-email fail-closed contract against all
+ // active accounts, not merely the matching transport alias.
+ const verified=await Promise.all(accounts.map(async a=>{const about=await invoke(env,a,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher),mail=String(about.user?.emailAddress||'').trim().toLowerCase();if(!email(mail))throw denied();return {profile:a.word_id,email:mail}}));
+ if(new Set(verified.map(x=>x.email)).size!==verified.length)throw denied();
+ const identities=verified.filter(x=>x.profile===matching[0].a.word_id);
+ if(identities.length!==1)throw denied();
+ return {configured:true,authConfig:creds.config,identities};
+}
+// The live dedicated project must independently resolve its existing private
+// owner before any subscription creation or recovery. A mismatched API key,
+// config or provider user cannot authorize a webhook registration.
+export async function bootstrapDriveEnrollmentHook(env,fetcher=fetch){
+ return bootstrapDriveHook(env,fetcher,async config=>{
+  const owner=workflowOwnerEmail(env);if(!owner)return false;
+  const roster=await discoverDriveIdentities(env,fetcher);
+  return roster.configured===true&&roster.authConfig===config.authConfig&&roster.identities.filter(x=>x.email===owner).length===1;
+ });
+}
 export class WorkflowDriveProvider extends WorkerEntrypoint {
+ async driveHookStatus(){return driveHookStatus(this.env)}
+ async bootstrapDriveHook(){return bootstrapDriveEnrollmentHook(this.env)}
+ async drainDriveWake(){return runDriveWake(this.env)}
+ async discoverDriveHookTarget(target){return discoverDriveHookTarget(this.env,target)}
  async providerStatus(){try{return {configured:configured(this.env),privateAccounts:(await listDriveAccounts(this.env)).length}}catch{return {configured:false,privateAccounts:0}}}
  async listDriveAccounts(){return listDriveAccounts(this.env)}
  async discoverDriveIdentities(){return discoverDriveIdentities(this.env)}

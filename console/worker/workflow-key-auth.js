@@ -59,6 +59,19 @@ export async function refreshWorkflowKeyMembership(env,readMetadata=readWorkflow
  await recordMembership(env,rows,metadata,observedAt);
  return {status:'ok',registered:rows.length,connected:metadata.length};
 }
+// Event-scoped membership recheck for a single live connected email. It
+// verifies the existing exact root/key rather than discovering or enrolling
+// unrelated accounts. Alias changes never create replacement credentials.
+export async function refreshWorkflowKeyMembershipForIdentity(env,identity,readMetadata=readWorkflowKeyMetadata){
+ if(!env.DB||!usesMembership(env)||!validEmail(identity?.email)||!validProfile(identity?.profile))return {status:'disabled'};
+ const observedAt=Date.now(),rows=(await registrationRows(env)).filter(x=>x.email===identity.email);
+ if(!rows.length)return {status:'absent'};
+ if(rows.length!==1)throw Error('Ambiguous registered identity');
+ const metadata=await readMetadata(env,rows);
+ if(!validMetadata(rows,metadata))throw Error('Unverified Drive metadata observation');
+ await recordMembership(env,rows,metadata,observedAt);
+ return {status:metadata.length===1?'connected':'disconnected'};
+}
 // Private named service binding: checksum selection returns no key/verifier
 // and never authenticates by checksum, even if SHA-256 is available. The
 // exact legacy per-email PBKDF2 remains on the client, avoiding Worker limits.
