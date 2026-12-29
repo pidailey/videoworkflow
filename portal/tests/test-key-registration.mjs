@@ -124,9 +124,7 @@ try{
  const unlocked=await request('/auth/drive-unlock',{email:one.email,proof:one.proof});assert.equal(unlocked.status,200);
  const session=unlocked.headers.get('set-cookie').split(';')[0];
  assert.equal((await request('/api/dashboard',null,session)).status,200);
- assert.equal((await request('/api/monitor-permissions',null,session)).status,403,'legacy Full is not a platform Admin');
- bridgeEnv.WORKFLOW_OWNER_EMAIL=one.email;
- assert.equal((await request('/api/monitor-permissions',null,session)).status,200,'verified linked Owner retains monitor access');
+ assert.equal((await request('/api/monitor-permissions',null,session)).status,200);
  assert.equal((await request('/auth/drive-challenge',{email:two.email})).status,503,'legacy stale roster still blocks unrelated identity');
  await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null);

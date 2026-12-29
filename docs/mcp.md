@@ -1,15 +1,5 @@
 # Running without a persistent checkout (Composio MCP)
 
-## Choose the right workspace
-
-Verified humans use the hosted platform or [Python SDK](../sdk/README.md) for account-scoped services, private files, schedules and approvals. An SDK session is not an agent identity. A platform Admin can inspect technical configuration; only the verified Owner appoints Admins. Neither privilege makes someone the creator of another person's run.
-
-The installed Pidailey Studio connector's run-status and assignments views are read-only. Seeing an assignment via MCP or receiving a link does not claim a stage, execute a model, upload media or authorize publication. For an external agent, the assigned run, step, current revision, private scoped input and a supported, authenticated controller are all required. If no write-capable adapter has been configured for that agent, hand off manually rather than recording a successful dispatch. Built-in [service jobs](platform-services.md) are separate from production runs: a completed JSON transform is not a completed production stage.
-
-Use [private workspace files](platform-files.md) for explicitly shared human workspace documents. Do not substitute them for Video's owner-bound Drive artifact transport, expose a project folder, or grant a general agent access to every stage. Read only the assigned packet and the evidence that packet requires. Preserve the actual revision and validation result in the existing run log.
-
-## Native controller
-
 Use the approved Composio GitHub account and exact repo; re-fetch live state and registry on every state-dependent reply/change. Pin reads to one commit. Keep full evidence in the execution sandbox; avoid echoing private source, credentials, raw logs or base64.
 
 Use the controller for evidence-bound state mutations. Steps start Unassigned; [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md) requires an explicit canonical assignment through the trusted publisher or genuine separate capability receipt. A durable manual_external assignment is a handoff to the selected chat; re-fetch and claim only when its gates/evidence are ready. It does not authorize automatic dispatch. The automated provider issuer is unconfigured; no fake receipts, defaults or direct hand-editing.

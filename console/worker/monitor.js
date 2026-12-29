@@ -19,21 +19,11 @@ export const MONITOR_QUEUE_GUARD="EXISTS(SELECT 1 "+MONITOR_SESSION_FROM+' '+MON
 // Internal actors are constructed only after cookie/bearer authentication.
 export function technicalGuard(actor,write=false){
  if(actor?.scope==='owner')return "EXISTS(SELECT 1 FROM owner_sessions WHERE id=? AND expires>?)";
- if(actor?.scope==='drive'&&actor.platformSnapshot){
-  const p=actor.platformSnapshot;
-  if(p.platform_role!=='admin'&&p.platform_role!=='owner')return '0';
-  return "EXISTS(SELECT 1 "+MONITOR_SESSION_FROM+' '+MONITOR_SESSION_WHERE+" AND s.profile=? AND s.email=? AND k.folder_id=? AND k.created=? AND m.updated=? AND m.mode=?"+(p.platform_role==='admin'?" AND EXISTS(SELECT 1 FROM platform_admin_grants g WHERE g.account_id=? AND g.owner_ref=? AND g.profile=s.profile AND g.email=s.email AND g.folder_id=k.folder_id AND g.enabled=1 AND g.revision=? AND g.account_revision=?)":" AND m.mode='full'")+")";
- }
  if(actor?.scope==='drive')return write?(typeof actor.roleUpdated==='string'?MONITOR_QUEUE_GUARD.slice(0,-1)+" AND m.updated=?)":MONITOR_QUEUE_GUARD):"EXISTS(SELECT 1 "+MONITOR_SESSION_FROM+' '+MONITOR_SESSION_WHERE+" AND m.mode IN ('full','read_only')"+(typeof actor.roleUpdated==='string'?' AND m.updated=?':'')+')';
  throw Error('Technical actor required');
 }
 export function technicalBindings(actor,bounds){
  if(actor?.scope==='owner')return [actor.id,Math.floor(Date.now()/1000)];
- if(actor?.scope==='drive'&&actor.platformSnapshot){
-  const p=actor.platformSnapshot;
-  if(p.platform_role!=='admin'&&p.platform_role!=='owner')return [];
-  return [...monitorSessionBindings(actor.id,bounds),p.account.drive_profile,p.account.email,p.folder,p.generation,actor.roleUpdated,actor.workflowRole,...(p.platform_role==='admin'?[p.account.id,p.account.owner_ref,p.grantRevision,p.account.revision]:[])];
- }
  if(actor?.scope==='drive')return [...monitorSessionBindings(actor.id,bounds),...(typeof actor.roleUpdated==='string'?[actor.roleUpdated]:[])];
  throw Error('Technical actor required');
 }

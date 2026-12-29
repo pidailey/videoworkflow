@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pidailey"
-version = "1.5.7"
-description = "Pidailey workspace SDK and terminal for services, files and production workflows"
+version = "1.5.6"
+description = "Pidailey Workflow SDK and interactive terminal app"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["keyring>=25,<26"]

@@ -130,14 +130,6 @@ jobs:
         run: node --test console/scripts/test-scoped-poll.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
-      - name: Private platform services, files and role boundary
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: |
-          node --experimental-sqlite portal/tests/test-platform-services.mjs
-          node --import ./console/scripts/test-workers-runtime.mjs --experimental-sqlite portal/tests/test-platform-service-entry.mjs
-          node --experimental-sqlite portal/tests/test-platform-files.mjs
-          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-platform-models.mjs
-          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-platform-roles.mjs
       - name: Universal canonical backend lifecycle and access isolation
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
         run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-universal-pipelines.mjs

@@ -1,7 +1,7 @@
-# Pidailey Python SDK
+# Pidailey Workflow Python package
 
 Created by **Subhajit Maji**. A Python 3.10+ SDK and interactive terminal
-interface for Pidailey workspace services, files and production workflows. The package never grants access
+interface for the existing Workflow website. The package never grants access
 itself; account registration and current access levels are evaluated on the server.
 
 ## Install
@@ -36,41 +36,9 @@ release with `python -m pip show pidailey` or `python -m pidailey_workflow versi
 `pidailey readiness` checks live sign-in availability without sending email.
 
 From the root of an exact reviewed source checkout, use
-`python -m pip install --upgrade ./sdk`. Source version 1.5.7 adds platform
-services, background triggers, private files and server-issued roles alongside the existing workflows. Use the public install only after its
+`python -m pip install --upgrade ./sdk`. Source version 1.5.6 supports 15 Workflow
+frameworks and the E-commerce module. Use the public install only after its
 matching release is verified.
-
-## Everyday commands
-
-| Goal | Command |
-|---|---|
-| See what can run without an AI API | `pidailey services` |
-| Count sample text in a private job | `pidailey services run text.stats --text "Hello world" --request-id sample-count-01` |
-| Read a job's actual result | `pidailey jobs show JOB_ID` |
-| Run an approved graph from JSON | `pidailey jobs create job.json --request-id graph-sample-01` |
-| List your schedules and webhooks | `pidailey triggers` |
-| Upload a small private file | `pidailey files upload notes.txt --collection Research` |
-| Download without overwriting | `pidailey files download FILE_ID new-copy.txt` |
-| Review a file's private recipients | `pidailey files recipients FILE_ID` |
-
-Use `--input-file` instead of `--text` for private data: it reads one JSON value without putting your content in shell history. Each submit prints a request ID. If the answer is lost, retry the **same** definition and ID, rather than creating a duplicate. Inspect `job.status` and the actual output, not the HTTP code alone. For example, with an already signed-in `WorkflowClient`:
-
-```python
-submission = client.run_service("text.stats", "Hello world", idempotency_key="sample-count-01")
-job = submission["job"]
-if job["status"] == "completed":
-    print(job["output"])  # {'words': 2, 'characters': 11, 'lines': 1}
-```
-
-Use `pidailey jobs approve JOB_ID STEP REVISION` only after reviewing a waiting step. Use `pidailey triggers create daily_utc job.json` for a midnight UTC schedule, or `pidailey triggers create webhook job.json --signing-key-out NEW_FILE` for a private signed webhook. The key goes only into a new private file on your computer, not command output. Its replay cannot display the key again. Repeated runs require the configured server timer or sender, not an open terminal. [Job definitions, limits and triggers](../docs/platform-services.md).
-
-Private Files accept 1 byte–1 MiB. `pidailey files share FILE_ID REVISION` asks you to confirm the verified recipient; `unshare` revokes only that recipient. An unavailable storage provider is not silently replaced. [Files and storage policy](../docs/platform-files.md). This area is separate from Video's private Drive handoffs.
-
-**Access:** A verified User can use their own workspace; reads and writes still honor the underlying account grant. Admin and Owner can see technical resources; only the verified Owner can manage Admin appointments via `pidailey admins`. Full workflow access alone does not confer a platform role. No management role grants ownership of another user's run or makes a human session an agent.
-
-**Optional models:** No model key is needed to run built-in services. On an owner-authorized computer with a supported, preinstalled Ollama model, use `pidailey local-model status MODEL FULL_DIGEST`. `local-model generate` asks before local execution and accepts a private UTF-8 `--prompt-file`. It does not install models, invoke a hosted fallback or forward a Portal credential to the local runtime.
-
-For a hosted request, an authorized Admin or Owner can run `pidailey byok-model generate PROVIDER MODEL --prompt-file prompt.txt`. The CLI names the provider, model and potential charge before sending. Supply your own key through a private process secret: `PIDAILEY_BYOK_OPENAI_KEY`, `PIDAILEY_BYOK_ANTHROPIC_KEY` or `PIDAILEY_BYOK_GOOGLE_KEY`. Never put the key in the prompt, a CLI argument, Git, or a shared shell history. Only the named provider receives the request. No agent tools, automatic retries or paid fallback. The Console's private references are separate from desktop keys. [Supported models and limits](../docs/ai-gateway.md).
 
 ## A friendlier terminal
 
@@ -206,7 +174,7 @@ already have reached the server; wait for email before retrying.
 - `account workspace`: approved workspace and Video run summaries.
 - `video status RUN`: one eligible run and its recorded step states.
 - `video assignments [RUN]`: recorded AI agent assignments and step states.
-- `account resources`: aggregate resource monitor for verified Admin or Owner.
+- `account resources`: authorized aggregate resource monitor (Full access only).
 - `video plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
 - `video draft FORMAT`: create/refresh your separate unassigned current Short v7, Video v8 (explicit `--route topic|reference`) or Clip v9 draft (Full; confirm).
 - `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
@@ -218,7 +186,8 @@ already have reached the server; wait for email before retrying.
 - `logout`: revoke the current server session and clear the saved credential.
 
 Read-only accounts can inspect shared runs, recorded assignments and their own
-account-scoped plan. Full workflow access adds own shadow planning and explicitly confirmed canonical manual handoffs; it does not grant monitoring or administrator rights. Technical monitoring requires an Admin or Owner capability. Only the verified registered Owner can administer portal accounts, regardless of another user's Full access. None, pending
+account-scoped plan. Full access adds the server-authorized aggregate resource
+monitor, own shadow planning and explicitly confirmed canonical manual handoffs. Only the verified registered owner can administer portal accounts, regardless of another user's Full access. None, pending
 and revoked accounts cannot access operational data. Every change requires an
 explicit selection and confirmation, fresh server role checks and the reviewed
 plan/account revision where applicable. A conflict requires refreshing and
@@ -294,10 +263,10 @@ try:
     if workspace["status"] == "approved" and workspace["access"] != "none":
         print(client.list_runs())
         print(client.assignments())
-        if workspace.get("capabilities", {}).get("view_technical") is True:
+        if workspace["access"] == "full":
             print(client.resources())
-        if workspace.get("can_admin_users") is True:
-            print(client.list_users("pending"))
+            if workspace.get("can_admin_users") is True:
+                print(client.list_users("pending"))
 finally:
     client.logout()
 ```
@@ -316,8 +285,8 @@ authoritative and independently validates roles, revision and account scope.
 For `assign_live_agent`, copy both review fields directly from the reviewed
 `assignment_plan(run)`; never guess or regenerate them.
 
-Email verification resolves the current registered account; owner overrides and revocations remain enforceable. Workspace operations use the approved Portal,
-not the private Console. Explicit optional model requests use only the selected isolated local/provider endpoint and never forward the Portal session. The SDK sends a descriptive versioned User-Agent,
+Email verification grants the current registered role; owner overrides and revocations remain enforceable. All operations use the approved portal,
+not the private Console. The SDK sends a descriptive versioned User-Agent,
 never pretending to be a browser or weakening protections. Assigned or
 claimed step status is recorded workflow state, not live model telemetry.
 

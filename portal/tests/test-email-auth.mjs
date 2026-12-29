@@ -31,9 +31,7 @@ try{
  db.prepare('INSERT INTO portal_key_account_profiles(account_id,username,updated) VALUES(?,?,?)').run(accountId,'ExistingOwner',t);
  assert.deepEqual(await (await call('/api/readiness')).json(),{authToken:true,emailCode:true});
  env.WORKFLOW_LEGACY_KEY_AUTH_ENABLED='false';assert.deepEqual(await (await call('/api/readiness')).json(),{authToken:false,emailCode:true});env.WORKFLOW_LEGACY_KEY_AUTH_ENABLED='true';
- const old=await call('/api/workspace',undefined,null,legacyCookie);assert.equal(old.status,200);const oldView=await old.json();assert.equal(oldView.access,'full');assert.equal(oldView.platform_role,'user');assert.equal(oldView.can_admin_users,false,'legacy identity without verified role RPC stays nondelegating');
- rpc.platformPrincipal=async auth=>{assert.equal(auth.id,accountId);assert.equal(auth.revision,5);assert.equal(auth.sessionHash,oldId);return {platform_role:'owner',capabilities:{use_workspace:true,view_technical:true,manage_technical:true,manage_admins:true}}};
- assert.equal((await (await call('/api/workspace',undefined,null,legacyCookie)).json()).can_admin_users,true);delete rpc.platformPrincipal;
+ const old=await call('/api/workspace',undefined,null,legacyCookie);assert.equal(old.status,200);assert.equal((await old.json()).can_admin_users,true);
  for(const bad of ['unknown@example.test','malformed','wrong@invalid'])assert.equal((await start(bad)).status,401);
  assert.equal((await start(owner.email,'192.0.2.8',{password:'must-not-be-read'})).status,401);
  assert.equal((await call('/api/auth/email/start',{email:owner.email},'192.0.2.8',null,{origin:'https://evil.example.test'})).status,403);assert.equal(mail.length,0);

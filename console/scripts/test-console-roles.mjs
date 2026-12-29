@@ -1,4 +1,3 @@
-import {platformRoleFixture} from './platform-role-fixture.mjs';
 import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -23,14 +22,13 @@ let roleSeq=0;const role=(p,mode)=>raw.prepare("INSERT INTO monitor_permissions 
 role(A,'full');role(B,'read_only');
 const call=(path,method='GET',body,who,headers={})=>worker.fetch(new Request(base+path,{method,headers:{...(method==='POST'?{origin:base,'content-type':'application/json'}:{}),...(who?{cookie:who}:{}),...headers},body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)}),env);
 const login=async(p,who)=>{const r=await call('/auth/drive-unlock','POST',{email:p.email,proof},who);assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0]};
-const fixture=platformRoleFixture(env,raw,[A,B,C],{owner:A});fixture.admin(B);
 let a=await login(A),b=await login(B),c=await login(C);
 const clear=()=>raw.prepare("DELETE FROM auth_rate WHERE id LIKE 'stepup:%'").run();
 const challenge=async(path,body,who=a)=>{clear();return call('/api/security/step-up/challenge','POST',{action:path,payloadHash:await hash(JSON.stringify(body))},who)};
 const step=async(path,body,who=a)=>{const r=await challenge(path,body,who);assert.equal(r.status,200);return (await r.json()).challenge};
 const finish=(path,body,code,who=a,derived=proof)=>call(path,'POST',body,who,{'X-Console-Step-Up':code,'X-Console-Step-Up-Proof':derived});
 // Portal approval is Full-role only, regardless of verified Console login mechanism.
-assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status,200,'sole verified linked Owner');
+assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status,403);
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,b)).status,403);
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,master)).status,403,'unlinked master is not Workflow owner proof');
 const dashboard=async(who,profile)=>{const r=await call('/api/dashboard'+(profile?'?profile='+profile:''),'GET',undefined,who);assert.equal(r.status,200);return r.json()};
@@ -42,7 +40,7 @@ for(const [who,mode] of [[master,'full'],[a,'full'],[b,'read_only'],[c,'none']])
 assert.equal((await dashboard(a,B.id)).account,B.id);
 assert.equal((await dashboard(a,B.id)).actorProfile,A.id);
 for(const [who,profile,file] of [[b,B.id,'private-b'],[c,C.id,'none-c']]){
- const d=await dashboard(who,A.id);assert.equal(d.account,profile);assert.equal(d.actorProfile,profile);assert.equal(d.drive.files[0].name,file);assert.equal(d.profiles.length,1);assert(!JSON.stringify(d).includes('@'));if(who===c)assert.equal(d.workspace,null);else assert.equal(d.workspace.runs[0].run,run.run);
+ const d=await dashboard(who,A.id);assert.equal(d.account,profile);assert.equal(d.actorProfile,profile);assert.equal(d.drive.files[0].name,file);assert.equal(d.profiles.length,1);assert(!JSON.stringify(d).includes('@'));assert.equal(d.workspace.runs[0].run,run.run);
 }
 for(const path of ['/api/cloudflare-stats','/api/reliability','/api/native-sync','/api/monitor-permissions','/api/drive-key/lifecycle','/api/discord/notifications']){
  assert.equal((await call(path,'GET',undefined,b)).status,200);assert.equal((await call(path,'GET',undefined,c)).status,403);

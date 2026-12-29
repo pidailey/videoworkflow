@@ -10,7 +10,6 @@ import {logoPng} from '../../console/worker/studio-assets.js';
 // These tests use the Worker entrypoint and execute actual served JavaScript
 // with synthetic responses; they do not approximate browser layout/paint.
 const origin='https://workflow.example.test';
-const adminCaps={platform_role:'admin',capabilities:{use_workspace:true,view_technical:true,manage_technical:true,manage_admins:false}},ownerCaps={platform_role:'owner',capabilities:{...adminCaps.capabilities,manage_admins:true}};
 const env={WORKFLOW_ORIGIN:origin};
 const worker=(path,options)=>portal.fetch(new Request(origin+path,options),env);
 const text=async(path,type)=>{
@@ -376,7 +375,7 @@ assert(searchIcon.children.some(el=>el.tagName==='circle')&&searchIcon.children.
 search.value='no-matching-value';search.oninput();assert.match(n['workspace-content'].textContent,/No matching runs/);assert(!n['workspace-content'].textContent.includes('sample-run'));
 search.value='sample';search.oninput();assert.match(n['workspace-content'].textContent,/sample-run/);
 assert.match(n['workspace-content'].textContent,/Gemini/);
-assert.match(n['workspace-content'].textContent,/User/);
+assert.match(n['workspace-content'].textContent,/Read-only/);
 assert(!h.requests.some(([p])=>p==='/api/resources'),'read-only never fetches resource data');
 
 assert.equal(n['workspace-tools'].hidden,false);
@@ -443,19 +442,19 @@ statusSelect.value='done';statusSelect.onchange();assert.match(n['workspace-cont
 const run={name:'role-test',steps:[{id:'assignment-1',state:'claimed',agent:'Claude'},{id:'assignment-2',state:'ready',agent:'PRIVATE_AGENT'}]};
 h.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test',runs:[run]}});
 await h.open('refresh');assert.match(n['workspace-content'].textContent,/No Workflow access/);assert(!n['workspace-content'].textContent.includes('role-test'));
-await h.open('nav-account');assert.match(n['workspace-content'].textContent,/User/);
-h.setWorkspace({status:200,json:{...adminCaps,status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
+await h.open('nav-account');assert.match(n['workspace-content'].textContent,/None/);
+h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
 h.setResources({status:200,json:{status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:6,today:{requests:812,errors:null}},d1:{count:2,storageBytes:0},secret:'PRIVATE_RESOURCE'}});
 await h.open('nav-overview');await h.open('refresh');
 let roleText=n['workspace-content'].textContent;
-for(const s of ['Admin','Cloudflare resource usage','812','Unavailable','0 bytes','Step outcomes','Historical time-series is not available'])assert(roleText.includes(s),s);
+for(const s of ['Full access','Cloudflare resource usage','812','Unavailable','0 bytes','Step outcomes','Historical time-series is not available'])assert(roleText.includes(s),s);
 for(const s of ['PRIVATE_RESOURCE','PRIVATE_AGENT'])assert(!roleText.includes(s),s);
 assert(h.requests.some(([p])=>p==='/api/resources'));
 // Verified dashboard cards: incomplete, zero and real aggregate data.
 const metric=(label)=>find(n['workspace-content'],el=>el.className==='stat'&&el.children[0]?.textContent===label);
 assert.equal(metric('Errors today (UTC)').dataset.tone,'unknown');
 assert(!find(n['workspace-content'],el=>el.getAttribute('aria-label')?.startsWith('Aggregate request outcomes:')));
-h.setWorkspace({status:200,json:{...adminCaps,status:'approved',access:'full',email:'fixture@example.test',runs:[{name:'truthful-states',format:'short',steps:[{id:'02-voiceover',state:'claimed',agent:'ChatGPT'},{id:'ready',state:'ready'},{id:'01-reference',state:'pending',agent:'Gemini'},{id:'failed',state:'failed'},{id:'skipped',state:'skipped'},{id:'done',state:'done'}]}]}});
+h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[{name:'truthful-states',format:'short',steps:[{id:'02-voiceover',state:'claimed',agent:'ChatGPT'},{id:'ready',state:'ready'},{id:'01-reference',state:'pending',agent:'Gemini'},{id:'failed',state:'failed'},{id:'skipped',state:'skipped'},{id:'done',state:'done'}]}]}});
 h.setResources({status:200,json:{status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:6,today:{requests:10,errors:2},last24h:{requests:0,errors:0}},d1:{count:2,storageBytes:0}}});
 await h.open('nav-overview');await h.open('refresh');
 assert(find(n['workspace-content'],el=>el.getAttribute('aria-label')==='done: 1, active: 1, blocked: 1, other: 3'));
@@ -467,7 +466,7 @@ await h.open('nav-runs');let searchStates=find(n['workspace-content'],e=>e.type=
 await h.open('nav-overview');
 h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[run]}});
 await h.open('refresh');assert(!n['workspace-content'].textContent.includes('812'));assert(!n['workspace-content'].textContent.includes('Cloudflare resource usage'));
-h.setWorkspace({status:200,json:{...adminCaps,status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
+h.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});
 h.setResources({status:403,json:{error:'denied'}});await h.open('refresh');
 assert.match(n['workspace-content'].textContent,/Access changed/);assert(!n['workspace-content'].textContent.includes('role-test'));
 h.setResources({status:200,json:{status:'pending'}});await h.open('refresh');assert.match(n['workspace-content'].textContent,/Waiting for a verified resource report/);
@@ -621,7 +620,7 @@ const adminArea=fullUsers.nodes['workspace-content'];
 assert(fullUsers.nodes['nav-users'].hidden);
 assert(!fullUsers.requests.some(([p])=>p.startsWith('/api/users')));
 fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'other@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden,'Full nonowner does not see Users');const noAdminRead=fullUsers.requests.length;await fullUsers.open('nav-users');assert.equal(fullUsers.requests.length,noAdminRead);
-fullUsers.setWorkspace({status:200,json:{...ownerCaps,status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});
 await fullUsers.open('refresh');assert(!fullUsers.nodes['nav-users'].hidden);
 fullUsers.setUsers({status:200,json:{accounts:[member],next:null,pendingCount:0}});
 await fullUsers.open('nav-users');await flush();
@@ -656,7 +655,7 @@ await byText(adminArea,'Confirm revocation').onclick();await flush();
 assert.deepEqual(JSON.parse(fullUsers.requests.filter(([p])=>p==='/api/users').at(-1)[1].body),{id:member.id,revision:2,action:'revoke',confirmed:true});
 const restore=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');restore.value='full';restore.onchange();byText(adminArea,'Restore access').onclick();assert(byText(adminArea,'Confirm restoration'));byText(adminArea,'Cancel').onclick();
 for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'owner@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
-fullUsers.setWorkspace({status:200,json:{...ownerCaps,status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
 console.log('PASS: verified-owner-only Users visibility, automatic onboarding, explicit role changes and revocation, CAS conflict, downgrade and late logout response privacy');
 
 
@@ -723,7 +722,7 @@ console.log('PASS: staged multiple roles with one POST, verified exact revision,
 // hidden account-menu image is loaded only upon actual menu use.
 {
  const ui=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
- const fixture={...adminCaps,status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
+ const fixture={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
  ui.setWorkspace({status:200,json:fixture});ui.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:true}});ui.setResources({status:200,json:{status:'pending'}});
  await ui.open('refresh');await ui.open('nav-overview');await flush();const top=ui.nodes['top-avatar'],sidebar=ui.nodes['sidebar-avatar'],menu=ui.nodes['menu-avatar'];
  assert.equal(top.srcWrites,1);assert.equal(sidebar.srcWrites,1);assert.equal(sidebar.getAttribute('src'),top.getAttribute('src'));assert(!sidebar.hidden);assert.equal(menu.getAttribute('src'),null);
@@ -746,7 +745,7 @@ console.log('PASS: current visible resource cadence, idempotent avatar sources, 
 // Users pause completely offline/hidden then revalidate only scoped data.
 {
  const qa=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
- const snapshot={...ownerCaps,status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
+ const snapshot={status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});qa.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:false}});qa.setResources({status:200,json:{status:'pending'}});
  await qa.open('refresh');await qa.open('nav-overview');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
  await qa.pollAssignments();assert.equal(qa.requests.length,before,'no due visible request before deadline');

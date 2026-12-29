@@ -1,6 +1,6 @@
-# Pidailey
+# Pidailey Workflow
 
-Private workflow and service platform. [Platform architecture and operating boundaries](docs/platform.md). One workspace, 16 active pipeline domains. Video retains its production controller; the 15 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each framework has seven domain-specific views, available even before a run exists. The Workflow portal starts with no selection; use its header chevrons to choose or switch frameworks. Only the chosen workflow’s links appear. Account navigation stays global; resource/API configuration is restricted to platform Admin/Owner, and Admin delegation is restricted to the verified linked Owner. Portal and Console sign-in and framework views use the native Video dashboard’s compact, responsive visual style with directional navigation transitions. [View functions](docs/pipelines.md#framework-navigation).
+One workspace, 16 active pipeline domains. Video retains its production controller; the 15 other domains use the shared [pipeline engine and catalog](docs/pipelines.md). Each framework has seven domain-specific views, available even before a run exists. The Workflow portal starts with no selection; use its header chevrons to choose or switch frameworks. Only the chosen workflow’s links appear; account, resource/API and user controls stay global. Portal and Console sign-in and framework views use the native Video dashboard’s compact, responsive visual style with directional navigation transitions. [View functions](docs/pipelines.md#framework-navigation).
 
 ## Agents: start here
 

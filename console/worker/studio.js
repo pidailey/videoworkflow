@@ -1,5 +1,3 @@
-import {platformStamp} from './platform-delegation.js';
-import {liveTechnicalSession} from './platform-role-policy.js';
 import {driveRosterBounds,technicalGuard,technicalBindings,technicalAllowed,managedDriveGuard,managedDriveFresh,driveIdentityFresh} from './monitor.js';
 import {delegatedRequestGuard,delegatedPushGuard,cancelInvalidDelegatedRequests} from './console-roles.js';
 import {eventNoticeStatement,policyReady} from './discord-notifications.js';
@@ -141,8 +139,7 @@ async function enqueue(db,req,actor,cap=null){
  const delegated=cap?.scope==='drive',g=delegated?technicalGuard(cap,true):'1=1',bindings=()=>delegated?technicalBindings(cap,driveRosterBounds()):[];
  if(delegated&&!await technicalAllowed(db,cap,driveRosterBounds(),true))return json({error:'Full access required'},403);
  if(!sameOrigin(req))return json({error:"Invalid origin"},403);
- const d=await body(req),kind=d.kind,value=compact(d.value,100),profile=d.profile||"workspace",stamp=delegated?platformStamp(cap):null;
- if(delegated&&kind==='refresh'&&!stamp)return json({error:'Current platform authorization required'},403);
+ const d=await body(req),kind=d.kind,value=compact(d.value,100),profile=d.profile||"workspace";
  if(kind==="reassign")return json({error:"Use the assignment batch Commit"},409);
  if((profile!=="workspace"&&!(await isActive(db,profile)))||!Object.hasOwn(actionTypes,kind)||!actionTypes[kind](value)||d.confirmed!==true)return json({error:"Invalid or unconfirmed request"},400);
  // The authoritative connection roster is workspace-wide and independent of
@@ -151,7 +148,7 @@ async function enqueue(db,req,actor,cap=null){
    if(profile!=="workspace"||d.run!==undefined||d.revision!==undefined)return json({error:"Account sync is workspace-only"},400);
    const id=crypto.randomUUID(),t=now();
    if(delegated)await cancelInvalidDelegatedRequests(db);
-   const inserted=await db.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created,actor_platform) SELECT ?,?,'workspace','',0,'refresh','accounts','pending',?,?,?,?,?,? WHERE "+g+" AND NOT EXISTS(SELECT 1 FROM requests WHERE actor=? AND profile='workspace' AND kind='refresh' AND value='accounts' AND status='pending')").bind(id,actor,t,t,delegated?cap.id:null,delegated?cap.roleUpdated:null,delegated?cap.keyCreated:null,stamp,...bindings(),actor).run();
+   const inserted=await db.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created) SELECT ?,?,'workspace','',0,'refresh','accounts','pending',?,?,?,?,? WHERE "+g+" AND NOT EXISTS(SELECT 1 FROM requests WHERE actor=? AND profile='workspace' AND kind='refresh' AND value='accounts' AND status='pending')").bind(id,actor,t,t,delegated?cap.id:null,delegated?cap.roleUpdated:null,delegated?cap.keyCreated:null,...bindings(),actor).run();
    if(delegated&&!await technicalAllowed(db,cap,driveRosterBounds(),true))return json({error:'Full access required'},403);
    const job=await db.prepare("SELECT id,status FROM requests WHERE actor=? AND profile='workspace' AND kind='refresh' AND value='accounts' AND status='pending' ORDER BY created LIMIT 1").bind(actor).first();
    if(!job)return json({error:"Account sync request not verified"},409);
@@ -173,7 +170,7 @@ async function enqueue(db,req,actor,cap=null){
  const requestId=delegated?'delegated:'+await pushId(id+'|'+cap.id+'|'+cap.roleUpdated+'|'+(head||'')):id;
  const guard=delegated?g+" AND (?='workspace' OR EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=? AND k.email=? AND k.created=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1)) AND (?='' OR EXISTS(SELECT 1 FROM workspace WHERE id='workflow' AND updated=? AND payload=?) AND EXISTS(SELECT 1 FROM workspace g,json_each(g.payload,'$.runs') r JOIN run_lifecycle l ON l.run=? AND l.active=1 AND l.generation=? WHERE g.id='github_observation' AND json_extract(g.payload,'$.sha')=? AND julianday(json_extract(g.payload,'$.observedAt')) BETWEEN julianday('now','-70 minutes') AND julianday('now','+5 seconds') AND json_extract(r.value,'$.run')=? AND json_extract(r.value,'$.revision')=?))":g+" AND (?='workspace' OR EXISTS(SELECT 1 FROM drive_profiles WHERE id=? AND active=1))";
  const targetArgs=delegated?[profile,profile,target?.email||null,target?.created||null,run,snap?.updated||null,snap?.payload||null,run,w?.eventEpochs?.[run]||1,head,run,revision]:[profile,profile];
- const inserted=await db.prepare("INSERT OR IGNORE INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created,actor_target_email,actor_target_key_created,actor_run_epoch,actor_run_head,actor_platform) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+guard).bind(requestId,actor,profile,run,revision,kind,value,"pending",t,t,delegated?cap.id:null,delegated?cap.roleUpdated:null,delegated?cap.keyCreated:null,target?.email||null,target?.created||null,delegated&&run?(w?.eventEpochs?.[run]||1):null,head,stamp,...bindings(),...targetArgs).run();
+ const inserted=await db.prepare("INSERT OR IGNORE INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated,actor_session,actor_role_updated,actor_key_created,actor_target_email,actor_target_key_created,actor_run_epoch,actor_run_head) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+guard).bind(requestId,actor,profile,run,revision,kind,value,"pending",t,t,delegated?cap.id:null,delegated?cap.roleUpdated:null,delegated?cap.keyCreated:null,target?.email||null,target?.created||null,delegated&&run?(w?.eventEpochs?.[run]||1):null,head,...bindings(),...targetArgs).run();
  if(delegated&&!inserted.meta?.changes&&!await db.prepare('SELECT 1 FROM requests WHERE id=? AND actor_session=? AND actor_role_updated=? AND '+g).bind(requestId,cap.id,cap.roleUpdated,...bindings()).first())return json({error:'Authorization or target changed'},409);
  return json({ok:true,status:"pending",id:requestId,message:"Request recorded for the coordinator. GitHub remains authoritative."});
 }
@@ -297,7 +294,7 @@ async function deliverPush(db,env,fetcher=fetch){
  const q=await db.prepare("SELECT d.event_id,d.subscription_id,d.payload,d.attempts,s.endpoint,s.p256dh,s.auth FROM push_deliveries d JOIN push_subscriptions s ON s.id=d.subscription_id WHERE "+pushRetryDue+" ORDER BY d.next_attempt LIMIT 10").bind(t,stale).all();
  for(const p of q.results){
    const lock=await db.prepare("UPDATE push_deliveries SET status='sending',attempts=attempts+1,updated=? WHERE event_id=? AND subscription_id=? AND (status='pending' OR (status='sending' AND updated<?))").bind(t,p.event_id,p.subscription_id,stale).run();if(!lock.meta?.changes)continue;
-   const authorized=await db.prepare("SELECT s.actor FROM push_subscriptions s WHERE s.id=? AND s.active=1 AND "+delegatedPushGuard("s")).bind(p.subscription_id).first();if(!authorized||authorized.actor?.startsWith('console-delegated:')&&!await liveTechnicalSession(env,authorized.actor.slice('console-delegated:'.length))){await db.prepare("UPDATE push_deliveries SET status='failed',result='Subscription authorization changed',updated=? WHERE event_id=? AND subscription_id=? AND status='sending'").bind(now(),p.event_id,p.subscription_id).run();continue}
+   const authorized=await db.prepare("SELECT 1 FROM push_subscriptions s WHERE s.id=? AND s.active=1 AND "+delegatedPushGuard("s")).bind(p.subscription_id).first();if(!authorized){await db.prepare("UPDATE push_deliveries SET status='failed',result='Subscription authorization changed',updated=? WHERE event_id=? AND subscription_id=? AND status='sending'").bind(now(),p.event_id,p.subscription_id).run();continue}
    const result=await sendWebPush(j,p,parse(p.payload,{}),fetcher);
    if(result.ok){summary.accepted++;summary.acceptedEvents.push(p.event_id)}else{summary.failed++;summary.failedEvents.push(p.event_id)}
    const expired=[404,410].includes(result.status);if(expired)await removePush(db,p.subscription_id);

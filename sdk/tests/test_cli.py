@@ -344,29 +344,17 @@ class CLITests(unittest.TestCase):
         self.assertNotIn(OTP, out + err)
 
     def test_tty_spinner_rotates_and_clears_on_success_and_error(self):
-        import threading
+        import time
         import os
         class Terminal(io.StringIO):
-            def __init__(self):
-                super().__init__()
-                self.rotated = threading.Event()
-
             def isatty(self):
                 return True
-
-            def write(self, value):
-                size = super().write(value)
-                if "\r O         Connecting to Workflow" in value:
-                    self.rotated.set()
-                return size
         for raises in (False, True):
             out = Terminal()
             calls = []
             def request():
                 calls.append(True)
-                # The operation stays pending until the spinner actually
-                # rotates; scheduler load does not determine the expectation.
-                self.assertTrue(out.rotated.wait(5), "spinner did not render its second frame")
+                time.sleep(0.26)
                 if raises:
                     raise RequestTimeoutError("synthetic")
                 return "ok"
