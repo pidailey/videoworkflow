@@ -154,7 +154,7 @@ jobs:
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-release-packages.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
-      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-static-assets.mjs
+      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-static-assets.mjs && node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-visit-analytics.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-drive-provider-bridge.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}

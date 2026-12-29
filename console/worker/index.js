@@ -1,5 +1,6 @@
 import {managedDriveGuard,driveIdentityFresh} from './monitor.js';
 import {monitoredFetch} from './monitoring.js';
+import {visitPage,visitAsset} from './visit-analytics.js';
 // Independent hosting: one private owner access key, no third-party login.
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
@@ -1110,6 +1111,7 @@ async function handleRequest(req,env,ctx){
    const browserRedirect=directBrowserRedirect(req,env,url);if(browserRedirect)return browserRedirect;
    if(path.startsWith('/agent-icons/'))return !url.search?agentIcon(req.method,path)||json({error:'Not found'},404):json({error:'Not found'},404);
    if(path.startsWith('/auth/'))return await auth(req,env,path,false,ctx);
+   const analytics=visitAsset(req,'console',headers);if(analytics)return analytics;
    if(path==='/key.js'&&req.method==='GET')return new Response(keyJs,{headers:{...headers,'content-type':'application/javascript;charset=utf-8'}});
    if(path.startsWith('/api/service/')||['/api/sync','/api/roster'].includes(path))return denied(403);
    const h=new Headers(req.headers);for(const x of ['oai-authenticated-user-id','OAI-Sites-Authorization','Authorization','CF-Access-Jwt-Assertion','cookie'])h.delete(x);
@@ -1117,7 +1119,7 @@ async function handleRequest(req,env,ctx){
    if(req.method==='GET'&&['/icon.svg','/icon.png','/icon-512.png','/logo.png','/manifest.webmanifest','/sw.js'].includes(path))return studio.fetch(new Request(req,{headers:h}),env);
    const id=await session(req,env.DB);
    const ds=await driveSession(req,env.DB,false);
-   if(id&&ds)return req.method==='GET'&&['/','/unlock','/stats'].includes(path)?new Response(keyPage,{headers:{...headers,'content-type':'text/html;charset=utf-8'}}):denied(403);
+   if(id&&ds)return req.method==='GET'&&['/','/unlock','/stats'].includes(path)?visitPage(req,'console',keyPage,{...headers,'content-type':'text/html;charset=utf-8'}):denied(403);
    if(ds){
     const actor=await resolveConsoleActor(env.DB,'drive',ds.id);
     if(!actor)return await driveRosterFresh(env.DB)?denied():rosterUnavailable();
@@ -1170,7 +1172,7 @@ async function handleRequest(req,env,ctx){
     return denied(403);
    }
    if(!id){
-    if(req.method==='GET'&&(path==='/'||path==='/unlock'||path==='/stats'))return new Response(keyPage,{headers:{...headers,'content-type':'text/html;charset=utf-8'}});
+    if(req.method==='GET'&&(path==='/'||path==='/unlock'||path==='/stats'))return visitPage(req,'console',keyPage,{...headers,'content-type':'text/html;charset=utf-8'});
     return denied();
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};

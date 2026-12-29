@@ -3,6 +3,7 @@ import {delegatedRequestGuard,delegatedPushGuard,cancelInvalidDelegatedRequests}
 import {eventNoticeStatement,policyReady} from './discord-notifications.js';
 import {genericObservationBatch} from './generic-notice-observation.js';
 import {noticeStepLabel} from './discord-protocol.js';
+import {visitPage} from './visit-analytics.js';
 import {icon,assetBytes,iconPng,logoPng,icon512} from './studio-assets.js';
 import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
@@ -344,7 +345,7 @@ export default {async fetch(req,env,cap=null){
  if(p==="/manifest.webmanifest")return json(manifest);
  if(p==="/sw.js")return new Response(sw,{headers:{"content-type":"application/javascript","cache-control":"no-cache"}});
  if(p==="/app.js")return new Response(client+lockClient,{headers:{"content-type":"application/javascript","cache-control":"no-cache"}});
- if((p==="/"||p==="/stats")&&method==="GET"){if(!actor)return new Response(null,{status:302,headers:{location:"/signin-with-chatgpt?return_to=%2F"}});return new Response(page,{headers:{"content-type":"text/html;charset=utf-8","cache-control":"private,no-store","content-security-policy":"default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'","x-content-type-options":"nosniff"}})}
+ if((p==="/"||p==="/stats")&&method==="GET"){if(!actor)return new Response(null,{status:302,headers:{location:"/signin-with-chatgpt?return_to=%2F"}});return visitPage(req,"console",page,{"content-type":"text/html;charset=utf-8","cache-control":"private,no-store","content-security-policy":"default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'","x-content-type-options":"nosniff"})}
  if(p==="/mcp"&&method==="POST"){if(!actor)return json({error:"Not signed in"},401);return handleMcp(req,env.DB)}
  // Only an authenticated Site service caller should reach these endpoints without visitor identity.
  // Owner-private Sites dispatch validates and consumes the service credential.
