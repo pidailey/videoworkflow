@@ -48,12 +48,12 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
   return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
  });
  // The canonical graph comes from the same statusFor used by the Console.
- return {run_id:run,workflow_version:r.version,source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};
+ return {run_id:run,workflow_version:r.version,...(r.version===8?{workflow_route:r.route}:{}),source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};
 }
 export function sameLiveSource(a,b){
  // Ignore changes in observation time or expiry-derived effective display:
  // single run revision, generation, canonical content and exact head are fenced.
  if(!a||!b)return a===b;
- const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
+ const fence=x=>({run_id:x.run_id,workflow_version:x.workflow_version,...(x.workflow_version===8?{workflow_route:x.workflow_route}:{}),source_head:x.source_head,source_revision:x.source_revision,generation:x.generation,steps:x.steps.map(({effective_agent,...s})=>s)});
  return JSON.stringify(fence(a))===JSON.stringify(fence(b));
 }

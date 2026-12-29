@@ -101,7 +101,7 @@ def impact(run, changed):
             inputs = set(step["deps"]) | {i.split(":")[0] for i in step["inputs"]}
             if step["gate"]:
                 inputs.update(run.approval_reports(step["gate"]))
-            if inputs & affected and run.st(sid)["state"] != "skipped":
+            if inputs & affected:
                 affected.add(sid)
         if before == affected:
             break
@@ -143,11 +143,12 @@ def lint(root):
         path = root / "agents" / (name + ".md")
         if path.read_text() != cards.card(cfg, name):
             issues.append(f"{path.name} diverges from generator")
-    for step in cfg["steps"]:
+    specs=[*cfg["short_cycle"]["steps"],*cfg["clip_cycle"]["steps"],*(s for route in cfg["video_cycle"]["routes"].values() for s in route["steps"])]
+    for step in specs:
         title = (root / step["role_file"]).read_text().splitlines()[0]
         if step["id"] not in title:
             issues.append(f"check role heading {title}")
-    for p in [root / "AGENTS.md", *root.glob("roles/*.md"), *root.glob("skills/*/SKILL.md")]:
+    for p in [root / "AGENTS.md", *(root/s["role_file"] for s in specs), *root.glob("skills/*/SKILL.md")]:
         for n, line in enumerate(p.read_text().splitlines(), 1):
             for m in re.finditer(r"\b(must not|must|never|always) ([^.;\n]+)", line.lower()):
                 action = " ".join(m[2].split())
@@ -155,7 +156,7 @@ def lint(root):
                 src = f"{p.relative_to(root)}:{n}"
                 if (action, not key[1]) in rules:
                     issues.append(f"possible conflict {rules[action, not key[1]]} and {src}")
-                if key in rules and len(action) > 45:
+                if key in rules and rules[key].rsplit(":",1)[0]==src.rsplit(":",1)[0] and len(action)>45:
                     issues.append(f"duplicate {rules[key]} and {src}")
                 rules[key] = src
     return issues

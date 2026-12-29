@@ -18,7 +18,7 @@ const db={prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIA
 let t=1798380000;
 const worker=createWorker({time:()=>t});
 const secret='aa'.repeat(32),portalSecret='bc'.repeat(32),origin='https://orchestration.example.test',run='fixture-run',acct='portal-fixture-account-a',other='portal-fixture-account-b';
-const env={ORCHESTRATION_MODE:'shadow',ORCHESTRATION_ORIGIN:origin,ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_PORTAL_AUTH_SECRET:portalSecret,ORCHESTRATION_DB:db,BLUEPRINT_SOURCE_HEAD:'b'.repeat(40)};
+const env={ORCHESTRATION_MODE:'shadow',ORCHESTRATION_ORIGIN:origin,ORCHESTRATION_AUTH_SECRET:secret,ORCHESTRATION_PORTAL_AUTH_SECRET:portalSecret,ORCHESTRATION_DB:db,FORMATS_BLUEPRINT_SOURCE_HEAD:'b'.repeat(40)};
 function token(role,agent,opts={},forceSecret){
  const p={aud:AUDIENCE,sub:'fixture-'+role,role,account_id:acct,run_id:run,iat:t,exp:t+600,...(agent?{agent}:{}),...opts};
  const encoded=Buffer.from(JSON.stringify(p)).toString('base64url');
@@ -56,20 +56,20 @@ assert.equal((await call('GET','/v1/readiness','planner',undefined,undefined,{en
 
 // Verified Console principals have private plan-only scopes, not owner/agent authority.
 const consoleA='console-drive-'+'1'.repeat(64),consoleB='console-drive-'+'2'.repeat(64),consoleMaster='console-master-'+'3'.repeat(64);
-const consoleRun='draft-current-video';
+const consoleRun='draft-current-video-v8-topic';
 const scopedConsole=(role,account_id,run_id=consoleRun,forceSecret=secret)=>({claims:{account_id,run_id},headers:{authorization:'Bearer '+token(role,undefined,{account_id,run_id,sub:account_id},forceSecret)}});
-assert.equal((await call('POST','/v1/blueprints/current-video','planner',undefined,{},scopedConsole('planner',consoleA))).status,200);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,200);
-assert.equal((await call('POST','/v1/blueprints/current-video','viewer',undefined,{},scopedConsole('viewer',consoleA))).status,403);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleB))).status,404);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','planner',undefined,undefined,scopedConsole('planner',consoleMaster))).status,404);
-assert.equal((await call('POST','/v1/blueprints/current-video','planner',undefined,{},scopedConsole('planner',consoleMaster))).status,200);
-assert.equal((await call('GET','/v1/runs/draft-current-video/selection-receipts','planner',undefined,undefined,scopedConsole('planner',consoleA))).status,403);
-assert.equal((await call('GET','/v1/runs/draft-current-video','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,403);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','planner',undefined,undefined,scopedConsole('planner','console-drive-invalid'))).status,401);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','planner',undefined,undefined,scopedConsole('planner',consoleA,consoleRun,portalSecret))).status,401);
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','planner',undefined,undefined,{headers:{authorization:'Bearer '+token('planner',undefined,{account_id:consoleA,run_id:consoleRun,sub:consoleB},secret)}})).status,401,'Console account and subject must match');
-assert.equal((await call('GET','/v1/runs/draft-current-video/plan','viewer',undefined,undefined,{...scopedConsole('viewer',consoleA),env:{...env,ORCHESTRATION_PORTAL_AUTH_SECRET:secret}})).status,401,'equal keys cannot authorize Console planning');
+assert.equal((await call('POST','/v1/blueprints/current-video-v8-topic','planner',undefined,{},scopedConsole('planner',consoleA))).status,200);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,200);
+assert.equal((await call('POST','/v1/blueprints/current-video-v8-topic','viewer',undefined,{},scopedConsole('viewer',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','viewer',undefined,undefined,scopedConsole('viewer',consoleB))).status,404);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','planner',undefined,undefined,scopedConsole('planner',consoleMaster))).status,404);
+assert.equal((await call('POST','/v1/blueprints/current-video-v8-topic','planner',undefined,{},scopedConsole('planner',consoleMaster))).status,200);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/selection-receipts','planner',undefined,undefined,scopedConsole('planner',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic','viewer',undefined,undefined,scopedConsole('viewer',consoleA))).status,403);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','planner',undefined,undefined,scopedConsole('planner','console-drive-invalid'))).status,401);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','planner',undefined,undefined,scopedConsole('planner',consoleA,consoleRun,portalSecret))).status,401);
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','planner',undefined,undefined,{headers:{authorization:'Bearer '+token('planner',undefined,{account_id:consoleA,run_id:consoleRun,sub:consoleB},secret)}})).status,401,'Console account and subject must match');
+assert.equal((await call('GET','/v1/runs/draft-current-video-v8-topic/plan','viewer',undefined,undefined,{...scopedConsole('viewer',consoleA),env:{...env,ORCHESTRATION_PORTAL_AUTH_SECRET:secret}})).status,401,'equal keys cannot authorize Console planning');
 assert.equal((await call('POST','/v1/runs/snapshot','owner',undefined,snapshot)).status,403);
 assert.equal((await ingest({...snapshot,steps:[...initial.slice(0,1),authorized(initial[1],'Gemini',1),initial[2]]})).status,400,'dependency cannot be bypassed');
 assert.equal((await ingest({...snapshot,steps:[{...initial[0],deps:['02-hooks']},...initial.slice(1)]})).status,400,'cycle rejected');
@@ -143,16 +143,16 @@ const reselect=await choose('01-research','Gemini',2,3);assert.equal(reselect.st
 t++;snapshot={...snapshot,observed_at:t,steps:[snapshot.steps[0],authorized(snapshot.steps[1],'Gemini',3),snapshot.steps[2]]};assert.equal((await ingest(snapshot)).status,200);
 const research=(await claim('Gemini')).data.lease;assert(research);t+=301;assert.equal((await action('heartbeat',research)).status,409);assert.equal((await claim('Gemini')).data.lease,null);
 // Reserved pre-run plan is deterministic, all-unassigned, and private.
-const draftRun='draft-current-short',draftClaims={run_id:draftRun,account_id:acct};
-const beforeDraft=await call('GET','/v1/runs/draft-current-short/plan','planner',undefined,undefined,{claims:draftClaims});
+const draftRun='draft-current-short-v7',draftClaims={run_id:draftRun,account_id:acct};
+const beforeDraft=await call('GET','/v1/runs/draft-current-short-v7/plan','planner',undefined,undefined,{claims:draftClaims});
 assert.equal(beforeDraft.status,404);
-const draft=await call('POST','/v1/blueprints/current-short','planner',undefined,{}, {claims:draftClaims});
+const draft=await call('POST','/v1/blueprints/current-short-v7','planner',undefined,{}, {claims:draftClaims});
 assert.equal(draft.status,200,JSON.stringify(draft));
 assert(draft.data.layers.flatMap(x=>x.assignments).every(x=>x.planned_agent===null&&x.effective_agent===null&&x.selection_state==='unassigned'));
 assert.equal((await call('POST','/v1/jobs/claim','agent','Gemini',{run_id:draftRun},{claims:draftClaims})).status,403);
-const dbefore=await call('GET','/v1/runs/draft-current-short/plan','viewer',undefined,undefined,{claims:{...draftClaims,account_id:other}});
+const dbefore=await call('GET','/v1/runs/draft-current-short-v7/plan','viewer',undefined,undefined,{claims:{...draftClaims,account_id:other}});
 assert.equal(dbefore.status,404);
-assert.equal((await call('POST','/v1/blueprints/current-short','viewer',undefined,{}, {claims:draftClaims})).status,403);
-assert.equal((await call('POST','/v1/blueprints/current-short','planner',undefined,{head:'bad'}, {claims:draftClaims})).status,400);
-assert.deepEqual((await call('GET','/v1/runs/draft-current-short/selection-receipts','coordinator',undefined,undefined,{claims:draftClaims})).data.receipts,[]);
+assert.equal((await call('POST','/v1/blueprints/current-short-v7','viewer',undefined,{}, {claims:draftClaims})).status,403);
+assert.equal((await call('POST','/v1/blueprints/current-short-v7','planner',undefined,{head:'bad'}, {claims:draftClaims})).status,400);
+assert.deepEqual((await call('GET','/v1/runs/draft-current-short-v7/selection-receipts','coordinator',undefined,undefined,{claims:draftClaims})).data.receipts,[]);
 console.log('PASS: account-scoped unassigned defaults, no implicit readiness, private viewer/planner/owner roles, manual selection CAS and signed proof, verified capability, atomic claims, stale/expired fence, bounded retry, idempotent shadow completion, no canonical mutation or cross-account transfer');

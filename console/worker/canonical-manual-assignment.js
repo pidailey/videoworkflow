@@ -4,7 +4,7 @@ import {supportedWorkflow,workflowGraph,fixedStepAgent} from './creative-project
 import {readLivePlanSource,sameLiveSource} from './live-plan-source.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const ROSTER=['Gemini','ChatGPT','Claude','Muse'];
-const canonicalAgent=a=>a==='Muse/Subhajit'?'Muse':a;
+const canonicalAgent=a=>a;
 const safeRun=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(v)&&!v.startsWith('draft-');
 const stepId=v=>typeof v==='string'&&/^(?:0[1-9]|1[0-2])-[a-z][a-z0-9-]{0,40}$/.test(v);
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v);
@@ -97,21 +97,19 @@ async function prepare(env,source,body,account,repository){
  modeEntry(repository.runTree?.entries,'state.json',repository.state.oid);modeEntry(repository.runTree?.entries,'artifacts.json',repository.arts.oid);
  const state=parseNative(stText),arts=parseNative(artText),s=normal(state),a=normal(arts),currentWf=parseNative(currentWfText);
  const w=normal(currentWf);
- if(!supportedWorkflow(s)||w.version!==6||source.workflow_version!==s.version)fail(409);
+ if(!supportedWorkflow(s)||w.schema!=='pidailey.native.formats.v1'||source.workflow_version!==s.version||s.version===8&&source.workflow_route!==s.route)fail(409);
  const last=s.revision_log?.at(-1);
  if(s.run!==run||s.revision!==rev||!integer(rev+1)||!last||last.revision!==rev||last.state_sha256!==await hash(canonical(noLog(state)))||last.artifacts_sha256!==await hash(canonical(arts))||!Array.isArray(a.artifacts)||!Array.isArray(s.revision_log)||s.revision_log.length>100||!w.manual_assignment_policy||w.manual_assignment_policy.version!==1||w.manual_assignment_policy.require_signed_capability!==true||!Array.isArray(w.manual_assignment_policy.agents)||JSON.stringify(w.manual_assignment_policy.agents.map(canonicalAgent).sort())!==JSON.stringify([...ROSTER].sort()))fail(409);
-  const cycle=s.version===7?w.short_cycle:null;
- if(s.version===7&&(!cycle||cycle.version!==7||cycle.format!=='short'||!Array.isArray(cycle.steps)||JSON.stringify(cycle.steps.map(({id,deps,gate})=>({id,deps,gate})))!==JSON.stringify(workflowGraph('short',7))||cycle.steps.some(x=>x.agent!==fixedStepAgent(7,x.id))))fail(409);
- const wfSteps=cycle?.steps??w.steps;
- const skipIds=cycle?[]:w.formats?.[s.format]?.skip;
- if(!Object.hasOwn(w.formats||{},s.format)||!Array.isArray(wfSteps)||skipIds!==undefined&&!Array.isArray(skipIds))fail(409);
- const expectedIds=wfSteps.map(x=>x.id).filter(id=>!(skipIds||[]).includes(id));
+  const container=s.version===7?w.short_cycle:s.version===8?w.video_cycle:s.version===9?w.clip_cycle:null;
+ const cycle=s.version===8?container?.routes?.[s.route]:container;
+ if(s.version>=7&&(!container||container.version!==s.version||container.format!==s.format||!Array.isArray(cycle?.steps)||JSON.stringify(cycle.steps.map(({id,deps,gate})=>({id,deps,gate})))!==JSON.stringify(workflowGraph(s.format,s.version,s.route))||cycle.steps.some(x=>x.agent!==fixedStepAgent(s.version,x.id,s.route))))fail(409);
+ const wfSteps=cycle.steps,expectedIds=wfSteps.map(x=>x.id);
  if(new Set(expectedIds).size!==expectedIds.length||expectedIds.length!==Object.keys(s.steps||{}).length||!expectedIds.every(id=>Object.hasOwn(s.steps,id)))fail(409);
  if(Object.keys(s.steps).length!==Object.keys(s.manual_assignments||{}).length||Object.keys(s.steps).length!==source.steps.length||!source.steps.every(x=>Object.hasOwn(s.steps,x.step_id)&&Object.hasOwn(s.manual_assignments,x.step_id)&&s.steps[x.step_id].state===x.state&&(s.manual_assignments[x.step_id]?.agent??null)===x.canonical_agent))fail(409);
  const pending=choices(body).map(({assignment_id:sid,agent_id:rawAgent})=>{
   const agent=canonicalAgent(rawAgent);
   const step=source.steps.find(x=>x.step_id===sid);
-  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!wfSteps.some(x=>x.id===sid)||s.version===7&&agent!==null&&fixedStepAgent(7,sid)!==agent)fail(409);
+  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!wfSteps.some(x=>x.id===sid)||s.version>=7&&agent!==null&&fixedStepAgent(s.version,sid,s.route)!==agent)fail(409);
   const old=s.manual_assignments[sid],before=old?.agent??null;
   return {sid,agent,before,unchanged:canonicalAgent(before)===agent&&(agent===null||old?.mode==='manual_external')}
  }).filter(x=>!x.unchanged);
@@ -152,7 +150,7 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   if(typeof auth?.accountId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(auth.accountId)||typeof auth.recheck!=='function'||!await auth.recheck())fail(403);
   if(!manualAssignmentAvailable(env))fail(503);
   const source=await readLivePlanSource(env.DB,run);
-  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!choices(body).every(c=>source.steps.some(x=>x.step_id===c.assignment_id&&x.state==='pending')&&(source.workflow_version!==7||c.agent_id===null||canonicalAgent(c.agent_id)===fixedStepAgent(7,c.assignment_id))))fail(409);
+  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!choices(body).every(c=>source.steps.some(x=>x.step_id===c.assignment_id&&x.state==='pending')&&(source.workflow_version===6||c.agent_id===null||canonicalAgent(c.agent_id)===fixedStepAgent(source.workflow_version,c.assignment_id,source.workflow_route))))fail(409);
   const head=source.source_head,prefix='runs/'+run+'/',vars={head,state:head+':'+prefix+'state.json',arts:head+':'+prefix+'artifacts.json',workflow:head+':workflow.json',status:head+':'+prefix+'STATUS.md',runTree:head+':runs/'+run};
   const sourceData=await graph(env,fetcher,'ManualAssignmentSource',SRC_QUERY,vars);
   const prepared=await prepare(env,source,body,auth.accountId,sourceData.repository);

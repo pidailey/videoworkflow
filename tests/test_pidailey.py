@@ -37,7 +37,9 @@ class Sandbox(unittest.TestCase):
             "scripts/workflow.py",
             "scripts/assignment_policy.py",
             "scripts/style_manifest.py","scripts/canonical_repo.py",
-            "roles/*.md",
+            "roles/**/*.md",
+            "orchestrator/*MASTER.md",
+            "scripts/native_formats.py","scripts/short_contract.py","scripts/long_contract.py","scripts/clip_contract.py",
             "agents/*.md",
             "skills/*/SKILL.md",
             "codevideo/presets/index.json",
@@ -47,14 +49,6 @@ class Sandbox(unittest.TestCase):
                 dest = self.root / p.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(p, dest)
-        # Existing live-runner tests exercise the exact legacy V6 graph. This
-        # synthetic fixture intentionally has no new Short policy; production
-        # initialization uses the canonical V7 variant by default.
-        policy=wf.jload(ROOT/"workflow.json")
-        policy.pop("short_cycle",None)
-        wf.jdump(self.root/"workflow.json",policy)
-        for name in cards.AGENTS:
-            (self.root / "agents" / (name + ".md")).write_text(cards.card(policy, name), encoding="utf-8")
         self.local_git("init","-b","main")
         self.local_git("config","user.email","test@example.invalid")
         self.local_git("config","user.name","Synthetic test")
@@ -92,11 +86,6 @@ class Sandbox(unittest.TestCase):
         rp=self.home/"synthetic-receipt";rp.write_bytes(payload+b"."+signature)
         with patch.dict(os.environ,{"ORCHESTRATION_AUTH_SECRET":secret,"ORCHESTRATION_ACCOUNT_ID":"synthetic-fixture"}):
             self.run_cmd("assign",*flags,"--receipt-file",str(rp))
-    def complete_intake(self):
-        self.run_cmd("claim","--step","01-reference","--agent","Muse")
-        report=self.run_state().dir/"01-reference.md"
-        report.write_text("Synthetic intake\n## Handoff\n- Look: Chosen controls\n- Topic: Synthetic topic")
-        self.run_cmd("complete","--step","01-reference","--agent","Muse")
     def run_state(self):
         return wf.Run(self.root, "demo").load()
 
@@ -104,479 +93,143 @@ class Sandbox(unittest.TestCase):
 class LiveTests(Sandbox):
     def setUp(self):
         super().setUp()
-        self.run_cmd("init","--direction","default")
-        self.assign_fixture("01-reference","Muse")
-        self.assign_fixture("02-research","Gemini")
-        self.assign_fixture("03-hooks","ChatGPT")
-        self.complete_intake()
+        self.run_cmd("init","--format","video","--topic","Synthetic topic")
+        self.assign_fixture("01-research","Gemini")
+        self.assign_fixture("02-storyboard","ChatGPT")
         self.base_revision=self.run_state().state["revision"]
-        self.remote = self.home / "main.git"
-        self.git("init","--bare",str(self.remote))
-        self.git("remote","add","origin",str(self.remote))
-        self.commit()
-        self.session = Session(Git(self.root), self.j.dir / "cache")
-
-    def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE)
-
+        self.remote=self.home/"main.git";self.git("init","--bare",str(self.remote));self.git("remote","add","origin",str(self.remote));self.commit()
+        self.session=Session(Git(self.root),self.j.dir/"cache")
+        self.evidence=self.home/"research-evidence.json"
+        wf.jdump(self.evidence,{"findings":[{"area":"story","label":"RECOMMENDED","finding":"Synthetic scenario","basis":"Fixture only, no actual research"}]})
+    def git(self,*args):return subprocess.check_output(["git",*args],cwd=self.root,stderr=subprocess.PIPE)
     def commit(self):
-        self.git("add", ".")
-        self.git("commit", "-m", "sample")
-        self.git("push", "origin", "main")
-
-    def test_rejects_retired_workflow_snapshot(self):
-        path=self.root/"runs/demo/state.json"
-        state=wf.jload(path);state["version"]=5;wf.jdump(path,state);self.commit()
+        self.git("add",".");self.git("commit","--allow-empty","-m","Synthetic source");self.git("push","origin","main")
+    def prepare(self):return self.session.prepare("demo","01-research","Gemini")
+    def report(self):
+        p=self.home/"research.md";p.write_text("Synthetic fixture only\n## Handoff\n- Topic: Synthetic topic\n- Decision: ocean | Reason: clear visual\n");return p
+    def transaction(self,report=None):
+        fresh=self.prepare()
+        return self.session.transact("demo","01-research","Gemini",fresh["revision"],fresh["head"],report=report,analysis_evidence=self.evidence if report else None)
+    def test_rejects_retired_workflow_snapshot_even_brief(self):
+        p=self.root/"runs/demo/state.json";state=wf.jload(p);state["version"]=6;wf.jdump(p,state);self.commit()
+        with self.assertRaises((ValueError,wf.Err)):self.session.brief("demo")
         with self.assertRaises((ValueError,wf.Err)):
-            self.session.snapshot("demo").__enter__()
-    def test_atomic_and_fresh(self):
-        p = self.session.prepare("demo", "02", "Gemini", budget=1)
-        self.assertGreater(p["budget"]["over_by"], 0)
-        self.assertIn("## Format", p["packet"])
-        self.assertNotIn("roles/05-critic", str(p))
-        self.session.transact("demo", "02", "Gemini", self.base_revision, p["head"])
-        with self.assertRaisesRegex(ValueError, "stale"):
-            self.session.transact("demo", "02", "Gemini", self.base_revision, p["head"])
-        fresh = self.session.prepare("demo", "02", "Gemini")
-        self.assertEqual(fresh["revision"], self.base_revision+1)
-        file = self.home / "research.md"
-        file.write_text("incomplete")
-        with self.assertRaises(ValueError), contextlib.redirect_stderr(io.StringIO()):
-            self.session.transact("demo", "02", "Gemini", self.base_revision+1, fresh["head"], report=file)
-        self.assertEqual(self.session.source.current(), fresh["head"])
-        file.write_text("Findings\n## Handoff\n- Decision: ocean | Reason: clear visual")
-        result = self.session.transact("demo", "02", "Gemini", self.base_revision+1, fresh["head"], report=file)
-        self.assertEqual(len(result["files"]), 2)
-        self.assertTrue(result["handoff_verified"])
-        self.assertEqual(result["handoff_head"],self.session.source.current())
-        self.assertEqual(result["handoff_revision"],self.base_revision+2)
-        self.assertIn("Owner picks the topic",result["handoff"])
+            with self.session.snapshot("demo"):self.fail("old native schema accepted")
+    def test_atomic_and_fresh_current_native_transaction(self):
+        p=self.session.prepare("demo","01-research","Gemini",budget=1);self.assertGreater(p["budget"]["over_by"],0)
+        self.assertIn("Task packet",p["packet"]);self.assertNotIn("roles/short/03-production.md",str(p));self.transaction()
+        with self.assertRaisesRegex(ValueError,"stale"):self.session.transact("demo","01-research","Gemini",self.base_revision,p["head"])
+        fresh=self.prepare();self.assertEqual(fresh["revision"],self.base_revision+1)
+        bad=self.home/"incomplete.md";bad.write_text("missing handoff")
+        with self.assertRaises(ValueError),contextlib.redirect_stderr(io.StringIO()):self.transaction(bad)
+        self.assertEqual(self.session.source.current(),fresh["head"])
+        result=self.transaction(self.report());self.assertEqual(len(result["files"]),2);self.assertTrue(result["handoff_verified"]);self.assertEqual(result["handoff_head"],self.session.source.current());self.assertEqual(result["handoff_revision"],self.base_revision+2)
         self.assertEqual(self.session.fresh_handoff("demo")["handoff"],result["handoff"])
-        p = self.session.prepare("demo", "03", "ChatGPT")
-        self.assertIn("topic", str(p["blockers"]))
-        self.assertEqual(p["handoffs"][0]["decisions"][0]["choice"], "ocean")
-        self.assertIn("Findings", p["packet"])
-        self.assertEqual(self.run_state().state["revision"], self.base_revision)  # local checkout untouched
-
+        p=self.session.prepare("demo","02-storyboard","ChatGPT");self.assertIn("topic",str(p["blockers"]));self.assertIn("Synthetic topic",p["packet"]);self.assertEqual(self.run_state().state["revision"],self.base_revision)
     def test_completion_verified_even_if_current_handoff_read_fails(self):
-        p=self.session.prepare("demo","02","Gemini")
-        self.session.transact("demo","02","Gemini",self.base_revision,p["head"])
-        fresh=self.session.prepare("demo","02","Gemini")
-        report=self.home/"research.md"
-        report.write_text("Synthetic result\n## Handoff\n- Decision: ocean | Reason: fixture")
-        with patch.object(self.session,"fresh_handoff",side_effect=ValueError("refresh unavailable")):
-            result=self.session.transact("demo","02","Gemini",self.base_revision+1,fresh["head"],report=report)
-        self.assertEqual(self.session.source.current(),result["commit"])
-        self.assertFalse(result["handoff_verified"])
-        self.assertIn("Completion committed",result["handoff"])
-        self.assertNotIn("Please go to",result["handoff"])
-        with self.session.snapshot("demo") as run:
-            self.assertEqual(run.st("02-research")["state"],"done")
-
+        self.transaction()
+        with patch.object(self.session,"fresh_handoff",side_effect=ValueError("refresh unavailable")):result=self.transaction(self.report())
+        self.assertEqual(self.session.source.current(),result["commit"]);self.assertFalse(result["handoff_verified"]);self.assertIn("Completion committed",result["handoff"])
+        with self.session.snapshot("demo") as run:self.assertEqual(run.st("01-research")["state"],"done")
     def test_context_budget_without_agent_usage_logging(self):
-        # Prior private records remain intact, but neither preparing nor
-        # reporting creates or aggregates agent usage measurements.
-        import json
-        legacy = {"tokens": 12, "source": "estimated"}
-        with self.j.db:
-            self.j.db.execute(
-                "INSERT INTO events(kind,id,at,body) VALUES(?,?,?,?)",
-                ("usage", "legacy", now().isoformat(), json.dumps(legacy)),
-            )
-        wf.jdump(self.j.dir / "profile.json", dict(repo=str(self.root), channel="default"))
-        args = ["--home", str(self.j.dir.parent)]
-        prepared = execute(parser().parse_args(args + [
-            "prepare", "--run", "demo", "--step", "02", "--agent", "Gemini", "--budget", "1",
-        ]))
-        self.assertGreater(prepared["budget"]["estimated_tokens"], 0)
-        self.assertGreater(prepared["budget"]["over_by"], 0)
-        self.assertEqual(self.j.rows("usage"), [legacy])
-        summary = execute(parser().parse_args(args + ["report"]))
-        self.assertNotIn("usage", summary)
-        self.assertIn("styles", summary)
-        self.assertIn("experiments", summary)
-        self.assertIn("due", summary)
-        with self.assertRaisesRegex(ValueError, "retired"):
-            self.j.add("usage", legacy)
-        for command in (["record", "--kind", "usage", "--input", "unused.json"],
-                        ["report", "--entries", "usage"]):
-            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                parser().parse_args(args + command)
-        self.assertEqual(self.j.rows("usage"), [legacy])
-
+        old={"tokens":12,"source":"estimated"}
+        with self.j.db:self.j.db.execute("INSERT INTO events(kind,id,at,body) VALUES(?,?,?,?)",("usage","legacy",now().isoformat(),json.dumps(old)))
+        wf.jdump(self.j.dir/"profile.json",dict(repo=str(self.root),channel="default"));args=["--home",str(self.j.dir.parent)]
+        p=execute(parser().parse_args(args+["prepare","--run","demo","--step","01-research","--agent","Gemini","--budget","1"]));self.assertGreater(p["budget"]["over_by"],0);self.assertEqual(self.j.rows("usage"),[old])
+        summary=execute(parser().parse_args(args+["report"]));self.assertNotIn("usage",summary);self.assertIn("styles",summary)
+        with self.assertRaisesRegex(ValueError,"retired"):self.j.add("usage",old)
     def test_run_publication_requires_completed_approved_upload(self):
-        wf.jdump(self.j.dir / "profile.json", dict(repo=str(self.root), channel="default"))
-        record = self.home / "publication.json"
-        wf.jdump(record, dict(video="fixture", published=now().isoformat()))
-        with self.assertRaisesRegex(ValueError, "completed upload with current final approval"):
-            execute(parser().parse_args([
-                "--home", str(self.j.dir.parent), "record", "--run", "demo",
-                "--kind", "publication", "--input", str(record),
-            ]))
-        self.assertEqual(self.j.rows("publication"), [])
-
+        wf.jdump(self.j.dir/"profile.json",dict(repo=str(self.root),channel="default"));record=self.home/"publication.json";wf.jdump(record,dict(video="fixture",published=now().isoformat()))
+        with self.assertRaisesRegex(ValueError,"completed upload with current final approval"):execute(parser().parse_args(["--home",str(self.j.dir.parent),"record","--run","demo","--kind","publication","--input",str(record)]))
+        self.assertEqual(self.j.rows("publication"),[])
     def test_remote_outage_and_assignment(self):
-        with self.assertRaises(wf.Err):
-            self.session.prepare("demo", "02", "Claude")
-        self.remote.rename(self.home / "gone")
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.session.prepare("demo", "02", "Gemini")
-
+        with self.assertRaises(wf.Err):self.session.prepare("demo","01-research","Claude")
+        self.remote.rename(self.home/"gone")
+        with self.assertRaises(subprocess.CalledProcessError):self.prepare()
     def test_composio_batches_and_cache(self):
-        calls = []
-        source = self.session.source
-        head = source.refresh()
-        tree = source.tree(head, "demo")
-
+        calls=[];source=self.session.source;head=source.refresh();tree=source.tree(head,"demo")
         def batch(items):
-            calls.append(items)
-            results = []
-            for slug, args in items:
-                if slug == "GITHUB_GET_A_BRANCH":
-                    results.append({"commit": {"sha": head}})
-                elif slug == "GITHUB_GET_A_TREE":
-                    results.append(
-                        {
-                            "truncated": False,
-                            "tree": [
-                                dict(type="blob", path=p, sha=v, mode="100644")
-                                for p, v in tree.items()
-                            ],
-                        }
-                    )
-                else:
-                    p = args["path"]
-                    results.append(
-                        dict(
-                            path=p,
-                            encoding="base64",
-                            content=base64.b64encode((self.root / p).read_bytes()),
-                        )
-                    )
+            calls.append(items);results=[]
+            for slug,args in items:
+                if slug=="GITHUB_GET_A_BRANCH":results.append({"commit":{"sha":head}})
+                elif slug=="GITHUB_GET_A_TREE":results.append({"truncated":False,"tree":[dict(type="blob",path=p,sha=v,mode="100644") for p,v in tree.items()]})
+                else:p=args["path"];results.append(dict(path=p,encoding="base64",content=base64.b64encode((self.root/p).read_bytes())))
             return results
-
-        session = Session(Composio(batch), self.j.dir / "cache")
-        session.prepare("demo", "02", "Gemini")
-        calls.clear()
-        session.prepare("demo", "02", "Gemini")
-        self.assertEqual(
-            sorted(args["path"] for call in calls for _, args in call if "path" in args),
-            ["runs/demo/01-reference.md", "runs/demo/artifacts.json", "runs/demo/state.json"],
-        )
-
-        calls.clear()
-        self.assertFalse(session.brief("demo")["readiness_checked"])
-        self.assertFalse(any(slug == "GITHUB_GET_A_TREE" for call in calls for slug, _ in call))
-        self.assertEqual([args["path"] for call in calls for _, args in call if "path" in args],
-                         ["runs/demo/state.json", "runs/demo/artifacts.json"])
-
+        session=Session(Composio(batch),self.j.dir/"cache");session.prepare("demo","01-research","Gemini");calls.clear();session.prepare("demo","01-research","Gemini")
+        self.assertEqual(sorted(a["path"] for call in calls for _,a in call if "path" in a),["runs/demo/artifacts.json","runs/demo/state.json"])
+        calls.clear();self.assertFalse(session.brief("demo")["readiness_checked"]);self.assertFalse(any(slug=="GITHUB_GET_A_TREE" for call in calls for slug,_ in call))
+        self.assertEqual([a["path"] for call in calls for _,a in call if "path" in a],["runs/demo/state.json","runs/demo/artifacts.json"])
     def test_role_snapshot_deduplicates_immutable_sha_and_refetches_mutable(self):
         from pidailey.live import git_blob
-        shared=b"# Synthetic active-role fixture\nRequired instruction.\n"
-        card="agents/gemini.md";role="roles/02-researcher.md"
-        for name in (card,role):
-            (self.root/name).write_bytes(shared)
-        self.commit()
-        source=self.session.source
-        oid=git_blob(shared)
-        with patch.object(source,"read",wraps=source.read) as cold:
-            self.session.prepare("demo","02","Gemini")
-        paths=[p for call in cold.call_args_list for p in call.args[1]]
-        self.assertEqual(len(set((card,role)).intersection(paths)),1)
-        self.assertNotIn("agents/claude.md",paths)
-        self.assertNotIn("roles/05-critic.md",paths)
-        self.assertTrue((self.session.cache/oid).is_file())
-        with patch.object(self.session,"_cached_blob",wraps=self.session._cached_blob) as cache_read,patch.object(source,"read",wraps=source.read) as warm:
-            self.session.prepare("demo","02","Gemini")
-        self.assertEqual([call.args[0] for call in cache_read.call_args_list].count(oid),1)
-        self.assertEqual(sorted(p for call in warm.call_args_list for p in call.args[1]),
-                         ["runs/demo/01-reference.md","runs/demo/artifacts.json","runs/demo/state.json"])
-        # A corrupted cache entry is not evidence and must be fetched once.
+        shared=b"# Synthetic active-role fixture\nRequired instruction.\n";card="agents/gemini.md";role="roles/video/topic/01-research.md"
+        for name in (card,role):(self.root/name).write_bytes(shared)
+        self.commit();source=self.session.source;oid=git_blob(shared)
+        with patch.object(source,"read",wraps=source.read) as cold:self.prepare()
+        paths=[p for call in cold.call_args_list for p in call.args[1]];self.assertEqual(len(set((card,role)).intersection(paths)),1);self.assertNotIn("agents/claude.md",paths);self.assertNotIn("roles/short/03-production.md",paths)
+        with patch.object(self.session,"_cached_blob",wraps=self.session._cached_blob) as cache,patch.object(source,"read",wraps=source.read) as warm:self.prepare()
+        self.assertEqual([c.args[0] for c in cache.call_args_list].count(oid),1);self.assertEqual(sorted(p for c in warm.call_args_list for p in c.args[1]),["runs/demo/artifacts.json","runs/demo/state.json"])
         (self.session.cache/oid).write_bytes(b"wrong")
-        with patch.object(source,"read",wraps=source.read) as repaired,patch.object(self.session,"_cached_blob",wraps=self.session._cached_blob) as bad_cache:
-            result=self.session.prepare("demo","02","Gemini")
-        self.assertEqual([call.args[0] for call in bad_cache.call_args_list].count(oid),1)
-        paths=[p for call in repaired.call_args_list for p in call.args[1]]
-        self.assertEqual(len(set((card,role)).intersection(paths)),1)
-        self.assertEqual((self.session.cache/oid).read_bytes(),shared)
-        self.assertIn("Synthetic active-role fixture",result["packet"])
-        self.assertNotIn("wrong",result["packet"])
-
+        with patch.object(source,"read",wraps=source.read) as repaired:p=self.prepare()
+        self.assertEqual(len(set((card,role)).intersection(p for c in repaired.call_args_list for p in c.args[1])),1);self.assertEqual((self.session.cache/oid).read_bytes(),shared);self.assertIn("Synthetic active-role fixture",p["packet"])
     def test_full_snapshot_scopes_run_files_but_preserves_required_evidence(self):
-        r=self.run_state();d=r.dir
-        for name,text in (("02-research.md","Synthetic canonical report"),("debug-draft.txt","Unrelated draft"),
-                          ("art/plan.json","{}"),("art/scene.mjs","// reviewed art"),
-                          ("motion/timeline.mjs","// reviewed motion"),("registered.jpg","local registered fixture"),
-                          ("music.txt","Legacy link")):
-            path=d/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text)
-        r.arts["artifacts"].append({"id":"local-fixture","type":"thumbnail","file":"registered.jpg",
-                                    "location":"runs/demo/registered.jpg","verified":False})
-        r.state["render_backend"]="better_colab_mcp"
-        verifier=self.root/"scripts/render_provenance.py";verifier.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy(ROOT/"scripts/render_provenance.py",verifier)
-        # Keep the fixture's gate pending; explicit owner review still needs
-        # all art/motion bytes, while a normal status does not.
-        wf.jdump(d/"artifacts.json",r.arts);r.save("synthetic-fixture")
+        d=self.run_state().dir
+        for name,text in (("01-research.md","Synthetic canonical report"),("debug-draft.txt","Unrelated draft"),("art/plan.json","{}"),("art/scene.mjs","// reviewed source"),("motion/timeline.mjs","// reviewed motion"),("private-video.mp4","must not materialize")):
+            p=d/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
         self.commit()
-        with self.session.snapshot("demo") as normal:
-            self.assertTrue((normal.dir/"02-research.md").is_file())
-            self.assertTrue((normal.dir/"art/plan.json").is_file())
-            self.assertFalse((normal.dir/"debug-draft.txt").exists())
-            self.assertFalse((normal.dir/"art/scene.mjs").exists())
-            self.assertFalse((normal.dir/"registered.jpg").exists())
-        with self.session.snapshot("demo",review_gate="render") as review:
-            self.assertEqual(review.approval_scope("render","better_colab_mcp"),
-                             r.approval_scope("render","better_colab_mcp"))
-            self.assertTrue((review.dir/"art/scene.mjs").is_file())
-            self.assertTrue((review.dir/"motion/timeline.mjs").is_file())
-            self.assertFalse((review.dir/"debug-draft.txt").exists())
-        with self.session.snapshot("demo",all_reports=True) as evidence:
-            self.assertTrue((evidence.dir/"registered.jpg").is_file())
-            self.assertTrue((evidence.dir/"music.txt").is_file())
-            self.assertFalse((evidence.dir/"debug-draft.txt").exists())
-
+        with self.session.snapshot("demo") as run:
+            self.assertTrue((run.dir/"01-research.md").is_file());self.assertFalse((run.dir/"art/scene.mjs").exists());self.assertFalse((run.dir/"debug-draft.txt").exists())
+        with self.session.snapshot("demo",review_gate="final") as run:
+            self.assertTrue((run.dir/"art/scene.mjs").is_file());self.assertTrue((run.dir/"motion/timeline.mjs").is_file());self.assertFalse((run.dir/"private-video.mp4").exists())
     def test_brief_status_live_and_no_reports(self):
-        with patch.object(self.session.source, "tree", side_effect=AssertionError("no listing")):
-            first = self.session.brief("demo")
-            self.run_cmd("claim", "--step", "02", "--agent", "Gemini")
-            self.commit()
-            second = self.session.brief("demo")
-        self.assertGreater(second["revision"], first["revision"])
-        self.assertEqual(second["steps"]["02-research"], "claimed")
-        self.assertNotIn("ready", second)
-        self.assertNotIn("approvals", second)
-
+        with patch.object(self.session.source,"tree",side_effect=AssertionError("no listing")):
+            first=self.session.brief("demo");self.run_cmd("claim","--step","01-research","--agent","Gemini");self.commit();second=self.session.brief("demo")
+        self.assertGreater(second["revision"],first["revision"]);self.assertEqual(second["steps"]["01-research"],"claimed");self.assertNotIn("ready",second)
     def test_preflight_reuses_one_snapshot_and_checks_freshness(self):
-        def moved(run, step):
-            (self.root / "note").write_text("parallel update")
-            self.commit()
-            return {}
-        with self.assertRaisesRegex(ValueError, "main changed"):
-            self.session.prepare("demo", "02", "Gemini", preflight=moved)
-        wf.jdump(self.j.dir / "profile.json", dict(channel="default", repo=str(self.root), workers=[]))
-        reads = []
-        raw = Git.read
-        def trace(git, head, paths):
-            reads.extend(paths)
-            return raw(git, head, paths)
-        with patch.object(Git, "read", trace):
-            result = execute(parser().parse_args([
-                "--home", str(self.j.dir.parent), "prepare", "--run", "demo", "--step", "02",
-                "--agent", "Gemini"]))
-        self.assertIn("preflight", result)
-        self.assertEqual(reads.count("runs/demo/state.json"), 1)
-        self.assertEqual(reads.count("runs/demo/artifacts.json"), 1)
-        self.assertNotIn("roles/10-package.md", reads)
-        self.assertNotIn("skills/clip/SKILL.md", reads)
-        self.assertNotIn("docs/production-reference.md", reads)
-
-    def test_preflight_probes_only_needed_artifacts(self):
-        run = self.run_state()
-        run.arts["artifacts"] = [dict(id=k,type=k) for k in ("thumbnail","narration")]
-        seen = []
-        def probe(a):
-            seen.append(a["id"])
-            return {}
-        operations.check_health(run, probe, kinds=["thumbnail"])
-        self.assertEqual(seen, ["thumbnail"])
-
+        def moved(run,step):(self.root/"note").write_text("parallel change");self.commit();return {}
+        with self.assertRaisesRegex(ValueError,"main changed"):self.session.prepare("demo","01-research","Gemini",preflight=moved)
+        wf.jdump(self.j.dir/"profile.json",dict(channel="default",repo=str(self.root),workers=["Gemini"]))
+        with patch.object(operations,"adapter",side_effect=AssertionError("no automatic provider")):
+            p=execute(parser().parse_args(["--home",str(self.j.dir.parent),"prepare","--run","demo","--step","01-research","--agent","Gemini"]))
+        self.assertIn("manual external handoff",p["preflight"]["errors"]);self.assertIsNone(p["preflight"]["model"])
+    def test_health_probes_only_requested_artifacts(self):
+        run=self.run_state();run.arts["artifacts"]=[{"id":"thumb","type":"thumbnail"},{"id":"audio","type":"narration"}];seen=[]
+        def probe(a):seen.append(a["type"]);return {"accessible":False}
+        operations.check_health(run,probe,kinds=["thumbnail"]);self.assertEqual(seen,["thumbnail"])
     def test_checkpoint(self):
-        wf.jdump(self.j.dir / "profile.json", dict(channel="default", repo=str(self.root)))
-        self.run_cmd("claim", "--step", "02", "--agent", "Gemini")
-        self.commit()
-        stamp = self.session.source.refresh()
-        report = self.home / "draft"
-        report.write_text("research")
-        wf.jdump(self.home / "job", dict(next="rank", outputs=[str(report)]))
-
-        def call(action, *args):
-            return execute(
-                parser().parse_args(
-                    [
-                        "--home",
-                        str(self.j.dir.parent),
-                        action,
-                        "--agent",
-                        "Gemini",
-                        "--step",
-                        "02",
-                        "--run",
-                        "demo",
-                        *args,
-                    ]
-                )
-            )
-
-        call("checkpoint", "--revision", str(self.base_revision+1), "--head", stamp, "--input", str(self.home / "job"))
-        self.assertEqual(call("resume")["next"], "rank")
-        report.write_text("corrupt")
-        with self.assertRaises(ValueError):
-            call("resume")
-
-    def test_dispatch_dedupe(self):
-        calls = []
-
-        def receive(cfg, op, data):
-            if op == "capabilities":
-                return [
-                    dict(
-                        connected=True,
-                        authorized=True,
-                        steps=["02-research"],
-                        tools=[],
-                        cost_usd=0,
-                        remaining=2,
-                        agent="Gemini",
-                        level="reasoning",
-                        model="M",
-                        at=now().isoformat(),
-                    )
-                ]
-            calls.append(data)
-            return dict(accepted=True, key=data["key"])
-
-        with patch.object(operations, "adapter", receive):
-            cfg = dict(channel="default", dispatch_steps=["02-research"])
-            for i in range(2):
-                operations.dispatch(self.session, self.j, cfg, "demo", True)
-                (self.root / "note").write_text(str(i))
-                self.commit()
-            self.assertEqual(len(calls), 1)
-
-    def test_provider_execution_units_fail_closed(self):
-        candidate = dict(
-            connected=True, authorized=True, steps=["02-research"], tools=[],
-            cost_usd=0, agent="Gemini", level="reasoning", model="M", at=now().isoformat(),
-        )
-        invalid = [None, True, False, "1", 0, -1, float("inf"), float("nan")]
-        rows = [candidate] + [dict(candidate, remaining=v) for v in invalid]
-        rows += [dict(candidate, remaining=2, cost_usd=1),
-                 dict(candidate, remaining=2, authorized=False),
-                 dict(candidate, remaining=2, at=(now() - timedelta(minutes=6)).isoformat())]
-        good = dict(candidate, remaining=1.5)
-        with patch.object(operations, "adapter", return_value=rows + [good]):
-            self.assertEqual(operations.discover({}), [good])
-        run = self.run_state()
-        fail = operations.preflight(run, "02", {}, [dict(candidate, remaining=True)], [], self.home)
-        self.assertIn("no authorized available zero-cost route", fail["errors"])
-        ok = operations.preflight(run, "02", {}, [good], [], self.home)
-        self.assertEqual(ok["model"], "M")
-
+        wf.jdump(self.j.dir/"profile.json",dict(channel="default",repo=str(self.root)));self.run_cmd("claim","--step","01-research","--agent","Gemini");self.commit();head=self.session.source.refresh()
+        p=self.home/"draft";p.write_text("research");wf.jdump(self.home/"job",dict(next="rank",outputs=[str(p)]))
+        def call(task,*args):return execute(parser().parse_args(["--home",str(self.j.dir.parent),task,"--agent","Gemini","--step","01-research","--run","demo",*args]))
+        call("checkpoint","--revision",str(self.base_revision+1),"--head",head,"--input",str(self.home/"job"));self.assertEqual(call("resume")["next"],"rank");p.write_text("corrupt")
+        with self.assertRaises(ValueError):call("resume")
+    def test_dispatch_never_probes_or_enqueues_current_native(self):
+        with patch.object(operations,"adapter",side_effect=AssertionError("no provider calls")),patch.object(operations,"discover",side_effect=AssertionError("no discovery")):
+            for execute in (False,True):self.assertEqual(operations.dispatch(self.session,self.j,{"channel":"default","dispatch_steps":["01-research"]},"demo",execute),[])
+    def test_explicit_capability_units_fail_closed_and_manual_preflight(self):
+        candidate=dict(connected=True,authorized=True,steps=["01-research"],tools=[],cost_usd=0,agent="Gemini",level="reasoning",model="M",at=now().isoformat())
+        rows=[candidate]+[dict(candidate,remaining=v) for v in (None,True,False,"1",0,-1,float("inf"),float("nan"))];good=dict(candidate,remaining=1.5)
+        with patch.object(operations,"adapter",return_value=rows+[good]):self.assertEqual(operations.discover({}),[good])
+        check=operations.preflight(self.run_state(),"01-research",{},[good],[],self.home);self.assertIsNone(check["model"]);self.assertIn("manual external handoff",check["errors"])
     def test_review_and_impact(self):
-        run = self.run_state()
-        self.assertTrue(self.j.review(run, "topic")["first"])
-        (run.dir / "02-research.md").write_text("new idea")
-        self.assertIn("new idea", self.j.review(run, "topic")["changes"]["02-research.md"]["diff"])
-        self.assertIn("12-upload", packets.impact(run, ["05"])["steps"])
-        self.assertNotIn("02-research", packets.impact(run, ["05"])["steps"])
-
-    def test_graph_activation(self):
-        cfg = wf.jload(self.root / "workflow.json")
-        graph = {s["id"]: s["deps"] for s in cfg["steps"]}
-        draft = dict(type="pidailey-studio-draft", version=1, drafts=dict(blueprint=graph))
-        graph["12-upload"].append("02-research")
-        digest = desk.proposal(draft, self.root)["digest"]
-        with self.assertRaises(ValueError):
-            desk.activate(draft, digest, self.root)
-        shutil.rmtree(self.root / "runs")
-        with self.assertRaises(ValueError):
-            desk.activate(draft, "stale", self.root)
-        self.assertEqual(desk.activate(draft, digest, self.root)["activated_local"], digest)
-        self.assertEqual(packets.lint(self.root), [])
-
+        run=self.run_state();self.assertTrue(self.j.review(run,"topic")["first"]);(run.dir/"01-research.md").write_text("new idea")
+        self.assertIn("new idea",self.j.review(run,"topic")["changes"]["01-research.md"]["diff"]);self.assertIn("06-upload",packets.impact(run,["01-research"])["steps"])
+    def test_no_native_graph_activation(self):
+        for task in ("blueprint","activate"):
+            with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):parser().parse_args([task])
     def test_live_multichannel_isolation(self):
-        wf.jdump(
-            self.j.dir / "profile.json", dict(repo=str(self.root), channel="default", runs=["demo"])
-        )
-        other = self.j.dir.parent / "second"
-        other.mkdir()
-        wf.jdump(other / "profile.json", dict(repo=str(self.root), channel="second", runs=["demo"]))
-        with self.assertRaisesRegex(ValueError, "another channel"):
-            execute(
-                parser().parse_args(
-                    [
-                        "--home",
-                        str(self.j.dir.parent),
-                        "--channel",
-                        "second",
-                        "status",
-                        "--run",
-                        "demo",
-                    ]
-                )
-            )
-
+        wf.jdump(self.j.dir/"profile.json",dict(repo=str(self.root),channel="default",runs=["demo"]));other=self.j.dir.parent/"second";other.mkdir();wf.jdump(other/"profile.json",dict(repo=str(self.root),channel="second",runs=["demo"]))
+        with self.assertRaisesRegex(ValueError,"another channel"):execute(parser().parse_args(["--home",str(self.j.dir.parent),"--channel","second","status","--run","demo"]))
     def test_current_input_requires_verified_hash(self):
-        self.run_cmd("claim", "--step", "02", "--agent", "Gemini")
-        report = self.root / "runs/demo/02-research.md"
-        report.write_text("original\n## Handoff\n- Decision: checked")
-        self.run_cmd("complete", "--step", "02", "--agent", "Gemini")
-        report.write_text("altered\n## Handoff\n- Decision: replaced")
-        self.commit()
-        with self.assertRaisesRegex(ValueError, "changed input"):
-            self.session.prepare("demo", "03", "ChatGPT")
-
-    def test_channel_worker_and_artifacts(self):
-        driver = self.home / "worker.py"
-        driver.write_text("""import json,sys,datetime
-data=json.load(sys.stdin)
-if data["action"]=="probe":
- result=dict(connected=True,authorized=True,remaining=1,agent=data['agent'],steps=['02-research'],
-  tools=['research'],level='reasoning',model='writer',cost_usd=0,at=datetime.datetime.now(datetime.timezone.utc).isoformat())
-else:
- result=dict(accepted=True,key=data["key"])
-print(json.dumps(dict(result=result,channel=data["channel"])))""")
-        import sys
-
-        profile = dict(
-            channel="default",
-            workers=["Gemini"],
-            dispatch_steps=["02-research"],
-            adapters={"worker.Gemini": [sys.executable, str(driver)]},
-        )
-        result = operations.dispatch(self.session, self.j, profile, "demo", True)
-        self.assertTrue(result[0]["receipt"]["accepted"])
-        profile["steps"] = {"02-research": dict(tools=["missing"])}
-        blocked = operations.dispatch(self.session, self.j, profile, "demo", True)
-        self.assertNotIn("receipt", blocked[0])
-        self.assertTrue(blocked[0]["errors"])
-        run = self.run_state()
-        demo = self.home / "cloud/demo"
-        demo.mkdir(parents=True)
-        f = demo / "voice"
-        f.write_bytes(b"abc")
-        run.arts["artifacts"] = [
-            dict(
-                type="narration",
-                file="voice",
-                id="a",
-                verified=True,
-                sha256=wf.file_sha256(f),
-                size=3,
-            )
-        ]
-        profile["synced_artifacts"] = str(demo.parent)
-
-        def probe(item):
-            return operations.adapter(profile, "artifact", dict(run="demo", artifact=item))
-
-        for content, expected in [(b"abc", "ok"), (b"def", "changed"), (None, "unavailable")]:
-            if content:
-                f.write_bytes(content)
-            else:
-                f.unlink()
-            self.assertEqual(operations.check_health(run, probe)[0]["status"], expected)
-
+        self.run_cmd("claim","--step","01-research","--agent","Gemini");p=self.run_state().dir/"01-research.md";p.write_text(self.report().read_text());self.run_cmd("complete","--step","01-research","--agent","Gemini","--analysis-evidence",str(self.evidence));p.write_text("tampered public report");self.commit()
+        with self.assertRaisesRegex(ValueError,"changed input"):self.session.prepare("demo","02-storyboard","ChatGPT")
+    def test_local_artifact_mirror(self):
+        run=self.run_state();folder=self.home/"cloud/demo";folder.mkdir(parents=True);p=folder/"voice";p.write_bytes(b"abc");run.arts["artifacts"]=[dict(type="narration",file="voice",id="a",verified=True,sha256=wf.file_sha256(p),size=3)];profile={"synced_artifacts":str(folder.parent)}
+        for content,expected in ((b"abc","ok"),(b"def","changed"),(None,"unavailable")):
+            if content:p.write_bytes(content)
+            else:p.unlink()
+            self.assertEqual(operations.check_health(run,lambda item:operations.adapter(profile,"artifact",dict(run="demo",artifact=item)))[0]["status"],expected)
     def test_private_desk(self):
-        snapshot = desk.dashboard(self.j, self.session, "demo")
-        self.assertEqual(snapshot["live"]["ready"], ["02-research"])
-        self.assertIn("12-upload", snapshot["graph"])
-        self.assertNotIn("stats", snapshot)
-        self.assertIn("performance", snapshot)
-        self.assertIn("library", snapshot)
-        html = (ROOT / "pidailey/desk.html").read_text()
-        self.assertNotIn('id="Usage"', html)
-        self.assertIn('id="Styles"', html)
+        s=desk.dashboard(self.j,self.session,"demo");self.assertEqual(s["live"]["ready"],["01-research"]);self.assertEqual(list(s["graph"]),["01-research","02-storyboard","03-voiceover","04-assembly","05-render","06-upload"]);self.assertIn("performance",s);self.assertIn("library",s);self.assertNotIn("stats",s)
+        html=(ROOT/"pidailey/desk.html").read_text();self.assertNotIn('id="Usage"',html);self.assertIn('id="Styles"',html);self.assertNotIn('id="export"',html)
 
 
 class Learning(Sandbox):
@@ -668,7 +321,7 @@ assert.equal(revision,6);assert.equal(sent[2][1].revision,5);
         self.assertTrue(out["payoff"]["present_at_end"])
 
     def test_conflict_and_scope(self):
-        path = self.root / "roles/03-hook.md"
+        path = self.root / "roles/short/01-reference.md"
         with path.open("a") as f:
             f.write("\nMust count all hooks.\nNever count all hooks.\n")
         self.assertIn("conflict", str(packets.lint(self.root)))
@@ -681,6 +334,21 @@ assert.equal(revision,6);assert.equal(sent[2][1].revision,5);
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
 class RenderTests(Sandbox):
+    def test_review_samples_complete_current_duration_not_old_cap(self):
+        # Actual synthetic long files, under and over the current hard 25m
+        # export cap. Comparison-only references may be longer but are
+        # explicitly marked partial. No real source or production media.
+        def fixture(name,duration,fps=1):
+            p=self.home/name
+            media.ff("-f","lavfi","-i",f"color=c=blue:s=32x32:r={fps}:d={duration}","-c:v","libx264","-threads",1,"-preset","ultrafast","-pix_fmt","yuv420p",p)
+            return p
+        under=fixture("synthetic-1202s.mp4",1202)
+        self.assertGreaterEqual(len(media.frames(under)),1202*6-2)
+        over=fixture("synthetic-1501s.mp4",1501)
+        with self.assertRaisesRegex(ValueError,"25-minute"):media.frames(over)
+        short=fixture("synthetic-reference-comparison.mp4",1,6)
+        self.assertEqual(media.motion(short,over)["reference_sample_scope"],{"source_duration_seconds":1501.0,"sample_start_seconds":0,"sample_end_seconds":1500,"status":"partial"})
+
     def test_resume_and_review(self):
         def color(name, color):
             path = self.home / name
@@ -688,7 +356,7 @@ class RenderTests(Sandbox):
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c={color}:s=64x64:r=30:d=1.2",
+                f"color=c={color}:s=64x64:r=30:d=15.2",
                 "-c:v",
                 "libx264",
                 "-y",
@@ -704,9 +372,9 @@ class RenderTests(Sandbox):
         media.ff("-i", blue, "-frames:v", 1, "-threads", 1, thumb)
         self.assertTrue(media.thumbnail(thumb, self.home / "preview")[0]["low_contrast"])
         wav = self.home / "voice.wav"
-        media.ff("-f", "lavfi", "-i", "sine=d=2", "-af", "volume=3", wav)
+        media.ff("-f", "lavfi", "-i", "sine=d=30", "-af", "volume=3", wav)
         self.assertTrue(media.sound_review(wav, dict(script="one", recognized="two"))["transcript"])
-        scenes = [dict(id="a", source=blue, seconds=1), dict(id="b", source=white, seconds=1)]
+        scenes = [dict(id="a", source=blue, seconds=15), dict(id="b", source=white, seconds=15)]
 
         def build(check=lambda: None, **kwargs):
             return render.render(
@@ -724,168 +392,13 @@ class RenderTests(Sandbox):
         self.assertFalse(build()["completed"][0]["reused"])
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
-class LaneSimulation(Sandbox):
-    """Disposable owner inputs, generated test media, no connector calls or uploads."""
-
-    def test_all_three_formats(self):
-        for fmt in ("short", "clip", "video"):
-            with self.subTest(fmt=fmt):
-                try:self.simulate(fmt)
-                finally:
-                    if (self.root/"runs").exists():shutil.rmtree(self.root/"runs")
-                    for name in ("tone.wav","synthetic.mp4","thumb.svg","alignment.json"):
-                        (self.home/name).unlink(missing_ok=True)
-
-    def simulate(self, fmt):
-        clip = fmt == "clip"
-        self.run_cmd("init", "--format", fmt, "--agent", "Muse" if clip else "Gemini", *([] if clip else ["--direction", "default"]))
-        wav = self.home / "tone.wav"
-        video = self.home / "synthetic.mp4"
-        thumb = self.home / "thumb.svg"
-        thumb.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
-        words = self.home / "alignment.json"
-        wf.jdump(words, {"words": [{"word": "sample", "start": 0.1, "end": 0.9}]})
-        media.ff(
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=duration=" + ("15.1" if clip else "1"),
-            "-af",
-            "volume=3",
-            "-y",
-            wav,
-        )
-        size = "1920x1080" if fmt == "video" else "1080x1920"
-        media.ff(
-            "-f",
-            "lavfi",
-            "-i",
-            "color=s=" + size + ":r=30",
-            "-i",
-            wav,
-            "-threads",
-            1,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-c:a",
-            "aac",
-            "-shortest",
-            "-y",
-            video,
-        )
-        roster={s["id"]:s["agent"] for s in wf.jload(self.root/"workflow.json")["steps"]}
-        for sid in self.run_state().steps:
-            self.assign_fixture(sid,roster[sid])
-        for sid, step in self.run_state().steps.items():
-            run = self.run_state()
-            if not run.gate_approved(step):
-                gate = step["gate"]
-                quote = {"final": "upload now", "render": "internal"}.get(gate, "synthetic yes")
-                self.run_cmd(
-                    "approve",
-                    "--gate",
-                    gate,
-                    "--owner-authorized",
-                    "--quote",
-                    quote,
-                    "--expect-revision",
-                    str(run.state["revision"]),
-                    *(["--backend", "internal"] if gate == "render" else []),
-                )
-            run = self.run_state()
-            self.assertFalse(run.blockers(step))
-            self.assertEqual(packets.packet(run, sid)["step"], sid)
-            flags = ("--agent", step["agent"], "--step", sid)
-            self.run_cmd("claim", *flags)
-            if sid == "06-art":
-                plan = wf.jload(ROOT / "codevideo/examples/plan.json")
-                plan["format"] = fmt
-                plan.update(wf.plan_controls(run.state["creative"]), character="Scout", environment="Harbor")
-                (run.dir / "art").mkdir()
-                wf.jdump(run.dir / "art/plan.json", plan)
-            for kind in step.get("produces", []):
-                f = dict(narration=wav, thumbnail=thumb, timestamps=words, final_video=video)[kind]
-                args = ("--id", kind, "--agent", step["agent"])
-                self.run_cmd(
-                    "artifact",
-                    "add",
-                    *args,
-                    "--file",
-                    f.name,
-                    "--type",
-                    kind,
-                    "--location",
-                    "https://example.invalid/" + kind,
-                )
-                self.run_cmd("artifact", "verify", *args, "--path", str(f))
-            body="Simulation only\nVerdict: PASS\nStyle review: PASS\nStyle evidence: 0s simulated review\n## Handoff\n"
-            sections={"01-reference":"- Topic: Synthetic topic\n"+("- Rights: authorized synthetic source" if clip else "- Look: Chosen controls"),"02-research":"- Decision: Synthetic topic | Reason: fixture","03-hooks":"- Audience: Curious viewers\n- Hook: Why?\n- Emotion: Surprise","04-script":"- Voice: Measured","05-critic":"- Decision: Approved synthetic script","06-art":"- Character: Scout\n- Environment: Harbor","07-voice":"- Voice: Measured synthetic narration","10-package":"- Promise: Journey"}
-            (run.dir/step["report"]).write_text(body+sections.get(sid,"- Gap: none in synthetic fixture"))
-            self.run_cmd("complete", *flags)
-        completed=self.run_state()
-        self.assertEqual(completed.st("12-upload")["state"], "done")
-        self.assertEqual(completed.st("01-reference")["state"], "done")
-        self.assertTrue(completed.gate_approved(completed.steps["12-upload"]))
-        self.assertEqual(completed.state["publication"],{"mode":"now"})
-        final=next(a for a in completed.arts["artifacts"] if a["type"]=="final_video")
-        self.assertTrue(final["verified"])
-        self.assertEqual((final["qa"]["width"],final["qa"]["height"]),
-                         (1920,1080) if fmt=="video" else (1080,1920))
-        self.assertAlmostEqual(final["qa"]["fps"],30,places=1)
-        self.assertTrue(completed.ready("thumbnail"))
-        self.assertTrue(completed.ready("final_video"))
-        self.assertEqual(wf.validate(self.root), ([], []))
-
 class CreativeFlow(Sandbox):
-    def test_no_implicit_direction(self):
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            rc = wf.main(["--root", str(self.root), "init", "--run", "demo", "--owner-authorized", "--quote", "Synthetic authorization", "--topic", "Synthetic topic"])
-        self.assertEqual(rc, 2)
-        self.assertTrue("reference" in err.getvalue().lower() or "direction" in err.getvalue().lower(),err.getvalue())
-        self.assertFalse((self.root / "runs/demo").exists())
-
-    def test_reference_first_and_shared_brief(self):
-        self.run_cmd("init","--format","video","--reference","https://youtu.be/abcdefghijk?si=drop")
-        self.assign_fixture("01-reference","Muse")
-        self.assign_fixture("02-research","Gemini")
-        self.assign_fixture("04-script","Gemini")
-        run=self.run_state()
-        self.assertEqual([s["id"] for s in run.available()],["01-reference"])
-        self.assertIn("dependency 01-reference not done",run.blockers(run.step("02")))
-        self.assertFalse(run.step("01")["gate"])
-        self.assertNotIn("si=",run.state["reference"])
-        head=self.local_commit()
-        self.run_cmd("claim","--agent","Muse","--step","01-reference")
-        ids=wf.jload(self.root/"codevideo/presets/index.json")["defaults"]
-        (run.dir/"01-reference.md").write_text("Synthetic reference: https://www.youtube.com/watch?v=abcdefghijk\n## Handoff\n- Look: Backlit harbor\n- Decision: Rim light | Reason: clarity\n- Codevideo "+head+" "+ids["motion"]+" "+ids["style"])
-        def proof(revision,paths):
-            self.assertEqual(revision,head)
-            self.local_git("merge-base","--is-ancestor",revision,"HEAD")
-            return {p:self.local_git("show",revision+":"+p) for p in paths}
-        self.run_cmd("complete","--agent","Muse","--step","01-reference",verifier=proof)
-        self.run_cmd("select-topic","--topic","Synthetic topic","--owner-authorized","--quote","Confirmed synthetic topic","--expect-revision",str(self.run_state().state["revision"]))
-        run=self.run_state()
-        self.assertEqual([s["id"] for s in run.available()],["02-research"])
-        self.assertEqual(run.state["creative"]["presets"],ids)
-        self.assertIn("Rim light",packets.packet(run,"02")["packet"])
-        self.assertIn("Backlit harbor",packets.packet(run,"04")["packet"])
-        self.assertIn("04-script",packets.impact(run,["01"])["steps"])
-        self.run_cmd("recover","--step","01-reference","--owner-authorized","--quote","redo","--reason","incorrect analysis","--expect-revision",str(run.state["revision"]))
-        self.assertNotIn("Backlit harbor",wf.creative_brief(self.run_state()))
-        self.assertEqual(self.run_state().state["creative"],{"mode":"reference"})
-    def test_original_and_waiver(self):
-        self.assertEqual(wf.direction(self.root, "original")["captionPreset"], "brand")
-        self.run_cmd("init", "--agent", "Gemini", "--reference", "https://youtu.be/abcdefghijk")
-        self.run_cmd("skip-reference","--direction","default","--owner-authorized","--quote","skip","--reason","access","--expect-revision",str(self.run_state().state["revision"]))
-        self.run_cmd("select-topic","--topic","Synthetic topic","--owner-authorized","--quote","Topic confirmed","--expect-revision",str(self.run_state().state["revision"]))
-        run=self.run_state()
-        self.assertEqual(run.state["creative"]["mode"],"default")
-        self.assertEqual(run.st("01-reference")["state"],"pending")
-        self.assign_fixture("01-reference","Muse")
-        self.assertEqual(self.run_state().available()[0]["id"],"01-reference")
+    def test_current_format_graphs_and_no_legacy(self):
+        for fmt,version,first,route in (("short",7,"01-reference",None),("video",8,"01-research","topic"),("clip",9,"01-autoclip",None)):
+            self.run_cmd("init","--format",fmt,"--topic","Synthetic topic",*(["--direction","original"] if fmt=="short" else []))
+            run=self.run_state();self.assertEqual(run.state["version"],version);self.assertEqual(next(iter(run.steps)),first);self.assertEqual(run.state.get("route"),route)
+            self.assertTrue(all(x is None for x in run.state["manual_assignments"].values()))
+            shutil.rmtree(self.root/"runs")
 
     def test_independent_caption_archive_and_retained_run(self):
         from codevideo import library, learn
@@ -898,13 +411,13 @@ class CreativeFlow(Sandbox):
                          name="private name", palette=["#000000", "#FFFFFF"])
         path = self.home / "pick.json"
         wf.jdump(path, selection)
-        self.run_cmd("init", "--agent", "Gemini", "--direction", "saved", "--selection", str(path))
+        self.run_cmd("init", "--format", "short", "--direction", "saved", "--selection", str(path))
         run = self.run_state()
-        self.assertNotIn("private name", wf.creative_brief(run))
+        self.assertNotIn("private name",json.dumps(run.state.get("creative",{})))
         self.assertEqual(run.state["creative"]["caption"]["baseline"], .79)
         library.change(self.root, "archive", donor, donor)
         self.assertNotIn(donor, library.listing(self.root)["entries"])
-        self.assertEqual(wf.codevideo_pair(run), selection["presets"])
+        self.assertEqual(run.state["creative"]["presets"],selection["presets"])
         with self.assertRaisesRegex(wf.Err, "archived"):
             wf.direction(self.root, "saved", selection)
         with self.assertRaisesRegex(ValueError, "Retained usage"):
@@ -941,12 +454,6 @@ class CreativeFlow(Sandbox):
         self.assertEqual(group["metrics"]["retention · 24h"]["meanPct"], 64)
         self.assertEqual(group["metrics"]["retention · 168h"]["meanPct"], 67)
 
-
-    def test_handoff_ownership(self):
-        with self.assertRaisesRegex(wf.Err, "Hook"):
-            wf.decisions("03-hooks", "## Handoff\n- Audience: families\n")
-        fields = wf.decisions("10-package", "## Handoff\n- Hook: wrong\n- Promise: a reveal\n")
-        self.assertEqual(fields, {"Promise": "a reveal"})
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"media tools required")
     def test_measured_style_from_decoded_frames(self):

@@ -29,7 +29,7 @@ class IssuerTests(unittest.TestCase):
         self.root = Path(tmp.name) / "repo"
         self.root.mkdir()
         for name in ("workflow.json", "AGENTS.md", "scripts/workflow.py",
-                     "scripts/assignment_policy.py", "scripts/style_manifest.py","scripts/canonical_repo.py"):
+                     "scripts/assignment_policy.py", "scripts/style_manifest.py","scripts/canonical_repo.py","scripts/native_formats.py","scripts/short_contract.py","scripts/long_contract.py","scripts/clip_contract.py","orchestrator/CLIP_MASTER.md"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)
@@ -43,11 +43,11 @@ class IssuerTests(unittest.TestCase):
         self.head = self.git("rev-parse", "HEAD").strip()
         self.receipt = Path(tmp.name) / "receipt"
         self.profile = {"channel": "synthetic", "orchestration_account_id": ACCOUNT,
-                        "workers": ["ChatGPT"], "adapters": {
-                            "worker.ChatGPT": ["/synthetic/approved-worker"]},
-                        "issuer_models": {"ChatGPT": ["fixture-model"]}}
-        self.probe = {"agent": "ChatGPT", "model": "fixture-model", "level": "reasoning",
-                      "steps": ["01-reference"], "tools": [], "at": datetime.fromtimestamp(
+                        "workers": ["Muse"], "adapters": {
+                            "worker.Muse": ["/synthetic/approved-worker"]},
+                        "issuer_models": {"Muse": ["fixture-model"]}}
+        self.probe = {"agent": "Muse", "model": "fixture-model", "level": "reasoning",
+                      "steps": ["01-autoclip"], "tools": [], "at": datetime.fromtimestamp(
                           STAMP - 10, timezone.utc).isoformat(), "connected": True,
                       "authorized": True, "remaining": 2, "cost_usd": 0}
         self.approvals = []
@@ -68,8 +68,8 @@ class IssuerTests(unittest.TestCase):
                 "account_revision": 2, "selection_revision": 1, "authorized_until": STAMP + 120}
 
     def issue(self, authority=None, **overrides):
-        args = dict(root=self.root, run_name="fixture", step_id="01-reference",
-                    agent_id="ChatGPT", expected_head=self.head, expected_revision=1,
+        args = dict(root=self.root, run_name="fixture", step_id="01-autoclip",
+                    agent_id="Muse", expected_head=self.head, expected_revision=1,
                     quote=QUOTE, profile=self.profile, read_authorization=authority or self.authority)
         args.update(overrides)
         return issuer.issue_controller_receipt(**args)
@@ -80,8 +80,8 @@ class IssuerTests(unittest.TestCase):
              patch("time.time", return_value=STAMP), \
              patch("pidailey.operations.adapter", return_value=self.probe) as adapter:
             token = self.issue()
-            adapter.assert_called_once_with(self.profile, "worker.ChatGPT",
-                                            {"action": "probe", "agent": "ChatGPT"})
+            adapter.assert_called_once_with(self.profile, "worker.Muse",
+                                            {"action": "probe", "agent": "Muse"})
             self.assertEqual(len(self.approvals), 2)
             self.assertEqual(self.approvals[0], self.approvals[1])
             payload = token.split(".")[0]
@@ -90,12 +90,12 @@ class IssuerTests(unittest.TestCase):
             self.assertEqual(claim["aud"], policy.AUDIENCE)
             self.assertEqual(claim["exp"], STAMP + 120)
             self.receipt.write_text(token)
-            code = self.controller("assign", "--step", "01-reference", "--agent", "ChatGPT",
+            code = self.controller("assign", "--step", "01-autoclip", "--agent", "Muse",
                                    "--expect-head", self.head, "--expect-revision", "1",
                                    "--owner-authorized", "--quote", QUOTE,
                                    "--receipt-file", str(self.receipt))
             self.assertEqual(code, 0)
-            self.assertEqual(wf.Run(self.root, "fixture").load().steps["01-reference"]["agent"], "ChatGPT")
+            self.assertEqual(wf.Run(self.root, "fixture").load().steps["01-autoclip"]["agent"], "Muse")
             state = (self.root / "runs/fixture/state.json").read_text()
             for marker in (token, SECRET, ACCOUNT):
                 self.assertNotIn(marker, state)
@@ -133,18 +133,18 @@ class IssuerTests(unittest.TestCase):
         with patch.dict(os.environ, {"ORCHESTRATION_AUTH_SECRET": SECRET,
                                      "ORCHESTRATION_ACCOUNT_ID": ACCOUNT}), \
              patch("time.time", return_value=STAMP):
-            bad = ({"agent": "Claude"}, {"model": "unapproved"}, {"steps": ["03-script"]},
+            bad = ({"agent": "Claude"}, {"model": "unapproved"}, {"steps": ["02-upload"]},
                    {"level": "standard"}, {"cost_usd": 0.01}, {"cost_usd": False},
                    {"remaining": True}, {"remaining": 0}, {"remaining": 0.5},
                    {"remaining": float("nan")}, {"connected": False},
                    {"authorized": False}, {"at": "1970-01-01T00:00:00+00:00"},
-                   {"at": "invalid"}, {"steps": ["01-reference", "fake"]})
+                   {"at": "invalid"}, {"steps": ["01-autoclip", "fake"]})
             for edits in bad:
                 with self.subTest(edits=edits), \
                      patch("pidailey.operations.adapter", return_value={**self.probe, **edits}), \
                      self.assertRaises(issuer.IssuerDenied):
                     self.issue()
-            self.profile["steps"] = {"01-reference": {"tools": ["research"]}}
+            self.profile["steps"] = {"01-autoclip": {"tools": ["research"]}}
             with patch("pidailey.operations.adapter", return_value=self.probe), \
                  self.assertRaises(issuer.IssuerDenied):
                 self.issue()

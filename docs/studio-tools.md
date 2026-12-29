@@ -25,8 +25,7 @@ asset paths, account metrics, credentials or private production data.
 ```
 
 Supported overrides: duration_s, width, height, fps, language, requires_audio.
-Template selection is only a draft; create a real run through the normal
-controller after owner approval.
+Native template target durations are Short 30–45 s (preferred/default 38–42 s), Video maximum 1500 s (25 minutes including all frames), and Clip 30–50 s. Overrides exceeding these bounds are rejected. Other local diagnostic media tools remain usable for excerpts and tests; a template is only a draft, not final encoded output verification. Use the current format master and exact owner-authorized topic/reference/source to initialize a real run.
 
 ### Ranked ideas and competitor-intelligence intake
 
@@ -222,5 +221,5 @@ Pass only genuine, currently verified owner approvals; sample entries here
 are illustrative schema examples, not approvals. Before rendering, re-check
 actual run state/revision, assignment, selected backend and free capacity.
 
-## Workflow blueprint proposals
-Export the planning desk draft, then run `python scripts/blueprint.py --draft draft.json` from the repository root. It validates the graph, rejects cycles and removed safety prerequisites, keeps optional reference and script work parallel, preserves all gates and emits a candidate configuration for owner review only. It never writes the workflow or grants approval.
+## Current workflow review
+The planning desk displays the selected immutable [native format catalog](../workflow.json): Short v7, Video v8 topic/reference, or Clip v9. Dependencies, designated locks and gates are not editable through the desk. Review of a graph does not create a run, approve a stage, or grant any actual assignment. Account-scoped pre-run assignment plans remain separate revision-checked drafts through the authorized Console/Workflow controls.

@@ -18,47 +18,75 @@ def canonical_agent(value):
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 ROLES = ("full", "read_only", "none")
 FORMATS = ("short", "video", "clip")
-DRAFTS = tuple("draft-current-" + fmt for fmt in FORMATS) + ("draft-current-short-v7",)
-# Two exact, versioned native graphs. Never infer the schema from row count
-# or reinterpret a legacy Short as a v7 run.
-RUN_SCHEMA = 6
+# Exact native schema and route are part of the lock identity. A four-lock
+# Video reference run is not a Short, despite using the same stage IDs.
 SHORT_SCHEMA = 7
+VIDEO_SCHEMA = 8
+CLIP_SCHEMA = 9
 SHORT_AGENTS = {"01-reference": "ChatGPT", "02-voiceover": "Gemini",
                 "03-production": "ChatGPT", "04-upload": "Claude"}
-FULL_STEPS = ("01-reference", "02-research", "03-hooks", "04-script", "05-critic",
-              "06-art", "07-voice", "08-motion", "09-render-qa", "10-package",
-              "11-quality-check", "12-upload")
-CLIP_STEPS = ("01-reference", "02-research", "04-script", "09-render-qa",
-              "10-package", "11-quality-check", "12-upload")
+VIDEO_TOPIC_AGENTS = {"01-research": "Gemini", "02-storyboard": "ChatGPT",
+                      "03-voiceover": "Gemini", "04-assembly": "ChatGPT",
+                      "05-render": "ChatGPT", "06-upload": "Claude"}
+VIDEO_REFERENCE_AGENTS = dict(SHORT_AGENTS)
+CLIP_AGENTS = {"01-autoclip": "Muse", "02-upload": "Claude"}
+_DRAFT_GRAPHS = {
+    "draft-current-short-v7": ("short", SHORT_SCHEMA, None),
+    "draft-current-video-v8-topic": ("video", VIDEO_SCHEMA, "topic"),
+    "draft-current-video-v8-reference": ("video", VIDEO_SCHEMA, "reference"),
+    "draft-current-clip-v9": ("clip", CLIP_SCHEMA, None),
+}
+DRAFTS = tuple(_DRAFT_GRAPHS)
 _STATES = ("pending", "claimed", "done", "blocked")
 
 
-NATIVE_STEPS = frozenset(FULL_STEPS) | frozenset(SHORT_AGENTS)
+NATIVE_STEPS = frozenset(SHORT_AGENTS) | frozenset(VIDEO_TOPIC_AGENTS) | frozenset(CLIP_AGENTS)
 
 
-def graph(fmt, version=RUN_SCHEMA):
+def fixed_agents(fmt, version, route=None):
+    """Allowed owner by exact graph; no assignment or execution implied."""
     if type(version) is not int:
         return {}
-    if version == SHORT_SCHEMA:
-        if fmt != "short":
-            return {}
-        ids = tuple(SHORT_AGENTS)
-    elif version == RUN_SCHEMA:
-        ids = CLIP_STEPS if fmt == "clip" else FULL_STEPS if fmt in ("short", "video") else ()
-    else:
-        return {}
-    return {sid: (("05-critic", "01-reference") if sid == "06-art"
-                  else (ids[i - 1],) if i else ()) for i, sid in enumerate(ids)}
+    if version == SHORT_SCHEMA and fmt == "short" and route is None:
+        return SHORT_AGENTS
+    if version == VIDEO_SCHEMA and fmt == "video":
+        if route == "topic":
+            return VIDEO_TOPIC_AGENTS
+        if route == "reference":
+            return VIDEO_REFERENCE_AGENTS
+    if version == CLIP_SCHEMA and fmt == "clip" and route is None:
+        return CLIP_AGENTS
+    return {}
+
+
+def graph(fmt, version, route=None):
+    ids = tuple(fixed_agents(fmt, version, route))
+    return {sid: ((ids[i - 1],) if i else ()) for i, sid in enumerate(ids)}
 
 
 def draft_format(run):
-    if run == "draft-current-short-v7":
-        return "short"
-    return run.removeprefix("draft-current-") if run in DRAFTS else None
+    return _DRAFT_GRAPHS[run][0] if run in DRAFTS else None
 
 
 def draft_version(run):
-    return SHORT_SCHEMA if run == "draft-current-short-v7" else RUN_SCHEMA if run in DRAFTS else None
+    return _DRAFT_GRAPHS[run][1] if run in DRAFTS else None
+
+
+def draft_route(run):
+    return _DRAFT_GRAPHS[run][2] if run in DRAFTS else None
+
+
+def new_draft_id(fmt, *, route=None):
+    """Exact current private draft namespace only; never infer a route."""
+    if fmt not in FORMATS:
+        raise ValueError("Invalid private draft format")
+    if fmt == "video":
+        if route != "topic" and route != "reference":
+            raise ValueError("Choose the explicit Video route: topic or reference")
+        return "draft-current-video-v8-" + route
+    if route is not None:
+        raise ValueError("Only Video accepts a route")
+    return "draft-current-short-v7" if fmt == "short" else "draft-current-clip-v9"
 
 _SHADOW = ("queued", "leased", "retry_wait", "shadow_done", "dead", "superseded")
 _SELECTION_STATES = ("unassigned", "planned", "authorized", "needs_review")
@@ -85,7 +113,7 @@ def _agent(value):
     return canonical_agent(value)
 
 
-def plan_projection(payload, run, *, full, format, version=None):
+def plan_projection(payload, run, *, full, format, version, route=None):
     """Project only the documented account-scoped shadow planner fields."""
     _check(isinstance(payload, dict) and payload.get("ok") is True and
            payload.get("mode") == "shadow" and payload.get("run_id") == run and
@@ -93,12 +121,15 @@ def plan_projection(payload, run, *, full, format, version=None):
            type(payload.get("fresh")) is bool and
            (matches(HEAD, payload.get("source_head")) or
             (not payload["fresh"] and payload.get("source_head") is None)))
-    schema = payload.get("workflow_version", RUN_SCHEMA)
-    _check(type(schema) is int and (version is None or schema == version) and
-           ("workflow_version" not in payload or schema == SHORT_SCHEMA))
-    expected = graph(format, schema)
+    schema = payload.get("workflow_version")
+    _check(type(schema) is int and schema == version and schema in (SHORT_SCHEMA, VIDEO_SCHEMA, CLIP_SCHEMA))
+    actual_route = payload.get("workflow_route")
+    _check((schema == VIDEO_SCHEMA and actual_route in ("topic", "reference") and actual_route == route) or
+           (schema != VIDEO_SCHEMA and "workflow_route" not in payload and route is None))
+    expected = graph(format, schema, actual_route)
+    fixed = fixed_agents(format, schema, actual_route)
     _check(bool(expected) and (run not in DRAFTS or
-                               (draft_format(run) == format and draft_version(run) == schema)))
+                               _DRAFT_GRAPHS[run] == (format, schema, actual_route)))
     review = payload.get("source_review")
     if "source_review" in payload:
         _check(run not in DRAFTS and matches(REVIEW, review) and
@@ -138,7 +169,7 @@ def plan_projection(payload, run, *, full, format, version=None):
                                                     candidate.get("capability_status"),
                                                     candidate.get("selectable"))
                 _check(matches(AGENT, name) and name not in seen_agents and
-                       (schema != SHORT_SCHEMA or name == SHORT_AGENTS[step]) and
+                       name == fixed[step] and
                        available in _AVAILABILITY and capable in _CAPABILITY and type(selectable) is bool and
                        (not selectable or (full and payload["fresh"] and state == "pending" and
                                            shadow not in ("leased", "shadow_done") and capable != "incompatible")))
@@ -147,14 +178,13 @@ def plan_projection(payload, run, *, full, format, version=None):
                                  "capability_status": capable, "selectable": selectable})
             effective, canonical, planned = (_agent(row.get(key)) for key in
                                                  ("effective_agent", "canonical_agent", "planned_agent"))
-            if schema == SHORT_SCHEMA:
-                required = SHORT_AGENTS[step]
-                _check(row.get("required_agent") == required and
-                       all(agent is None or agent == required for agent in (effective, canonical, planned)))
+            required = fixed[step]
+            _check(row.get("required_agent") == required and
+                   all(agent is None or agent == required for agent in (effective, canonical, planned)))
             assignments.append({
                 "assignment_id": aid, "step_id": step, "effective_agent": effective,
                 "canonical_agent": canonical, "planned_agent": planned,
-                **({"required_agent": required} if schema == SHORT_SCHEMA else {}),
+                "required_agent": required,
                 "state": state, "shadow_state": shadow, "deps": list(deps), "selection_revision": rev,
                 "selection_state": selection, "requires_canonical_review": row["requires_canonical_review"],
                 "eligible_agents": eligible,
@@ -164,7 +194,8 @@ def plan_projection(payload, run, *, full, format, version=None):
     return {"ok": True, "mode": "shadow", "run_id": run, "plan_revision": payload["plan_revision"],
             "source_revision": payload["source_revision"], "source_head": payload.get("source_head"),
             "fresh": payload["fresh"], "layers": projected,
-            **({"workflow_version": SHORT_SCHEMA} if schema == SHORT_SCHEMA else {}),
+            "workflow_version": schema,
+            **({"workflow_route": actual_route} if schema == VIDEO_SCHEMA else {}),
             **({"source_review": review} if "source_review" in payload else {}),
             **({"manual_available": payload["manual_available"]} if "manual_available" in payload else {})}
 
@@ -188,11 +219,11 @@ def assignment_rows(workspace, name=None):
     """Shared SDK and CLI projection of already validated workspace data."""
     return [
         {"run": row["name"], "step": step["id"], "state": step["state"], "agent": canonical_agent(step.get("agent")),
-         **({"workflow_version": SHORT_SCHEMA, "required_agent": step["required_agent"]}
-            if row.get("version") == SHORT_SCHEMA else {}),
+         "workflow_version": row["version"], "required_agent": step["required_agent"],
+         **({"workflow_route": row["route"]} if row["version"] == VIDEO_SCHEMA else {}),
          **({"assignment_mode": step["assignment_mode"]} if "assignment_mode" in step else {})}
         for row in workspace["runs"] if name is None or row["name"] == name
-        for step in row["steps"] if "agent" in step or row.get("version") == SHORT_SCHEMA
+        for step in row["steps"]
     ]
 
 

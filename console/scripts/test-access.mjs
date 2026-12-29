@@ -118,14 +118,14 @@ assert.equal((await direct('/hooks/github','POST',{})).status,403);
 assert.equal((await direct('/','POST',{})).status,401);
 console.log('PASS: exact direct browser redirect only; query/fragment privacy, no-store, safe fallback, primary/old alias, recovery toggle and API/assets unaffected.');
 
-const run=currentRun({run:'example',topic:'test',doneThrough:'08-motion'}), roster=[{id:'googledrive_a',email:'example@example.test',label:'Example'}], data={runs:[run],roster,drives:[{...roster[0],files:[{name:'private report'}]}]};
+const run=currentRun({run:'example',topic:'test',doneThrough:'02-voiceover'}), roster=[{id:'googledrive_a',email:'example@example.test',label:'Example'}], data={runs:[run],roster,drives:[{...roster[0],files:[{name:'private report'}]}]};
 const t=new Date().toISOString();raw.prepare("INSERT INTO sync_inbox(id,payload,created,updated) VALUES(?,?,?,?)").run('job',JSON.stringify(data),t,t);
 await processInbox(env);assert.equal(raw.prepare("SELECT status FROM sync_inbox WHERE id='job'").get().status,'done');assert.equal(raw.prepare("SELECT payload FROM sync_inbox WHERE id='job'").get().payload,'{}');
 const dash=await(await call('/api/dashboard?profile=googledrive_a','GET',undefined,{cookie})).json();assert.equal(dash.workspace.runs[0].revision,1);assert.equal(dash.drive.files[0].name,'private report');
-const req={profile:'googledrive_a',run:'example',revision:1,kind:'render_backend',value:'colab',confirmed:true};
-assert.equal((await call('/api/request','POST',{...req,value:'better_colab_mcp'},{cookie})).status,400);
+const req={profile:'googledrive_a',run:'example',revision:1,kind:'render_backend',value:'internal',confirmed:true};
+for(const retired of ['better_colab_mcp','colab'])assert.equal((await call('/api/request','POST',{...req,value:retired},{cookie})).status,400);
 assert.equal((await call('/api/request','POST',req,{cookie,origin:'https://evil.test'})).status,403);
-assert.equal((await call('/api/request','POST',req,{cookie})).status,200);
+assert.equal((await call('/api/request','POST',req,{cookie})).status,409);
 assert.equal((await call('/api/push/config','GET',undefined,{cookie})).status,200);
 assert.equal((await call('/auth/lock','POST',undefined,{cookie})).status,200);
 assert.equal((await call('/api/dashboard','GET',undefined,{cookie})).status,401);
@@ -226,7 +226,7 @@ assert((await(await call('/stats')).text()).includes('Ask Subhajit for an Encryp
 
 assert.equal((await call('/api/dashboard','GET',undefined,{origin:'https://evil.test',authorization:'Bearer '+bearer})).status,401);
 assert.equal((await call('/api/dashboard','GET',undefined,{cookie:'__Host-pidailey_key='+bearer})).status,401);
-assert.equal((await call('/api/request','POST',req,authorized)).status,200);
+assert.equal((await call('/api/request','POST',req,authorized)).status,409);
 assert.equal((await call('/api/service/status','GET',undefined,authorized)).status,403);
 assert.equal((await call('/api/sync','POST',data,authorized)).status,403);
 assert.equal((await call('/auth/lock','POST',undefined,authorized)).status,200);
@@ -275,7 +275,7 @@ globalThis.fetch=async(url,opts)=>{
   if(u.pathname.endsWith('/git/trees/'+runs))return Response.json({sha:runs,truncated:false,tree:[{type:'tree',mode:'040000',path:'example',sha:'d'.repeat(40)}]});
   throw Error('Unexpected GitHub request');
  }
- assert(url.startsWith('https://raw.githubusercontent.com/pidailey/videoworkflow/'+event.after+'/runs/example/'));return Response.json(url.endsWith('state.json')?currentRun({run:run.run,topic:run.topic,revision:2,doneThrough:'09-render-qa',render_backend:'internal'}):{artifacts:[]})
+ assert(url.startsWith('https://raw.githubusercontent.com/pidailey/videoworkflow/'+event.after+'/runs/example/'));const next=currentRun({run:run.run,topic:run.topic,revision:2,doneThrough:'03-production',render_backend:'internal'});return Response.json(url.endsWith('state.json')?next:{artifacts:next.artifacts})
 };
 try{await processInbox(hookEnv)}finally{globalThis.fetch=orig}
 assert.equal(raw.prepare("SELECT status FROM sync_inbox WHERE id LIKE 'github:%'").get().status,'done');

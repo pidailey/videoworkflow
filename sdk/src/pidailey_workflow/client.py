@@ -18,7 +18,7 @@ from .pipeline_tools import PipelineOperations
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
-    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, canonical_agent, REVIEW, NATIVE_STEPS, RUN_SCHEMA, SHORT_SCHEMA, SHORT_AGENTS, graph, draft_format, draft_version,
+    ROLES, FORMATS as DRAFT_FORMATS, DRAFTS, MANUAL_AGENTS, canonical_agent, REVIEW, NATIVE_STEPS, VIDEO_SCHEMA, fixed_agents, graph, draft_format, draft_version, draft_route, new_draft_id,
     matches, integer, plan_projection, manual_assignment_projection, assignment_rows,
     users_projection, user_mutation_projection,
 )
@@ -41,7 +41,6 @@ _STATES = frozenset(("pending", "claimed", "done", "blocked"))
 _FORMATS = frozenset(DRAFT_FORMATS)
 _PROVIDERS = frozenset(("google", "github", "apple"))
 _ACCESS = frozenset(("none", "read_only", "full"))
-_AGENTS = frozenset((*MANUAL_AGENTS, "Unassigned"))
 _RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
 _DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
 _MAX_RESPONSE = 512 * 1024
@@ -368,7 +367,12 @@ class WorkflowClient(PipelineOperations):
                     or not isinstance(steps, list)):
                 raise ProtocolError("Invalid run summary.")
             version, revision = row.get("version"), row.get("revision")
-            expected = graph(fmt, version)
+            route = row.get("route")
+            if (version == VIDEO_SCHEMA and route not in ("topic", "reference") or
+                    version != VIDEO_SCHEMA and "route" in row):
+                raise ProtocolError("Unsupported native workflow route.")
+            expected = graph(fmt, version, route)
+            fixed = fixed_agents(fmt, version, route)
             if not expected or len(steps) != len(expected) or not integer(revision, 1):
                 raise ProtocolError("Unsupported run schema, run graph, or invalid revision.")
             seen_runs.add(name)
@@ -383,28 +387,25 @@ class WorkflowClient(PipelineOperations):
                 seen_steps.add(sid)
                 item = {"id": sid, "state": state}
                 agent = canonical_agent(step.get("agent"))
-                if version == SHORT_SCHEMA:
-                    required = SHORT_AGENTS[sid]
-                    if step.get("required_agent") != required or agent not in (None, "Unassigned", required):
-                        raise ProtocolError("Invalid fixed Short assignment.")
-                    if not isinstance(step.get("deps"), list) or step["deps"] != list(expected[sid]):
-                        raise ProtocolError("Invalid Short lock dependencies.")
-                    item["required_agent"] = required
-                    # Required role is not a recorded assignment. Unassigned is
-                    # projected as null so JSON cannot imply claim/completion.
-                    item["agent"] = agent if agent == required else None
-                    item["deps"] = list(expected[sid])
-                if isinstance(agent, str) and agent in _AGENTS and (version != SHORT_SCHEMA or agent == SHORT_AGENTS[sid]):
-                    item["agent"] = agent
-                    if agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
-                        item["assignment_mode"] = "manual_external"
+                required = fixed[sid]
+                if step.get("required_agent") != required or agent not in (None, "Unassigned", required):
+                    raise ProtocolError("Invalid fixed native assignment.")
+                if not isinstance(step.get("deps"), list) or step["deps"] != list(expected[sid]):
+                    raise ProtocolError("Invalid native lock dependencies.")
+                item["required_agent"] = required
+                # Required role is not a recorded assignment.
+                item["agent"] = agent if agent == required else None
+                item["deps"] = list(expected[sid])
+                if agent == required and step.get("assignment_mode") == "manual_external":
+                    item["assignment_mode"] = "manual_external"
                 projected.append(item)
-            # V6 output is unchanged; expose the new discriminator for V7
-            # so callers cannot mistake four locks for a truncated V6 run.
+            # Only current native graphs are accepted. Include exact version
+            # and, for Video V8, the explicitly selected production route.
             if seen_steps != set(expected):
                 raise ProtocolError("Invalid run graph.")
             safe.append({"name": name, "format": fmt, "steps": projected, "revision": revision,
-                         **({"version": SHORT_SCHEMA} if version == SHORT_SCHEMA else {})})
+                         "version": version,
+                         **({"route": route} if version == VIDEO_SCHEMA else {})})
         return {"status": status, "access": access, "email": email, "runs": safe}
 
     def _approved_workspace(self, *, full=False):
@@ -455,25 +456,21 @@ class WorkflowClient(PipelineOperations):
         data, _ = self._request("GET", "/api/assignment-plan?run=" + run, 200, authenticated=True)
         draft = draft_format(run)
         item = next((r for r in workspace["runs"] if r["name"] == run), None)
-        schema = draft_version(run) if draft else item.get("version", RUN_SCHEMA)
+        schema = draft_version(run) if draft else item["version"]
+        route = draft_route(run) if draft else item.get("route")
         return plan_projection(data, run, full=workspace["access"] == "full",
-                               format=draft or item["format"], version=schema)
+                               format=draft or item["format"], version=schema, route=route)
 
-    def create_assignment_draft(self, format, *, confirmed=False, legacy_short=False):
-        """Create/refresh a private draft only; Short uses its distinct v7 ID.
+    def create_assignment_draft(self, format, *, confirmed=False, route=None):
+        """Create/refresh a current private draft only, using the exact route."""
 
-        Explicit legacy_short preserves access to the existing v6 draft path.
-        Never downgrade to v6 after a v7 error or create a canonical run.
-        """
-        if (format not in DRAFT_FORMATS or confirmed is not True or
-                type(legacy_short) is not bool or (legacy_short and format != "short")):
+        if confirmed is not True:
             raise ValueError("Draft format and explicit confirmation required")
+        run = new_draft_id(format, route=route)
         self._approved_workspace(full=True)
-        suffix = "current-" + format + ("-v7" if format == "short" and not legacy_short else "")
-        run = "draft-" + suffix
-        data, _ = self._request("POST", "/api/assignment-blueprint?format=" + suffix, 200,
+        data, _ = self._request("POST", "/api/assignment-blueprint?format=" + run.removeprefix("draft-"), 200,
                                 body={"confirmed": True}, authenticated=True)
-        return plan_projection(data, run, full=True, format=format, version=draft_version(run))
+        return plan_projection(data, run, full=True, format=format, version=draft_version(run), route=draft_route(run))
 
     def assign_agent(self, run, assignment_id, agent_id, *, expected_plan_revision,
                      expected_source_revision, expected_source_review=None, confirmed=False):
@@ -489,11 +486,13 @@ class WorkflowClient(PipelineOperations):
         draft = draft_format(run)
         item = next((r for r in workspace["runs"] if r["name"] == run), None)
         fmt = draft or item["format"]
-        schema = draft_version(run) if draft else item.get("version", RUN_SCHEMA)
-        if assignment_id not in graph(fmt, schema):
+        schema = draft_version(run) if draft else item["version"]
+        route = draft_route(run) if draft else item.get("route")
+        if assignment_id not in graph(fmt, schema, route):
             raise ValueError("Assignment is not in this run graph")
-        if schema == SHORT_SCHEMA and agent_id != SHORT_AGENTS[assignment_id]:
-            raise ValueError("This Short lock has a fixed agent: " + SHORT_AGENTS[assignment_id])
+        fixed = fixed_agents(fmt, schema, route)
+        if agent_id != fixed[assignment_id]:
+            raise ValueError("This native lock has a fixed agent: " + fixed[assignment_id])
         body = {"assignment_id": assignment_id, "agent_id": agent_id,
                 "expected_plan_revision": expected_plan_revision,
                 "expected_source_revision": expected_source_revision, "confirmed": True}
@@ -501,7 +500,7 @@ class WorkflowClient(PipelineOperations):
             body["expected_source_review"] = expected_source_review
         data, _ = self._request("POST", "/api/assignment-plan?run=" + run, 200,
                                 body=body, authenticated=True)
-        return plan_projection(data, run, full=True, format=fmt, version=schema)
+        return plan_projection(data, run, full=True, format=fmt, version=schema, route=route)
 
     def assign_live_agent(self, run, assignment_id, agent_id, *, expected_source_revision,
                           expected_source_review, confirmed=False):
@@ -519,11 +518,13 @@ class WorkflowClient(PipelineOperations):
             raise ValueError("Invalid live assignment or missing exact source review/confirmation")
         workspace = self._plan_workspace(run, full=True)
         item = next(r for r in workspace["runs"] if r["name"] == run)
-        schema = item.get("version", RUN_SCHEMA)
-        if assignment_id not in graph(item["format"], schema):
+        schema = item["version"]
+        fmt, route = item["format"], item.get("route")
+        if assignment_id not in graph(fmt, schema, route):
             raise ValueError("Assignment is not in this run graph")
-        if schema == SHORT_SCHEMA and agent_id not in (None, SHORT_AGENTS[assignment_id]):
-            raise ValueError("This Short lock has a fixed agent: " + SHORT_AGENTS[assignment_id])
+        fixed = fixed_agents(fmt, schema, route)
+        if agent_id not in (None, fixed[assignment_id]):
+            raise ValueError("This native lock has a fixed agent: " + fixed[assignment_id])
         if item.get("revision", 0) > expected_source_revision:
             raise HTTPStatusError(409)
         body = {"assignment_id": assignment_id, "agent_id": agent_id, "confirmed": True,

@@ -47,21 +47,21 @@ assert.equal((await call('/test','POST',{confirmed:true,expectedGeneration:c.gen
 await processInbox(env);assert.equal(calls.length,1);assert.equal(calls[0].category,'test');assert.equal(calls[0].channelId,channel);
 assert.equal((await status()).config.last30Days.accepted,1);
 const run=currentRun({run:'fixture-private-run',revision:1,topic:'private fixture topic',doneThrough:'01-reference',approvals:{topic:'approved'}});
-const progressed=currentRun({run:run.run,revision:2,topic:run.topic,doneThrough:'02-research',approvals:{topic:'approved'}});
+const progressed=currentRun({run:run.run,revision:2,topic:run.topic,doneThrough:'02-voiceover',approvals:{topic:'approved'}});
 await ingest(DB,{runs:[run]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE category='run_connected'").get().n,0); // disabled
 r=await update(c.generation,true,['run_connected','stage_completed','handoff','approval_waiting','workflow_complete']);assert.equal(r.status,200);c=(await r.json()).config;
 assert.equal((await update(c.generation-1,true,['run_connected'])).status,409);
 await ingest(DB,{runs:[progressed]},env);
 let pending=raw.prepare("SELECT category,status FROM discord_notice_outbox WHERE status='pending' ORDER BY category").all();
-assert.deepEqual(pending.map(x=>x.category),['handoff','stage_completed']);
+assert.deepEqual(pending.map(x=>x.category),['approval_waiting','stage_completed']);
 await ingest(DB,{runs:[progressed]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status='pending'").get().n,2);
 await processInbox(env);assert.equal(calls.length,2);assert.deepEqual(Object.keys(calls[1]).sort(),['category','channelId','guildId','nonce']);assert(!JSON.stringify(calls[1]).includes(run.run));assert(!JSON.stringify(calls[1]).includes(run.topic));
 await processInbox(env);assert.equal(calls.length,3);
-const complete=currentRun({run:'fixture-complete',revision:1,doneThrough:'11-quality-check',approvals:{final:'approved'}});
+const complete=currentRun({run:'fixture-complete',revision:2,doneThrough:'03-production',approvals:{final:'approved'}});
 await ingest(DB,{runs:[progressed,complete]},env);
-await ingest(DB,{runs:[progressed,currentRun({run:complete.run,revision:2,doneThrough:'12-upload'})]},env);
+await ingest(DB,{runs:[progressed,currentRun({run:complete.run,revision:3,doneThrough:'04-upload'})]},env);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE category='workflow_complete'").get().n,1);
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status='pending'").get().n,2);
 code=await issue();args=await signed(code.code,other);assert.equal(await setup.accept(...args),'bound');
@@ -128,13 +128,13 @@ let detailed=(await status()).config;assert.equal(detailed.detailsEnabled,false)
 r=await call('/config','POST',{confirmed:true,expectedGeneration:detailed.generation,enabled:true,detailsEnabled:true,categories:['run_connected','stage_completed','handoff','approval_waiting','workflow_complete']});
 assert.equal(r.status,200);detailed=(await r.json()).config;assert.equal(detailed.detailsEnabled,true);
 const rr=currentRun({run:'fixture-detailed',topic:'private contact fixture@example.invalid',revision:1,doneThrough:'01-reference',approvals:{topic:'approved'}});
-const r2=currentRun({run:rr.run,topic:rr.topic,revision:2,doneThrough:'02-research',approvals:{topic:'approved'}});
-const r3=currentRun({run:rr.run,topic:rr.topic,revision:3,doneThrough:'03-hooks',approvals:{topic:'approved'}});
+const r2=currentRun({run:rr.run,topic:rr.topic,revision:2,doneThrough:'02-voiceover',approvals:{topic:'approved'}});
+const r3=currentRun({run:rr.run,topic:rr.topic,revision:3,doneThrough:'03-production',approvals:{topic:'approved'}});
 await ingest(DB,{runs:[rr]},env);await ingest(DB,{runs:[r2]},env);await ingest(DB,{runs:[r3]},env);
-const event=raw.prepare("SELECT details_json FROM discord_notice_outbox WHERE event_id=?").get(rr.run+':2:02-research');assert(event?.details_json);
+const event=raw.prepare("SELECT details_json FROM discord_notice_outbox WHERE event_id=?").get(rr.run+':2:02-voiceover');assert(event?.details_json);
 const detail=JSON.parse(event.details_json);assert.equal(detail.revision,2);
-assert.equal(detail.stage,'02-research');assert.equal(detail.completed.length,2);assert.equal(detail.completed[1].agent,'Gemini');
-assert.equal(detail.next.step,'03-hooks');assert.equal(detail.owner,null);assert(!event.details_json.includes(rr.topic));
+assert.equal(detail.stage,'02-voiceover');assert.equal(detail.completed.length,2);assert.equal(detail.completed[1].agent,'Gemini');
+assert.equal(detail.next.step,'03-production');assert.equal(detail.owner,null);assert(!event.details_json.includes(rr.topic));
 const notice={guildId:guild,channelId:channel,nonce:'a'.repeat(24),category:'stage_completed',details:detail};
 assert(validNotice(notice));const embed=noticeEmbed(notice);assert.equal(embed.title,'Stage completed');assert(embed.fields.some(f=>f.name==='Completed now'&&f.value.includes('Gemini')));assert(embed.fields.some(f=>f.name==='Run owner'&&f.value==='Creator not recorded'));
 const card=noticeCard(notice);assert.equal(card.flags,32768);assert.equal(card.components[0].type,17);assert(card.components[0].components.some(x=>x.type===10&&x.content.includes('Completed now')));assert(card.components[0].components.some(x=>x.type===14));assert(!JSON.stringify(card).includes(rr.topic));
@@ -144,8 +144,44 @@ assert(!validNotice({...notice,category:'test'}));assert.equal(noticeEmbed({guil
 env.DISCORD_IDENTITY.notify=async n=>{calls.push(n);return {status:'accepted',messageId:'123456789012345683'}};
 const afterCooldown=Date.now()+10000;
 for(let i=0;i<7;i++)await drainNotice(DB,env.DISCORD_IDENTITY,true,afterCooldown,()=>afterCooldown);
-assert(calls.some(n=>n.details?.revision===2&&n.details.stage==='02-research'));
+assert(calls.some(n=>n.details?.revision===2&&n.details.stage==='02-voiceover'));
 assert.equal(raw.prepare("SELECT COUNT(*) n FROM discord_notice_outbox WHERE status IN ('accepted','failed','cancelled','uncertain') AND details_json IS NOT NULL").get().n,0);
 code=await issue();assert.equal(await setup.accept(...await signed(code.code,other)),'bound');
 assert.equal((await status()).config.detailsEnabled,false);assert.equal((await status()).config.enabled,false);
 console.log('PASS: detailed notices opt-in, event-time immutable handoff, bounded exact payload, no invented creator, terminal cleanup, rebind reset.');
+
+// Current exact route discrimination without changing the schema-1 wire.
+// This is pure label/validation QA; no provider network is used.
+const routeNotices=[
+ {format:'short',total:4,first:'01-reference',agent:'ChatGPT',label:'Reference',formatLabel:'SHORT',next:'02-voiceover',nextAgent:'Gemini'},
+ {format:'video',total:6,first:'01-research',agent:'Gemini',label:'Research and chaptered story',formatLabel:'VIDEO · TOPIC',next:'02-storyboard',nextAgent:'ChatGPT'},
+ {format:'video',total:4,first:'01-reference',agent:'ChatGPT',label:'Reference and chaptered production brief',formatLabel:'VIDEO · REFERENCE',next:'02-voiceover',nextAgent:'Gemini'},
+ {format:'clip',total:2,first:'01-autoclip',agent:'Muse',label:'AutoClip',formatLabel:'CLIP · AUTOCLIP',next:'02-upload',nextAgent:'Claude'},
+];
+const scopedNotice=r=>({guildId:guild,channelId:channel,nonce:'a'.repeat(24),category:'stage_completed',details:{schema:1,run:'format-fixture',format:r.format,revision:2,total:r.total,completed:[{step:r.first,agent:r.agent}],stage:r.first,next:{step:r.next,agent:r.nextAgent,state:'pending',ready:true},waiting:null,owner:null}});
+for(const r of routeNotices){
+ const n=scopedNotice(r);assert(validNotice(n));const e=noticeEmbed(n);
+ assert.equal(e.fields.find(x=>x.name==='Format').value,r.formatLabel);
+ assert.equal(e.fields.find(x=>x.name==='Completed now').value,r.first.slice(0,2)+' · '+r.label+' — '+r.agent);
+ assert(!validNotice({...n,details:{...n.details,next:{...n.details.next,step:r.total===6?'04-upload':'02-storyboard'}}}));
+}
+for(const [format,total] of [['short',6],['clip',4],['video',7],['clip',12],['short',2]]){
+ const n=scopedNotice(routeNotices[0]);assert(!validNotice({...n,details:{...n.details,format,total}}));
+}
+for(const r of routeNotices){
+ const n=scopedNotice(r);assert(!validNotice({...n,details:{...n.details,completed:[{step:r.first,agent:r.agent==='Muse'?'Gemini':'Muse'}]}}));
+}
+console.log('PASS: exact native-format route labels and schema-1 history compatibility; invalid schema/count or cross-route stage/agent denied.');
+
+
+import {statusFor} from '../worker/studio.js';
+for(const f of [
+ {version:8,format:'video',route:'topic',ids:['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'],labels:['Research and chaptered story','Storyboard and voice brief','Chapter voiceover','Narration review and assembly','Render and QA','Upload']},
+ {version:8,format:'video',route:'reference',ids:['01-reference','02-voiceover','03-production','04-upload'],labels:['Reference and chaptered production brief','Chapter voiceover','Narration review, assembly and render','Upload']},
+ {version:9,format:'clip',ids:['01-autoclip','02-upload'],labels:['AutoClip','Upload']},
+]){
+ const run={version:f.version,format:f.format,...(f.route?{route:f.route}:{}),run:'format-log-fixture',topic:'Synthetic',revision:1,intake:{topic_confirmed:true},approvals:{topic:'pending',storyline:'pending',render:'pending',final:'pending'},steps:Object.fromEntries(f.ids.map(id=>[id,{state:'pending'}])),manual_assignments:Object.fromEntries(f.ids.map(id=>[id,null])),assignment_log:[]};
+ const view=statusFor(run);assert.equal(view.total,f.ids.length);assert.deepEqual(view.steps.map(x=>x.label),f.labels);
+}
+console.log('PASS: current status/forward log projection uses exact route vocabulary.');
+

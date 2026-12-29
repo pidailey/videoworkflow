@@ -28,10 +28,6 @@ class ShortCycleTests(unittest.TestCase):
 
     def setUp(self):
         fixture.IntakeTests.setUp(self)
-        shutil.copyfile(ROOT/"workflow.json",self.root/"workflow.json")
-        shutil.copyfile(ROOT/"scripts/short_contract.py",self.root/"scripts/short_contract.py")
-        (self.root/"orchestrator").mkdir();shutil.copyfile(ROOT/"orchestrator/SHORT_MASTER.md",self.root/"orchestrator/SHORT_MASTER.md")
-        self.head=self.commit()
         self.draft=self.scratch/"draft"
         self.script,self.sheet=make_draft(self.draft)
 
@@ -59,15 +55,11 @@ class ShortCycleTests(unittest.TestCase):
         self.ok("complete","--step","01-reference","--agent","ChatGPT")
         self.assertEqual(self.run_obj().st("01-reference")["state"],"done")
 
-    def test_legacy_short_state_loads_current_config(self):
-        config=W.jload(self.root/"workflow.json");legacy=dict(config);legacy.pop("short_cycle")
-        W.jdump(self.root/"workflow.json",legacy)
-        self.assertEqual(self.init("short","--topic",fixture.TOPIC,"--direction","default"),0,self.error)
-        old=(self.run_obj().dir/"state.json").read_bytes()
-        W.jdump(self.root/"workflow.json",config)
-        self.assertEqual(self.run_obj().state["version"],6)
-        self.assertEqual(len(self.run_obj().steps),12)
-        self.assertEqual((self.run_obj().dir/"state.json").read_bytes(),old)
+    def test_retired_state_is_not_migrated_or_loaded(self):
+        p=self.root/"runs/fixture/state.json";p.parent.mkdir(parents=True);p.write_text('{"version":6,"format":"short"}')
+        before=p.read_bytes()
+        with self.assertRaisesRegex(W.Err,"retired"):self.run_obj()
+        self.assertEqual(p.read_bytes(),before)
 
     def test_fixed_assignment_and_draft_private(self):
         self.begin()
@@ -141,7 +133,20 @@ class ShortCycleTests(unittest.TestCase):
         self.assertNotIn("fake-narration",json.dumps(r.arts))
         self.assign("03-production","ChatGPT")
         self.assertEqual(self.claim("03-production","ChatGPT"),2)
+        prior=self.rev()
+        with self.assertRaises(SystemExit) as rejected:
+            self.approve("render","--backend","colab")
+        self.assertEqual(rejected.exception.code,2)
+        self.assertEqual(self.rev(),prior)
+        self.assertFalse(self.run_obj().gate_approved({"gate":"render"}))
         self.approve("render","--backend","internal")
+        reviewed=self.run_obj()
+        self.assertEqual(reviewed.state["render_backend"],"internal")
+        self.assertTrue(reviewed.gate_approved({"gate":"render"}))
+        # An earlier valid Internal Hardware receipt cannot authorize a later
+        # obsolete or inconsistent render receipt, even with the same scope.
+        reviewed.state["approval_log"].append({**reviewed.state["approval_log"][-1],"backend":"colab"})
+        self.assertFalse(reviewed.gate_approved({"gate":"render"}))
         self.assertEqual(self.claim("03-production","ChatGPT"),0,self.error)
         self.assertEqual(self.cmd("artifact","add","--agent","ChatGPT","--id","thumbnail","--type","thumbnail","--file","t.svg","--location","https://drive.google.com/file/d/fake/view","--expect-revision",self.rev()),2)
         self.ok("short-voice-review","--agent","ChatGPT","--review",str(self.independent),*self.proof(audio=True))
@@ -194,7 +199,7 @@ class ShortCycleTests(unittest.TestCase):
         video_digest="a"*64
         run=SimpleNamespace(root=self.root,state={"publication":{"mode":"schedule","at":target}},
             arts={"artifacts":[{"type":"final_video","verified":True,"sha256":video_digest}]},
-            st=lambda sid:{"claimed_at":claim.isoformat()})
+            upload_step=lambda:{"id":"04-upload"},st=lambda sid:{"claimed_at":claim.isoformat()})
         receipt=self.scratch/"private-scheduled-receipt.json"
         def verify(created):
             details={"connector_readback":"verified","video_id":"aBcDEfGHijK","media_sha256":video_digest,

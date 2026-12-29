@@ -120,7 +120,7 @@ export async function drainNotice(db,service,ready,ms=Date.now(),clock=Date.now,
  const destination=await db.prepare("SELECT c.guild_id,c.channel_id,c.details_enabled,e.details_json FROM discord_notification_config c JOIN discord_notice_outbox e ON e.generation=c.generation WHERE c.id=1 AND e.event_id=? AND e.status='sending' AND "+eligible).bind(row.event_id).first();
  if(!destination||destination.guild_id!==row.guild_id||destination.channel_id!==row.channel_id){await finish(db,row.event_id,'cancelled',epoch(clock()));return {status:'cancelled'}}
  let details=null;
- if(destination.details_enabled===1&&destination.details_json){try{const parsed=JSON.parse(destination.details_json);if(validNoticeDetails(parsed,row.category))details=parsed}catch{}}
+ if(destination.details_json){try{const parsed=JSON.parse(destination.details_json);if(!validNoticeDetails(parsed,row.category))throw Error('Retired or invalid notice');if(destination.details_enabled===1)details=parsed}catch{await finish(db,row.event_id,'cancelled',epoch(clock()));return {status:'cancelled'}}}
  let result;try{result=await service.notify({guildId:row.guild_id,channelId:row.channel_id,category:row.category,nonce,...(details?{details}:{})})}catch{}
  const end=epoch(clock());
  if(result?.status==='accepted'&&snowflake(result.messageId)){

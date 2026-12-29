@@ -12,12 +12,16 @@ from pidailey_workflow import (
 )
 from pidailey_workflow.client import DEFAULT_ORIGIN, _NoRedirect, _MAX_RESPONSE, USER_AGENT
 
-from pidailey_workflow.account_tools import graph
+from pidailey_workflow.account_tools import graph, fixed_agents
 
-def current_shared(name="abc", *, fmt="short", revision=4, steps=None):
-    supplied = {s["id"]: s for s in (steps or [])}
-    return {"name": name, "format": fmt, "version": 6, "revision": revision,
-            "steps": [supplied.get(sid, {"id": sid, "state": "pending"}) for sid in graph(fmt)]}
+def current_shared(name="abc", *, fmt="short", revision=4, steps=None, route=None):
+    version={"short":7,"video":8,"clip":9}[fmt]
+    supplied={s["id"]:s for s in (steps or [])}
+    owner=fixed_agents(fmt,version,route)
+    return {"name":name,"format":fmt,"version":version,"revision":revision,
+            **({"route":route} if route else {}),
+            "steps":[{"id":sid,"state":"pending","required_agent":owner[sid],"agent":None,
+                      "deps":list(deps),**supplied.get(sid,{})} for sid,deps in graph(fmt,version,route).items()]}
 
 CHALLENGE = "A" * 43
 SESSION = "S" * 43
@@ -160,7 +164,7 @@ class ClientTests(unittest.TestCase):
                   "artifact_url": "hidden"}
         r = {"status": "approved", "access": "read_only", "email": "person@example.invalid", "runs": [shared], "secret": "x"}
         client, _ = self.client(Response(r), Response(r), Response(r))
-        expected = current_shared(steps=[{"id": "01-reference", "state": "done"}]); expected.pop("version")
+        expected = current_shared(steps=[{"id": "01-reference", "state": "done"}])
         self.assertEqual(client.list_runs(), [expected])
         self.assertEqual(client.run_status("abc"), expected)
         self.assertIsNone(client.run_status("missing"))
@@ -195,17 +199,17 @@ class ClientTests(unittest.TestCase):
 
     def test_recorded_assignments_only_and_role_recheck(self):
         steps = [
-            {"id": "01-reference", "state": "done", "agent": "Gemini", "secret": "hidden"},
-            {"id": "02-research", "state": "pending"},
-            {"id": "03-hooks", "state": "pending", "agent": "unknown"},
+            {"id":"01-reference","state":"done","agent":"ChatGPT","secret":"hidden"},
+            {"id":"02-voiceover","state":"pending"},
         ]
-        shared = {"status": "approved", "access": "full", "email": "x",
-                  "runs": [current_shared(steps=steps)]}
-        denied = {"status": "approved", "access": "none", "email": "x", "runs": []}
-        client, _ = self.client(Response(shared), Response(shared), Response(denied))
-        self.assertEqual(client.assignments(), [
-            {"run": "abc", "step": "01-reference", "state": "done", "agent": "Gemini"}
-        ])
+        shared={"status":"approved","access":"full","email":"x","runs":[current_shared(steps=steps)]}
+        denied={"status":"approved","access":"none","email":"x","runs":[]}
+        client,_=self.client(Response(shared),Response(shared),Response(denied))
+        result=client.assignments()
+        self.assertEqual([r["agent"] for r in result],["ChatGPT",None,None,None])
+        self.assertEqual([r["required_agent"] for r in result],["ChatGPT","Gemini","ChatGPT","Claude"])
+        self.assertTrue(all(r["workflow_version"]==7 for r in result))
+        self.assertNotIn("hidden",json.dumps(result))
         self.assertEqual(client.assignments("missing"), [])
         with self.assertRaises(AccessDeniedError):
             client.assignments()

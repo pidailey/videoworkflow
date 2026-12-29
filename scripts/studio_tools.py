@@ -32,6 +32,8 @@ MAX_INPUT = 4 * 1024 * 1024
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 PLATFORMS = {"youtube-shorts", "youtube", "instagram-reels", "tiktok", "facebook-reels"}
 MEDIA_FORMATS = "mov,matroska,avi,mpegts,mpeg,ogg,mp3,wav,flac"
+# These are native production template targets, not generic diagnostic media limits.
+TEMPLATE_DURATION_BOUNDS = {"short": (30, 45), "video": (1, 1500), "clip": (30, 50)}
 
 
 def obj(value, label="object"):
@@ -142,8 +144,19 @@ def digest_file(path):
     return h.hexdigest()
 
 
+def template_duration(template):
+    fmt = template.get("format")
+    if fmt not in TEMPLATE_DURATION_BOUNDS:
+        raise ValueError("unknown native template format")
+    lo, hi = TEMPLATE_DURATION_BOUNDS[fmt]
+    return number(template.get("duration_s"), f"{fmt} duration", lo, hi)
+
+
 def templates(data, root):
     catalog = json.loads((ROOT / "templates/studio-presets.json").read_text())
+    # Catch incorrect catalog defaults even on list-only calls.
+    for row in catalog["templates"]:
+        template_duration(row)
     if "id" not in data:
         return catalog
     id_ = ident(data["id"], "template ID")
@@ -154,7 +167,7 @@ def templates(data, root):
     if set(overrides) - {"duration_s", "width", "height", "fps", "language", "requires_audio"}:
         raise ValueError("unknown or protected template override")
     template.update(overrides)
-    template["duration_s"] = number(template["duration_s"], "duration", 1, 7200)
+    template["duration_s"] = template_duration(template)
     for k in ("width", "height", "fps"):
         template[k] = integer(template[k], k, 1, (120 if k == "fps" else 7680))
     if template["width"] % 2 or template["height"] % 2:
@@ -162,7 +175,7 @@ def templates(data, root):
     template["language"] = txt(template["language"], "language", 32)
     boolean(template["requires_audio"], "requires_audio")
     return {"template": template, "status": "draft", "creates_run": False,
-            "note": "Use the normal workflow controller and owner-selected topic to initialize a run."}
+            "note": "Draft only. Use the current format master and exact owner-authorized topic/reference/source to initialize a run; actual encoded duration and QA are verified separately."}
 
 
 def ideas(data, root):

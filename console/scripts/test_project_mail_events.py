@@ -10,36 +10,100 @@ class UpdateTests(unittest.TestCase):
     def test_only_active_generation_current_action_and_verified_completed(self):
         now=dt.datetime.now(dt.timezone.utc).isoformat()
         approved=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=1)).isoformat()
-        runs=[{"run":"one","topic":"Original","revision":4,"generation":2,"active":1,"approval_final":"pending"}]
-        stages=[{"run":"one","step":"09-render-qa","state":"done"},{"run":"one","step":"11-quality-check","state":"done"}]
+        runs=[{"run":"one","topic":"Original","revision":4,"generation":2,"active":1,"version":7,"format":"short","approval_final":"pending"}]
+        stages=[{"run":"one","step":"03-production","state":"done"},{"run":"one","step":"02-voiceover","state":"done"}]
         events=[
-          {"id":"one:g2:3:09-render-qa","run":"one","revision":3,"title":"Render and QA completed","detail":"Muse","created":now},
+          {"id":"one:g2:3:03-production","run":"one","revision":3,"title":"Render and QA completed","detail":"ChatGPT","created":now},
           {"id":"one:g2:4:handoff","run":"one","revision":4,"title":"Upload · pending","detail":"Claude · Final approval required","created":now},
-          {"id":"one:1:09-render-qa","run":"one","revision":1,"title":"Render completed","detail":"Muse","created":now},
+          {"id":"one:1:03-production","run":"one","revision":1,"title":"Render completed","detail":"ChatGPT","created":now},
           {"id":"deleted:4:handoff","run":"deleted","revision":4,"title":"Upload · blocked","detail":"Claude","created":now},
           {"id":"one:g2:1:handoff","run":"one","revision":1,"title":"Upload · pending","detail":"Claude · Final approval required","created":now},
         ]
         result=plan_updates(events,runs,stages,approved)
         self.assertEqual([x["kind"] for x in result],["owner_review","run_update"])
         self.assertEqual(result[1]["context"]["status"],"Completed")
-    def test_significant_stage_labels(self):
-        now=dt.datetime.now(dt.timezone.utc)
-        runs=[{"run":"one","topic":"Fixture","revision":4,"generation":1,"active":1}]
-        stage={"run":"one","step":"04-script","state":"done"}
-        event={"id":"one:4:04-script","run":"one","revision":4,"title":"Script completed","detail":"Gemini","created":now.isoformat()}
-        approved=(now-dt.timedelta(minutes=2)).isoformat()
-        self.assertEqual(plan_updates([event],runs,[stage],approved)[0]["context"]["stage"],"Script")
-        stage["step"]="05-critic";event["id"]="one:4:05-critic"
-        self.assertEqual(plan_updates([event],runs,[stage],approved)[0]["context"]["stage"],"Script review")
-
     def test_completed_after_reset_and_preapproval_not_mailed(self):
         now=dt.datetime.now(dt.timezone.utc).isoformat();approved=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(minutes=5)).isoformat()
-        runs=[{"run":"one","topic":"Original","revision":3,"generation":1,"active":1}]
-        stages=[{"run":"one","step":"09-render-qa","state":"pending"}]
-        e={"id":"one:2:09-render-qa","run":"one","revision":2,"title":"Render completed","detail":"Muse","created":now}
+        runs=[{"run":"one","topic":"Original","revision":3,"generation":1,"active":1,"version":7,"format":"short"}]
+        stages=[{"run":"one","step":"03-production","state":"pending"}]
+        e={"id":"one:2:03-production","run":"one","revision":2,"title":"Render completed","detail":"ChatGPT","created":now}
         self.assertEqual(plan_updates([e],runs,stages,approved),[])
         stages[0]["state"]="done";e["created"]=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=1)).isoformat()
         self.assertEqual(plan_updates([e],runs,stages,approved),[])
+
+    def test_current_schema_route_milestones(self):
+        now=dt.datetime.now(dt.timezone.utc);approved=(now-dt.timedelta(minutes=2)).isoformat()
+        schemas=[
+            (7,"short",None,{"01-reference":"Reference intelligence and script","02-voiceover":"Voiceover","03-production":"Production and verified QA","04-upload":"Upload"}),
+            (8,"video","topic",{"01-research":"Research and chaptered story","02-storyboard":"Storyboard and voice brief","03-voiceover":"Chapter voiceover","04-assembly":"Narration review and assembly","05-render":"Render and QA","06-upload":"Upload"}),
+            (8,"video","reference",{"01-reference":"Reference and chaptered production brief","02-voiceover":"Chapter voiceover","03-production":"Narration review, assembly and render","04-upload":"Upload"}),
+            (9,"clip",None,{"01-autoclip":"AutoClip","02-upload":"Upload"}),
+        ]
+        for version,fmt,route,expected in schemas:
+            with self.subTest(version=version,route=route):
+                run={"run":"fixture","topic":"Synthetic subject","version":version,"format":fmt,"route":route,"revision":5,"generation":2,"active":1}
+                stages=[{"run":"fixture","step":step,"state":"done"} for step in expected]
+                events=[{"id":f"fixture:g2:5:{step}","run":"fixture","revision":5,"title":"Stage completed","detail":"test","created":now.isoformat()} for step in expected]
+                actual=plan_updates(events,[run],stages,approved)
+                self.assertEqual([(e["event_id"],e["context"]["stage"]) for e in actual],
+                                 [(f"fixture:g2:5:{step}",name) for step,name in expected.items()])
+                self.assertTrue(all(e["kind"]=="run_update" for e in actual))
+                self.assertTrue(all(e["context"]["status"]=="Completed" for e in actual))
+
+    def test_retired_and_mismatched_schemas_do_not_emit(self):
+        now=dt.datetime.now(dt.timezone.utc);approved=(now-dt.timedelta(minutes=2)).isoformat()
+        run={"run":"fixture","topic":"Synthetic","revision":5,"generation":1,"active":1}
+        event=lambda step:{"id":f"fixture:5:{step}","run":"fixture","revision":5,"title":"Stage completed","detail":"test","created":now.isoformat()}
+        stage=lambda step:{"run":"fixture","step":step,"state":"done"}
+        bad=[
+            {"version":8,"format":"video"}, {"version":8,"format":"video","route":"wrong"},
+            {"version":8,"format":"short","route":"topic"}, {"version":9,"format":"clip","route":"topic"},
+            {"version":9,"format":"video"}, {"version":7,"format":"video"},
+            {"version":7,"format":"short","route":"topic"}, {"version":6,"format":"clip","route":"reference"},
+            {"version":10,"format":"video","route":"reference"}, {"version":"8","format":"video","route":"topic"},
+            {"format":"video","route":"topic"}, {}, {"version":6,"format":"video"}, {"version":6,"format":"short"}, {"version":6,"format":"clip"},
+        ]
+        for fields in bad:
+            with self.subTest(fields=fields):
+                self.assertEqual(plan_updates([event("09-render-qa"),event("03-production")],
+                    [{**run,**fields}],[stage("09-render-qa"),stage("03-production")],approved),[])
+        for fields,wrong in (
+            ({"version":8,"format":"video","route":"topic"},"04-upload"),
+            ({"version":8,"format":"video","route":"reference"},"06-upload"),
+            ({"version":9,"format":"clip"},"12-upload"),
+        ):
+            self.assertEqual(plan_updates([event(wrong)],[{**run,**fields}],[stage(wrong)],approved),[])
+
+    def test_retired_runs_never_generate_forward_notifications(self):
+        now=dt.datetime.now(dt.timezone.utc);approved=(now-dt.timedelta(minutes=2)).isoformat()
+        run={"run":"old","topic":"Synthetic","revision":3,"generation":1,"active":1}
+        stages=[{"run":"old","step":"09-render-qa","state":"done"},{"run":"old","step":"04-script","state":"blocked"}]
+        events=[{"run":"old","revision":3,"id":"old:3:09-render-qa","title":"Render completed","created":now.isoformat()},
+                {"run":"old","revision":3,"id":"old:3:handoff","title":"Stage · blocked","detail":"Owner · Final approval required","created":now.isoformat()}]
+        for fields in ({},{"version":6,"format":"short"},{"version":6,"format":"video"},{"version":6,"format":"clip"}):
+            self.assertEqual(plan_updates(events,[{**run,**fields}],stages,approved),[])
+
+    def test_current_blocked_and_owner_review_use_exact_policy(self):
+        now=dt.datetime.now(dt.timezone.utc);approved=(now-dt.timedelta(minutes=2)).isoformat()
+        run={"run":"fixture","topic":"Synthetic","revision":5,"generation":1,"active":1}
+        handoff={"id":"fixture:5:handoff","run":"fixture","revision":5,"title":"Stage · blocked","detail":"Owner","created":now.isoformat()}
+        for fields,step,label in (
+            ({"version":8,"format":"video","route":"topic"},"04-assembly","Narration review and assembly"),
+            ({"version":8,"format":"video","route":"reference"},"03-production","Narration review, assembly and render"),
+            ({"version":9,"format":"clip"},"01-autoclip","AutoClip"),
+        ):
+            actual=plan_updates([handoff],[{**run,**fields}],[{"run":"fixture","step":step,"state":"blocked"}],approved)
+            self.assertEqual(actual[0]["context"]["stage"],label)
+            self.assertEqual(actual[0]["context"]["status"],"Blocked")
+        clip={**run,"version":9,"format":"clip","approval_final":"pending"}
+        self.assertEqual(plan_updates([{**handoff,"detail":"Owner · Choose rendering backend"}],[clip],[],approved),[])
+        result=plan_updates([{**handoff,"detail":"Owner · Final approval required"}],[clip],[],approved)
+        self.assertEqual(result[0]["kind"],"owner_review")
+        self.assertEqual(result[0]["context"]["stage"],"Final review")
+        result=plan_updates([{**handoff,"detail":"Owner · Topic approval required"}],[{**clip,"approval_topic":"pending"}],[],approved)
+        self.assertEqual(result[0]["context"]["stage"],"Source and rights")
+        clip["approval_final"]="approved"
+        self.assertEqual(plan_updates([{**handoff,"detail":"Owner · Final approval required"}],[clip],[],approved),[])
 
 
 class LoginProvider:
@@ -83,6 +147,24 @@ class LoginProvider:
         return self.db.execute("SELECT status FROM project_mail_events WHERE event_key=?",(ref,)).fetchone()[0]
 
 class LoginNotificationTests(unittest.TestCase):
+
+    def test_scheduled_workspace_route_loaded_and_deduplicated(self):
+        p=LoginProvider()
+        created=(p.now-dt.timedelta(minutes=2)).isoformat()
+        run={"run":"fixture-v8","topic":"Synthetic","revision":5,"version":8,"format":"video","route":"reference","steps":{"03-production":{"state":"done"}}}
+        p.db.execute("UPDATE workspace SET payload=? WHERE id='workflow'",(json.dumps({"runs":[run]}),))
+        p.db.execute("INSERT INTO run_lifecycle VALUES(?,?,?,?)",(run["run"],1,1,p.now.isoformat()))
+        event_id=run["run"]+":5:03-production"
+        p.db.execute("INSERT INTO handoffs VALUES(?,?,?,?,?,?)",(event_id,run["run"],5,"Production completed","Owner",created))
+        p.db.commit()
+        self.assertEqual(len(p.schedule(login_owner_approved=False)),2)
+        self.assertEqual(len(p.mails),2) # fake in-memory provider only
+        self.assertTrue(all("Narration review, assembly and render" in m["body"] for m in p.mails))
+        self.assertTrue(any("json_extract(r.value,'$.route') route" in q for q,_ in p.queries))
+        expected={ "pm-"+hashlib.sha256(f"1\0run_update\0{event_id}\0{row['id']}".encode()).hexdigest()[:24] for row in p.roster }
+        self.assertEqual({x[0] for x in p.db.execute("SELECT event_key FROM project_mail_events WHERE kind='run_update' AND status='sent'")},expected)
+        self.assertEqual(p.schedule(login_owner_approved=False),[])
+        self.assertEqual(len(p.mails),2)
     def test_scheduled_separate_approval_cutoff_limits_and_dedupe(self):
         p=LoginProvider()
         old,_=p.event(1,created=p.now-dt.timedelta(hours=2))
@@ -124,11 +206,11 @@ class LoginNotificationTests(unittest.TestCase):
     def test_exact_journal_lookup_retains_handled_events_beyond_recent_window(self):
         p=LoginProvider()
         created=(p.now-dt.timedelta(minutes=40)).isoformat()
-        event_id="fixture-run:2:09-render-qa"
-        run={"run":"fixture-run","topic":"Synthetic","revision":2,"steps":{"09-render-qa":{"state":"done"}}}
+        event_id="fixture-run:2:05-render"
+        run={"run":"fixture-run","topic":"Synthetic","revision":2,"version":8,"format":"video","route":"topic","steps":{"05-render":{"state":"done"}}}
         p.db.execute("UPDATE workspace SET payload=? WHERE id='workflow'",(json.dumps({"runs":[run]}),))
         p.db.execute("INSERT INTO run_lifecycle VALUES('fixture-run',1,1,?)",(p.now.isoformat(),))
-        p.db.execute("INSERT INTO handoffs VALUES(?,?,?,?,?,?)",(event_id,"fixture-run",2,"Render completed","Muse",created))
+        p.db.execute("INSERT INTO handoffs VALUES(?,?,?,?,?,?)",(event_id,"fixture-run",2,"Render completed","ChatGPT",created))
         for row,status in zip(p.roster,("sent","uncertain")):
             ref="pm-"+hashlib.sha256(f"1\0run_update\0{event_id}\0{row['id']}".encode()).hexdigest()[:24]
             p.db.execute("INSERT INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) VALUES(?,?,?,'run_update',1,?,?,?)",

@@ -17,7 +17,7 @@ EMAIL = "person@example.invalid"
 PASSWORD = "synthetic password"
 OTP = "012345"
 CHALLENGE = "A" * 43
-RUN = {"name": "demo", "format": "short", "steps": [{"id": "01-reference", "state": "done", "agent": "Gemini"}]}
+RUN = current_shared("demo", steps=[{"id":"01-reference","state":"done","agent":"ChatGPT"}])
 APPROVED = {"status": "approved", "access": "read_only", "email": EMAIL, "runs": [RUN]}
 FULL = dict(APPROVED, access="full")
 WIRE_APPROVED = dict(APPROVED, runs=[current_shared("demo", steps=RUN["steps"])])
@@ -102,7 +102,7 @@ class CLITests(unittest.TestCase):
                 client.logout.assert_called_once_with()
 
     def test_assignments_and_run_alias_for_read_only(self):
-        for command, expected in ((["assignments"], '"agent": "Gemini"'), (["run", "demo"], '"name": "demo"')):
+        for command, expected in ((["assignments"], '"agent": "ChatGPT"'), (["run", "demo"], '"name": "demo"')):
             with self.subTest(command=command):
                 client = Mock()
                 client.begin_login.return_value = CHALLENGE
@@ -143,7 +143,7 @@ class CLITests(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertIn("Full access is required", err)
-        self.assertIn('"agent": "Gemini"', out)
+        self.assertIn('"agent": "ChatGPT"', out)
         self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
                          ("/api/auth/login", "/api/auth/verify", "/api/workspace", "/api/workspace",
                           "/api/workspace", "/api/auth/logout")])
@@ -165,7 +165,7 @@ class CLITests(unittest.TestCase):
                           "/api/workspace", "/api/users?status=pending", "/api/auth/logout")])
 
     def test_live_assignment_cli_confirmation_and_explicit_clear(self):
-        for text, selected in (("Gemini", "Gemini"), ("Muse/Subhajit", "Muse"), ("Muse", "Muse"), ("Unassigned", None)):
+        for text, selected in (("ChatGPT", "ChatGPT"), ("Muse/Subhajit", "Muse"), ("Muse", "Muse"), ("Unassigned", None)):
             client = Mock()
             client.begin_login.return_value = CHALLENGE
             client.workspace.return_value = FULL
@@ -189,7 +189,7 @@ class CLITests(unittest.TestCase):
             client.begin_login.return_value = CHALLENGE
             client.workspace.return_value = FULL
             client.assign_live_agent.side_effect = error
-            rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64],
+            rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64],
                                           client, [EMAIL, "CONFIRM"], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertIn("outcome unconfirmed. Review a fresh plan", err)
@@ -403,18 +403,18 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
         client.assignment_plan.return_value = {"mode": "shadow"}
-        rc, out, err, _, prompt = self.invoke(["plan", "draft-current-short"], client, [EMAIL], [PASSWORD, OTP])
+        rc, out, err, _, prompt = self.invoke(["plan", "draft-current-short-v7"], client, [EMAIL], [PASSWORD, OTP])
         self.assertEqual(rc, 0)
         self.assertEqual(prompt.call_count, 3)
-        client.assignment_plan.assert_called_once_with("draft-current-short")
+        client.assignment_plan.assert_called_once_with("draft-current-short-v7")
         self.assertIn('"mode": "shadow"', out)
 
     def test_full_admin_and_planner_require_explicit_confirmation(self):
         account = "A" * 22
         for args, method in (
             (["draft", "short"], "create_assignment_draft"),
-            (["assign", "draft-current-short", "01-reference", "Gemini", "0", "0"], "assign_agent"),
-            (["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64], "assign_live_agent"),
+            (["assign", "draft-current-short-v7", "01-reference", "ChatGPT", "0", "0"], "assign_agent"),
+            (["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64], "assign_live_agent"),
             (["approve-user", account, "2", "full"], "update_user"),
             (["set-user-access", account, "2", "read_only"], "update_user"),
             (["revoke-user", account, "2"], "update_user"),
@@ -439,7 +439,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = CHALLENGE
         client.workspace.return_value = APPROVED
         for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"],
-                     ["assign-live", "demo", "01-reference", "Gemini", "4", "b"*64]):
+                     ["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64]):
             rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [PASSWORD, OTP])
             self.assertEqual(rc, 1)
             self.assertEqual(prompt.call_count, 3)

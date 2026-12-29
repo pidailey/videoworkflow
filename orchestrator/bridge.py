@@ -281,7 +281,7 @@ def _validate(run, expected_head, expected_revision):
         raise BridgeError("Controller graph does not match state")
     if not isinstance(registry.get("artifacts"), list):
         raise BridgeError("Invalid controller artifact registry")
-    if not (state.get("version")==6 or state.get("version")==7 and state.get("format")=="short"):
+    if not (state.get("version")==7 and state.get("format")=="short" and state.get("route") is None or state.get("version")==8 and state.get("format")=="video" and state.get("route") in ("topic","reference") or state.get("version")==9 and state.get("format")=="clip" and state.get("route") is None):
         raise BridgeError("Controller schema is unsupported")
     log = state.get("revision_log", [])
     entry = log[-1] if log else None
@@ -290,10 +290,11 @@ def _validate(run, expected_head, expected_revision):
     ref = state.get("reference")
     if ref and public_reference_intake(ref)["reference"] != ref:
         raise BridgeError("Stored reference URL is not canonical")
-    next_id="02-voiceover" if state.get("version")==7 else "02-research"
+    first_id="01-autoclip" if state.get("version")==9 else "01-research" if state.get("version")==8 and state.get("route")=="topic" else "01-reference"
+    next_id="02-upload" if state.get("version")==9 else "02-storyboard" if first_id=="01-research" else "02-voiceover" if state.get("version") in (7,8) else "02-research"
     if ((state.get("creative", {}).get("mode") == "reference" and not ref)
-            or "01-reference" not in run.steps or next_id not in run.steps
-            or run.steps["01-reference"]["deps"] or "01-reference" not in run.steps[next_id]["deps"]):
+            or first_id not in run.steps or next_id not in run.steps
+            or run.steps[first_id]["deps"] or first_id not in run.steps[next_id]["deps"]):
         raise BridgeError("Canonical reference-first intake graph missing")
     return revision
 
@@ -356,7 +357,7 @@ def snapshot_from_run(run, *, expected_head=None, expected_revision=None, observ
             external = wf.manual_policy.external_step(run,sid)
             # A manual external handoff may be ready for the human/agent chat,
             # but can never be eligible for a provider-backed shadow job.
-            controller_ready[sid] = bool(run.state.get("version")!=7 and not external and state == "pending" and evidence_ok and gate_state in {"not_required","approved"} and not controller_blockers)
+            controller_ready[sid] = False  # Current native formats require explicit canonical controller actions.
             ready = False  # Set only after an authenticated signed receipt verifies.
             item = {"step_id": sid, "agent": None, "canonical_agent": canonical_agent,
                     "selection_revision": None, "selection_authorized": False,

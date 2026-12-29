@@ -25,6 +25,18 @@ def git_blob(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+def current_native_version(state):
+    """Admit only current native formats, even on metadata-only reads."""
+    version=state.get("version"); formats={7:"short",8:"video",9:"clip"}
+    if type(version) is not int or version not in formats or formats[version]!=state.get("format"):
+        raise ValueError("unsupported retired native workflow schema")
+    if version==8:
+        if state.get("route") not in ("topic","reference") or (state.get("reference") is not None)!=(state["route"]=="reference"):
+            raise ValueError("invalid immutable video route")
+    elif "route" in state:raise ValueError("unexpected native route")
+    return version
+
+
 class Git:
     """Fetch into the object database only. Never touch the checkout or its index."""
 
@@ -86,6 +98,8 @@ class Git:
             "skills",
             "workflow.json",
             "orchestrator/SHORT_MASTER.md",
+            "orchestrator/VIDEO_MASTER.md",
+            "orchestrator/CLIP_MASTER.md",
             "memory/retention-lessons.md",
             "scripts",
             "pidailey",
@@ -221,6 +235,7 @@ class Session:
         paths = [prefix + "state.json", prefix + "artifacts.json"]
         data = self.source.metadata(head, paths)
         state, registry = (json.loads(data[p]) for p in paths)
+        current_native_version(state)
         if state.get("run") != name or self.source.current() != head:
             raise ValueError("live metadata changed or mismatched")
         return dict(run=name, head=head, revision=state["revision"], readiness_checked=False,
@@ -228,7 +243,7 @@ class Session:
                     registered_artifacts=len(registry["artifacts"]))
 
     @contextlib.contextmanager
-    def snapshot(self, name, step=None, *, all_reports=False, incoming=None, review_gate=None, render_scope=False):
+    def snapshot(self, name, step=None, *, all_reports=False, incoming=None, review_gate=None, render_scope=False, agent=None):
         prefix = "runs/" + safe(name) + "/"
         head = self.source.refresh()
         tree = self.source.tree(head, name)
@@ -291,17 +306,36 @@ class Session:
                         os.replace(temp.name, self.cache / oid)
 
             sync(["workflow.json", prefix + "state.json", prefix + "artifacts.json"])
+            state = wf.jload(root / (prefix + "state.json"))
+            native_version=current_native_version(state)
+            if native_version in (8,9):
+                from scripts import native_formats, long_contract, clip_contract, short_contract
+                policies={"scripts/native_formats.py":native_formats,"scripts/short_contract.py":short_contract,
+                          **({"scripts/long_contract.py":long_contract} if native_version==8 else {"scripts/long_contract.py":long_contract,"scripts/clip_contract.py":clip_contract})}
+                for path,module in policies.items():
+                    if path not in tree or wf.git_blob(Path(module.__file__))!=tree[path]:
+                        raise ValueError("local native format validation policy differs from main")
+                sync(policies)
+                if not step or all_reports or render_scope:sync(["orchestrator/"+("VIDEO_MASTER.md" if native_version==8 else "CLIP_MASTER.md")])
+                if native_version==9:
+                    sync(["skills/clip/SKILL.md"])
             run = wf.Run(root, name).load()
+            run.head,run.tree=head,tree
             if run.state.get("run") != name:
                 raise ValueError("run identity mismatch")
-            short_v7=run.state.get("version")==7 and run.state.get("format")=="short"
+            short_v7=native_version==7
             if render_scope:
                 if step is not None:raise ValueError("ambiguous render scope")
-                step="03-production" if short_v7 else "09"
-                all_reports=all_reports or short_v7
+                step=run.render_step()["id"]
+                all_reports=True
             if short_v7:
-                sync(["scripts/short_contract.py","orchestrator/SHORT_MASTER.md"])
+                sync(["scripts/short_contract.py"])
+                if not step or all_reports or render_scope:sync(["orchestrator/SHORT_MASTER.md"])
             if step:
+                # Reject a mismatched declared agent before fetching another
+                # selected role/card/packet. Owner-only readiness snapshots
+                # without a role still retain their verification scope.
+                if agent is not None:wf.check_agent(run.step(step),agent)
                 plan = wf.context_files(run, step)
                 files = [
                     *plan["instructions"],
@@ -319,35 +353,29 @@ class Session:
                 # not materialize unrelated run notes, drafts or attachments.
                 required = {prefix + s["report"] for s in run.steps.values()}
                 required.add(prefix + "art/plan.json")
-                if run.state.get("version")==7 and run.state.get("format")=="short":
+                if native_version==7:
                     required.add(prefix+"03-quality-check.md")
+                if native_version in (8,9): required.add(prefix+wf.native_formats.qa_name(run))
                 if review_gate in ("render","final") or any(run.state.get("approvals",{}).get(g) == "approved" for g in ("render","final")):
                     required.update(p for p in tree if p.startswith((prefix+"art/",prefix+"motion/")))
-                if all_reports:
-                    # The bridge checks exact registered local artifact bytes.
-                    # Include only registry-selected run-local paths.
-                    required.update(a["location"] for a in run.arts["artifacts"]
-                                    if isinstance(a.get("location"),str) and a["location"].startswith(prefix))
-                    # Better Colab bundle refuses an unsupported Drive
-                    # music link; absence must not be a materialization gap.
-                    if run.state.get("render_backend") == "better_colab_mcp":
-                        required.add(prefix + "music.txt")
+                # Current artifact locations are opaque private digests; materialize
+                # only public-safe reviewed canonical source/report files.
                 sync(p for p in required if p in tree)
             if not step or all_reports or plan.get("presets"):
                 ref_id = "01-reference"
-                if ref_id in run.steps and run.state.get("format") != "clip":
+                if (ref_id in run.steps or native_version==8) and run.state.get("format") != "clip":
                     index = "codevideo/presets/index.json"
                     sync([index])
                     catalog = wf.jload(root / index)
-                    report = run.dir / run.step(ref_id)["report"]
+                    report = run.dir / run.step(ref_id)["report"] if ref_id in run.steps else run.dir/"01-research.md"
                     c = run.state.get("creative", {})
                     keys = set(c.get("presets", catalog["defaults"]).values())
                     if c.get("captionPreset") not in (None, "brand"):
                         keys.add(c["captionPreset"])
-                    if incoming and step and run.step(step)["id"] == ref_id:
+                    if incoming and step and ref_id in run.steps and run.step(step)["id"] == ref_id:
                         text = wf.section(Path(incoming).read_text()) or ""
                         keys.update(re.findall(r"(?:motion|style)-[a-f0-9]{16}", text))
-                    if report.is_file():
+                    if report.is_file() and step and ref_id in run.steps and run.step(step)["id"]==ref_id and not c.get("style_manifest"):
                         keys.update(
                             re.findall(r"(?:motion|style)-[a-f0-9]{16}", report.read_text())
                         )
@@ -365,15 +393,11 @@ class Session:
             repo_helper="scripts/canonical_repo.py"
             if repo_helper not in tree or wf.git_blob(Path(canonical_repo.__file__)) != tree[repo_helper]:
                 raise ValueError("local canonical repository identity policy differs from main")
-            if run.state.get("version")==7 and run.state.get("format")=="short":
+            if native_version==7:
                 short_policy="scripts/short_contract.py"
                 from scripts import short_contract
                 if short_policy not in tree or wf.git_blob(Path(short_contract.__file__))!=tree[short_policy]:
                     raise ValueError("local Short validation policy differs from main")
-            if run.state.get("render_backend")=="better_colab_mcp":
-                verifier="scripts/render_provenance.py"
-                if verifier not in tree or wf.git_blob(Path(wf.render_provenance.__file__))!=tree[verifier]:
-                    raise ValueError("local Better Colab MCP provenance verifier differs from main")
             if self.source.current() != head:
                 raise ValueError("snapshot expired")
             run.head = head
@@ -381,7 +405,7 @@ class Session:
             yield run
 
     def prepare(self, name, step, agent, *, preflight=None, **kwargs):
-        with self.snapshot(name, step) as run:
+        with self.snapshot(name, step, agent=agent) as run:
             s = run.step(step)
             wf.check_agent(s, agent)
             for dep in s["inputs"]:
@@ -420,11 +444,11 @@ class Session:
             return {"handoff":message,"handoff_verified":True,"handoff_head":run.head,
                     "handoff_revision":run.state["revision"]}
 
-    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None):
+    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
         if not isinstance(self.source, Git):
             raise ValueError("atomic writes require a Git transport with expected-head support")
-        with self.snapshot(name, step, all_reports=True, incoming=report) as run:
+        with self.snapshot(name, step, all_reports=True, incoming=report, agent=agent) as run:
             if run.head != expected_head or run.state["revision"] != revision:
                 raise ValueError("stale transaction")
             s = run.step(step)
@@ -438,7 +462,7 @@ class Session:
                         raise ValueError("changed upstream evidence: " + sid)
             if artifacts and report is None:
                 raise ValueError("artifacts require completion")
-            if publication_evidence is not None and report is None:
+            if (publication_evidence is not None or analysis_evidence is not None) and report is None:
                 raise ValueError("Publication evidence requires completion, not a claim")
             changed = [run.dir / "state.json"]
 
@@ -463,10 +487,6 @@ class Session:
                     raise ValueError("main changed during reference publication verification")
                 return verified
 
-            def verify_render_head(head):
-                if self.source.current()!=run.head: raise ValueError("render provenance source moved")
-                self.source.git("merge-base","--is-ancestor",head,run.head)
-
             def apply(action, *args):
                 latest = wf.jload(run.dir / "state.json")["revision"]
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -482,15 +502,16 @@ class Session:
                             "--expect-revision",
                             str(latest),
                             *args,
-                        ], reference_verifier=verify_reference, render_head_verifier=verify_render_head
+                        ], reference_verifier=verify_reference, verified_source_snapshot=(run.head,run.tree)
                     )
                 if rc:
                     raise ValueError("controller rejected " + action)
 
             for item in artifacts:
-                if run.state.get("version")==7 and run.state.get("format")=="short":
-                    from .short_runtime import _private
-                    _private(item["path"],Path(self.source.repo))
+                from .short_runtime import _private
+                _private(item["path"],Path(self.source.repo))
+                if item.get("render_provenance") or item.get("license") or item.get("source"):
+                    raise ValueError("Use current private artifact proof; retired provenance and raw source fields are not accepted")
                 if item["type"] not in s.get("produces", []):
                     raise ValueError("unexpected artifact")
                 apply(
@@ -504,31 +525,32 @@ class Session:
                     item["location"],
                     "--file",
                     Path(item["path"]).name,
-                    "--license",
-                    item.get("license", ""),
-                    "--source",
-                    item.get("source", ""),
                 )
-                proof=["--render-provenance",item["render_provenance"]] if item.get("render_provenance") else []
-                if run.state.get("version")==7 and run.state.get("format")=="short":
-                    for field,flag in (("draft_dir","--draft-dir"),("alignment_path","--alignment-path"),("audio_path","--audio-path")):
-                        if item.get(field):
-                            from .short_runtime import _private
-                            actual=_private(item[field],Path(self.source.repo),directory=field=="draft_dir")
-                            proof.extend([flag,str(actual)])
+                proof=[]
+                fields=("draft_dir","alignment_path","audio_path") if run.short_cycle() else ("draft_dir","alignment_path","audio_path","takes_dir","takes_manifest","qa_path","captions_path","chapter_times_path","source_receipt","source_path")
+                for field in fields:
+                    flag="--"+field.replace("_","-")
+                    if item.get(field):
+                        actual=_private(item[field],Path(self.source.repo),directory=field in ("draft_dir","takes_dir"))
+                        proof.extend([flag,str(actual)])
                 apply("artifact", "verify", "--id", item["id"], "--path", item["path"], *proof)
             if artifacts:
                 changed.append(run.dir / "artifacts.json")
             if report is None:
                 apply("claim", "--step", step)
             else:
-                if publication_evidence is not None and not (run.state.get("version")==7 and run.state.get("format")=="short" and s["id"]=="04-upload"):
-                    raise ValueError("Publication evidence is only valid for the current Short upload")
+                if publication_evidence is not None and s["id"]!=run.upload_step()["id"]:
+                    raise ValueError("Publication evidence is only valid for the current native upload")
                 if publication_evidence is not None:
                     from .short_runtime import _private
                     evidence=_private(publication_evidence,Path(self.source.repo))
                     extra=["--publication-evidence",str(evidence)]
                 else:extra=[]
+                if analysis_evidence is not None:
+                    if not (run.new_format() and run.state.get("version")==8 and run.state.get("route")=="topic" and s["id"]=="01-research"):
+                        raise ValueError("Research evidence requires current original-topic video research")
+                    from .short_runtime import _private
+                    extra.extend(["--analysis-evidence",str(_private(analysis_evidence,Path(self.source.repo)))])
                 apply("complete", "--step", step, "--report", str(report), *extra)
                 changed.append(run.dir / s["report"])
             files = {p.relative_to(run.root).as_posix(): p.read_bytes() for p in changed}

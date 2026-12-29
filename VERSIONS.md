@@ -10,4 +10,4 @@
 
 Update rule: bump commit here + LICENSES.md in same PR; re-review diffs before adopting.
 
-Pidailey Ink v1 is local source under `codevideo/`. Canvas is pinned in `skills/short/package-lock.json`. The font package and exact face are checksum-pinned in `codevideo/assets/font.py`. The local analysis adapter reads `rea_video.breakdown.v1`. Rea Video remains a separate install.
+Pidailey Ink v1 is local source under `codevideo/`. Canvas is pinned in `skills/short/package-lock.json`. The font package and exact face are checksum-pinned in `codevideo/assets/font.py`. The local analysis adapter reads `rea_video.breakdown.v1`. Rea Video remains a separate install. The supported native graphs are documented in [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) and [Clip v9](orchestrator/CLIP_MASTER.md). The exact currently reviewed Pidailey AutoClip source is skills/clip/SKILL.md, SHA-256 b1d45f1c6abe33f6fd955646fcd78d0735835518c710378d0b8ce59c6c646afd; no new upstream skill or dependency is claimed.

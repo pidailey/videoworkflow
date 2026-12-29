@@ -6,14 +6,15 @@ import tempfile
 import time
 from scripts import workflow as wf
 from .media import ff
-from .operations import adapter
 from .live import safe
 
 
 def render(scenes, folder, profile, fmt, check, output=None, audio=None):
-    """check() revalidates live gate/claim before invoking any expensive provider."""
+    """Assemble only existing private source scenes under current live gates."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    if fmt not in ("short","video"):raise ValueError("Current native Short/Video renderer only")
+    minimum,maximum=(30,45) if fmt=="short" else (.001,1500)
     width, height = (1920, 1080) if fmt == "video" else (1080, 1920)
     fps = 30
     if not scenes or len({safe(s["id"]) for s in scenes}) != len(scenes):
@@ -23,13 +24,15 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
     for s in scenes:
         duration = float(s["seconds"])
         complexity = float(s.get("complexity", 1))
-        if not 0 < duration <= 1200 or not 0 < complexity <= 100:
+        if not 0 < duration <= maximum or not 0 < complexity <= 100:
             raise ValueError("invalid duration or complexity")
         frames = round((total + duration) * fps) - round(total * fps)
         total += duration
-        if frames < 1 or total > 1201:
+        if frames < 1 or total > maximum:
             raise ValueError("invalid render length")
         units.append((frames, frames * complexity))
+    if total<minimum:raise ValueError("Current encoded runtime is below required minimum")
+    if any(not x.get("source") for x in scenes):raise ValueError("Supply existing private scene sources; no provider dispatch")
     check()
     progress = folder / "progress.json"
     done = []
@@ -38,10 +41,7 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
         for i, (s, (count, cost)) in enumerate(zip(scenes, units)):
             check()
             inputs = list(s.get("assets", []))
-            if s.get("source"):
-                inputs.append(s["source"])
-            elif not profile.get("renderer_version"):
-                raise ValueError("set renderer_version to invalidate old scene caches")
+            inputs.append(s["source"])
             key = wf.digest(
                 [
                     s,
@@ -51,7 +51,7 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
                     profile.get("renderer_version"),
                     profile.get("creative"),
                     profile.get("art_plan_digest"),
-                    *([profile["short_voice_digest"]] if "short_voice_digest" in profile else []),
+                    *([profile["verified_voice_digest"]] if "verified_voice_digest" in profile else []),
                     profile["channel"],
                     [wf.file_sha256(Path(p)) for p in inputs],
                 ]
@@ -62,22 +62,7 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
             reused = part.is_file() and old.get("sha256") == wf.file_sha256(part)
             if not reused:
                 start = time.monotonic()
-                source = s.get("source")
-                if not source:
-                    source = adapter(
-                        profile,
-                        "scene",
-                        dict(
-                            scene=s,
-                            creative=profile.get("creative"),
-                            frames=count,
-                            width=width,
-                            height=height,
-                            fps=fps,
-                            cache_key=key,
-                            allow_paid=False,
-                        ),
-                    )["path"]
+                source=s["source"]
                 source = Path(source).resolve(strict=True)
                 tmp = Path(scratch) / "new.mp4"
                 vf = (
@@ -85,6 +70,7 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
                     f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
                 )
                 ff(
+                    "-protocol_whitelist","file,pipe",
                     "-i",
                     source,
                     "-vf",
@@ -132,12 +118,14 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
             wf.write(listing, "".join(f"file '{p['key']}.mp4'\n" for p in done))
             final = Path(scratch) / "assembled.mp4"
             ff(
+                "-protocol_whitelist","file,pipe",
                 "-f",
                 "concat",
                 "-safe",
                 1,
                 "-i",
                 listing.resolve(),
+                "-protocol_whitelist","file,pipe",
                 "-i",
                 Path(audio).resolve(strict=True),
                 "-map",
@@ -152,7 +140,12 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
                 "+faststart",
                 final,
             )
-            quality = wf.final_video_quality(final, fmt)
+            from scripts.long_contract import _video
+            quality=_video(final,width,height,minimum,maximum)
+            quality["duration"]=quality["actual_video_duration_seconds"]
+            # Preserve the established Short measured FPS/loudness/true-peak
+            # gate and returned metadata, in addition to full frame decoding.
+            if fmt=="short":quality.update(wf.final_video_quality(final,"short"))
             if abs(quality["duration"] - total) > 0.25:
                 raise ValueError("assembled duration mismatch")
             check()

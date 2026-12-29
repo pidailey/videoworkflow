@@ -54,7 +54,8 @@ try{
  queue('native:github:removal-head-race',{native:'github'});await processInbox(env);
  assert.equal(status('native:github:removal-head-race').status,'failed');assert.equal(workflow().runs.length,1);
  branch=shaA;listing=['example'];
- assert.equal((await req('/api/request','POST',{kind:'render_backend',value:'internal',profile:profile.id,run:run.run,revision:1,confirmed:true},ownerHeaders())).status,200);
+ assert.equal((await req('/api/request','POST',{kind:'render_backend',value:'internal',profile:profile.id,run:run.run,revision:1,confirmed:true},ownerHeaders())).status,409);
+ raw.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated) VALUES(?,?,?,?,1,'render_backend','internal','pending',?,?)").run('historical-pending-1','fixture-owner',profile.id,run.run,at,at);
  const pending=raw.prepare("SELECT id FROM requests WHERE status='pending'").get().id;
  const eventId=raw.prepare('SELECT id FROM handoffs LIMIT 1').get().id;
  raw.prepare("INSERT INTO push_deliveries(event_id,subscription_id,payload,status,attempts,next_attempt,updated) VALUES(?,?,?,'pending',0,?,?)").run(eventId,'dummy','{}',at,at);
@@ -194,7 +195,8 @@ try{
  assert.equal(workflow().runs[0].topic,'New generation');assert.equal(workflow().eventEpochs.example,2);
  dash=await(await req('/api/dashboard','GET',null,ownerHeaders())).json();
  assert.equal(dash.events.length,1);assert(dash.events[0].id.includes(':g2:'));assert.equal(dash.historicalEvents.length,1);
- assert.equal((await req('/api/request','POST',{kind:'render_backend',value:'internal',profile:profile.id,run:run.run,revision:1,confirmed:true},ownerHeaders())).status,200);
+ assert.equal((await req('/api/request','POST',{kind:'render_backend',value:'internal',profile:profile.id,run:run.run,revision:1,confirmed:true},ownerHeaders())).status,409);
+ raw.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated) VALUES(?,?,?,?,1,'render_backend','internal','pending',?,?)").run('historical-pending-2','fixture-owner',profile.id,run.run,at,at);
  assert.equal(raw.prepare("SELECT COUNT(*) n FROM requests WHERE status='pending'").get().n,1);
  // Trusted coordinator current immutable observation allows update while
  // native is denied; an inconsistent same-HEAD payload is rejected.

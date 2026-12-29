@@ -42,7 +42,7 @@ an assignment in the shadow queue. Every unassigned layer starts with `agent: nu
 A user must manually select an available agent in their authenticated account,
 and the coordinator must validate that account's persisted selection and
 canonical authorization before execution. Without the trusted signed receipt path described below, this bridge cannot
-supply or infer that selection. In particular, legacy controller defaults and assignment-log
+supply or infer that selection. In particular, canonical designated agents and assignment-log
 receipts are not user choices in a different account. Existing live runs and
 assignments remain untouched. Availability remains `unknown` and capabilities
 unverified; no provider is substituted or automatically leased. A canonical
@@ -60,8 +60,7 @@ gate evidence, artifact receipts/checksums and policy blobs; unrelated head
 changes or revisions do not alter it. Local required artifact bytes and report
 bytes are checked, with bounded reads. For HTTPS media the controller's existing
 verification receipt is used; no media is downloaded or re-probed here.
-Legacy runs remain observable, without upgrading old boolean approvals or
-unverified historical inputs into new shadow scheduling evidence.
+Only supported exact schema/route state may grant scheduling evidence; never upgrade unverified inputs or approvals.
 
 ## Optional signed selection handoff (trusted server only)
 
@@ -114,7 +113,7 @@ Only a valid HTTPS YouTube video link is accepted and normalized by the existing
 controller parser. Output describes the proposed unassigned intake for the
 canonical `01-reference` step, **not** analysis, a claim, or permission to reuse
 footage/music. It performs no download, external AI call, or workflow creation.
-V6 runs require 01 Intake before 02 Research, including topic-only and clip. New v7 Short uses [the master](SHORT_MASTER.md), its actual reference/script and owner gates before voiceover; no draft or bridge response grants an actual stage claim. The normal owner-reviewed controller
+V7 Short uses [Short master](SHORT_MASTER.md), v8 Video [its immutable route](VIDEO_MASTER.md), v9 Clip [its source-rights/autoclip gate](CLIP_MASTER.md); follow the actual schema-specific owner gates before work; no draft or bridge response grants an actual stage claim. The normal owner-reviewed controller
 intake/approval process remains authoritative.
 
 ## Synthetic checks

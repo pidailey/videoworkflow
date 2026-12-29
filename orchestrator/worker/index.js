@@ -34,14 +34,14 @@ export function createWorker({time=clock}={}){
   try{
    if(method==='GET'&&p==='/v1/readiness')return json({ok:true,mode:MODE,production_execution:false});
    if(method==='POST'&&p==='/v1/runs/snapshot')return json(await ingestSnapshot(db,actor,await body(req),t));
-   const draft=/^\/v1\/blueprints\/current-(short-v7|short|video|clip)$/.exec(p);
+   const draft=/^\/v1\/blueprints\/current-(short-v7|video-v8-topic|video-v8-reference|clip-v9)$/.exec(p);
    if(method==='POST'&&draft){
     const format=draft[1],run='draft-current-'+format,v=await body(req);
     if(!['owner','planner'].includes(actor.role)||actor.run_id!==run)return fail('forbidden',403);
     if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length)return fail('invalid_request',400);
     // Only server-generated, all-unassigned graph metadata enters this reserved
     // account-scoped namespace. No real run or provider job is created.
-    const head=format==='short-v7'?env.SHORT_BLUEPRINT_SOURCE_HEAD:env.BLUEPRINT_SOURCE_HEAD;
+    const head=env.FORMATS_BLUEPRINT_SOURCE_HEAD;
     if(!validBlueprintHead(head))return unavailable();
     const snapshot=await buildBlueprint(format,head,t,{sourceHead:head});
     await ingestSnapshot(db,{...actor,role:'coordinator'},snapshot,t,{blueprint:true});

@@ -18,7 +18,7 @@ const response=(body,status=200)=>new Response(JSON.stringify(body),{status,head
 // has no public/shared-runs route. Return deliberately limited run status.
 function projectRuns(data){
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
- const runs=[];for(let r of data.runs){try{r=projectRunCreative(r)}catch{return null}if(!safeName(r.run))return null;const steps=Object.entries(r.steps).map(([id,s])=>({id,state:s.state,...assignedAgent(r,id),...(r.version===7?{required_agent:fixedStepAgent(7,id),deps:workflowGraph(r.format,7).find(x=>x.id===id).deps}:{})}));runs.push({name:r.run,format:r.format,version:r.version,revision:r.revision,steps})}
+ const runs=[];for(let r of data.runs){try{r=projectRunCreative(r)}catch{return null}if(!safeName(r.run))return null;const steps=Object.entries(r.steps).map(([id,s])=>({id,state:s.state,...assignedAgent(r,id),...(r.version>=7?{required_agent:fixedStepAgent(r.version,id,r.route),deps:workflowGraph(r.format,r.version,r.route).find(x=>x.id===id).deps}:{})}));runs.push({name:r.run,format:r.format,version:r.version,...(r.version===8?{route:r.route}:{}),revision:r.revision,steps})}
  return {runs};
 }
 export function projectSharedRuns(payload){

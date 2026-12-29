@@ -14,11 +14,11 @@ function database(){
  class Statement{constructor(text,params=[]){this.text=text;this.params=params}bind(...params){return new Statement(this.text,params)}result(){return {results:sql.prepare(this.text).all(...this.params),meta:{changes:sql.prepare('SELECT changes() n').get().n}}}async first(){return sql.prepare(this.text).get(...this.params)||null}async all(){return this.result()}}
  return {sql,prepare:s=>new Statement(s),async batch(stmts){sql.exec('BEGIN IMMEDIATE');try{const out=stmts.map(x=>x.result());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}}
 }
-const db=database(),portal=database(),run='fixture-manual-run',ids=['01-reference','02-research','04-script','09-render-qa','10-package','11-quality-check','12-upload'];
+const db=database(),portal=database(),run='fixture-manual-run',ids=['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'];
 let head='a'.repeat(40),newHead='b'.repeat(40);
 db.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
 portal.sql.exec("CREATE TABLE portal_accounts(id TEXT,email TEXT,status TEXT,access TEXT,revision INTEGER);CREATE TABLE portal_sessions(id TEXT,account_id TEXT,expires INTEGER)");
-const initial={run,topic:'Synthetic fixture',format:'clip',version:6,intake:{version:2,topic_confirmed:true,direction_authorized:'Synthetic topic confirmed',source_kind:'topic'},revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
+const initial={run,topic:'Synthetic fixture',format:'video',version:8,route:'topic',format_review:{},creative:{mode:'default',presets:{style:'style-1234567890abcdef',motion:'motion-1234567890abcdef'},captionPreset:'brand',palette:['#112233','#FFFFFF'],caption:null,beatSeconds:1,zoom:0,pan:[0,0],transitions:{},composition:{}},intake:{version:2,topic_confirmed:true,direction_authorized:'Synthetic topic confirmed',source_kind:'topic'},revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',render:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
 const python=spawnSync('python3',['-c',`import json,sys,hashlib
 s=json.load(sys.stdin);s["minutes"]=0.0
 a={"artifacts":[{"type":"thumbnail","verified":False,"duration":0.0}]}
@@ -84,12 +84,12 @@ assert isinstance(s["minutes"],float)
 // Batch intent: one state journal advance / guarded GraphQL commit for all
 // changes, including an unchanged selection, with individual signed receipts.
 const batchChoice=changes=>({changes,expected_source_revision:1,expected_source_review:review,confirmed:true});
-const batchRows=[{assignment_id:ids[0],agent_id:'Gemini'},{assignment_id:ids[1],agent_id:'Claude'},{assignment_id:ids[2],agent_id:null}];
+const batchRows=[{assignment_id:ids[0],agent_id:'Gemini'},{assignment_id:ids[1],agent_id:'ChatGPT'},{assignment_id:ids[2],agent_id:null}];
 const batch=body=>canonicalManualAssign(env,run,body,auth,fake);
 operations=[];r=await batch(batchChoice(batchRows));assert.equal(r.status,200,await r.clone().text());
 assert.deepEqual(await r.json(),{ok:true,publication:'committed',changes:batchRows.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id})),source_head:newHead,source_revision:2,execution_authorized:false});
 assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
-const firstBatchText=written,multi=JSON.parse(written);assert.equal(multi.revision,2);assert.equal(multi.revision_log.length,2);assert.equal(multi.assignment_log.length,2);assert.equal(multi.manual_assignments[ids[0]].agent,'Gemini');assert.equal(multi.manual_assignments[ids[1]].agent,'Claude');assert.equal(multi.manual_assignments[ids[2]],null);
+const firstBatchText=written,multi=JSON.parse(written);assert.equal(multi.revision,2);assert.equal(multi.revision_log.length,2);assert.equal(multi.assignment_log.length,2);assert.equal(multi.manual_assignments[ids[0]].agent,'Gemini');assert.equal(multi.manual_assignments[ids[1]].agent,'ChatGPT');assert.equal(multi.manual_assignments[ids[2]],null);
 assert.equal(multi.manual_assignments[ids[0]].source_revision,1);assert.equal(multi.manual_assignments[ids[1]].source_revision,1);
 assert.notEqual(multi.manual_assignments[ids[0]].receipt_sha256,multi.manual_assignments[ids[1]].receipt_sha256);
 const batchParity=spawnSync('python3',['-c',`import sys,json,hashlib
@@ -108,16 +108,16 @@ operations=[];let authCalls=0;r=await canonicalManualAssign(env,run,batchChoice(
 const req=(origin,agent)=>new Request(origin+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(choice(agent))});
 const oldFetch=globalThis.fetch;globalThis.fetch=fake;
 try{
- operations=[];r=await consoleManualAssignment(req('https://console.example.test','Claude'),env,{...actor,role:'read_only'},choice('Claude'),async()=>true);assert.equal(r.status,403);assert.equal(operations.length,0);
- r=await consoleManualAssignment(req('https://console.example.test','Claude'),env,actor,choice('Claude'),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).canonical_agent,'Claude');
+ operations=[];r=await consoleManualAssignment(req('https://console.example.test','Gemini'),env,{...actor,role:'read_only'},choice('Gemini'),async()=>true);assert.equal(r.status,403);assert.equal(operations.length,0);
+ r=await consoleManualAssignment(req('https://console.example.test','Gemini'),env,actor,choice('Gemini'),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).canonical_agent,'Gemini');
  const pEnv={WORKFLOW_ORIGIN:'https://portal.example.test',WORKFLOW_DB:portal,WORKFLOW_AUTH_SECRET:'b0'.repeat(32),CONSOLE_SHARED:new WorkflowSharedRuns({},env)};
  const id='a'.repeat(22),cookie='c'.repeat(43);
  portal.sql.prepare('INSERT INTO portal_accounts VALUES(?,?,?,?,?)').run(id,'fixture@example.test','approved','full',1);
  portal.sql.prepare('INSERT INTO portal_sessions VALUES(?,?,?)').run(sessionHash(pEnv,cookie),id,Math.floor(Date.now()/1000)+60);
- const preq=()=>new Request(pEnv.WORKFLOW_ORIGIN+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin:pEnv.WORKFLOW_ORIGIN,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(choice('ChatGPT'))});
+ const preq=()=>new Request(pEnv.WORKFLOW_ORIGIN+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin:pEnv.WORKFLOW_ORIGIN,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(choice('Gemini'))});
  operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
  portal.sql.exec("UPDATE portal_accounts SET access='none'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
- portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'ChatGPT');
+ portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'Gemini');
  const batchReq=origin=>new Request(origin+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(batchChoice(batchRows))});
  operations=[];r=await consoleManualAssignment(batchReq('https://console.example.test'),env,actor,batchChoice(batchRows),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).changes.length,3);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
  operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,403);assert.deepEqual(operations,[]);
@@ -131,19 +131,19 @@ identity.nameWithOwner='pidailey/workflow';
 const secondState=JSON.parse(stateText),freshStamp=new Date().toISOString();
 for(const [id,value] of [['workflow',{runs:[{...secondState,artifacts:JSON.parse(artsText).artifacts}],eventEpochs:{[run]:1}}],['github_observation',{sha:head,observedAt:freshStamp,source:'action',runs:[{run,revision:2}]}],['github_action_observation',{head,observedAt:freshStamp,sequence:2}]])db.sql.prepare('UPDATE workspace SET payload=?,updated=? WHERE id=?').run(JSON.stringify(value),freshStamp,id);
 const secondSource=await readLivePlanSource(db,run),secondReview=await manualSourceReview(secondSource);
-const secondChanges=[{assignment_id:ids[0],agent_id:null},{assignment_id:ids[1],agent_id:'ChatGPT'}];
-statusText=['- Revision: 2','| '+ids[0]+' | Gemini | Pending |','| '+ids[1]+' | Claude | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n');
+const secondChanges=[{assignment_id:ids[0],agent_id:null},{assignment_id:ids[1],agent_id:null}];
+statusText=['- Revision: 2','| '+ids[0]+' | Gemini | Pending |','| '+ids[1]+' | ChatGPT | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n');
 
 operations=[];r=await batch({changes:secondChanges,expected_source_revision:2,expected_source_review:secondReview,confirmed:true});assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).source_revision,3);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
-const second=JSON.parse(written);assert.equal(second.revision,3);assert.equal(second.manual_assignments[ids[0]],null);assert.equal(second.manual_assignments[ids[1]].agent,'ChatGPT');assert.deepEqual(second.assignment_log.slice(-2).map(x=>[x.from,x.to]),[['Gemini',null],['Claude','ChatGPT']]);assert.equal(second.revision_log.length,3);
-assert.equal(writtenStatus,['- Revision: 3','| '+ids[0]+' | Unassigned | Pending |','| '+ids[1]+' | ChatGPT | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n'));
+const second=JSON.parse(written);assert.equal(second.revision,3);assert.equal(second.manual_assignments[ids[0]],null);assert.equal(second.manual_assignments[ids[1]],null);assert.deepEqual(second.assignment_log.slice(-2).map(x=>[x.from,x.to]),[['Gemini',null],['ChatGPT',null]]);assert.equal(second.revision_log.length,3);
+assert.equal(writtenStatus,['- Revision: 3','| '+ids[0]+' | Unassigned | Pending |','| '+ids[1]+' | Unassigned | Pending |','| '+ids[2]+' | Unassigned | Pending |',''].join('\n'));
 const records=spawnSync('python3',['-c',`import sys,json
 sys.path.insert(0,'../scripts')
 import assignment_policy as a
 s=json.load(sys.stdin)
 roster=['Gemini','ChatGPT','Claude','Muse/Subhajit']
-assert a.assignment_record(s,'01-reference',roster) is None
-assert a.assignment_record(s,'02-research',roster)['agent']=='ChatGPT'
+assert a.assignment_record(s,'01-research',roster) is None
+assert a.assignment_record(s,'02-storyboard',roster) is None
 `],{input:written,encoding:'utf8'});assert.equal(records.status,0,records.stderr);
 
 console.log('PASS: exact manual canonical GitHub source+branch CAS+readback, Python journal float parity, no-op, source/role/credential/repo conflicts, no provider proof, actual Console/Portal gateway Full/Read-only/None');
@@ -164,3 +164,11 @@ const sc={assignment_id:'02-voiceover',agent_id:'ChatGPT',expected_source_revisi
 operations=[];r=await canonicalManualAssign(env,run,sc,auth,fake);assert.equal(r.status,409);assert.deepEqual(operations,[]);
 operations=[];r=await canonicalManualAssign(env,run,{...sc,agent_id:'Gemini'},auth,fake);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).execution_authorized,false);assert.equal(JSON.parse(written).manual_assignments['02-voiceover'].agent,'Gemini');assert.equal(JSON.parse(written).steps['02-voiceover'].state,'pending');assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
 console.log('PASS exact V7 canonical manual CAS rejects wrong fixed agent, preserves pending state/no execution authority');
+let epoch=3;
+for(const f of [{version:8,format:'video',route:'topic',ids:['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'],agent:'Gemini'},{version:8,format:'video',route:'reference',ids:shortIds,agent:'ChatGPT'},{version:9,format:'clip',ids:['01-autoclip','02-upload'],agent:'Muse'}]){
+ const topic=f.route==='reference'?'':'Fixture topic',raw={run,topic,format:f.format,version:f.version,...(f.route?{route:f.route}:{}),intake:{version:2,topic_confirmed:!!topic,direction_authorized:'Synthetic owner direction',source_kind:f.version===9?'topic':f.route},...(f.version===8?{creative:f.route==='reference'?{mode:'reference'}:{mode:'default',presets:{style:'style-1234567890abcdef',motion:'motion-1234567890abcdef'},captionPreset:'brand',palette:['#112233','#FFFFFF'],caption:null,beatSeconds:1,zoom:0,pan:[0,0],transitions:{},composition:{}}}:{}),format_review:{},revision:1,steps:Object.fromEntries(f.ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',final:'pending',...(f.version===8?{storyline:'pending',render:'pending'}:{})},manual_assignments:Object.fromEntries(f.ids.map(id=>[id,null])),assignment_log:[]};
+ const p=spawnSync('python3',['-c',`import sys,json,hashlib\ns=json.load(sys.stdin);a={'artifacts':[]}\ndef d(v):return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()\ns['revision_log']=[{'revision':1,'action':'init','at':'2026-01-01T00:00:00+00:00','state_sha256':d(s),'artifacts_sha256':d(a)}]\nprint(json.dumps([json.dumps(s)+'\\n',json.dumps(a)+'\\n']))`],{input:JSON.stringify(raw),encoding:'utf8'});assert.equal(p.status,0,p.stderr);[stateText,artsText]=JSON.parse(p.stdout);head=String(epoch).repeat(40);newHead=String(epoch+1).repeat(40);
+ const ss=new Date().toISOString();for(const [id,value] of [['workflow',{runs:[{...JSON.parse(stateText),artifacts:[]}],eventEpochs:{[run]:epoch}}],['github_observation',{sha:head,observedAt:ss,source:'action',runs:[{run,revision:1}]}],['github_action_observation',{head,observedAt:ss,sequence:epoch}]])db.sql.prepare('UPDATE workspace SET payload=?,updated=? WHERE id=?').run(JSON.stringify(value),ss,id);db.sql.prepare('UPDATE run_lifecycle SET generation=? WHERE run=?').run(epoch++,run);
+ const s=await readLivePlanSource(db,run),review=await manualSourceReview(s),ch={assignment_id:f.ids[0],agent_id:'Claude',expected_source_revision:1,expected_source_review:review,confirmed:true};operations=[];r=await canonicalManualAssign(env,run,ch,auth,fake);assert.equal(r.status,409);assert.deepEqual(operations,[]);
+ operations=[];r=await canonicalManualAssign(env,run,{...ch,agent_id:f.agent},auth,fake);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).execution_authorized,false);assert.equal(JSON.parse(written).manual_assignments[f.ids[0]].agent,f.agent);assert.equal(JSON.parse(written).steps[f.ids[0]].state,'pending');assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+}console.log('PASS V8 topic/reference and V9 exact canonical manual CAS fixed agents; no execution authority');

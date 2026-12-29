@@ -7,30 +7,51 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENTS = {"gemini": "Gemini", "chatgpt": "ChatGPT", "claude": "Claude", "muse": "Muse"}
 
 SETUP = {
- "gemini": ["GitHub connector for this repo. V7 Short voiceover needs only the approved script, prompt and authorized voice capability; no Rea Video installation or source video. Standalone studies still use required tools.",
-            "Existing v6: Research (02) web research; 07 authorized Gemini TTS and Google Drive transfer."],
- "chatgpt": ["GitHub connector for this repo. Standalone video analysis also requires the Codevideo setup."],
- "claude": ["GitHub connector for this repo. V7 Short 04 and v6 12 need an authorized actual upload connector; without it, block and give the verified media for manual upload.",
-            "V6 06 only (and 08 only if explicitly reassigned): before starting, run `bash scripts/setup-claude.sh` (Node 22.19+, Python 3.10+, internet). Re-run after a sandbox reset.",
-            "No git checkout: fetch `scripts/setup-claude.sh`, `scripts/fetch-assets.sh`, `assets/Pidailey-logo.png.b64` and `skills/short/` (same paths) into one folder through the connector, then run it.",
-            "Test-render with `skills/short/scripts/b-code-motion-kit.mjs` (`registerBundledFonts`, `renderCodeAnimation`). If you cannot view the frames, say NOT CHECKED."],
- "muse": ["Share production output files through Google Drive: upload with the Composio Drive connector and share as \"Anyone with the link: Viewer\".",
-          "Git 2.30+, Python 3.10+, Node 22.19+, npm 10+, FFmpeg and ffprobe 6.1+.",
-          "`bash scripts/fetch-assets.sh`, then `python3 scripts/setup.py --profile production --install` (npm packages, faster-whisper; use `.venv/bin/python`).",
-          "V6 assigned reference intake runs `python -m codevideo.learn` for every style reference; verify separately installed Rea Video first. Follow `codevideo/presets/README.md` through verification. Block on failure or request waiver. Use the packet’s pinned selection in 06.",
-          "Then copy `skills/short` (with `assets/`), `skills/clip` and `skills/ffmpeg_skill` into your skill directory.",
-          "Clip runs: Python 3.12, FFmpeg with libass and libx264, then `bash skills/clip/scripts/run.sh setup`."],
+    "gemini": [
+        "GitHub connector. For topic research use actual authorized sources and measured Studio feedback if available. For voiceover use only the approved private package and genuine authorized free narration capability; no Rea Video or source-video access.",
+    ],
+    "chatgpt": [
+        "GitHub connector and required local tools for the actual stage. Authorized reference analysis needs real Rea Video and Codevideo setup; explicitly no-reference research does not. For production, verify reviewed local renderer/FFmpeg dependencies and actual owner Internal Hardware approval; no remote or paid fallback.",
+    ],
+    "claude": [
+        "GitHub connector. For publication, verify actual authorized channel/upload capability; if unavailable, block and provide the exact verified package privately to the owner for manual action. For a separately requested independent review, use the actual approved media and required review evidence.",
+    ],
+    "muse": [
+        "For native Clip only, use the exact repository-approved Pidailey AutoClip skill and its private local project. Python 3.12, FFmpeg with libass/libx264, ffprobe and suitable font. Run the skill's `doctor` first; use its `setup` only if required, with approved free dependencies. Follow the selected packet and actual source/rights limits. Share authorized output files privately with intended recipients only.",
+    ],
 }
 
-def lane(wf, fmt):
-    f = wf["formats"][fmt]; skip = f.get("skip", [])
-    for s in wf["steps"]:
-        if s["id"] in skip: continue
-        s = {**s, **f.get("steps", {}).get(s["id"], {})}
-        if fmt != "clip":
-            s = {**s, **wf.get("creative_flow", {}).get(s["id"], {})}
-        s["inputs"] = [i for i in s["inputs"] if i.split(":")[0] not in skip]
-        yield s
+SCOPE = {
+    "gemini": [
+        "Video topic research: actual original source evidence, chaptered narrative proposal and timing budget; no voiceover or asset production in the research lock.",
+        "Short voiceover (30–45 s, prefer 38–42) or Video chapter takes: read only the assigned role, approved private narration package and current digest/gate evidence. Speak exact approved original words, genuinely measure/review the actual audio, preserve natural delivery and exact approved voice; no reference download, added research, rewrite, fabricated take, time manipulation or paid fallback. Deliver verified private handoff; final production and upload are not yours.",
+    ],
+    "chatgpt": [
+        "Short 01 and Video reference 01: actual authorized reference analysis (or explicitly original topic as allowed), source/creative proof, original approved script and self-contained Gemini brief. Video topic 02: review actual research and obtain owner storyline approval before approved asset creation.",
+        "Short 03, Video topic 04/05 or reference 03: verify actual narration independently, preserve measured words/chapters and original assets, produce the assigned assembly/render/package under exact current gates. Short 30–45 s vertical; Video maximum 1500 s landscape. Obtain genuinely independent QA, never self-certify or upload in a creative lock.",
+    ],
+    "claude": [
+        "Verify actual independent QA, current approved media bytes, channel and exact final owner upload/schedule authorization. Perform only the assigned publication once, verify real connector readback, keep private receipt/raw identifiers outside Git. Reconcile ambiguous outcomes before any retry. No editing, generation or another chat's production claim.",
+        "Independent audiovisual review only when separately selected by the owner; it is not an upload, another production claim or a fabricated QA pass.",
+    ],
+    "muse": [
+        "Clip v9 01 only: pin actual source/rights/approved skill evidence and current owner source approval before editing. Produce verified original/authorized 30–50 s vertical output, no generated narration, preserve independent quality/rights review and actual Claude upload gate. Do not publish or claim another chat's production stage.",
+    ],
+}
+
+def designated_locks(wf, agent):
+    """Read only the supported native variant registry; no default assignment."""
+    if wf.get("schema") != "pidailey.native.formats.v1":
+        raise ValueError("unsupported native format registry")
+    variants = [
+        ("Short v7", wf["short_cycle"]["steps"]),
+        ("Video v8 topic", wf["video_cycle"]["routes"]["topic"]["steps"]),
+        ("Video v8 reference", wf["video_cycle"]["routes"]["reference"]["steps"]),
+        ("Clip v9", wf["clip_cycle"]["steps"]),
+    ]
+    return [f"- {label}: " + ", ".join(f"`{row['id']}`" for row in steps if row["agent"] == agent)
+            for label, steps in variants if any(row["agent"] == agent for row in steps)]
+
 
 def card(wf, name):
     agent = AGENTS[name]
@@ -38,35 +59,25 @@ def card(wf, name):
         f"# {agent}: your instructions", "",
         "<!-- generated by scripts/cards.py from workflow.json; do not edit -->", "",
         "## Every time",
-        "0. Confirm the selected framework and run (video → native Video; educational → Education; music → Audio). Clarify ambiguous domain names and ask for missing required inputs. For non-video work, follow [generic agent work](../docs/pipelines.md#agent-work) and its pinned stage; the native procedure below applies to the actual Short, Video or Clip schema.",
-        "1. Read [AGENTS.md](../AGENTS.md) and **only this card + your actual assigned role**; new Short v7 uses the relevant stage of [Short master](../orchestrator/SHORT_MASTER.md), not unrelated reference/role files. Fresh install only: [README.md](../README.md#fresh-install). No repo-wide scan.",
-        "2. Fetch current main and this run's state/registry on every state-dependent check. Follow the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work); fetch only listed required files, cache verified immutable blobs by SHA. Never cache mutable authority.",
-        f"3. Claim your assigned ready step after gates with `workflow.py claim --run <run> --step <step> --agent {agent}` (fresh `--expect-revision N`). Save/report, complete, verify actual canonical commit and re-read current main for the handoff. Never work another assignment.",
-        "4. All active steps start Unassigned. Manual external assignment is durable, not API capability or automatic claim. No default or recommendation-based work. V7 Short designated roles are ChatGPT 01, Gemini 02, ChatGPT 03, Claude 04; each actual assignment must be confirmed. Automated capability requires a separate real receipt. If unassigned/blocked, report owner action or actual blocker.",
-        "5. Ask format first, then topic or authorized link when responsible for intake. New Short v7: follow the master and its actual four locks, 30–45 s (prefer 38–42), original approved script, verified voice, actual production/independent QA, explicit upload approval. Existing v6: completed 01 before Research, reference uses real Rea Video and verified style/motion records, topic-only no false extraction, clip rights/source review. Read [intake](../orchestrator/INTAKE.md).",
-        "6. Completion reply: useful result + essential links, then `Please go to [actual assigned agent] for [next task].` Use verified fresh canonical handoff; owner assignment required if unassigned. Keep mandatory approval/error/source/upload evidence, full report on disk. [Output policy](../AGENTS.md#how-to-talk).",
+        "1. Confirm the exact framework/run (video → native Video; educational → Education; music → Audio). Ask only for missing decisions within your actual task. For non-video work use [generic agent work](../docs/pipelines.md#agent-work) and its pinned stage, not native roles.",
+        "2. Read [AGENTS.md](../AGENTS.md) and this card. Refresh canonical main and the selected run state/registry on every state-dependent check. Use the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work). Fetch only listed required files; cache verified immutable blobs by SHA, never mutable authority.",
+        "3. Read only your current assigned role, applicable packet instructions, approved handoff and required skill sections. Master sections only as required by this packet; verify evidence files for the controller without reading unrelated reports. Never scan the repository, another agent's card/role or unrelated master. Voice/upload packets do not need the full creative master or raw reference.",
+        f"4. Verify your actual assignment, current revision, dependencies and owner gates. Unassigned/elsewhere/blocked: stop and report the real blocker. Claim your ready step with `workflow.py claim --run R --step S --agent {agent} --expect-revision N`; if already claimed by you, resume only after fresh verification. No default assignment, automated dispatch, capability inference or bypass.",
+        "5. Use exact reviewed revision for every mutation. Save only your actual sanitized report/required evidence and validated controller state via exact-head publication. Preserve required owner approval, artifact/claim and completion logs; never invent, erase or replay evidence. Do not publish private media, metrics, script, source or credentials.",
+        "6. Verify the resulting commit, reread canonical state/registry and use actual handoff. Reply with useful result and essential permitted links, then `Please go to [actual assigned agent] for [next task].` If next assignment or gate is missing, report it. Do not take the next step; stop after verified completion. [Output policy](../AGENTS.md#how-to-talk).",
         "",
         "## Your setup (only yours)",
+        "Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.",
+        *[f"- {line}" for line in SETUP[name]],
+        "",
+        "## Assigned role",
+        "The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:",
+        *designated_locks(wf, agent),
+        "",
+        *[f"- {line}" for line in SCOPE[name]],
+        "",
+        "For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.",
     ]
-    out += [f"- {line}" for line in SETUP[name]]
-    if name == "chatgpt":
-        out += ["- V7 Short 01: verify actual authorized reference analysis or original topic research, acquire owner approvals and create the complete original Gemini brief. V7 03: verify the exact actual narration, produce original animation/captions/render and obtain independent QA. Never impersonate Gemini or upload in 03.",
-                "- Use the GitHub connector and remote bash for required files from the start; stop and report a repeated blocker, never loop.",
-                "- Requested scores/analytics/approvals: native rich cards if supported, actual numbers and targets only. Completion replies stay short."]
-    if name == "muse":
-        out += ["- V7 Short has no Muse-designated production lock. Do not claim another chat\'s stage.",
-                "- V6 intake: follow [Reference / intake](../orchestrator/INTAKE.md); reference style verified before topic. Recommendations are not assignments.",
-                "- V6 09 short/video only: ask and record owner's Internal Hardware or Google Colab choice; ONLY AFTER that, present the [status card](../references/render-status-card.html) before claim/render. Clips internal; show card before claim."]
-    if name == "gemini":
-        out += ["- V7 Short 02: use the exact approved script and fully populated Gemini prompt, generate and verify genuine original narration only. No Rea Video, source-video lookup, rewrite, timing guesses, paid fallback or fabricated take.",
-                "- V6 Research only: use confirmed topic and pinned visual direction; follow the role's native presentation cards for required topic/approval snapshots."]
-    if name == "claude":
-        out += ["- V7 Short: independent actual QA only when selected and owner-reviewed; 04 uploads only the current verified media after exact final owner authorization and actual connector readback. No production claim in another role."]
-    if name in ("gemini", "chatgpt"):
-        out += ["- V6 Research/Hooks/Script/Critic: [authorized measured Studio feedback](../AGENTS.md#format-and-quality); no invented numbers."]
-    out += ["- Upload only when actually assigned (v6 12; new Short v7 04): verify media/channel, obtain exact current final approval and explicit post/schedule authorization; no upload from general consent. Block if tool unavailable.",
-            "", "## Assigned role",
-            "The controller packet supplies the exact current role file, schema, format, skills, required inputs and output path. Do not load other role blocks. Role index: [lookup only](../README.md#who-does-what). For standalone reference study, use [study policy](../AGENTS.md#reference-studies)."]
     return "\n".join(out) + "\n"
 
 

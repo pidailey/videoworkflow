@@ -2,7 +2,7 @@
 
 Use this kit for new original Shorts and Videos in the shared cartoon style. Carry forward the ink, face proportions, acting and camera language. Invent the cast, world, props, sound design and sequence for the current idea. A silent greenhouse and a diver finding a luminous shell are **practice scenes**. Neither belongs in a new run.
 
-Start with the live packet, your card and [agent policy](../AGENTS.md). For new v7 Short use the [master](../orchestrator/SHORT_MASTER.md) and assigned packet; assigned 01 analyzes/pins reference controls and prepares the original brief, 03 renders with verified voice/word timing. Existing v6 Short/Video use the row below and only the files it needs. Preserve already approved legacy art. Clips keep their separate workflow. This kit leaves run state and production approvals to the controller.
+Start with the live packet, your card and [agent policy](../AGENTS.md). For new v7 Short use the [master](../orchestrator/SHORT_MASTER.md) and assigned packet; assigned 01 analyzes/pins reference controls and prepares the original brief, 03 renders with verified voice/word timing. New v8 Video uses [Video master](../orchestrator/VIDEO_MASTER.md); follow actual topic/reference stage and chapter master timing. Preserve already approved legacy art. Clips keep their separate workflow. This kit leaves run state and production approvals to the controller.
 
 ## Save or reuse a reference
 
@@ -10,22 +10,13 @@ Every video study follows [one procedure](presets/README.md) through verified st
 
 ## Handoffs
 
-For new Short v7, the four designated locks and independent QA in the master govern; the following table describes the **v6 graph only**. Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, alignment, motion and QA. Use the existing reports and their final `## Handoff` sections. Do not create extra approval steps. The [workflow graph](../workflow.json) fixes roles and dependencies. Agent selection is owner-confirmed; below labels never confer assignments.
+Follow the current [Short master](../orchestrator/SHORT_MASTER.md) or [Video master](../orchestrator/VIDEO_MASTER.md) and exact assigned role. Keep stable beat IDs through review, art, measured narration, alignment, motion and independent QA.
 
-| Step | Assignment | Produce for the next agent |
-|---|---|---|
-| 01 reference / intake | Owner-selected | Required, topic or link; complete before 02 Research. For a style reference, use [visual research](#visual-research), verify both controls, then confirm topic. |
-| 02 research | Owner-selected | For each sourced topic name the visible cause, consequence and what would require a hypothetical label. Hand the owner the topic choices. |
-| 03 hooks | Owner-selected | For each candidate give the moving object in frame one, what changes, and a question the ending can answer. Pass the owner's selected opening to Script (04). |
-| 04 script | Owner-selected | Per beat give the ID, exact line, action word, visible change and reaction. Anticipate camera distance. Leave seconds unset until narration exists. |
-| 05 critic | Owner-selected | Verify that the first action earns the payoff. Check for repeated poses, unfilmable claims and ambiguous pronouns. Carry corrected beat IDs and exact words next to the final script for storyline approval. |
-| 06 art | Owner-selected | After approved storyline and completed intake, author new SVG layers, thumbnail and `art/plan.json`. Record composition, silhouettes, pivots, protected caption area and thumbnail path. Give 07 the speaking beats. |
-| 07 voice | Owner-selected | Follow [voice instructions](../roles/07-voice.md). Preserve approved words. Deliver verified narration and exact transcript, natural pauses and any deviations by ID. Never stretch audio to fit drawings. |
-| 08 motion | Owner-selected | Bind approved layers to measured words, check the plan, write the run's `motion/motion.mjs`, and hand off cue times, contact frames, paths and gaps. Leave unseen frames marked NOT CHECKED. |
-| 09 render and QA | Owner-selected | Obtain and verify backend choice, show its card, claim, then preview and render per [09](../roles/09-render-qa.md). Return the opening frame, thumbnail, sync evidence, exact export and technical checks. |
-| 10 packaging | Owner-selected | Read 09's handoff. Pair title and thumbnail against what the viewer actually sees in frame one, then check the video delivers the promise. Keep music credits. |
-| 11 quality | Owner-selected | Use 08’s sync table plus 09 and 10. Watch with sound, inspect contacts and seams, record timestamped defects. Apply the existing block or verdict procedure. |
-| 12 upload | Owner-selected | Use the approved artifact and packaging only. Follow [the uploader procedure](../roles/12-upload.md) including the owner's final authorization. |
+| Format/route | Assigned stages and production handoff |
+|---|---|
+| Short v7 | ChatGPT 01 verifies authorized reference/original script and prepares the approved voice brief; Gemini 02 provides actual narration; ChatGPT 03 independently verifies voice, animates, renders and packages, with separate actual independent QA; Claude 04 uploads only after final approval. |
+| Video v8 topic | Gemini 01 researches; ChatGPT 02 obtains storyline approval and builds chapter storyboard/assets; Gemini 03 supplies actual numbered narration takes; ChatGPT 04 assembles/verifies master/alignment; ChatGPT 05 renders with owner backend and independent QA; Claude 06 uploads only after approval. |
+| Video v8 reference | ChatGPT 01 verifies actual reference/original approved script and storyboard; Gemini 02 supplies actual numbered takes; ChatGPT 03 assembles/verifies master, animates/renders with actual backend and independent QA; Claude 04 uploads only after final approval. |
 
 Ask once at intake; only the recorded assigned agent may act in production. Agents are explicitly selected, never defaults. A topic-only intake uses the packet’s pinned direction. Keep the palette, caption donor, motion, character and world consistent through the actual final review.
 
@@ -50,17 +41,17 @@ node codevideo/examples/proof.mjs /tmp/ink-proof
 
 ## Visual research
 
-Use the [Rea Video installation](../references/rea-video.md) through [Codevideo learning](presets/README.md). The command disables VLM, transcription, stem separation, OCR, packaging, moments and survey. It returns a numerical summary and preset IDs. This command alone does not perform the full new Short v7 master study: use actual authorized supporting ASR/vocal/OCR/visual analysis and manual inspection where available, mark the actual evidence classes, and disclose unavailable dimensions. Keep the working media and raw outputs outside Git. Inspect the shortest and longest candidates, the opening, important reveals and the ending against the actual recording. Review lettering, audio and synchronization manually. Record unchecked items. The [reference notes](analysis/README.md) show why cut counts and inferred media labels need review.
+Use the [Rea Video installation](../references/rea-video.md) through [Codevideo learning](presets/README.md). The command disables VLM, transcription, stem separation, OCR, packaging, moments and survey. It returns a numerical summary and preset IDs. This command alone does not perform the full new Short v7 or Video v8 reference master study: use actual authorized supporting ASR/vocal/OCR/visual analysis and manual inspection where available, mark the actual evidence classes, and disclose unavailable dimensions. Keep the working media and raw outputs outside Git. Inspect the shortest and longest candidates, the opening, important reveals and the ending against the actual recording. Review lettering, audio and synchronization manually. Record unchecked items. The [reference notes](analysis/README.md) show why cut counts and inferred media labels need review.
 
 Put the [verified receipt](presets/README.md#production-handoff) under `## Handoff`. In the exact assigned reference intake report separate **observed at time**, **confidence or gap**, **adaptation for this topic**, and **original layers needed**. Use descriptions, never borrowed imagery, script, distinctive sound or characters. Follow the existing failure and waiver path if the source is unavailable. Remove temporary reference media per the reference policy.
 
 ## Building a new episode
 
-For new Short v7, the assigned 03-production stage owns applicable art, motion and export techniques below after verified narration and actual backend approval. The numerical role split is v6 only.
+For new Short v7, the assigned 03-production stage owns applicable art, motion and export techniques below after verified narration and actual backend approval. For new v8 Video, the assigned topic 02 storyboard and 04/05 assembly/render, or reference 03 production, use applicable original technique and real chapter narration master.
 
-**06** starts from the structure of [plan.json](examples/plan.json). Use the pair from the packet in `presets` for topic-only intake. Create fresh SVGs in `runs/<run>/art/`. Asset paths are relative to that folder. Use only trusted, self-contained art. Give each layer a normalized pivot, with [0,0] top left and [0.5,1] bottom center. Planes are far, subject, prop, near and fx. List all required layers per beat. Add the composition, action and reaction. Keep filenames simple. Export the thumbnail separately under existing rules. [Worlds](examples/worlds.mjs) shows how to draw new layers with [SVG helpers](assets/layers.mjs).
+**Art and storyboard** starts from the structure of [plan.json](examples/plan.json). Use the pair from the packet in `presets` for topic-only intake. Create fresh SVGs in `runs/<run>/art/`. Asset paths are relative to that folder. Use only trusted, self-contained art. Give each layer a normalized pivot, with [0,0] top left and [0.5,1] bottom center. Planes are far, subject, prop, near and fx. List all required layers per beat. Add the composition, action and reaction. Keep filenames simple. Export the thumbnail separately under existing rules. [Worlds](examples/worlds.mjs) shows how to draw new layers with [SVG helpers](assets/layers.mjs).
 
-**08** builds a local [alignment](examples/alignment.json) from actual timestamps. Times are seconds. `lead` is the recording offset in the film, applied once. `duration` includes any gentle ending. Supply first and action words exactly. For repeats set a zero-based `occurrence` in the full take. For each caption phrase use one beat. Multiple beats may share a shot and continuous animation. The first picture begins at zero, the first caption at speech onset.
+**Motion and synchronization** builds a local [alignment](examples/alignment.json) from actual timestamps. Times are seconds. `lead` is the recording offset in the film, applied once. `duration` includes any gentle ending. Supply first and action words exactly. For repeats set a zero-based `occurrence` in the full take. For each caption phrase use one beat. Multiple beats may share a shot and continuous animation. The first picture begins at zero, the first caption at speech onset.
 
 ```sh
 node codevideo/check.mjs "$RUN_DIR/art/plan.json"
@@ -75,11 +66,11 @@ The following imports work from `runs/<run>/motion/motion.mjs`. Define the local
 import { scene } from '../../../codevideo/motion/scene.mjs'
 import { renderCodeAnimation } from '../../../skills/short/scripts/b-code-motion-kit.mjs'
 
-// During authorized 09 execution, with the actual run inputs
+// During authorized assigned rendering, with the actual run inputs
 const film = await scene(planPath, alignment, paintEpisode)
 await renderCodeAnimation({ ...film.render, audioSpec, outputMp4Path })
 ```
 
 `paintEpisode(ctx, shot, sprite, beat)` is synchronous. It draws every visible layer in order, including the full background. Call `sprite(layerId,x,y,width,height)` at its declared pivot. Use `shot.t` for continuous motion, `shot.u` for local seconds, `shot.p` for normalized progress, and `shot.cue` for local contact time. Use `film.cues` for the sync table and `film.subtitles` for SRT. The stage already draws one caption and the logo. Supply the selected backend's existing audio and output contract. Do not burn captions twice.
 
-**09 and 11** check the opening at 0, 0.5, 1, 2 and 4 seconds where available. Inspect a frame before, on and after every critical contact. Check joints, gaze, props, caption fit, corners, audio and the last frame. Use the [production checks](../docs/production.md) and [skill](../skills/short/SKILL.md). A pixel difference alone cannot tell whether a character is acting. Keep real outputs in the managed Drive folder and only authorized preview JPEGs in Git.
+**Production and independent QA** check the opening at 0, 0.5, 1, 2 and 4 seconds where available. Inspect a frame before, on and after every critical contact. Check joints, gaze, props, caption fit, corners, audio and the last frame. Use the [production checks](../docs/production.md) and [skill](../skills/short/SKILL.md). A pixel difference alone cannot tell whether a character is acting. Keep real outputs in the managed Drive folder and only authorized preview JPEGs in Git.

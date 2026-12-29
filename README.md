@@ -4,7 +4,7 @@ One workspace, 21 pipeline domains. The existing Video pipeline retains its prod
 
 ## Agents: start here
 
-Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read the [Short master instruction](orchestrator/SHORT_MASTER.md) only for new v7 Short assignments. Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop.
+Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read only the relevant new graph master: [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) or [Clip v9](orchestrator/CLIP_MASTER.md). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop.
 
 [Gemini](agents/gemini.md) · [ChatGPT](agents/chatgpt.md) · [Claude](agents/claude.md) · [Muse](agents/muse.md)
 
@@ -19,9 +19,13 @@ Only your capability setup: [Gemini](agents/gemini.md#your-setup-only-yours) · 
 
 ## Video production workflow
 
-New Short v7 follows the [global Short master instruction](orchestrator/SHORT_MASTER.md): 01 ChatGPT reference/original script → 02 Gemini voiceover → 03 ChatGPT production → independent actual QA and final owner approval → 04 Claude upload. Target 30–45 seconds, preferably 38–42, 9:16. All locks begin Unassigned; actual confirmed assignment, owner gates, evidence and artifact verification are still required. Existing v6 Shorts, Video and Clip are not migrated.
+New Short v7 follows the [global Short master instruction](orchestrator/SHORT_MASTER.md): 01 ChatGPT reference/original script → 02 Gemini voiceover → 03 ChatGPT production → independent actual QA and final owner approval → 04 Claude upload. Target 30–45 seconds, preferably 38–42, 9:16. All locks begin Unassigned; actual confirmed assignment, owner gates, evidence and artifact verification are still required.
 
-For the v6 graph, [01 Intake](orchestrator/INTAKE.md): format first (short, landscape video ≤20m, rights-cleared clip), then topic or YouTube link. Intake is required, with real Rea Video analysis and verified controls for animation references, rights/source checks for clip footage. No automatic assignment.
+New [long-form Video v8](orchestrator/VIDEO_MASTER.md): landscape 1920×1080, maximum 25 minutes (1500 s including every frame, pause and tail); immutable topic route (Gemini research → ChatGPT storyboard → Gemini chapter voiceover → ChatGPT assembly → ChatGPT render → Claude upload) or reference route (ChatGPT actual reference/script → Gemini chapter voiceover → ChatGPT production → Claude upload). Exact owner topic/storyline/render/final gates and independent actual QA are required; no automatic assignment or dispatch.
+
+New [Clip v9](orchestrator/CLIP_MASTER.md): Muse handles the whole verified rights-authorized AutoClip edit and playable 30–50 second vertical result using the repo-approved Pidailey AutoClip skill. Claude handles only the final explicitly authorized upload after independent audiovisual/rights review. All stages begin Unassigned.
+
+[Intake](orchestrator/INTAKE.md): select Short, Video (topic or reference route), or Clip, then the authorized topic/source. Reference analysis and source/rights checks require actual evidence before the relevant owner checkpoint. No automatic assignment. Only these native schemas are supported.
 
 **Assignments:** all steps start Unassigned. Approved Full can stage pending shared assignments locally, then press Commit once to publish all changes atomically against the reviewed GitHub main and revision; unchanged selections do not write. Selected agent works in its own chat, checks fresh state and claims only ready assigned work. Assignment persists until explicitly changed; it is not automated execution or a claim. Read-only cannot write; None is denied. Private drafts are separate. [Assignment policy](orchestrator/NATIVE_ASSIGNMENT.md).
 
@@ -31,24 +35,13 @@ After verified completion: useful result + links, then `Please go to [actual ass
 
 Read **only your assigned role** (the controller packet determines current schema, format, prerequisites, skills and evidence), not every link.
 
-New Short v7 roles: [01 ChatGPT reference/script](roles/short/01-reference.md), [02 Gemini voiceover](roles/short/02-voiceover.md), [03 ChatGPT production](roles/short/03-production.md), [04 Claude upload](roles/short/04-upload.md). Follow the master, not the table below.
+New Short v7 roles: [01 ChatGPT reference/script](roles/short/01-reference.md), [02 Gemini voiceover](roles/short/02-voiceover.md), [03 ChatGPT production](roles/short/03-production.md), [04 Claude upload](roles/short/04-upload.md).
 
-Existing v6 Short, Video and Clip keep their original role table:
+New Video v8 topic route: [01 Gemini research](roles/video/topic/01-research.md) · [02 ChatGPT storyboard](roles/video/topic/02-storyboard.md) · [03 Gemini voiceover](roles/video/topic/03-voiceover.md) · [04 ChatGPT assembly](roles/video/topic/04-assembly.md) · [05 ChatGPT render](roles/video/topic/05-render.md) · [06 Claude upload](roles/video/topic/06-upload.md).
 
-| ID | Role |
-|---|---|
-| 01 | [Reference / Intake](roles/01-reference.md) |
-| 02 | [Research](roles/02-researcher.md) |
-| 03 | [Hooks](roles/03-hook.md) |
-| 04 | [Script / clip plan](roles/04-script.md) |
-| 05 | [Critic](roles/05-critic.md) |
-| 06 | [Art](roles/06-art.md) |
-| 07 | [Voice](roles/07-voice.md) |
-| 08 | [Motion](roles/08-motion.md) |
-| 09 | [Render & QA](roles/09-render-qa.md) |
-| 10 | [Packaging](roles/10-package.md) |
-| 11 | [Quality check](roles/11-quality-check.md) |
-| 12 | [Upload](roles/12-upload.md) |
+New Video v8 reference route: [01 ChatGPT reference/script](roles/video/reference/01-reference.md) · [02 Gemini voiceover](roles/video/reference/02-voiceover.md) · [03 ChatGPT production](roles/video/reference/03-production.md) · [04 Claude upload](roles/video/reference/04-upload.md).
+
+New Clip v9: [01 Muse AutoClip](roles/clip/01-autoclip.md) · [02 Claude upload](roles/clip/02-upload.md).
 
 [Current workflow](workflow.json) · [Controller](scripts/workflow.py) · [Skills](skills/README.md) · [Short](templates/short/README.md) · [Video](templates/video/README.md) · [Clip](templates/clip/README.md)
 
@@ -58,17 +51,17 @@ Existing v6 Short, Video and Clip keep their original role table:
 
 ## Owner use
 
-- Initialize: `python3 scripts/workflow.py init --run R --format short|video|clip --topic "<confirmed topic>" --brief "..." --owner-authorized --quote "<exact words>"`. Short/video choose `--reference URL` without a topic, `--direction original|default` or `--direction saved --selection FILE` as supported by the current schema; video may specify minutes. Do not pass --agent. New Short v7 follows the [master](orchestrator/SHORT_MASTER.md) and designated 01 assignment; legacy v6 uses the existing selectable intake agent.
+- Initialize: `python3 scripts/workflow.py init --run R --format short|video|clip --topic "<confirmed topic>" --brief "..." --owner-authorized --quote "<exact words>"`. Short v7 chooses `--reference URL` without a topic; new Video v8 explicitly pins topic/reference route with `--route topic|reference` and may supply owner-designated topic alongside authorized reference, subject to fresh topic confirmation and at most 25 minutes. Choose `--direction original|default` or `--direction saved --selection FILE` as supported by the current schema; video may specify minutes. Do not pass --agent. New Short v7, Video v8, Clip v9 use their distinct masters/actual designated initial lock.
 - Stage pending live assignments in Full Console/Workflow, then press Commit once. Unchanged selections do not write; conflicts require fresh review before retry.
 - Handoff: `python3 scripts/workflow.py handoff --run R --expect-revision N` after fetching exact current run. [Live runner](docs/production-tools.md#live-work).
-- Approve with exact owner quote and reviewed revision. Render: **Internal Hardware** or **Google Colab**, current v7 stage 03 or v6 stage 09, then [status card](references/render-status-card.html) before claim/render. Google Colab uses the owner-run notebook and verified Drive output.
+- Approve with exact owner quote and reviewed revision. For Short v7 03 and Video v8 topic 05/reference 03, record explicit owner approval of **Internal Hardware** (`--backend internal`) before claim/render. Verify actual authorized available local dependencies and inputs; no paid or remote fallback. Clip uses local AutoClip without a render-backend choice.
 - Recovery/rejection and final upload require independent actual owner approvals. [Full policy](AGENTS.md).
 
 ## Studio toolkit and console
 
-[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. Source SDK 1.5.0 retains the canonical pipeline contract and adds guided terminal navigation and secure remembered sessions. Portal signup permits ten starts and ten OTP attempts within its documented abuse limits. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
+[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. Source SDK 1.5.1 retains the canonical pipeline contract and adds guided terminal navigation and secure remembered sessions. Portal signup permits ten starts and ten OTP attempts within its documented abuse limits. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
 
-[Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration; [Google Colab](docs/colab.md) uses the owner-run notebook and authorized Drive round trip. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
+[Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
 
 ### Google Drive organization
 
