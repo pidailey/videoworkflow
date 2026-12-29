@@ -216,13 +216,14 @@ assert.deepEqual(JSON.parse(raw.prepare('SELECT details_json FROM discord_notice
 assert.equal(await queueAuthenticationNotice(DB,'bad-auth-id',true,freshTime),false);
 assert.equal(await queueAuthenticationNotice(DB,'auth:'+'C'.repeat(22),false,freshTime),false);
 const authWire={guildId:guild,channelId:channel,nonce:'a'.repeat(24),category:'authentication_success'};
-assert(validNotice(authWire));assert.equal(noticeEmbed(authWire).title,'Authentication successful');assert(!Object.hasOwn(noticeEmbed(authWire),'fields'));assert(!validNotice({...authWire,details:scopedNotice(routeNotices[0]).details}));
+assert(validNotice(authWire));assert.equal(noticeEmbed(authWire).title,'Auth Success');assert(!Object.hasOwn(noticeEmbed(authWire),'fields'));assert(!validNotice({...authWire,details:scopedNotice(routeNotices[0]).details}));
 const coarse=authNoticeLocation({city:'Kolkata',region:'West Bengal',country:'IN',ip:'203.0.113.9',latitude:'22.5',longitude:'88.4'});
 assert.deepEqual(coarse,{schema:4,city:'Kolkata',country:'IN',email:null});
 assert(validNotice({...authWire,details:coarse}));assert.equal(noticeEmbed({...authWire,details:coarse}).fields[0].value,'Kolkata, India');
 assert.equal(noticeEmbed({...authWire,details:authNoticeLocation(null)}).fields[0].value,'Location unavailable');
 const verified=authNoticeLocation({city:'Kolkata',region:'West Bengal',country:'IN'},'Synthetic+Tag@Example.Test');
 assert.equal(verified.email,'synthetic+tag@example.test');assert.equal(noticeEmbed({...authWire,details:verified}).fields.find(x=>x.name==='Email').value,'`synthetic+tag@example.test`');
+const authCard=noticeCard({...authWire,details:verified});assert.deepEqual(Object.keys(authCard),['embeds']);const authEmbed=authCard.embeds[0];assert.equal(authEmbed.author.name,'\u200b');assert.equal(authEmbed.author.icon_url,'https://console.pidailey.workers.dev/icon.png');assert.equal(authEmbed.title,'Auth Success');assert.equal(authEmbed.description,'An authentication flow succeeded at Workflow.');assert.equal(authEmbed.color,0xffdf43);assert.equal(authEmbed.footer.text,'Pidailey, created by Subhajit.');assert.deepEqual(authEmbed.fields.map(f=>f.name),['Email','Location']);assert(!JSON.stringify(authCard).includes('PIDAILEY WORKFLOW'));assert(!Object.hasOwn(noticeCard(authWire).embeds[0],'fields'));assert.equal(noticeCard(notice).flags,32768);
 assert(!validNotice({...authWire,details:{...verified,region:'West Bengal'}}));
 for(const email of ['@everyone','victim@example.test\n@everyone','code`@example.test','bad..dot@example.test','bad@example','x@-example.test','A@example.test','x'.repeat(65)+'@example.test'])assert(!validNotice({...authWire,details:{...coarse,email}}));
 
