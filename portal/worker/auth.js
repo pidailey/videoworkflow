@@ -40,6 +40,9 @@ export function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown'
 const resolutionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'key-resolution',id);
 const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'key-challenge',id);
 const otpHash=(env,id,code)=>mac(env.WORKFLOW_AUTH_SECRET,'key-otp',id+':'+code);
+// Separate HMAC domains prevent the new email challenge from authenticating via the legacy key-proof endpoint, or vice versa. No schema or session identity changes.
+const emailChallengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'email-challenge',id);
+const emailOtpHash=(env,id,code)=>mac(env.WORKFLOW_AUTH_SECRET,'email-otp',id+':'+code);
 export const sessionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'session',id);
 const invalidKey=()=>json({error:'Invalid or expired auth token.'},401);
 const roles={none:0,read_only:1,full:2};
@@ -47,7 +50,13 @@ const grantValid=g=>g&&typeof g.profile==='string'&&/^googledrive_[A-Za-z0-9_-]{
 const binding=x=>({profile:x.drive_profile,email:x.email,keyCreated:x.key_created});
 const sameBinding=(row,g)=>grantValid(g)&&row.drive_profile===g.profile&&row.email===g.email&&row.key_created===g.keyCreated&&row.owner_ref===g.ownerRef;
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
-export function authTokenReady(env){return portalReady(env)&&mailReady(env)&&dedicatedDriveConfigurationValid(env)&&!!workflowOwnerEmail(env)&&env.WORKFLOW_EMAIL_AUTH_ENABLED==='true'&&typeof env.CONSOLE_SHARED?.resolveWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.verifyWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyGrant==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyRebind==='function'}
+const baseAuthReady=env=>portalReady(env)&&mailReady(env)&&dedicatedDriveConfigurationValid(env)&&!!workflowOwnerEmail(env)&&env.WORKFLOW_EMAIL_AUTH_ENABLED==='true'&&typeof env.CONSOLE_SHARED?.workflowKeyGrant==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyRebind==='function';
+export function authTokenReady(env){return baseAuthReady(env)&&env.WORKFLOW_LEGACY_KEY_AUTH_ENABLED!=='false'&&typeof env.CONSOLE_SHARED?.resolveWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.verifyWorkflowKey==='function'}
+export function emailCodeReady(env){return baseAuthReady(env)&&typeof env.CONSOLE_SHARED?.workflowEmailGrant==='function'}
+const unavailableAccount=()=>json({error:'Account is not available.'},401);
+async function currentEmailGrant(env,row){
+ try{const g=await env.CONSOLE_SHARED.workflowEmailGrant(row.email);return sameBinding(row,g)?g:null}catch{return null}
+}
 async function currentKeyGrant(env,row){
  try{
   const g=await env.CONSOLE_SHARED?.workflowKeyGrant(binding(row));
@@ -139,39 +148,75 @@ export async function begin(req,env,ctx,send=sendCode){
  }
  return json({ok:true,challenge,email:grant.email,expiresIn:Math.max(1,t+CODE_TTL-now())},202);
 }
-export async function verify(req,env,ctx){
- if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
+// Existing account and role mapping remains authoritative. Email lookup alone
+// grants nothing; only a one-use, acknowledged verification code can issue a session.
+export async function beginEmail(req,env,ctx,send=sendCode){
+ if(!emailCodeReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
+ const b=await body(req,'email'),email=normalizeEmail(b?.email);if(!email)return unavailableAccount();
+ const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),emailBucket=mac(env.WORKFLOW_AUTH_SECRET,'email',email);
+ // Charge before roster lookup (including unknown addresses); shared start/mail limits prevent protocol hopping.
+ // Check IP first to prevent one caller exhausting global quota; then cap global work before allocating arbitrary email bucket rows.
+ if(!await limit(db,'start-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'email-lookup-global',600,60,t)||!await limit(db,'start-email:'+emailBucket,900,AUTH_ATTEMPTS,t))return limited();
+ let g;try{g=await env.CONSOLE_SHARED.workflowEmailGrant(email)}catch{return unavailable()}
+ if(!grantValid(g)||g.email!==email)return unavailableAccount();
+ const found=await accountForGrant(env,g);if(!found.allowed)return unavailableAccount();
+ const row={drive_profile:g.profile,email:g.email,key_created:g.keyCreated,owner_ref:g.ownerRef};
+ if(!await limit(db,'global-mail',86400,30,t))return limited();
+ const challenge=randomToken(),id=emailChallengeHash(env,challenge),code=sixDigitCode(),accountId=found.account?.id||found.enrollment?.id||randomToken(16);
+ const issued=await db.prepare("INSERT INTO portal_key_challenges(id,account_id,email,drive_profile,owner_ref,key_created,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sending',?,?)").bind(id,accountId,g.email,g.profile,g.ownerRef,g.keyCreated,emailOtpHash(env,id,code),t+CODE_TTL,t).run();
+ if(issued.meta?.changes!==1)return unavailable();
+ try{
+  if(!await currentEmailGrant(env,row)||!(await accountForGrant(env,g)).allowed)throw Error('Email grant changed');
+  if(await send(env,g.email,code,'login')!==true)throw Error('Delivery acknowledgement missing');
+  if(!await currentEmailGrant(env,row)||!(await accountForGrant(env,g)).allowed)throw Error('Email grant changed');
+  const sent=await db.prepare("UPDATE portal_key_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(id,now()).run();
+  if(sent.meta?.changes!==1)throw Error('OTP expired before delivery acknowledgement');
+ }catch{await db.prepare("DELETE FROM portal_key_challenges WHERE id=? AND status='sending'").bind(id).run();return unavailable()}
+ return json({ok:true,challenge,email:g.email,expiresIn:Math.max(1,t+CODE_TTL-now())},202);
+}
+export const verify=(req,env,ctx)=>verifyCode(req,env,ctx,false);
+export const verifyEmail=(req,env,ctx)=>verifyCode(req,env,ctx,true);
+async function verifyCode(req,env,ctx,emailMode){
+ if(!(emailMode?emailCodeReady(env):authTokenReady(env)))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
  const b=await body(req,'challenge,code');if(!validToken(b?.challenge)||typeof b?.code!=='string'||!/^\d{6}$/.test(b.code))return invalid();
  const t=now(),db=env.WORKFLOW_DB,ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req));if(!await limit(db,'verify-ip:'+ip,600,30,t))return limited();
- const id=challengeHash(env,b.challenge);if(!await limitChallenge(db,id,t))return limited();
+ const id=(emailMode?emailChallengeHash:challengeHash)(env,b.challenge);if(!await limitChallenge(db,id,t))return limited();
  const row=await db.prepare('SELECT account_id,email,drive_profile,owner_ref,key_created,code_hash,status,attempts,consumed_nonce,expires FROM portal_key_challenges WHERE id=?').bind(id).first();
  if(!row||row.status!=='sent'||row.attempts>=AUTH_ATTEMPTS||row.consumed_nonce||row.expires<=t)return invalid();
- const supplied=otpHash(env,id,b.code);
+ const supplied=(emailMode?emailOtpHash:otpHash)(env,id,b.code);
  if(!safeEqual(supplied,row.code_hash)){await db.batch([db.prepare("UPDATE portal_key_challenges SET attempts=attempts+1 WHERE id=? AND status='sent' AND consumed_nonce IS NULL AND attempts<? AND expires>?").bind(id,AUTH_ATTEMPTS,t),db.prepare('DELETE FROM portal_key_challenges WHERE id=? AND attempts>=?').bind(id,AUTH_ATTEMPTS)]);return invalid()}
- const g=await currentKeyGrant(env,row);if(!g)return invalid();
+ const checkGrant=emailMode?currentEmailGrant:currentKeyGrant;
+ const g=await checkGrant(env,row);if(!g)return invalid();
  const found=await accountForGrant(env,g);if(!found.allowed)return invalid();
  const nonce=randomToken(16),session=randomToken(),sid=sessionHash(env,session);
  const enrollment=found.enrollment,accountId=found.account?.id||enrollment?.id||row.account_id;
  const initialStatus=g.email===workflowOwnerEmail(env)||enrollment?.status==='accepted'?'approved':'pending';
  const initialAccess=g.email===workflowOwnerEmail(env)?g.access:enrollment?.status==='accepted'?enrollment.access:'none';
- // Fresh identities originate exclusively here after the exact registered
- // key and email OTP; no credential or legacy grant is migrated.
+ // Grant and account checks await private services. Re-read the clock before
+ // consuming the code so a check that crosses its expiry cannot authenticate.
+ const commitAt=now();if(row.expires<=commitAt)return invalid();
+ // Fresh identities originate only after the exact registered Drive grant
+ // and verified email code; no credential or legacy grant is migrated.
  // Remove the consumed challenge once the one-use session transaction completes.
  const result=await db.batch([
-  db.prepare("UPDATE portal_key_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,AUTH_ATTEMPTS),
-  db.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) SELECT ?,c.email,c.drive_profile,c.owner_ref,?,?,1,?,? FROM portal_key_challenges c WHERE c.id=? AND c.consumed_nonce=? AND (NOT EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.status!='registered') OR EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.id=? AND e.revision=? AND e.status IN ('pending','accepted'))) ON CONFLICT DO NOTHING").bind(accountId,initialStatus,initialAccess,t,t,id,nonce,enrollment?.id??null,enrollment?.revision??null),
+  db.prepare("UPDATE portal_key_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,commitAt,AUTH_ATTEMPTS),
+  db.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) SELECT ?,c.email,c.drive_profile,c.owner_ref,?,?,1,?,? FROM portal_key_challenges c WHERE c.id=? AND c.consumed_nonce=? AND (NOT EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.status!='registered') OR EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.id=? AND e.revision=? AND e.status IN ('pending','accepted'))) ON CONFLICT DO NOTHING").bind(accountId,initialStatus,initialAccess,commitAt,commitAt,id,nonce,enrollment?.id??null,enrollment?.revision??null),
   // On verified root-preserving alias move, invalidate every previous
   // alias session in the same transaction before rebinding stable identity.
   db.prepare("DELETE FROM portal_key_sessions WHERE account_id IN (SELECT id FROM portal_key_accounts WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved')) AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.ownerRef,g.email,found.rebindFrom,id,nonce),
-  db.prepare("UPDATE portal_key_accounts SET drive_profile=?,revision=revision+1,updated=? WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved') AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.profile,t,g.ownerRef,g.email,found.rebindFrom,id,nonce),
-  db.prepare("INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) SELECT ?,a.id,c.key_created,?,? FROM portal_key_challenges c JOIN portal_key_accounts a ON a.drive_profile=c.drive_profile AND a.owner_ref=c.owner_ref AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sid,t+TTL,t,id,nonce),
-  db.prepare("UPDATE portal_drive_enrollments SET status='registered',updated=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('pending','accepted') AND EXISTS(SELECT 1 FROM portal_key_accounts a JOIN portal_key_challenges c ON a.email=c.email AND a.owner_ref=c.owner_ref AND a.drive_profile=c.drive_profile WHERE a.id=portal_drive_enrollments.id AND c.id=? AND c.consumed_nonce=?)").bind(t,enrollment?.id??null,enrollment?.revision??null,id,nonce),
+  db.prepare("UPDATE portal_key_accounts SET drive_profile=?,revision=revision+1,updated=? WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved') AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.profile,commitAt,g.ownerRef,g.email,found.rebindFrom,id,nonce),
+  db.prepare("INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) SELECT ?,a.id,c.key_created,?,? FROM portal_key_challenges c JOIN portal_key_accounts a ON a.drive_profile=c.drive_profile AND a.owner_ref=c.owner_ref AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sid,commitAt+TTL,commitAt,id,nonce),
+  db.prepare("UPDATE portal_drive_enrollments SET status='registered',updated=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('pending','accepted') AND EXISTS(SELECT 1 FROM portal_key_accounts a JOIN portal_key_challenges c ON a.email=c.email AND a.owner_ref=c.owner_ref AND a.drive_profile=c.drive_profile WHERE a.id=portal_drive_enrollments.id AND c.id=? AND c.consumed_nonce=?)").bind(commitAt,enrollment?.id??null,enrollment?.revision??null,id,nonce),
   db.prepare('DELETE FROM portal_key_challenges WHERE id=? AND consumed_nonce=?').bind(id,nonce)
  ]);
  if(result[0]?.meta?.changes!==1||result[4]?.meta?.changes!==1)return invalid();
  // A rotation/revocation racing cross-D1 session issue is never allowed to
  // return an authenticated cookie. Every later request repeats this guard.
- if(!await currentKeyGrant(env,row)){await db.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sid).run();return invalid()}
+ if(!await checkGrant(env,row)||(emailMode&&!await currentKeyGrant(env,row))){await db.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sid).run();return invalid()}
+ // Local account revocation racing the final remote grant check deletes the
+ // session via trigger. Never return a success cookie for that removed row.
+ const live=await db.prepare("SELECT 1 AS present FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND s.key_created=? AND a.owner_ref=? AND a.email=? AND a.drive_profile=? AND a.status IN ('pending','approved')").bind(sid,now(),g.keyCreated,g.ownerRef,g.email,g.profile).first();
+ if(live?.present!==1){await db.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sid).run();return invalid()}
  await recordAuthenticationNotice(env,ctx,sid,req.cf,g.email);
  return json({ok:true},200,{'set-cookie':cookie(session)});
 }

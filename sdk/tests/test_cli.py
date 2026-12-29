@@ -7,14 +7,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from pidailey_workflow import cli, WorkflowClient
-from test_client import MockOpener, Response, DEFAULT_ORIGIN, SET_COOKIE, current_shared, AUTH_CHALLENGE, auth_responses, KEY
+from test_client import MockOpener, Response, DEFAULT_ORIGIN, SET_COOKIE, current_shared, AUTH_CHALLENGE, auth_responses
 from test_account_tools import plan
 from pidailey_workflow.errors import (
     AuthenticationError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError, RequestTimeoutError, TransportError,
 )
 
 EMAIL = "person@example.invalid"
-TOKEN = KEY
 OTP = "012345"
 CHALLENGE = "A" * 43
 RUN = current_shared("demo", steps=[{"id":"01-reference","state":"done","agent":"ChatGPT"}])
@@ -32,9 +31,8 @@ class CLITests(unittest.TestCase):
     def invoke(self, args, client=None, inputs=(), secrets=()):
         out, err = io.StringIO(), io.StringIO()
         client = client or Mock()
-        prompt_values = list(inputs[:1]) + list(secrets[1:]) + list(inputs[1:])
+        prompt_values = list(inputs[:1]) + list(secrets) + list(inputs[1:])
         with patch.object(cli, "WorkflowClient", return_value=client) as factory, \
-                patch.object(cli, "read_auth_file", return_value=TOKEN), \
                 patch("builtins.input", side_effect=prompt_values + [EOFError]) as prompt, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(args)
@@ -58,7 +56,7 @@ class CLITests(unittest.TestCase):
         for flat in ("assign-live RUN","pipeline-create","approve-user ACCOUNT_ID","list-runs","status example-run"):
             self.assertNotIn(flat,out)
         self.assertIn("pidailey login | readiness | logout | account | help",out)
-        self.assertIn("registered auth token", out)
+        self.assertIn("registered email", out)
         self.assertNotRegex(out, r"\bv[1-6]\b|legacy|draft-v")
         factory.assert_not_called()
         prompt.assert_not_called()
@@ -69,7 +67,7 @@ class CLITests(unittest.TestCase):
                 client = Mock()
                 client.begin_login.return_value = AUTH_CHALLENGE
                 client.workspace.return_value = PENDING
-                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [TOKEN, OTP])
+                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [OTP])
                 self.assertEqual(rc, 1)
                 self.assertIn("Account is not active", err)
                 self.assertNotIn("AUTHORIZED", out)
@@ -83,7 +81,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.side_effect = [APPROVED, PENDING]
         rc, out, err, _, prompt = self.invoke(
-            ["login"], client, [EMAIL, "list-runs"], [TOKEN, OTP]
+            ["login"], client, [EMAIL, "list-runs"], [OTP]
         )
         self.assertEqual(rc, 1)
         self.assertIn("Account is not active", err)
@@ -97,7 +95,7 @@ class CLITests(unittest.TestCase):
                 client = Mock()
                 client.begin_login.return_value = AUTH_CHALLENGE
                 client.workspace.return_value = NONE
-                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [TOKEN, OTP])
+                rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [OTP])
                 self.assertEqual(rc, 1)
                 self.assertIn("not been granted operational access", err)
                 self.assertNotIn("AUTHORIZED", out)
@@ -112,7 +110,7 @@ class CLITests(unittest.TestCase):
                 client = Mock()
                 client.begin_login.return_value = AUTH_CHALLENGE
                 client.workspace.return_value = APPROVED
-                rc, out, err, *_ = self.invoke(command, client, [EMAIL], [TOKEN, OTP])
+                rc, out, err, *_ = self.invoke(command, client, [EMAIL], [OTP])
                 self.assertEqual(rc, 0)
                 self.assertIn(expected, out)
                 client.logout.assert_called_once_with()
@@ -121,7 +119,7 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = APPROVED
-        rc, out, err, *_ = self.invoke(["resources"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["resources"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("Full access is required", err)
         client.resources.assert_not_called()
@@ -132,7 +130,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = FULL
         client.resources.return_value = {"status": "pending"}
-        rc, out, err, *_ = self.invoke(["resources"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["resources"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 0)
         self.assertIn('"status": "pending"', out)
         client.resources.assert_called_once_with()
@@ -144,13 +142,13 @@ class CLITests(unittest.TestCase):
                             Response(WIRE_APPROVED), Response(WIRE_APPROVED), Response({"ok": True}))
         client = WorkflowClient(_opener=opener)
         rc, out, err, *_ = self.invoke(
-            ["login"], client, [EMAIL, "resources", "assignments", "logout"], [TOKEN, OTP]
+            ["login"], client, [EMAIL, "resources", "assignments", "logout"], [OTP]
         )
         self.assertEqual(rc, 0)
         self.assertIn("Full access is required", err)
         self.assertIn('"agent": "ChatGPT"', out)
         self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
-                         ("/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace", "/api/workspace",
+                         ("/api/auth/email/start", "/api/auth/email/verify", "/api/workspace", "/api/workspace",
                           "/api/workspace", "/api/auth/logout")])
 
     def test_interactive_scoped_reads_avoid_duplicate_workspace_fetches(self):
@@ -162,10 +160,10 @@ class CLITests(unittest.TestCase):
                             Response({"ok": True}))
         client = WorkflowClient(_opener=opener)
         rc, _, err, *_ = self.invoke(["login"], client,
-                         [EMAIL, "resources", "plan demo", "users", "logout"], [TOKEN, OTP])
+                         [EMAIL, "resources", "plan demo", "users", "logout"], [OTP])
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
-                         ("/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace",
+                         ("/api/auth/email/start", "/api/auth/email/verify", "/api/workspace",
                           "/api/workspace", "/api/resources", "/api/workspace", "/api/assignment-plan?run=demo",
                           "/api/workspace", "/api/users?status=all", "/api/auth/logout")])
 
@@ -176,11 +174,11 @@ class CLITests(unittest.TestCase):
             client.workspace.return_value = FULL
             client.assign_live_agent.return_value = {"ok": True, "execution_authorized": False}
             args = ["assign-live", "demo", "01-reference", text, "4", "b" * 64]
-            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [TOKEN, OTP])
+            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [OTP])
             self.assertEqual(rc, 1)
             self.assertIn("Cancelled without changes.", out)
             client.assign_live_agent.assert_not_called()
-            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [TOKEN, OTP])
+            rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [OTP])
             self.assertEqual((rc, err), (0, ""))
             client.assign_live_agent.assert_called_once_with("demo", "01-reference", selected,
                 expected_source_revision=4, expected_source_review="b" * 64, confirmed=True)
@@ -195,7 +193,7 @@ class CLITests(unittest.TestCase):
             client.workspace.return_value = FULL
             client.assign_live_agent.side_effect = error
             rc, out, err, *_ = self.invoke(["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64],
-                                          client, [EMAIL, "CONFIRM"], [TOKEN, OTP])
+                                          client, [EMAIL, "CONFIRM"], [OTP])
             self.assertEqual(rc, 1)
             self.assertIn("outcome unconfirmed. Review a fresh plan", err)
             self.assertNotIn("private", err)
@@ -203,10 +201,10 @@ class CLITests(unittest.TestCase):
 
     def test_readiness_without_credentials(self):
         client = Mock()
-        client.readiness.return_value = {"authToken": True}
+        client.readiness.return_value = {"emailCode": True}
         rc, out, err, factory, prompt = self.invoke(["readiness"], client)
         self.assertEqual(rc, 0)
-        self.assertTrue(json.loads(out)["authToken"])
+        self.assertTrue(json.loads(out)["emailCode"])
         client.readiness.assert_called_once_with()
         prompt.assert_not_called()
         client.begin_login.assert_not_called()
@@ -215,14 +213,14 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = APPROVED
-        rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 0)
         self.assertIn('"status": "approved"', out)
         self.assertNotIn(EMAIL, out)
-        self.assertNotIn(TOKEN, out + err)
+        self.assertNotIn(EMAIL, out + err)
         self.assertNotIn(OTP, out + err)
         self.assertNotIn(CHALLENGE, out + err)
-        client.begin_login.assert_called_once_with(TOKEN)
+        client.begin_login.assert_called_once_with(EMAIL)
         client.verify.assert_called_once_with(CHALLENGE, OTP)
         client.logout.assert_called_once_with()
 
@@ -230,7 +228,7 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = APPROVED
-        rc, out, err, *_ = self.invoke(["status", "demo"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["status", "demo"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 0)
         self.assertIn('"name": "demo"', out)
         client.workspace.assert_called_once_with()
@@ -240,7 +238,7 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = {"status": "approved", "access": "read_only", "email": EMAIL, "runs": []}
-        rc, out, err, *_ = self.invoke(["status", "missing"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["status", "missing"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("approved shared-run", err)
         client.logout.assert_called_once_with()
@@ -251,7 +249,7 @@ class CLITests(unittest.TestCase):
         client.workspace.return_value = APPROVED
         rc, out, err, *_ = self.invoke(
             ["login"], client, [EMAIL, "pidailey help", "/pidailey help", "help", "bogus", "workspace", "list-runs", "status demo", "logout"],
-            [TOKEN, OTP],
+            [OTP],
         )
         self.assertEqual(rc, 0)
         self.assertIn("AUTHORIZED\nTo get started, use command: pidailey help", out)
@@ -267,7 +265,7 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.verify.side_effect = AuthenticationError(401)
-        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("Authentication required", err)
         client.workspace.assert_not_called()
@@ -277,7 +275,7 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.side_effect = ProtocolError("sensitive response")
-        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertNotIn("sensitive response", err)
         client.logout.assert_called_once_with()
@@ -291,18 +289,17 @@ class CLITests(unittest.TestCase):
         # Exercise actual builtins.input over non-TTY stdin. No OTP or network.
         inp = io.StringIO(f"{EMAIL}\n{OTP}\n")
         with patch.object(cli, "WorkflowClient", return_value=client), \
-                patch.object(cli, "read_auth_file", return_value=TOKEN), \
                 patch.object(sys, "stdin", inp), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["workspace"])
         self.assertEqual(rc, 0)
-        self.assertIn("Auth Key: ", out.getvalue())
+        self.assertIn("Email: ", out.getvalue())
         self.assertIn("CODE: ", out.getvalue())
-        self.assertNotIn(TOKEN, out.getvalue() + err.getvalue())
+        self.assertNotIn(EMAIL, out.getvalue() + err.getvalue())
         self.assertNotIn(OTP, out.getvalue() + err.getvalue())
-        client.begin_login.assert_called_once_with(TOKEN)
+        client.begin_login.assert_called_once_with(EMAIL)
         client.verify.assert_called_once_with(CHALLENGE, OTP)
 
-    def test_eof_before_file_never_sends_request(self):
+    def test_eof_before_email_never_sends_request(self):
         client = Mock()
         rc, _, err, *_ = self.invoke(["workspace"], client)
         self.assertEqual(rc, 1)
@@ -315,20 +312,20 @@ class CLITests(unittest.TestCase):
             with self.subTest(code=code):
                 client = Mock()
                 client.begin_login.side_effect = InvalidCredentialsError(401)
-                rc, out, err, _, prompt = self.invoke(["login"], client, [EMAIL], [TOKEN])
+                rc, out, err, _, prompt = self.invoke(["login"], client, [EMAIL], [])
                 self.assertEqual(rc, 1)
                 self.assertEqual(err.strip(), code)
                 self.assertNotIn("CODE:", out)
                 self.assertEqual(prompt.call_count, 1)
                 client.verify.assert_not_called()
                 client.workspace.assert_not_called()
-                self.assertNotIn(TOKEN, out + err)
+                self.assertNotIn(EMAIL, out + err)
 
     def test_invalid_code_reports_clear_error(self):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.verify.side_effect = InvalidVerificationCodeError(400)
-        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("verification code is invalid or expired", err)
         client.workspace.assert_not_called()
@@ -338,12 +335,12 @@ class CLITests(unittest.TestCase):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = APPROVED
-        rc, out, err, _, prompt = self.invoke(["workspace"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, _, prompt = self.invoke(["workspace"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 0)
-        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Auth Key: ", "CODE: "])
+        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Email: ", "CODE: "])
         for removed in ("Password entered", "Requesting email", "Check your mail inbox", "Code entered"):
             self.assertNotIn(removed, out)
-        self.assertNotIn(TOKEN, out + err)
+        self.assertNotIn(EMAIL, out + err)
         self.assertNotIn(OTP, out + err)
 
     def test_tty_spinner_rotates_and_clears_on_success_and_error(self):
@@ -384,7 +381,7 @@ class CLITests(unittest.TestCase):
     def test_network_timeout_has_clear_message_and_no_retry(self):
         client = Mock()
         client.begin_login.side_effect = RequestTimeoutError("private details")
-        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [TOKEN])
+        rc, out, err, *_ = self.invoke(["login"], client, [EMAIL], [])
         self.assertEqual(rc, 1)
         self.assertNotIn("CODE:", out)
         self.assertNotIn("AUTHORIZED", out)
@@ -399,7 +396,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = {"status": "approved", "access": "read_only", "email": EMAIL, "runs": []}
         client.logout.side_effect = TransportError("private error")
-        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, *_ = self.invoke(["list-runs"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("server logout could not be confirmed", err)
         self.assertNotIn("private error", err)
@@ -409,7 +406,7 @@ class CLITests(unittest.TestCase):
         client.begin_login.return_value = AUTH_CHALLENGE
         client.workspace.return_value = APPROVED
         client.assignment_plan.return_value = {"mode": "shadow"}
-        rc, out, err, _, prompt = self.invoke(["plan", "draft-current-short-v7"], client, [EMAIL], [TOKEN, OTP])
+        rc, out, err, _, prompt = self.invoke(["plan", "draft-current-short-v7"], client, [EMAIL], [OTP])
         self.assertEqual(rc, 0)
         self.assertEqual(prompt.call_count, 2)
         client.assignment_plan.assert_called_once_with("draft-current-short-v7")
@@ -430,11 +427,11 @@ class CLITests(unittest.TestCase):
                 client.begin_login.return_value = AUTH_CHALLENGE
                 client.workspace.return_value = OWNER
                 getattr(client, method).return_value = {"ok": True}
-                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [TOKEN, OTP])
+                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [OTP])
                 self.assertEqual(rc, 1)
                 self.assertIn("Cancelled without changes.", out)
                 getattr(client, method).assert_not_called()
-                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [TOKEN, OTP])
+                rc, out, err, *_ = self.invoke(args, client, [EMAIL, "CONFIRM"], [OTP])
                 self.assertEqual(rc, 0)
                 self.assertTrue(getattr(client, method).call_args.kwargs["confirmed"])
                 getattr(client, method).assert_called_once()
@@ -447,7 +444,7 @@ class CLITests(unittest.TestCase):
                 client=Mock()
                 client.begin_login.return_value=AUTH_CHALLENGE
                 client.workspace.return_value=state
-                rc,_,err,_,prompt=self.invoke(args,client,[EMAIL],[TOKEN,OTP])
+                rc,_,err,_,prompt=self.invoke(args,client,[EMAIL],[OTP])
                 self.assertEqual(rc,1)
                 self.assertIn("Only the verified Workflow owner",err)
                 self.assertEqual(prompt.call_count,2)
@@ -458,7 +455,7 @@ class CLITests(unittest.TestCase):
             client.begin_login.return_value=AUTH_CHALLENGE
             client.workspace.return_value=state
             client.resources.return_value={"status":"pending"}
-            self.assertEqual(self.invoke(["resources"],client,[EMAIL],[TOKEN,OTP])[0],0)
+            self.assertEqual(self.invoke(["resources"],client,[EMAIL],[OTP])[0],0)
 
     def test_read_only_cannot_see_users_or_confirm_mutations(self):
         client = Mock()
@@ -466,7 +463,7 @@ class CLITests(unittest.TestCase):
         client.workspace.return_value = APPROVED
         for args in (["users"], ["draft", "short"], ["approve-user", "A" * 22, "2", "full"],
                      ["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64]):
-            rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [TOKEN, OTP])
+            rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [OTP])
             self.assertEqual(rc, 1)
             self.assertEqual(prompt.call_count, 2)
             self.assertIn("Only the verified Workflow owner" if args[0] in ("users","approve-user") else "Full access is required", err)
@@ -482,7 +479,7 @@ class CLITests(unittest.TestCase):
         client.update_user.return_value = {"ok": True, "status": "revoked", "revision": 3, "access": "none"}
         rc, out, err, _, prompt = self.invoke(
             ["login"], client, [EMAIL, "revoke-user " + "A" * 22 + " 2", "CONFIRM", "users"],
-            [TOKEN, OTP])
+            [OTP])
         self.assertEqual(rc, 0)
         self.assertIn("Account change saved. Session ended", out)
         client.update_user.assert_called_once_with("A" * 22, revision=2, action="revoke", access=None, confirmed=True)
@@ -496,7 +493,7 @@ class CLITests(unittest.TestCase):
         client.workspace.return_value = OWNER
         client.update_user.side_effect = HTTPStatusError(409)
         rc, _, err, *_ = self.invoke(["approve-user", "A" * 22, "2", "full"], client,
-                                     [EMAIL, "CONFIRM"], [TOKEN, OTP])
+                                     [EMAIL, "CONFIRM"], [OTP])
         self.assertEqual(rc, 1)
         self.assertIn("Reload and review", err)
         client.update_user.assert_called_once()
@@ -510,7 +507,7 @@ class CLITests(unittest.TestCase):
     def test_rate_limit_is_not_retried(self):
         client = Mock()
         client.begin_login.side_effect = RateLimitError(429, 600)
-        rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], [TOKEN])
+        rc, out, err, *_ = self.invoke(["workspace"], client, [EMAIL], [])
         self.assertEqual(rc, 1)
         self.assertIn("Retry after 600 seconds", err)
         client.begin_login.assert_called_once()

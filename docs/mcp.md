@@ -37,7 +37,7 @@ Read only your actual schema/route packet and [Video master](../orchestrator/VID
 
 ## Managed Drive folder convention
 
-Resolve the exact verified creator's linked private `subhajit-workflow/<run-id>/` by IDs; unknown ownership is a blocker, not permission to use the agent's own account. Share authorized individual media as anyone-with-link viewer. Root `auth.subhajitkey` is private sign-in, never a workflow artifact. Agents may not delete runs or folders; creator-verified lifecycle/coordinator trashes only that exact managed child after verified canonical deletion, never root, key or unrelated folders.
+Resolve the exact verified creator's linked private `subhajit-workflow/<run-id>/` by IDs; unknown ownership is a blocker, not permission to use the agent's own account. Share authorized individual media as anyone-with-link viewer. Root `auth.subhajitkey` is a separate private Console authentication file, not a Workflow sign-in requirement or artifact. Agents may not delete runs or folders; creator-verified lifecycle/coordinator trashes only that exact managed child after verified canonical deletion, never root, key or unrelated folders.
 
 ## Codevideo reference learning
 

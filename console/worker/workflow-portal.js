@@ -11,7 +11,7 @@ import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
-import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
+import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
 import {policyReady,queueAuthenticationNotice} from './discord-notifications.js';
 import {authNoticeLocation,validNoticeDetails} from './discord-protocol.js';
 import {reconcileDriveActivation} from './workflow-drive-enrollments.js';
@@ -63,6 +63,7 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
  async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
  async workflowKeyGrant(binding){return workflowKeyGrant(this.env,binding)}
+ async workflowEmailGrant(email){return workflowEmailGrant(this.env,email)}
  async workflowKeyRebind(binding,oldProfile,ownerRef){return workflowKeyRebind(this.env,binding,oldProfile,ownerRef)}
  // Only a fresh, claimed, opaque receipt from the private Portal database
  // can authorize this generic notice. No browser route or auth material.

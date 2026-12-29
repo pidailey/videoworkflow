@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.4'
+    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.5'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
           python - <<'PY'
           import os, pathlib, tomllib
           project = tomllib.loads(pathlib.Path("sdk/pyproject.toml").read_text())["project"]
-          assert os.environ["RELEASE_VERSION"] == project["version"] == "1.5.4"
+          assert os.environ["RELEASE_VERSION"] == project["version"] == "1.5.5"
           assert project["name"] == "pidailey" and project["dependencies"] == ["keyring>=25,<26"]
           assert project["scripts"] == {"pidailey": "pidailey_workflow.cli:main", "pidailey-workflow": "pidailey_workflow.cli:main"}
           PY
@@ -39,13 +39,13 @@ jobs:
           python -m build --outdir dist sdk
           python -m twine check --strict dist/*
           python -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --dest .release-wheelhouse "keyring>=25,<26"
-          python sdk/tests/verify_wheel.py dist/pidailey-1.5.4-py3-none-any.whl
+          python sdk/tests/verify_wheel.py dist/pidailey-1.5.5-py3-none-any.whl
       - name: Verify fresh offline installation
         run: |
           python -m venv .release-venv
-          .release-venv/bin/python -m pip --isolated install --no-index --find-links .release-wheelhouse dist/pidailey-1.5.4-py3-none-any.whl
+          .release-venv/bin/python -m pip --isolated install --no-index --find-links .release-wheelhouse dist/pidailey-1.5.5-py3-none-any.whl
           .release-venv/bin/python -m pip check
-          .release-venv/bin/python sdk/tests/verify_install.py 1.5.4
+          .release-venv/bin/python sdk/tests/verify_install.py 1.5.5
           .release-venv/bin/python -m unittest discover -s sdk/tests -v
       - uses: actions/upload-artifact@v4
         with:
@@ -57,7 +57,7 @@ jobs:
           retention-days: 1
   publish:
     needs: build
-    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.4'
+    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.5'
     runs-on: ubuntu-latest
     environment:
       name: pidailey-pypi
@@ -72,7 +72,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
   verify:
     needs: publish
-    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.4'
+    if: (github.repository == 'pidailey/videoworkflow' || github.repository == 'pidailey/workflow') && github.repository_id == '1510420184' && github.ref == 'refs/heads/main' && inputs.version == '1.5.5'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +86,7 @@ jobs:
           python -m venv .public-venv
           for attempt in 1 2 3 4 5; do
             if .public-venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple pidailey; then
-              if .public-venv/bin/python sdk/tests/verify_install.py 1.5.4; then
+              if .public-venv/bin/python sdk/tests/verify_install.py 1.5.5; then
                 break
               fi
               .public-venv/bin/python -m pip uninstall -y pidailey pidailey-workflow subhajit-workflow
@@ -95,10 +95,10 @@ jobs:
             sleep 15
           done
           .public-venv/bin/python -m pip check
-          .public-venv/bin/python sdk/tests/verify_install.py 1.5.4
+          .public-venv/bin/python sdk/tests/verify_install.py 1.5.5
           .public-venv/bin/python - <<'PY'
           import json, subprocess
           readiness = json.loads(subprocess.check_output([".public-venv/bin/pidailey", "readiness"], text=True, timeout=60))
-          assert readiness.get("authToken") is True
+          assert readiness.get("emailCode") is True
           print("Public installation and live readiness verified.")
           PY

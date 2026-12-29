@@ -11,6 +11,7 @@ import {currentRun} from '../../console/scripts/current-run-fixture.mjs';
 import {resolveWorkflowKey} from '../../console/worker/workflow-key-auth.js';
 import {applyRoster} from '../../console/worker/studio.js';
 await import('./test-auth-retries.mjs');
+await import('./test-email-auth.mjs');
 await import('./test-drive-enrollments.mjs');
 await import('./test-drive-provisioning.mjs');
 await import('./test-composio-drive-webhook.mjs');
@@ -58,7 +59,7 @@ try{
  assert.equal((await call('/api/auth/key/resolve','POST',{key:key+'  ',filename:'auth.subhajitkey'})).status,401);
  assert.equal((await call('/api/auth/key/resolve','POST',{key:key+'\n\n',filename:'auth.subhajitkey'})).status,401);
  env.WORKFLOW_EMAIL_AUTH_ENABLED='false';assert.equal((await beginKey()).status,503);env.WORKFLOW_EMAIL_AUTH_ENABLED='true';
- assert.deepEqual(await (await call('/api/readiness')).json(),{authToken:true});
+ assert.deepEqual(await (await call('/api/readiness')).json(),{authToken:true,emailCode:true});
  const ownerResolution=await(await call('/api/auth/key/resolve','POST',{key:ownerKey,filename:'auth.subhajitkey'})).json();
  assert.equal(ownerResolution.scheme,'pbkdf2-sha256-600000-v1');
  const ownerStart=await call('/api/auth/key/start','POST',{challenge:ownerResolution.challenge,proof:ownerProof});assert.equal(ownerStart.status,202);

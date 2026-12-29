@@ -11,10 +11,8 @@ from unittest.mock import patch
 
 from pidailey_workflow import WorkflowClient, cli
 from pidailey_workflow.session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord, SessionStore, SessionStoreError, open_session_store
-from test_client import CHALLENGE, SESSION, COOKIE, SET_COOKIE, MockOpener, Response, failure, auth_responses, KEY
+from test_client import CHALLENGE, SESSION, COOKIE, SET_COOKIE, MockOpener, Response, failure, auth_responses, EMAIL
 
-EMAIL = "example@invalid.test"
-TOKEN = KEY
 OTP = "112233"
 APPROVED = {"status": "approved", "access": "full", "email": EMAIL, "runs": []}
 OTHER = "X" * 43
@@ -57,8 +55,8 @@ class PersistentCLI(unittest.TestCase):
         self.store = SessionStore(self.backend)
 
     def call(self, args, *responses, tty=True, input_values=(), secret_values=(), store=True):
-        if tty and secret_values:
-            input_values = [*input_values, *secret_values[1:]]
+        if secret_values:
+            input_values = [*input_values, *secret_values]
             secret_values = []
         opener = MockOpener(*responses)
         client = WorkflowClient(_opener=opener)
@@ -66,29 +64,28 @@ class PersistentCLI(unittest.TestCase):
         with patch.object(cli, "WorkflowClient", return_value=client) as factory, \
              patch.object(cli, "open_session_store", return_value=self.store if store else None) as open_store, \
              patch.object(cli, "_tty_input", return_value=tty), \
-             patch.object(cli, "read_auth_file", return_value=TOKEN), \
              patch("builtins.input", side_effect=[*input_values, EOFError]) as prompts, \
              patch("getpass.getpass", side_effect=[*secret_values, EOFError]) as secrets, \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             result = cli.main(args)
         paths = [r.full_url.removeprefix(PORTAL_ORIGIN) for r, _ in opener.calls]
         self.assertEqual(opener.responses, [], "mock responses must all be consumed")
-        for secret in (SESSION, OTHER, TOKEN, OTP):
+        for secret in (SESSION, OTHER, EMAIL, OTP):
             self.assertNotIn(secret, out.getvalue()+err.getvalue())
         return result, out.getvalue(), err.getvalue(), paths, prompts, secrets, factory, open_store, opener
 
     def test_first_tty_command_remembers_only_server_session_second_does_not_prompt(self):
         first = self.call(["account", "workspace"], *verify(), Response(APPROVED),
-                          input_values=[EMAIL], secret_values=[TOKEN, OTP])
+                          input_values=[EMAIL], secret_values=[OTP])
         self.assertEqual(first[0], 0)
-        self.assertEqual(first[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace"])
-        self.assertEqual([call.args[0] for call in first[4].call_args_list], ["Auth Key: ", "CODE: "])
+        self.assertEqual(first[3], ["/api/auth/email/start", "/api/auth/email/verify", "/api/workspace"])
+        self.assertEqual([call.args[0] for call in first[4].call_args_list], ["Email: ", "CODE: "])
         first[5].assert_not_called()
         saved = self.store.load()
         self.assertEqual(saved.token, SESSION)
         self.assertLessEqual(saved.expires_at-time.time(), SESSION_TTL)
         self.assertEqual(set(json.loads(self.backend.value)), {"version", "origin", "token", "expires_at"})
-        for secret in (EMAIL, TOKEN, OTP, "full"):
+        for secret in (EMAIL, OTP, "full"):
             self.assertNotIn(secret, self.backend.value)
         resumed = self.call(["video", "list-runs"], Response(APPROVED))
         self.assertEqual(resumed[0], 0)
@@ -104,9 +101,9 @@ class PersistentCLI(unittest.TestCase):
                                          "expires_at": int(time.time())-1})
         new_cookie = SET_COOKIE.replace(SESSION, OTHER).replace("604800", "600")
         result = self.call(["workspace"], *verify(new_cookie), Response(APPROVED),
-                           input_values=[EMAIL], secret_values=[TOKEN, OTP])
+                           input_values=[EMAIL], secret_values=[OTP])
         self.assertEqual(result[0], 0)
-        self.assertEqual(result[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace"])
+        self.assertEqual(result[3], ["/api/auth/email/start", "/api/auth/email/verify", "/api/workspace"])
         self.assertEqual(self.store.load().token, OTHER)
         self.assertLessEqual(self.store.load().expires_at-time.time(), 600)
         self.assertEqual(self.backend.deletes, 1)
@@ -115,9 +112,9 @@ class PersistentCLI(unittest.TestCase):
         self.store.save(record())
         new_cookie = SET_COOKIE.replace(SESSION, OTHER)
         result = self.call(["workspace"], failure(401), *verify(new_cookie), Response(APPROVED),
-                           input_values=[EMAIL], secret_values=[TOKEN, OTP])
+                           input_values=[EMAIL], secret_values=[OTP])
         self.assertEqual(result[0], 0)
-        self.assertEqual(result[3], ["/api/workspace", "/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace"])
+        self.assertEqual(result[3], ["/api/workspace", "/api/auth/email/start", "/api/auth/email/verify", "/api/workspace"])
         self.assertEqual(self.store.load().token, OTHER)
         self.assertEqual(self.backend.deletes, 1)
 
@@ -184,9 +181,9 @@ class PersistentCLI(unittest.TestCase):
 
     def test_no_backend_uses_ephemeral_session_and_no_insecure_fallback(self):
         result = self.call(["workspace"], *verify(), Response(APPROVED), Response({"ok": True}),
-                           input_values=[EMAIL], secret_values=[TOKEN, OTP], store=False)
+                           input_values=[EMAIL], secret_values=[OTP], store=False)
         self.assertEqual(result[0], 0)
-        self.assertEqual(result[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace", "/api/auth/logout"])
+        self.assertEqual(result[3], ["/api/auth/email/start", "/api/auth/email/verify", "/api/workspace", "/api/auth/logout"])
         self.assertIn("sign-in is temporary", result[2])
         self.assertIsNone(self.backend.value)
 
@@ -195,9 +192,9 @@ class PersistentCLI(unittest.TestCase):
         self.store.save(saved)
         with patch.dict("os.environ", {"PIDAILEY_NO_REMEMBER": "1"}):
             result = self.call(["workspace"], *verify(SET_COOKIE.replace(SESSION, OTHER)), Response(APPROVED),
-                               Response({"ok": True}), tty=True, input_values=[EMAIL], secret_values=[TOKEN, OTP])
+                               Response({"ok": True}), tty=True, input_values=[EMAIL], secret_values=[OTP])
         self.assertEqual(result[0], 0)
-        self.assertEqual(result[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace", "/api/auth/logout"])
+        self.assertEqual(result[3], ["/api/auth/email/start", "/api/auth/email/verify", "/api/workspace", "/api/auth/logout"])
         result[7].assert_not_called()
         self.assertEqual(self.store.load(), saved)
 
@@ -207,7 +204,7 @@ class PersistentCLI(unittest.TestCase):
         result = self.call(["workspace"], *verify(SET_COOKIE.replace(SESSION, OTHER)), Response(APPROVED),
                            Response({"ok": True}), tty=False, input_values=[EMAIL, OTP])
         self.assertEqual(result[0], 0)
-        self.assertEqual(result[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace", "/api/auth/logout"])
+        self.assertEqual(result[3], ["/api/auth/email/start", "/api/auth/email/verify", "/api/workspace", "/api/auth/logout"])
         result[7].assert_not_called()
         self.assertEqual(self.store.load(), saved)
 
@@ -245,18 +242,18 @@ class StorageBoundary(unittest.TestCase):
             store.load()
         self.assertNotIn(SESSION, str(exc.exception))
 
-    def test_visible_file_path_clears_history(self):
+    def test_visible_email_clears_history(self):
         from unittest.mock import Mock
         history = Mock()
         entries = ["existing command"]
         history.get_current_history_length.side_effect = lambda: len(entries)
         history.remove_history_item.side_effect = lambda i: entries.pop(i)
         def echo(prompt):
-            entries.append("/private/auth.subhajitkey")
+            entries.append(EMAIL)
             return entries[-1]
         with patch.dict(sys.modules, {"readline":history}), \
                 patch("builtins.input", echo):
-            self.assertEqual(cli._visible_credential("Auth Key: "), "/private/auth.subhajitkey")
+            self.assertEqual(cli._visible_credential("Email: "), EMAIL)
         self.assertEqual(entries, ["existing command"])
 
     def test_visible_code_even_with_old_hide_flag(self):

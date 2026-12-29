@@ -3,7 +3,7 @@
 Only the default Workflow origin may be remembered. Do not use keyring's
 configured/default selection: third-party, plaintext and chained backends
 are not a safe fallback for an authenticated session. No files, environment
-variables, auth keys, verification codes or cached access roles are written here.
+variables, email addresses, verification codes or cached access roles are written here.
 """
 
 import json

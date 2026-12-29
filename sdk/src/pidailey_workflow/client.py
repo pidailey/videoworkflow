@@ -4,8 +4,6 @@ Only live registered-account role-scoped projections and reviewed manual changes
 available. The client never dispatches agents or grants itself permissions.
 """
 
-import base64
-import hashlib
 import json
 import math
 import re
@@ -16,7 +14,6 @@ from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
-from .auth_token import FILENAME as AUTH_FILENAME, normalized_token
 from .pipeline_tools import PipelineOperations
 from .run_lifecycle import RunLifecycleOperations, creator_label
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
@@ -40,12 +37,10 @@ except PackageNotFoundError:
 USER_AGENT = f"pidailey/{_VERSION} (+https://github.com/pidailey/workflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-_PBKDF_SCHEME = "pbkdf2-sha256-600000-v1"
-_TOKEN_SCHEME = "sha256-token-v2"
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
 _STATES = frozenset(("pending", "claimed", "done", "blocked"))
 _FORMATS = frozenset(DRAFT_FORMATS)
-_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9.-]{1,189}")
+_EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 _ACCESS = frozenset(("none", "read_only", "full"))
 _RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
 _DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
@@ -258,9 +253,9 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
             exc.close()
             if 300 <= status < 400:
                 raise ProtocolError("Redirects are disabled.") from None
-            if method == "POST" and path in ("/api/auth/key/resolve", "/api/auth/key/start") and status == 401:
+            if method == "POST" and path == "/api/auth/email/start" and status == 401:
                 raise InvalidCredentialsError(status) from None
-            if method == "POST" and path == "/api/auth/key/verify" and status == 400:
+            if method == "POST" and path == "/api/auth/email/verify" and status == 400:
                 raise InvalidVerificationCodeError(status) from None
             if authenticated and status in (401, 403):
                 self._discard_session()
@@ -286,53 +281,32 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         return result, response_headers
 
     def readiness(self):
-        """Check supported auth-token and email verification availability."""
+        """Check public email-code authentication availability."""
         payload, _ = self._request("GET", "/api/readiness", 200)
-        if not isinstance(payload.get("authToken"), bool):
+        if not isinstance(payload.get("emailCode"), bool):
             raise ProtocolError("Invalid readiness response.")
-        return {"authToken": payload["authToken"]}
+        return {"emailCode": payload["emailCode"]}
 
-    def begin_login(self, key):
-        """Request a code for the identity bound to the given registered auth token.
+    def begin_login(self, email):
+        """Request a six-digit code for an existing registered account.
 
-        The key is never retained on the client. The server returns the bound
-        email only after a matched key and acknowledged verification dispatch.
+        The SDK never registers an account or stores the supplied email. The
+        server must acknowledge delivery to the exact normalized address.
         Authentication is incomplete until verify succeeds.
         """
-        key = normalized_token(key)
+        if not isinstance(email, str):
+            raise ValueError("Invalid email")
+        email = email.strip().lower()
+        if (len(email) > 254 or not _EMAIL.fullmatch(email) or email.startswith(".")
+                or ".." in email or email.split("@",1)[0].endswith(".")):
+            raise ValueError("Invalid email")
         if self._session is not None:
             raise ValueError("Log out before starting another authentication.")
-        resolved, _ = self._request(
-            "POST", "/api/auth/key/resolve", 200, body={"key": key, "filename": AUTH_FILENAME}
+        payload, _ = self._request(
+            "POST", "/api/auth/email/start", 202, body={"email": email}
         )
-        salt = resolved.get("salt")
-        # Only an absent field from the compatible legacy server implies v1.
-        # An explicit unknown/null scheme must not silently downgrade.
-        scheme = resolved.get("scheme", _PBKDF_SCHEME)
-        if (resolved.get("ok") is not True or not _token(resolved.get("challenge"))
-                or not isinstance(salt, str) or not re.fullmatch(r"[a-f0-9]{64}", salt)
-                or scheme not in (_PBKDF_SCHEME, _TOKEN_SCHEME)
-                or type(resolved.get("expiresIn")) is not int or not 1 <= resolved["expiresIn"] <= 120):
-            raise ProtocolError("Invalid authentication key resolution.")
-        # Existing keys retain their original 600,000-iteration derivation.
-        # Only newly provisioned server-designated high-entropy tokens use
-        # the distinct domain-separated SHA-256 proof.
-        if scheme == _PBKDF_SCHEME:
-            derived = hashlib.pbkdf2_hmac(
-                "sha256", key.encode("ascii"), ("Pidailey Studio key v1:" + salt).encode("ascii"), 600000, 32)
-        else:
-            derived = hashlib.sha256(("Pidailey Drive token v2:" + salt + "\0" + key).encode("utf-8")).digest()
-        proof = base64.urlsafe_b64encode(derived).decode("ascii").rstrip("=")
-        del derived
-        try:
-            payload, _ = self._request(
-                "POST", "/api/auth/key/start", 202, body={"challenge": resolved["challenge"], "proof": proof}
-            )
-        finally:
-            del proof, resolved, salt
-        email = payload.get("email")
         if (payload.get("ok") is not True or not _token(payload.get("challenge"))
-                or not isinstance(email, str) or not _EMAIL.fullmatch(email)
+                or payload.get("email") != email
                 or type(payload.get("expiresIn")) is not int or not 1 <= payload["expiresIn"] <= 600):
             raise ProtocolError("Invalid authentication challenge.")
         return {"challenge": payload["challenge"], "email": email, "expiresIn": payload["expiresIn"]}
@@ -344,7 +318,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         if self._session is not None:
             raise ValueError("Log out before verifying another authentication.")
         payload, headers = self._request(
-            "POST", "/api/auth/key/verify", 200, body={"challenge": challenge, "code": code}
+            "POST", "/api/auth/email/verify", 200, body={"challenge": challenge, "code": code}
         )
         if payload.get("ok") is not True:
             raise ProtocolError("Invalid verification response.")

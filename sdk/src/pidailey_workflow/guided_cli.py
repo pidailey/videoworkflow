@@ -42,7 +42,7 @@ def launch():
     terminal_ui.startup_logo()
     terminal_ui.startup_attribution()
     entries = [
-        ("Sign in", "Use your auth token, then explore your runs.", ("login",)),
+        ("Sign in", "Use your email and verification code.", ("login",)),
         ("Check service", "Check connection and sign-in availability.", ("readiness",)),
         ("Sign out", "Forget your saved session on this device.", ("logout",)),
     ]

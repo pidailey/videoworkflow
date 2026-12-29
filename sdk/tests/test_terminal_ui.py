@@ -172,8 +172,7 @@ class TerminalUITests(unittest.TestCase):
                                        "email":"private@example.test"}
         with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(err), \
                 patch.object(cli,"WorkflowClient",return_value=fake), \
-                patch.object(cli,"read_auth_file",return_value="K"*43), \
-                patch("builtins.input",side_effect=["/private/auth.subhajitkey","012345"]):
+                patch("builtins.input",side_effect=["private@example.test","012345"]):
             self.assertEqual(cli.main(["status","example-run"]), 0)
         self.assertEqual(err.getvalue(), "")
         clean = ANSI.sub("", stream.getvalue())

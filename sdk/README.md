@@ -33,7 +33,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.4 supports 15 Workflow frameworks and the E-commerce module. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.5.5 supports 15 Workflow frameworks and the E-commerce module. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
@@ -100,16 +100,14 @@ python -m pidailey_workflow help
 python -m pidailey_workflow login
 ```
 
-On first sign-in, drag the registered `auth.subhajitkey` file onto the
-terminal prompt (or enter its path). The file name and token format are checked
-locally; the server verifies the token and sends a six-digit code to its
-registered address. Enter the code to complete authentication. A newly registered exact connected Drive account gets Full access automatically after private key provisioning and verification; existing owner-set roles or revocations remain authoritative. No routine acceptance is needed. Use a private
-terminal: the `Auth Key` file path, `Auth Token` with `pidailey login written_key`,
-and `CODE` entries are visible while typing or pasting. Avoid screen sharing or
-terminal recording; never pass credentials as command arguments. Authentication
-shows animated status; redirected input works without animation. Unrecognized tokens
-return `INVALID_CREDENTIALS` without identifying an account. The SDK never saves
-the token, proof or code. After verified sign-in it
+Sign in with your registered email address. Enter the six-digit code delivered
+to your inbox; no signup, password or key file is required. Existing owner-set
+roles and revocations remain authoritative. Use a private terminal: the
+`Email` and `CODE` entries are visible while typing or pasting. Avoid screen
+sharing or terminal recording; never pass codes as command arguments. Authentication
+shows animated status; redirected input works without animation. Unavailable
+accounts return `INVALID_CREDENTIALS` without disclosing account details.
+The SDK never saves the email or code. After verified sign-in it
 can remember only the current HTTPS session in Windows Credential Locker,
 macOS Keychain, the native Apple Keychain in compatible iOS/iPadOS Python hosts,
 or a supported Linux Secret Service. Every new command rechecks
@@ -217,9 +215,7 @@ These operations affect only the Workflow portal account system.
 from pidailey_workflow import WorkflowClient
 
 client = WorkflowClient()
-from pidailey_workflow.auth_token import read_auth_file
-
-challenge = client.begin_login(read_auth_file(input("Auth token file: ")))
+challenge = client.begin_login(input("Email: "))
 client.verify(challenge["challenge"], input("CODE: ").strip())
 try:
     workspace = client.workspace()
@@ -248,7 +244,7 @@ authoritative and independently validates roles, revision and account scope.
 For `assign_live_agent`, copy both review fields directly from the reviewed
 `assignment_plan(run)`; never guess or regenerate them.
 
-Auth token and email verification grant the current registered role; owner overrides and revocations remain enforceable. All operations use the approved portal,
+Email verification grants the current registered role; owner overrides and revocations remain enforceable. All operations use the approved portal,
 not the private Console. The SDK sends a descriptive versioned User-Agent,
 never pretending to be a browser or weakening protections. Assigned or
 claimed step status is recorded workflow state, not live model telemetry.

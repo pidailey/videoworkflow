@@ -3,7 +3,7 @@
 Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 
-The lock screen follows the authenticated dashboard’s compact visual style, while navigation uses directional slides. The framework views share the authenticated shell and global API Monitor, Resources and Users. Generic workflow panels follow the native Video dashboard’s compact run summaries, responsive stage and assignment rows, and consistent controls. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile, including validated static JPEG/PNG/WebP avatars up to 1 MiB (2048×2048); an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. Verify additive Workflow 0010/0011/0013/0014 and Console 0018–0021 migrations before activating the key/ownership/enrollment-aware Workers; see the [staged retirement boundary](../portal/README.md#deployment-prerequisites-private). After irreversible legacy retirement, use only a key-auth-compatible release.
+The lock screen follows the authenticated dashboard’s compact visual style, while navigation uses directional slides. The framework views share the authenticated shell and global API Monitor, Resources and Users. Generic workflow panels follow the native Video dashboard’s compact run summaries, responsive stage and assignment rows, and consistent controls. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile, including validated static JPEG/PNG/WebP avatars up to 1 MiB (2048×2048); an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. Verify additive Workflow 0010/0011/0013/0014 and Console 0018–0021 migrations before activating the key/ownership/enrollment-aware Workers; see the [staged retirement boundary](../portal/README.md#deployment-prerequisites-private). After irreversible legacy retirement, use only a compatible current-account release.
 Production page visits use the same GoatCounter property as House. The first-party browser-only count uses fixed `/console` and static title, no current URL/referrer, account data, cookies or identifiers. DNT/GPC, automation, frames and non-production hosts are excluded; no third-party script runs in sign-in or dashboard pages. See [pixel protocol](https://www.goatcounter.com/help/pixel).
 
 ## Task-local starting points
@@ -78,12 +78,12 @@ toolkit is not proof of live API health, remaining quota or provider cost.
 
 ## Console access policy
 
-Console master-key/Drive authentication is unchanged; Workflow uses the exact registered Drive `auth.subhajitkey` and inbox OTP with separate [portal session policy](../portal/README.md). Workflow uses the selected dedicated Drive Auth Config and the current authoritative grants; shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
+Console master-key/Drive authentication is unchanged; Workflow uses the verified registered Drive email and inbox code with separate [portal session policy](../portal/README.md). Workflow uses the selected dedicated Drive Auth Config and the current authoritative grants; shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,
 not a separate role. Registered Drive accounts keep their explicit grants.
-Legacy Console roles remain their explicit grants; do not infer a changed roster or migrate them from unrelated connectors. An intentional verified private connection in the exact dedicated Auth Config starts automatic Workflow setup. New accounts default Full after successful private-key and inbox-code verification; only the sole verified Workflow owner with current Full access may change, revoke or restore account access. Existing owner restrictions/revocations persist. Full alone and credentials unlinked to that owner do not authorize account administration.
+Legacy Console roles remain their explicit grants; do not infer a changed roster or migrate them from unrelated connectors. An intentional verified private connection in the exact dedicated Auth Config starts automatic Workflow setup. New accounts default Full after successful verified email and inbox-code authentication; only the sole verified Workflow owner with current Full access may change, revoke or restore account access. Existing owner restrictions/revocations persist. Full alone and credentials unlinked to that owner do not authorize account administration.
 
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
@@ -105,7 +105,7 @@ Legacy Console roles remain their explicit grants; do not infer a changed roster
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
-| GET /api/workflow-portal/users | Sole verified Workflow owner only; eligible/setup-pending and registered key accounts | No | No |
+| GET /api/workflow-portal/users | Sole verified Workflow owner only; eligible/setup-pending and registered Workflow accounts | No | No |
 | POST /api/workflow-portal/users | Sole verified Workflow owner only; audited role changes, revocation/restoration, exact revision and fresh confirmation | No | No |
 | GET /api/run-lifecycle | Verified current creator/ownership and readback | Authorized read only | No |
 | POST /api/run-lifecycle | Human confirmed create; exact linked Full creator for delete | No | No |
@@ -120,9 +120,7 @@ Legacy Console roles remain their explicit grants; do not infer a changed roster
 | POST role/key/session changes, master recovery, Discord setup/config/delete | Full + fresh action-bound proof for delegated Drive Full | No | No |
 | POST /api/service/*, /api/sync, /api/roster or unsigned hooks | Never browser-authorized | No | No |
 
-All roles require the exact active registered identity and current key
-generation, valid session, unique active email and authoritative roster
-fresh within 70 minutes. Workflow additionally checks dedicated Config membership. A newly discovered exact dedicated connection authorizes setup, not a signed-in session or unrestricted external actions. Full does not impersonate the master credential:
+Console roles require the exact active registered identity and current key generation, valid session, unique active email and authoritative roster fresh within 70 minutes. Workflow email sign-in separately verifies current dedicated Config membership and registered grant; the user does not supply a key. A newly discovered exact dedicated connection authorizes setup, not a signed-in session or unrestricted external actions. Full does not impersonate the master credential:
 each request retains its actual actor. Downgrades, disconnection, identity
 reassociation, expired sessions and key replacement invalidate stale actions.
 Same-identity ordinary key rotation retains role; a new identity defaults

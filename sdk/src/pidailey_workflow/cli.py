@@ -6,7 +6,6 @@ import shlex
 import sys
 
 from .client import WorkflowClient
-from .auth_token import normalized_token, read_auth_file
 from .session_store import open_session_store, SessionStoreError
 from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
@@ -34,8 +33,7 @@ def _parser():
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("help", help="Show command descriptions and examples.")
     sub.add_parser("readiness", help="Check public portal readiness without signing in.")
-    login = sub.add_parser("login", help="Sign in with an auth token or restore a saved session.")
-    login.add_argument("key_mode", nargs="?", choices=("written_key",), help=argparse.SUPPRESS)
+    sub.add_parser("login", help="Sign in with email and a verification code, or restore a saved session.")
     sub.add_parser("workspace", help="Sign in and show workspace status and shared runs.")
     sub.add_parser("list-runs", help="Sign in and list available shared run summaries.")
     status = sub.add_parser("status", aliases=["run"], help="Show one shared run (Read only or Full).")
@@ -118,23 +116,13 @@ def _verification_code():
     return _visible_credential("CODE: ")
 
 
-def _authenticate(client, *, written=False):
-    if written:
-        key = normalized_token(_visible_credential("Auth Token: "))
-    else:
-        path = _visible_credential("Auth Key: ")
-        try:
-            key = read_auth_file(path)
-        finally:
-            del path
+def _authenticate(client):
+    email = _visible_credential("Email: ")
     try:
-        result = _spinner(client.begin_login, key, label="Requesting verification code")
+        result = _spinner(client.begin_login, email, label="Requesting verification code")
     finally:
-        del key
-    # Explicit display of the verified, bound address is restricted to a real
-    # human terminal; scripted output/JSON never exposes the address.
-    if terminal_ui.is_interactive(sys.stderr):
-        print("Verification code has been sent to " + result["email"] + ".", file=sys.stderr)
+        del email
+    # The address was already entered by the user. Do not print it again.
     if terminal_ui.is_interactive(sys.stderr):
         print("Please check your inbox for the six digit code.", file=sys.stderr)
     try:
@@ -153,7 +141,7 @@ def _json(value):
 
 def _report_error(exc):
     if isinstance(exc, InvalidCredentialsError):
-        message = ("Auth token was not accepted. Check the registered auth.subhajitkey file."
+        message = ("Account is not available."
                    if terminal_ui.is_interactive(sys.stderr) else exc.code)
     elif isinstance(exc, InvalidVerificationCodeError):
         message = "The verification code is invalid or expired. Request a new code."
@@ -457,7 +445,6 @@ def _logout_saved():
 def _authenticated_command(client, args):
     # Scripts supplying credentials retain the existing temporary-session
     # contract. A terminal user can also redirect stdout and keep sign-in.
-    written = getattr(args, "key_mode", None) == "written_key"
     use_storage = _tty_input() and os.environ.get("PIDAILEY_NO_REMEMBER", "").strip().lower() not in ("1", "true", "yes", "on")
     store = saved = None
     try:
@@ -465,12 +452,6 @@ def _authenticated_command(client, args):
             store = _spinner(open_session_store, client.origin, label="Checking secure saved sign-in")
             if store is not None:
                 saved = _spinner(store.load, label="Opening secure stored session")
-                if written and saved is not None:
-                    # Explicit token sign-in must never silently reuse another
-                    # identity or overwrite its remembered session. Use this
-                    # invocation temporarily instead.
-                    store = saved = None
-                    use_storage = False
     except SessionStoreError:
         store = None
     except KeyboardInterrupt:
@@ -511,7 +492,7 @@ def _authenticated_command(client, args):
                     raise
                 saved = None
         if workspace is None:
-            _authenticate(client, written=getattr(args, "key_mode", None) == "written_key")
+            _authenticate(client)
             authenticated = True
             workspace = _spinner(_approved_workspace, client, label="Checking workspace access")
             if store is not None:

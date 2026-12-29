@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-version=sys.argv[1] if len(sys.argv)>1 else "1.5.4"
+version=sys.argv[1] if len(sys.argv)>1 else "1.5.5"
 assert m.version("pidailey")==version
 assert m.packages_distributions()["pidailey_workflow"]==["pidailey"], "Ambiguous import package ownership"
 for old in ("pidailey-workflow","subhajit-workflow"):
@@ -25,7 +25,7 @@ for cmd in ([str(bin_dir/"pidailey")],[str(bin_dir/"pidailey-workflow")],[sys.ex
     assert subprocess.check_output(cmd,text=True,timeout=20)==expected
 cli=str(bin_dir/"pidailey")
 help_text=subprocess.check_output([cli,"help"],text=True,timeout=20)
-assert all(c in help_text for c in ("Available modules","login","workflow","e-commerce","registered auth token"))
+assert all(c in help_text for c in ("Available modules","login","workflow","e-commerce","registered email"))
 assert "pipeline-create" not in help_text and "  video " not in help_text
 assert subprocess.check_output([cli,"module","list"],text=True,timeout=20).count("workflow") == 1
 wf=subprocess.check_output([cli,"module","workflow"],text=True,timeout=20)

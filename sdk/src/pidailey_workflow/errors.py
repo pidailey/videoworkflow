@@ -29,7 +29,7 @@ class AuthenticationError(HTTPStatusError):
 
 
 class InvalidCredentialsError(HTTPStatusError):
-    """The server rejected an auth token without exposing its identity."""
+    """The server rejected an unavailable account without exposing its status."""
 
     def __init__(self, status):
         self.code = "INVALID_CREDENTIALS"

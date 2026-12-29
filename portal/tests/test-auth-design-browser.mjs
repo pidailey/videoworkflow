@@ -1,6 +1,5 @@
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
-import {createHash} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -14,19 +13,18 @@ if(screenshotDir)await mkdir(screenshotDir,{recursive:true});
 const require=createRequire(import.meta.url);
 const {chromium}=require('playwright');
 const {default:portal}=await import('../worker/index.js');
-const key='A'.repeat(43),salt='ab'.repeat(32),nonce='R'.repeat(43),otpNonce='S'.repeat(43),proof=createHash('sha256').update('Pidailey Drive token v2:'+salt+String.fromCharCode(0)+key).digest('base64url');
-let origin='',calls=[],authorized=false,errors=[],releaseResolve=null;
+const email='fixture@example.test',otpNonce='S'.repeat(43);
+let origin='',calls=[],authorized=false,errors=[],releaseStart=null;
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,origin).pathname;let body;
   if(req.method==='POST'){const chunks=[];for await(const chunk of req)chunks.push(chunk);body=JSON.parse(Buffer.concat(chunks).toString('utf8'))}
   const respond=(status,data)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))};
-  if(path==='/api/readiness')return respond(200,{authToken:true});
+  if(path==='/api/readiness')return respond(200,{emailCode:true});
   if(path==='/api/workspace')return authorized?respond(200,{status:'approved',access:'none',email:'fixture@example.test',runs:[]}):respond(401,{error:'Sign in required'});
   if(path==='/api/profile')return respond(200,{username:null,hasAvatar:false});
-  if(path==='/api/auth/key/resolve'){calls.push('resolve');await new Promise(r=>{releaseResolve=r});assert.deepEqual(body,{key,filename:'auth.subhajitkey'});return respond(200,{ok:true,challenge:nonce,salt,scheme:'sha256-token-v2'})}
-  if(path==='/api/auth/key/start'){calls.push('start');assert.deepEqual(body,{challenge:nonce,proof});return respond(202,{ok:true,challenge:otpNonce,email:'fixture@example.test',expiresIn:600})}
-  if(path==='/api/auth/key/verify'){calls.push('verify');assert.equal(body.challenge,otpNonce);if(body.code!=='123456')return respond(400,{error:'The code is invalid or expired.'});authorized=true;return respond(200,{ok:true})}
+  if(path==='/api/auth/email/start'){calls.push('start');await new Promise(r=>{releaseStart=r});assert.deepEqual(body,{email});return respond(202,{ok:true,challenge:otpNonce,email,expiresIn:600})}
+  if(path==='/api/auth/email/verify'){calls.push('verify');assert.equal(body.challenge,otpNonce);if(body.code!=='123456')return respond(400,{error:'The code is invalid or expired.'});authorized=true;return respond(200,{ok:true})}
   const response=await portal.fetch(new Request(origin+req.url),{WORKFLOW_ORIGIN:origin});
   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()))
  }catch(e){errors.push(e.message);res.writeHead(500);res.end()}
@@ -39,25 +37,25 @@ try{
   const context=await browser.newContext({viewport:{width,height},reducedMotion:reduced?'reduce':'no-preference',isMobile:width<760,hasTouch:width<760});
   await context.addInitScript(()=>{window.motionLog=[];const original=Element.prototype.animate;Element.prototype.animate=function(frames,options){if(['auth-heading','auth-card','credentials','verification','workspace-content'].includes(this.id))window.motionLog.push({id:this.id,frames,options});return original.call(this,frames,options)}});
   const page=await context.newPage(),pageErrors=[];page.on('pageerror',e=>pageErrors.push(e.message));
-  await page.goto(origin+'/login');await page.waitForFunction(()=>document.querySelector('#auth-key')&&!document.querySelector('#auth-key').disabled);
-  assert.equal(await page.locator('#form-title').innerText(),'Upload your Auth Key.');
-  assert.equal(await page.locator('#credentials label').innerText(),'Auth Key:');
+  await page.goto(origin+'/login');await page.waitForFunction(()=>document.querySelector('#auth-email')&&!document.querySelector('#auth-email').disabled);
+  assert.equal(await page.locator('#form-title').innerText(),'Enter your email.');
+  assert.equal(await page.locator('#credentials label').innerText(),'Email');
   assert.equal(await page.locator('#auth-step').count(),0);
   // Let the shared introduction finish only for the screenshot; the form is
   // already operable, including in reduced-motion browsers.
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.intro')).visibility==='hidden'||getComputedStyle(document.querySelector('.intro')).display==='none');
-  const initial=await page.evaluate(()=>{const rect=s=>document.querySelector(s).getBoundingClientRect(),sty=s=>getComputedStyle(document.querySelector(s));return {viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,cardWidth:rect('#auth-card').width,cardHeight:rect('#auth-card').height,cardLeft:rect('#auth-card').left,headLeft:rect('#form-title').left,labelLeft:rect('#credentials label').left,buttonLeft:rect('#submit').left,buttonWidth:rect('#submit').width,buttonHeight:rect('#submit').height,fieldWidth:rect('#auth-key').width,buttonBg:sty('#submit').backgroundColor,headAlign:sty('#form-title').textAlign,helpAlign:sty('#auth-key-help').textAlign,buttonFont:sty('#submit').fontSize,curve:sty('#auth-card').borderRadius,cardBg:sty('#auth-card').backgroundColor}});
-  assert(initial.scroll<=initial.viewport+1);assert(initial.cardWidth<=484);assert(initial.cardLeft>=14);assert.equal(initial.headAlign,'left');assert.equal(initial.helpAlign,'left');assert.equal(initial.cardBg,'rgba(0, 0, 0, 0)');assert.equal(initial.curve,'0px');assert.equal(initial.buttonBg,'rgb(255, 223, 67)');assert.equal(initial.buttonFont,'13px');assert(Math.abs(initial.headLeft-initial.labelLeft)<1);assert(Math.abs(initial.labelLeft-initial.buttonLeft)<1);assert(initial.buttonWidth<initial.fieldWidth*.75);assert(initial.buttonHeight>=42&&initial.buttonHeight<=44);
-  if(screenshotDir&&(width===1280||width===390))await page.screenshot({path:join(screenshotDir,'portal-auth-key-'+width+'.png')});
-  await page.locator('#auth-key').setInputFiles({name:'other.txt',buffer:Buffer.from(key),mimeType:'text/plain'});await page.waitForFunction(()=>document.querySelector('#auth-key').getAttribute('aria-invalid')==='true');assert.equal(await page.locator('#submit').isEnabled(),false);assert.deepEqual(calls,[]);
+  const initial=await page.evaluate(()=>{const rect=s=>document.querySelector(s).getBoundingClientRect(),sty=s=>getComputedStyle(document.querySelector(s));return {viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,cardWidth:rect('#auth-card').width,cardHeight:rect('#auth-card').height,cardLeft:rect('#auth-card').left,headLeft:rect('#form-title').left,labelLeft:rect('#credentials label').left,buttonLeft:rect('#submit').left,buttonWidth:rect('#submit').width,buttonHeight:rect('#submit').height,fieldWidth:rect('#auth-email').width,buttonBg:sty('#submit').backgroundColor,headAlign:sty('#form-title').textAlign,buttonFont:sty('#submit').fontSize,curve:sty('#auth-card').borderRadius,cardBg:sty('#auth-card').backgroundColor}});
+  assert(initial.scroll<=initial.viewport+1);assert(initial.cardWidth<=484);assert(initial.cardLeft>=14);assert.equal(initial.headAlign,'left');assert.equal(initial.cardBg,'rgba(0, 0, 0, 0)');assert.equal(initial.curve,'0px');assert.equal(initial.buttonBg,'rgb(255, 223, 67)');assert.equal(initial.buttonFont,'13px');assert(Math.abs(initial.headLeft-initial.labelLeft)<1);assert(Math.abs(initial.labelLeft-initial.buttonLeft)<1);assert(initial.buttonWidth<initial.fieldWidth*.75);assert(initial.buttonHeight>=42&&initial.buttonHeight<=44);
+  if(screenshotDir&&(width===1280||width===390))await page.screenshot({path:join(screenshotDir,'portal-auth-email-'+width+'.png')});
+  await page.locator('#auth-email').fill('malformed');assert.equal(await page.locator('#submit').isEnabled(),false);assert.deepEqual(calls,[]);
   const choose=async()=>{
-   await page.locator('#auth-key').setInputFiles({name:'auth.subhajitkey',buffer:Buffer.from(key+'\n'),mimeType:'text/plain'});await page.waitForFunction(()=>!document.querySelector('#submit').disabled);await page.locator('#submit').click();
+   await page.locator('#auth-email').fill('FIXTURE@EXAMPLE.TEST');await page.waitForFunction(()=>!document.querySelector('#submit').disabled);await page.locator('#submit').click();
    await page.waitForFunction(()=>{const b=document.querySelector('#submit'),r=b.getBoundingClientRect();return b.dataset.verifying==='true'&&Math.abs(r.width-r.height)<1});
-   assert(await page.locator('#submit').isDisabled());assert.equal(await page.locator('#submit').textContent(),'');assert.equal(await page.locator('#submit').getAttribute('aria-label'),'Verifying your auth key');
+   assert(await page.locator('#submit').isDisabled());assert.equal(await page.locator('#submit').textContent(),'');assert.equal(await page.locator('#submit').getAttribute('aria-label'),'Sending verification code');
    const spin=await page.locator('#submit').evaluate(b=>{const r=b.getBoundingClientRect(),p=getComputedStyle(b,'::after');return {width:r.width,height:r.height,content:p.content,animation:p.animationName,border:p.borderTopWidth,radius:getComputedStyle(b).borderRadius}});
    assert(spin.width>=42&&spin.width<=44&&spin.width===spin.height);assert.notEqual(spin.content,'none');assert(parseFloat(spin.border)>0);assert(parseFloat(spin.radius)>=spin.height/2);assert.equal(spin.animation==='none',reduced);
-   assert.equal(await page.locator('#status').innerText(),'');assert.equal(await page.locator('#auth-announcement').textContent(),'Verifying your auth key');
-   assert.equal(await page.locator('#verification').isVisible(),false);assert.equal(typeof releaseResolve,'function');releaseResolve();releaseResolve=null;
+   assert.equal(await page.locator('#status').innerText(),'');assert.equal(await page.locator('#auth-announcement').textContent(),'Sending verification code');
+   assert.equal(await page.locator('#verification').isVisible(),false);assert.equal(typeof releaseStart,'function');releaseStart();releaseStart=null;
    await page.locator('#verification').waitFor({state:'visible'})
   };
   await choose();assert.equal(await page.locator('#auth-step').count(),0);assert.equal(await page.locator('#auth-card').getAttribute('data-step'),'2');
@@ -71,8 +69,8 @@ try{
   assert.equal(await page.locator('#change-auth-key').count(),0);
   await page.locator('#otp-0').evaluate(el=>{const d=new DataTransfer();d.setData('text/plain','123 456');el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:d}))});await page.locator('#workspace').waitFor({state:'visible'});
   const arrival=await page.evaluate(()=>motionLog.filter(m=>m.id==='workspace-content'));if(reduced)assert.equal(arrival.length,0);else assert(arrival.some(m=>m.frames[0].transform==='translateX(14px)'&&m.options.duration===280));
-  assert.deepEqual(calls,['resolve','start','verify','verify']);assert.deepEqual(errors,[]);assert.deepEqual(pageErrors,[]);
-  console.log('PASS Chromium',width+'x'+height,'compact button',Math.round(initial.buttonWidth)+'×'+initial.buttonHeight,'card width',initial.cardWidth,'OTP',otp.boxes.map(b=>Math.round(b.width)).join(','),'left-aligned, no overflow, stage motion',reduced?'reduced':'forward/height','spinner-only verification, all six red errors, secure proof, rejection/retry and animated auto-submit');
+  assert.deepEqual(calls,['start','verify','verify']);assert.deepEqual(errors,[]);assert.deepEqual(pageErrors,[]);
+  console.log('PASS Chromium',width+'x'+height,'compact button',Math.round(initial.buttonWidth)+'×'+initial.buttonHeight,'card width',initial.cardWidth,'OTP',otp.boxes.map(b=>Math.round(b.width)).join(','),'left-aligned, no overflow, stage motion',reduced?'reduced':'forward/height','spinner-only verification, all six red errors, email-only, rejection/retry and animated auto-submit');
   await context.close();
  }
-}finally{releaseResolve?.();await browser.close();await new Promise(r=>server.close(r))}
+}finally{releaseStart?.();await browser.close();await new Promise(r=>server.close(r))}

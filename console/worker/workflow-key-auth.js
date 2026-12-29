@@ -110,6 +110,18 @@ export async function workflowKeyGrant(env,b){
  if(!env.DB)return null;
  try{return await grant(await currentRegistration(env,b))}catch{return null}
 }
+// A private email lookup for the Portal code challenge. An exact verified
+// dedicated membership and unique registered identity are required in one
+// database snapshot. The legacy For You roster cannot grant email login.
+// No verifier, provider identifiers, proof, or enumeration is returned.
+export async function workflowEmailGrant(env,email){
+ if(!env.DB||!usesMembership(env)||!validEmail(email)||/[\x00-\x1f\x7f]/.test(email))return null;
+ try{
+  const t=Date.now();
+  const row=await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+registrationFrom+" JOIN workflow_drive_membership d ON d.profile=k.profile AND d.email=k.email AND d.folder_id=k.folder_id AND d.key_created=k.created WHERE p.active=1 AND k.email=? AND "+uniqueEmail+" AND (SELECT COUNT(*) FROM drive_access_keys q WHERE lower(q.email)=k.email)=1 AND d.connected=1 AND d.managed=1 AND d.observed_at BETWEEN ? AND ?").bind(email,t-MEMBERSHIP_MAX_AGE,t+5000).first();
+  return await grant(row);
+ }catch{return null}
+}
 // A provider reconnect can re-associate the registered key/root with a new
 // Composio profile. Only the same stable registered root+email digest and a
 // genuinely moved registration authorize this internal one-time rebinding.

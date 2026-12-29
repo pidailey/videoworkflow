@@ -121,7 +121,7 @@ def top_help():
     return ("Pidailey Workflow\n\n" + category_list() +
             "\n\nGeneral: pidailey login | readiness | logout | account | help\n"
             "pidailey resources | version\n"
-            "Operational commands require a registered auth token, email verification and current access.\n"
+            "Operational commands require a registered email, verification code and current access.\n"
             "Help is local; it does not access runs or dispatch agents.\n"
             "Run pidailey in a terminal for the guided menu.")
 
@@ -136,7 +136,7 @@ def module_help(module, prefix=None):
             args += " [--definition-json JSON]"
         syntax="pidailey "+" ".join(prefix)+" "+name+(" "+args if args else "")
         out.append(f"  {syntax}")
-    out.extend(("","A registered auth token, email verification and current access are required for operations.",
+    out.extend(("","A registered email, verification code and current access are required for operations.",
                 "Workflow changes require Full access, explicit confirmation and reviewed revisions. Account administration is sole-owner only. Create/delete require verified account; delete is creator-only. No automatic dispatch."))
     if module=="account":
         out.append("Registered accounts onboard automatically. Restore is only for revoked accounts.")
