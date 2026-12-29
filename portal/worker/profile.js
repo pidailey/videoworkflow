@@ -1,5 +1,5 @@
 import {currentAccount,json,limit,portalReady,readCookie,sessionHash} from './auth.js';
-import {MAX_AVATAR,validAvatar,storedBytes} from './profile-image.js';
+import {MAX_AVATAR,validAvatar,avatarValidation,storedBytes} from './profile-image.js';
 import {serverProfileEnabled,serverProfileRow,readOwnProfileRecord,readServerProfileAvatar,writeServerProfile} from './server-profile-storage.js';
 export {validAvatar} from './profile-image.js';
 
@@ -37,6 +37,18 @@ async function boundedBody(req,max){
  return {bytes};
 }
 const bodyError = status => reply({error:status===413?'The profile upload is too large.':'Invalid profile input.'},status);
+const AVATAR_ERRORS={
+ avatar_format:[400,'Choose a JPEG, PNG or WebP image.'],
+ avatar_dimensions:[400,'Profile image dimensions must be at most 2048 × 2048 pixels.'],
+ avatar_invalid:[400,'Choose a valid still JPEG, PNG or WebP image.'],
+ avatar_size:[413,'Profile image must be at most 1 MiB.'],
+ avatar_storage:[409,'Profile image storage limit reached. Try a smaller picture.']
+};
+function avatarError(code){
+ const [status,error]=AVATAR_ERRORS[code]??AVATAR_ERRORS.avatar_invalid;
+ return reply({error,code:Object.hasOwn(AVATAR_ERRORS,code)?code:'avatar_invalid'},status)
+}
+
 async function summary(db,id){
  const row=await readOwnProfileRecord(db,id);
  if(!row)return {username:null,hasAvatar:false};
@@ -122,9 +134,9 @@ export async function avatar(req,env){
   return checkedSummary(req,env,a);
  }
  const mime=(req.headers.get('content-type')||'').trim().toLowerCase();
- if(!TYPES.has(mime))return bodyError(400);
- const body=await boundedBody(req,MAX_AVATAR);if(body.status)return bodyError(body.status);
- if(!validAvatar(mime,body.bytes))return bodyError(400);
+ if(!TYPES.has(mime))return avatarError('avatar_format');
+ const body=await boundedBody(req,MAX_AVATAR);if(body.status)return avatarError(body.status===413?'avatar_size':'avatar_invalid');
+ const validation=avatarValidation(mime,body.bytes);if(validation!==null)return avatarError(validation);
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
  const central=await centralWrite(req,env,a,{avatar:{mime,bytes:body.bytes}});if(central)return central;
  // Atomic quota and account revision guard; one private BLOB per account.
@@ -134,7 +146,7 @@ export async function avatar(req,env){
  if(result.meta?.changes!==1){
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
   if(await serverProfileRow(db,a.id))return unavailable();
-  return reply({error:'Profile image storage limit reached. Try a smaller picture.'},409);
+  return avatarError('avatar_storage');
  }
  return checkedSummary(req,env,a);
 }

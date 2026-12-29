@@ -1,7 +1,8 @@
 // Canonical run lifecycle. Only a server-verified interactive Drive principal
 // is admitted. Never use a request header, agent claim or client-supplied ID.
 import catalog from './pipeline-catalog.js';
-import {pipelineTransition,checkState,creatorMember,verifyEvidence} from './universal-pipelines.js';
+import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAvatar as legacyCreatorRunAvatar} from './universal-pipelines.js';
+import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
 import {supportedWorkflow,workflowGraph} from './creative-projection.js';
 import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
@@ -62,7 +63,7 @@ async function principal(env,auth,write){
 const sameOwner=(a,b)=>a?.id===b?.id&&a?.profile===b?.profile&&a?.generation===b?.generation&&!!a?.id&&!!a?.generation;
 async function receipt(env,p,r,s,f,currentText){
  if(!hex(s.creation_instance,32))return null;
- const row=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,status,creation_commit FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=?").bind(p,r,s.creation_instance).first();
+ const row=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,status,creation_commit FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=? AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions d WHERE d.pipeline=run_ownership.pipeline AND d.run=run_ownership.run AND d.creation_instance=run_ownership.creation_instance)").bind(p,r,s.creation_instance).first();
  if(!row||row.status!=='verified'||!hex(row.creator_id,64)||!hex(row.state_sha256,64)||!hex(row.creation_commit,40)||row.creation_commit===row.base_head)return null;
  if(p==='video'){
   // Native journal truncation prevents reconstruction; the original verified
@@ -73,17 +74,14 @@ async function receipt(env,p,r,s,f,currentText){
  return row
 }
 const inactive=s=>Object.values(s.steps).every(v=>v.state!=='claimed'&&!(v.state==='blocked'&&v.claimed_at));
-async function creator(env,row){
+async function creator(env,row,profiles){
  if(!row)return null;
- let label='Drive creator '+row.creator_id.slice(0,8);
  try{
-  const current=await env.DB.prepare("SELECT k.folder_id,k.email FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=?").bind(row.drive_profile).first();
-  if(current&&await hash(JSON.stringify(['workflow-run-creator-v1',current.folder_id,current.email.toLowerCase()]))===row.creator_id){
-   const profile=await env.WORKFLOW_DB.prepare("SELECT p.username FROM portal_key_accounts a JOIN portal_key_account_profiles p ON p.account_id=a.id WHERE a.drive_profile=? AND a.status='approved' AND a.access IN ('full','read_only')").bind(row.drive_profile).first();
-   if(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(profile?.username||''))label=profile.username;
-  }
- }catch{} // Identity remains bound to the verified immutable receipt.
- return {id:row.creator_id,label}
+  const k=row.creator_id;if(!profiles.has(k))profiles.set(k,ownershipCreatorRow(env,row).catch(()=>null));
+  const projected=projectOwnershipCreator(row,await profiles.get(k));
+  if(projected)return {id:row.creator_id,label:projected.username||'Drive creator '+row.creator_id.slice(0,8),...projected,creation_instance:row.creation_instance};
+ }catch{}
+ return {id:row.creator_id,label:'Drive creator '+row.creator_id.slice(0,8)};
 }
 async function storageStatus(env,p,r,ci,creator){return creatorRunStorageStatus(env,{pipeline:p,run:r,creation_instance:ci,creator_id:creator})}
 async function repairable(env,actor,rows){
@@ -114,7 +112,7 @@ async function listing(env,f,h,actor){
  const runs=[],labels=new Map();
  // Within a reviewed list only, reuse each verified creator label lookup.
  // No cross-request identity or grant cache is kept.
- const labelFor=row=>{if(!row)return null;const k=row.creator_id+'|'+row.drive_profile;if(!labels.has(k))labels.set(k,creator(env,row));return labels.get(k)};
+ const labelFor=row=>creator(env,row,labels);
  // Bounded parallel source reads. A malformed run is not silently omitted.
  for(let i=0;i<refs.length;i+=8)runs.push(...await Promise.all(refs.slice(i,i+8).map(async([p,r])=>{
   const d=await details(env,f,h,p,r);if(!d)fail(503);
@@ -273,4 +271,25 @@ export async function verifiedNativeArtifactSource(env,run,sourceHead,sourceRevi
   const proof=await receipt(env,'video',run,d.state,fetcher,d.text);
   return proof?{creation_instance:proof.creation_instance,creator_id:proof.creator_id,creation_commit:proof.creation_commit,state_sha256:proof.state_sha256}:null;
  }catch{return null}
+}
+
+// Verified canonical lifecycle receipt; never infer creator from slug, Git author or viewer.
+async function currentOwnershipMember(env,p,r,fetcher){
+ if(!valid(p,r))return null;
+ const {oid:h}=await head(env,fetcher),d=await details(env,fetcher,h,p,r);
+ if(!d)return null;
+ const m=await receipt(env,p,r,d.state,fetcher,d.text);
+ return m&&(await head(env,fetcher)).oid===h?m:null;
+}
+export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
+ try{
+  if(!scope||!valid(scope.pipeline,scope.run))return {status:404};
+  if(!await recheck())return {status:403};
+  const canonical=()=>env.WORKFLOW_DB.prepare('SELECT 1 AS present FROM run_ownership WHERE pipeline=? AND run=? LIMIT 1').bind(scope.pipeline,scope.run).first();
+  // Historical generic ledger only when there has never been a canonical
+  // lifecycle receipt for this slug. A mismatch/replacement/tombstone must
+  // not fall back into obsolete author information, even during avatar read.
+  if(scope.pipeline!=='video'&&!await canonical())return legacyCreatorRunAvatar(env,scope,async()=>await recheck()&&!await canonical(),fetcher);
+  return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(p,r)=>currentOwnershipMember(env,p,r,fetcher),env.WORKFLOW_DRIVE_PROVIDER,(m,bytes)=>ownershipCreatorRow(env,m,bytes));
+ }catch{return {status:503}}
 }

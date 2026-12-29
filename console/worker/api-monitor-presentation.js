@@ -20,7 +20,7 @@ function cloudflareApiUsage(){
  const today=s.workers?.today||{},day=s.window?.todayUTC,age=Date.now()-Date.parse(s.checkedAt),current=Number.isFinite(age)&&age>=-60000&&age<=45*60000;
  return apiUsageGroup('Cloudflare usage','<div class="row"><p class="meta">UTC day '+esc(day||'not reported')+' · Observed '+esc(fmt(s.checkedAt))+'</p>'+monitorBadge(current?'neutral':'warn',current?'Observation recent':'Observation stale or unverified')+'</div><div class="cf-metrics">'+stat(nfmt(today.requests),'Account UTC-day requests')+stat(nfmt(today.errors),'Account UTC-day errors')+stat(nfmt(today.subrequests),'Account UTC-day subrequests')+'</div>'+details)
 }
-function ownerProviderObservations(){
+function ownerProviderObservations(provider=null){
  if(!monitorAccess()||!canPoll())return '';
  const p=infra?.providerObservations,stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?Date.parse(v):NaN,validTime=v=>Number.isFinite(stamp(v))&&stamp(v)<=Date.now()+5000;
  if(p?.schema!==1||!validTime(p.observedAt))return '';
@@ -29,12 +29,12 @@ function ownerProviderObservations(){
  const badge=(v,at,until)=>{const text=state(v,at,until);return monitorBadge(text==='Last observation stale'?'warn':'neutral',text)};
  const count=v=>observed(v)?nfmt(v):'Unavailable';
  let out='',g=p.github,q=p.vidiq;
- if(g?.source==='github_oauth_rate_limit'&&g.period==='current_rate_limit_window'&&validTime(g.observedAt)&&g.buckets&&typeof g.buckets==='object'){
+ if((provider===null||provider==='github')&&g?.source==='github_oauth_rate_limit'&&g.period==='current_rate_limit_window'&&validTime(g.observedAt)&&g.buckets&&typeof g.buckets==='object'){
   const families=[['core','Core REST'],['graphql','GraphQL'],['search','Search'],['code_search','Code search']];
   out+=apiUsageGroup('GitHub · API rate windows','<p class="meta">Source: authenticated OAuth rate-limit observation · '+esc(when(g.observedAt))+'</p><p class="small">Saved rate-limit windows, not cumulative API calls.</p>'+families.map(([key,label])=>{const b=g.buckets[key];return '<article class="task"><div class="row"><strong>'+esc(label)+'</strong>'+(b?badge(b,g.observedAt,b.resetAt):pill('warning','Unavailable'))+'</div>'+(b?'<div class="cf-metrics">'+stat(count(b.limit),'Observed window limit')+stat(count(b.used),'Observed window used')+stat(count(b.remaining),'Observed window remaining')+'</div><p class="small">Reset: '+esc(reset(b.resetAt))+(Number.isFinite(stamp(b.resetAt))&&stamp(b.resetAt)<=Date.now()?' · Window reset since observation.':'')+'</p>':'<p class="small">No verified counts for this resource family.</p>')+'</article>'}).join(''));
  }
 
- if(q?.source==='vidiq_credit_balance'&&q.period==='current_credit_balance'&&validTime(q.observedAt)&&['limited','unlimited'].includes(q.type)){
+ if((provider===null||provider==='vidiq')&&q?.source==='vidiq_credit_balance'&&q.period==='current_credit_balance'&&validTime(q.observedAt)&&['limited','unlimited'].includes(q.type)){
   out+=apiUsageGroup('vidIQ · credit balance','<div class="row"><p class="meta">Source: vidIQ credit balance · '+esc(when(q.observedAt))+'</p>'+badge(q,q.observedAt,q.renewableResetsAt)+'</div><div class="cf-metrics">'+stat(q.type==='unlimited'?'Unlimited as reported':count(q.totalCredits),'Credits balance')+stat(count(q.renewableCredits),'Renewable credits')+stat(count(q.maxRenewableCredits),'Renewable credit limit')+stat(count(q.addOnCredits),'Add-on credits')+stat(count(q.maxAddOnCredits),'Add-on credit limit')+'</div><p class="small">Renewable reset: '+esc(reset(q.renewableResetsAt))+(Number.isFinite(stamp(q.renewableResetsAt))&&stamp(q.renewableResetsAt)<=Date.now()?' · Renewal passed since observation.':'')+' · Credits are not API request counts or billing plan inference.</p>');
  }
  return out
@@ -58,5 +58,34 @@ function driveProviderQuota(){
  else accountStats=composioUsagePanel(null);
  return accountStats;
  }
- return {apiUsageGroup,composioUsagePanel,cloudflareApiUsage,ownerProviderObservations,driveProviderQuota,composioAccounts};
+ function providerCapability(id,label=''){
+  const capabilities=infra?.providerCapabilities;
+  const items=capabilities?.schema===1&&Array.isArray(capabilities.items)?capabilities.items:Array.isArray(capabilities)?capabilities:[];
+  if(items.length>40)return '';
+  const rows=items.filter(r=>r?.id===id);
+  if(rows.length!==1)return '';
+  const x=rows[0],state={observed:'Observed',stale:'Last observation stale',unavailable:'Unavailable'};
+  if(!Object.hasOwn(state,x.status))return '';
+  const connection={connected:'Connection reported',not_connected:'Not connected',unknown:'Connection unknown'};
+  const reason=x.status==='unavailable'&&typeof x.reason==='string'&&x.reason.length<=250?x.reason:'';
+  const connectionText=Object.hasOwn(connection,x.connectionStatus)?connection[x.connectionStatus]+(x.connectionStale?' · last observation stale':''):'';
+  const observation=typeof x.observedAt==='string'&&Number.isFinite(Date.parse(x.observedAt))?'Observed '+fmt(x.observedAt):'';
+  const activitySpecs={gmail:['pidailey_mail_delivery_journal','last_30_days','Local project mail delivery · last 30 days',['accepted','pending','sending','uncertain','cancelled']],discord:['pidailey_discord_delivery_journal','last_30_days','Local project Discord delivery · last 30 days',['accepted','pending','sending','uncertain','failed','cancelled']],youtube:['saved_youtube_analytics','saved_content_observation','Saved YouTube content observation',['views','videosObserved']]};
+  const spec=activitySpecs[id],a=x.activity,counts=a?.metrics,labels={accepted:'Accepted',pending:'Pending',sending:'Sending',uncertain:'Uncertain',cancelled:'Cancelled',failed:'Failed',views:'Views',videosObserved:'Videos observed'};
+  const activity=spec&&a?.source===spec[0]&&a.period===spec[1]&&typeof a.observedAt==='string'&&Number.isFinite(Date.parse(a.observedAt))&&counts&&typeof counts==='object'&&Object.keys(counts).length===spec[3].length&&spec[3].every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0)?'<article class="task"><h3>'+esc(spec[2])+'</h3><p class="meta">Observed '+esc(fmt(a.observedAt))+' · not API quota.</p><div class="cf-metrics">'+spec[3].map(k=>stat(nfmt(counts[k]),labels[k])).join('')+'</div></article>':'';
+  return '<div class="provider-capability">'+(label?'<strong>'+esc(label)+'</strong>':'')+monitorBadge(x.status==='stale'?'warn':'neutral',state[x.status])+(connectionText?'<p class="meta">'+esc(connectionText)+'</p>':'')+(observation?'<p class="meta">'+esc(observation)+'</p>':'')+(reason?'<p class="meta">'+esc(reason)+'</p>':'')+'</div>'+activity
+ }
+ function providerPanels(discord=''){
+  if(!monitorAccess())return {};
+  const metrics={'cloudflare':cloudflareApiUsage(),'github':ownerProviderObservations('github'),'composio':'<h3>Composio usage &amp; billing</h3>'+composioAccounts(),'google-cloud':driveProviderQuota(),'vidiq':ownerProviderObservations('vidiq'),'discord':discord};
+  const out={};
+  for(const id of ['cloudflare','oracle-cloud','neon','github','pypi','composio','google-cloud','youtube','vidiq','goatcounter','uptimerobot','discord']){
+   let detail=providerCapability(id),sub='';
+   if(id==='google-cloud')for(const [k,label] of [['google-drive','Google Drive'],['gmail','Gmail'],['google-sheets','Google Sheets'],['google-calendar','Google Calendar'],['google-docs','Google Docs']])sub+=providerCapability(k,label);
+   if(id==='vidiq')sub+=providerCapability('vidiq-mcp','vidIQ MCP');
+   out[id]=detail+sub+(metrics[id]||(!detail&&!sub?'<p class="meta">No verified observation available.</p>':''));
+  }
+  return out
+ }
+ return {apiUsageGroup,composioUsagePanel,cloudflareApiUsage,ownerProviderObservations,driveProviderQuota,composioAccounts,providerPanels};
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{processInbox,githubSnapshot} from '../worker/index.js';
-import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus} from '../worker/native-sync.js';
+import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,runFreshness} from '../worker/native-sync.js';
 import {ingest} from '../worker/studio.js';
 import {projectRunCreative} from '../worker/creative-projection.js';
 import {projectCloudflare} from '../worker/monitor.js';
@@ -384,3 +384,14 @@ d1Days=[];console.log('PASS: D1 missing or invalid sizes remain unknown, true ze
 await assert.rejects(cloudflareReconcile(directEnv,async()=>fake({error:'denied'},403)),/Provider returned HTTP 403/);
 
 console.log('PASS: native GitHub exact commit, independent queue, owner-only routes, source-specific setup gating, owner-scoped Drive reconciliation, partial retention, provider metrics normalization and secret isolation.');
+
+// Same slug and revision after recreation must not attach the new creator to an old saved run.
+{
+ const raw=new DatabaseSync(':memory:');raw.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT); CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT);");
+ const db={prepare(sql){const p=raw.prepare(sql);return {bind(...args){return {first:async()=>p.get(...args)}}}}};
+ const stamp=new Date().toISOString(),newStamp=new Date(Date.now()+1000).toISOString(),runs=[{run:'same_slug',revision:1}],pOld=JSON.stringify({runs:[{...runs[0],topic:'old'}]}),pNew=JSON.stringify({runs:[{...runs[0],topic:'new'}]}),put=raw.prepare('INSERT INTO workspace VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated');
+ put.run('workflow',pOld,stamp);put.run('github_observation',JSON.stringify({sha:'a'.repeat(40),observedAt:stamp,source:'native',runs}),stamp);assert.equal((await runFreshness(db,runs,{payload:pOld,updated:stamp})).source_head,'a'.repeat(40));
+ put.run('workflow',pNew,newStamp);put.run('github_observation',JSON.stringify({sha:'b'.repeat(40),observedAt:newStamp,source:'native',runs}),newStamp);assert.equal((await runFreshness(db,runs,{payload:pOld,updated:stamp})).source_head,undefined);assert.equal((await runFreshness(db,runs,{payload:pNew,updated:newStamp})).source_head,'b'.repeat(40));
+ put.run('workflow',pNew,stamp);assert.equal((await runFreshness(db,runs,{payload:pNew,updated:stamp})).source_head,undefined);assert.equal((await runFreshness(db,runs)).source_head,undefined);raw.close();
+ console.log('PASS coherent native source head; stale same-revision run cannot borrow recreated identity.');
+}

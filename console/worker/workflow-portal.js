@@ -7,8 +7,7 @@ import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {universalPipelines} from './universal-pipelines.js';
-import {runLifecycle} from './run-lifecycle.js';
-import {creatorRunAvatar} from './universal-pipelines.js';
+import {runLifecycle,creatorRunAvatar} from './run-lifecycle.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
@@ -80,7 +79,7 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
    return await queueAuthenticationNotice(this.env.DB,'auth:'+id,policyReady(this.env)&&!!this.env.DISCORD_IDENTITY&&typeof this.env.DISCORD_IDENTITY.notify==='function',receipt.created*1000,details,()=>wakeAuthenticationInbox?.(this.env,this.ctx));
   }catch{return false}
  }
- async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const p=await sharedRunProjection(row?.payload);if(!p)return null;return {...structuredClone(p.safe),runFreshness:await runFreshness(this.env.DB,p.revisions)}}catch{return null}}
+ async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const p=await sharedRunProjection(row?.payload);if(!p)return null;return {...structuredClone(p.safe),runFreshness:await runFreshness(this.env.DB,p.revisions,row)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
  // Combined private read avoids a separate readiness round-trip; only
  // a verified exact source is returned and no account status is cached.

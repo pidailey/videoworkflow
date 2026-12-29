@@ -232,7 +232,7 @@ function makeHarness(html,path,ready){
  }
  const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-api-monitor','nav-users','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
- let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
+ let apiProviderOpen=true,currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
  const updatePath=(p)=>currentPath=new URL(p,currentPath);
  const document={
@@ -242,16 +242,18 @@ function makeHarness(html,path,ready){
    if(s==='#auth button,#auth input')return ['auth-email','submit',...Array.from({length:6},(_,i)=>'otp-'+i)].map(id=>nodes[id]);
    if(s==='.oauth[data-provider]')return buttons;
    if(s==='.nav-item[data-view]')return nav;
+   if(s==='#portal-api-monitor details[data-api-provider][open]')return apiProviderOpen?[new Element('details')]:[];
    throw Error('Unexpected selector: '+s);
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},apiMonitorResult={status:200,json:{status:'ok',checkedAt:'2026-12-29T19:00:00Z',workers:{today:{requests:42,errors:0,subrequests:5}}}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let lifecycleResult={status:503,json:{error:'Unavailable'}},readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},apiMonitorResult={status:200,json:{status:'ok',checkedAt:'2026-12-29T19:00:00Z',workers:{today:{requests:42,errors:0,subrequests:5}}}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
   if(path==='/api/workspace')r=await result;
   else if(path==='/api/resources')r=await resourceResult;
+  else if(path==='/api/run-lifecycle')r=await lifecycleResult;
   else if(path==='/api/api-monitor')r=await apiMonitorResult;
   else if(path==='/api/pipelines'&&opts.method==='GET')r={status:200,json:{catalog:{pipelines:[]},runs:[]}};
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
@@ -268,9 +270,9 @@ function makeHarness(html,path,ready){
   else throw Error('Unexpected request '+path);
   return {ok:r.status>=200&&r.status<300,status:r.status,headers:{get:key=>key==='etag'?r.etag||null:null},json:async()=>r.json};
  }
- let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,AbortController,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,Blob,AbortController,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setApiMonitor:r=>apiMonitorResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,setApiProviderOpen:flag=>{apiProviderOpen=flag;events.toggle?.({target:{matches:()=>true}})},visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setLifecycle:r=>lifecycleResult=r,setResources:r=>resourceResult=r,setApiMonitor:r=>apiMonitorResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -284,7 +286,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
   apiNav.setWorkspace({status:200,json:{status,access,can_admin_users,email:'fixture@example.test',runs:[]}});await apiNav.open('refresh');await flush();
   assert.equal(apiNav.nodes['nav-api-monitor'].hidden,!visible);
   const before=apiNav.requests.filter(([p])=>p==='/api/api-monitor').length;await apiNav.open('nav-api-monitor');await flush();await apiNav.pollResources();await flush();
-  if(visible){assert(apiNav.requests.filter(([p])=>p==='/api/api-monitor').length>before);const section=apiNav.nodes['workspace-content'].children.find(x=>x.id==='portal-api-monitor');assert(section?.innerHTML?.includes('Composio usage &amp; billing'),JSON.stringify({children:apiNav.nodes['workspace-content'].children.map(x=>({id:x.id,cls:x.className,txt:x.textContent,html:String(x.innerHTML||'').slice(0,80)})),requests:apiNav.requests.map(x=>x[0])}));assert(section.innerHTML.includes('Provider usage'));assert(section.innerHTML.includes('provider-directory'));}
+  if(visible){assert(apiNav.requests.filter(([p])=>p==='/api/api-monitor').length>before);const section=apiNav.nodes['workspace-content'].children.find(x=>x.id==='portal-api-monitor');assert(section?.innerHTML?.includes('Composio usage &amp; billing'),JSON.stringify({children:apiNav.nodes['workspace-content'].children.map(x=>({id:x.id,cls:x.className,txt:x.textContent,html:String(x.innerHTML||'').slice(0,80)})),requests:apiNav.requests.map(x=>x[0])}));assert(section.innerHTML.includes('data-api-provider="cloudflare"'));assert(section.innerHTML.includes('provider-directory'));}
   else assert.equal(apiNav.requests.filter(([p])=>p==='/api/api-monitor').length,before);
  }
  console.log('PASS: native canonical API Monitor for owner and Full Access; hidden and unfetched for other roles');
@@ -307,6 +309,11 @@ const flush=()=>new Promise(r=>setImmediate(r));
  assert.match(login,/Only the Workflow owner manages permissions/);
 }
 console.log('PASS: monitor permission loss invalidates privileged shell, revalidates once and keeps owner-only help accurate');
+// Collapsed provider view and hidden document do not schedule automatic reads.
+{
+ const ui=makeHarness(login,'/login',{emailCode:true});await flush();ui.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});await ui.open('refresh');ui.setApiProviderOpen(false);const count=()=>ui.requests.filter(([p])=>p==='/api/api-monitor').length;await ui.open('nav-api-monitor');await flush();assert.equal(count(),0);await ui.pollAssignments();assert.equal(count(),0);ui.setApiProviderOpen(true);await ui.pollAssignments();await flush();assert.equal(count(),1);ui.setApiProviderOpen(false);await ui.pollAssignments();assert.equal(count(),1);ui.visibility('hidden');ui.setApiProviderOpen(true);await ui.pollAssignments();assert.equal(count(),1);
+}
+console.log('PASS: API provider closed and hidden views skip automatic saved telemetry reads');
 const h=makeHarness(login,'/login',{emailCode:true});
 await flush();
 const n=h.nodes;
@@ -438,14 +445,15 @@ await nameForm.onsubmit({preventDefault(){}});
 assert.equal(h.requests.filter(([p,o])=>p==='/api/profile'&&o.method==='POST').length,1,'invalid username does not transmit');
 const photoField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo');
 const photoForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(photoField));
-assert.equal(photoField.getAttribute('accept'),'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif');
+assert.equal(photoField.getAttribute('accept'),'image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif');
 photoField.files=[{type:'image/svg+xml',size:100}];await photoForm.onsubmit({preventDefault(){}});
 assert(!h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST'),'SVG upload blocked');
-assert.match(n['workspace-content'].textContent,/maximum 1 MB and 2048 × 2048 pixels/);
+assert.match(n['workspace-content'].textContent,/maximum 1 MB; larger images are resized locally to fit within 2048 × 2048 pixels/);
 photoField.files=[{type:'image/png',size:1048577}];await photoForm.onsubmit({preventDefault(){}});
 assert(!h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST'),'over 1 MiB upload blocked');
 assert.match(n['workspace-content'].textContent,/up to 1 MB/);
-photoField.files=[{type:'image/png',size:1048576}];await photoForm.onsubmit({preventDefault(){}});
+const actualPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQMgn7DwAClAGcHVtGXwAAAABJRU5ErkJggg==','base64');
+const png=new Blob([actualPng],{type:''});photoField.files=[png];const freshForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo')));const freshField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo');freshField.files=[png];await freshForm.onsubmit({preventDefault(){}});
 const avatarReq=h.requests.find(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST');
 assert.equal(avatarReq[1].headers['content-type'],'image/png');assert.match(n['top-avatar'].getAttribute('src'),/^\/api\/profile\/avatar\?v=\d+$/);
 assert.equal(n['sidebar-avatar'].getAttribute('src'),n['top-avatar'].getAttribute('src'));assert.equal(n['sidebar-avatar'].hidden,false);
@@ -897,3 +905,33 @@ for(const [draft,version,route,ids,agents] of [
  const picker=openAssignmentEditor(area,ids[0]);assert(picker.children.some(o=>o.value===agents[0]&&!o.disabled));assert(!picker.children.some(o=>o.value==='Other'&&!o.disabled));
 }
 console.log('PASS: independent long topic/reference and Clip v9 draft UI, explicit role lock, no auto assignment');
+
+
+// Actual Portal Runs rendering: a verified current lifecycle projection can
+// fill the native header's missing creator, with no second creator row.
+{
+ const ui=makeHarness(login,'/login',{emailCode:true});await flush();
+ const instance='e'.repeat(32),avatar='/api/run-creator/video/first_project/'+instance+'/avatar?v=3';
+ const row={pipeline:'video',run:'first_project',revision:6,creation_instance:instance,creator:{id:'a'.repeat(64),label:'Verified creator identity',creation_instance:instance,kind:'portal',username:'subhajit',avatar_url:avatar,profile_revision:4},can_delete:true};
+ const workspace={status:'approved',access:'full',email:'fixture@example.test',runFreshness:{source_head:'a'.repeat(40)},runs:[{name:'first_project',format:'short',revision:6,steps:[]}]};
+ const plan={available:true,source_head:'a'.repeat(40),runs:[row]};
+ ui.setLifecycle({status:200,json:plan});ui.setWorkspace({status:200,json:workspace});
+ await ui.open('refresh');await ui.open('nav-runs');await flush();
+ const area=ui.nodes['workspace-content'],walk=(node,fn)=>[...(fn(node)?[node]:[]),...node.children.filter(x=>typeof x==='object').flatMap(x=>walk(x,fn))];
+ assert.equal(walk(area,n=>n.className==='creator-name').length,1);
+ assert(area.textContent.includes('Created by subhajit'));assert(!area.textContent.includes('Creator account:'));assert(!area.textContent.includes('Verified creator identity'));
+ assert.equal(walk(area,n=>n.className==='creator-avatar-image')[0].dataset.creatorSrc,avatar);
+ assert(walk(area,n=>n.tagName==='button'&&n.textContent==='Delete run').length===1);
+ ui.setLifecycle({status:200,json:{...plan,available:false,runs:[{...row,creation_instance:undefined,can_delete:false}]}});
+ ui.setWorkspace({status:200,json:{...workspace,access:'read_only'}});await ui.open('refresh');await ui.open('nav-runs');await flush();
+ assert(area.textContent.includes('Created by subhajit'));assert.equal(walk(area,n=>n.className==='creator-avatar-image')[0].dataset.creatorSrc,avatar,'read-only receives verified avatar without owner-only root marker');
+ ui.setLifecycle({status:200,json:{...plan,available:false,runs:[{...row,creation_instance:undefined,can_delete:false,creator:{...row.creator,avatar_url:null}}]}});
+ ui.setWorkspace({status:200,json:{...workspace,access:'read_only'}});await ui.open('refresh');await ui.open('nav-runs');await flush();
+ assert(area.textContent.includes('Created by subhajit'));assert.equal(walk(area,n=>n.className==='creator-avatar-image').length,0);assert.equal(walk(area,n=>n.tagName==='button'&&n.textContent==='Delete run').length,0);
+ ui.setLifecycle({status:200,json:{...plan,source_head:'b'.repeat(40)}});ui.setWorkspace({status:200,json:workspace});await ui.open('refresh');await ui.open('nav-runs');await flush();
+ assert(area.textContent.includes('Created by Unknown'));assert(!area.textContent.includes('subhajit'),'same run/revision at different source head cannot use stale creator');
+ ui.setLifecycle({status:200,json:{...plan,runs:[{...row,revision:5}]}});ui.setWorkspace({status:200,json:workspace});await ui.open('refresh');await ui.open('nav-runs');await flush();
+ assert(area.textContent.includes('Created by Unknown'));assert(!area.textContent.includes('subhajit'));
+ ui.setWorkspace({status:200,json:{...workspace,access:'none'}});await ui.open('refresh');await flush();assert(!area.textContent.includes('Created by'));assert.equal(walk(area,n=>n.className==='creator-avatar-image').length,0);
+ console.log('PASS actual native Portal run cards: one verified creator header, exact profile avatar, silhouette without photo, revision/role fencing and creator-only management retained.');
+}

@@ -20,12 +20,12 @@ export {WorkflowSharedRuns} from './workflow-portal.js';
 export {ArtifactRunResolver} from './artifact-run-resolver.js';
 import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake,installApiMonitorReader} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
-import {runLifecycle} from './run-lifecycle.js';
-import {creatorRunAvatar} from './universal-pipelines.js';
+import {runLifecycle,creatorRunAvatar} from './run-lifecycle.js';
 import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run-creators-read.js';
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
 import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
+import {projectProviderCapabilities,readProviderCapabilitySupplement} from './provider-capabilities.js';
 import {readDriveStorageObservation,readPortalDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
@@ -742,14 +742,14 @@ function projectComposioIdentities(row,usage){
   return out.length?out:null;
  }catch{return null}
 }
-function infrastructureResponse(cf,cu,identity,providerObservations=null,driveProviderObservations=null){const composioUsage=projectComposioUsage(cu),composioAccountIdentities=projectComposioIdentities(identity,composioUsage);return json({...projectCloudflare(cf),composioUsage,...(composioAccountIdentities?{composioAccountIdentities}:{}),...(providerObservations?{providerObservations}:{}),...(driveProviderObservations?{driveProviderObservations}:{})})}
+function infrastructureResponse(cf,cu,identity,providerObservations=null,driveProviderObservations=null,capabilitySupplement=null){const cloudflare=projectCloudflare(cf),composioUsage=projectComposioUsage(cu),composioAccountIdentities=projectComposioIdentities(identity,composioUsage),providerCapabilities=projectProviderCapabilities({cloudflare,composioUsage,providerObservations,driveProviderObservations},capabilitySupplement);return json({...cloudflare,composioUsage,...(composioAccountIdentities?{composioAccountIdentities}:{}),...(providerObservations?{providerObservations}:{}),...(driveProviderObservations?{driveProviderObservations}:{}),providerCapabilities})}
 async function portalApiMonitorSnapshot(env,auth){
  const recheck=async()=>{const a=await portalSessionGrant(env,auth);return a?.status==='approved'&&a.access==='full'};
  if(!await recheck())return null;
  const db=env.DB,read=(id,max)=>db.prepare("SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=?").bind(id,max).first();
- const [cf,cu,ci,po,drive]=await Promise.all([read('cloudflare_stats',500000),read('composio_usage',16384),read('composio_account_identities',8192),read(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES),readPortalDriveStorageObservation(db,recheck)]);
+ const [cf,cu,ci,po,drive,capabilitySupplement]=await Promise.all([read('cloudflare_stats',500000),read('composio_usage',16384),read('composio_account_identities',8192),read(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES),readPortalDriveStorageObservation(db,recheck),readProviderCapabilitySupplement(db,{connections:true,delivery:true})]);
  if(!await recheck())return null;
- const response= infrastructureResponse(cf,cu,ci,projectProviderObservations(po),drive);
+ const response= infrastructureResponse(cf,cu,ci,projectProviderObservations(po),drive,capabilitySupplement);
  return response.json();
 }
 installApiMonitorReader(portalApiMonitorSnapshot);
@@ -759,13 +759,14 @@ async function ownerInfrastructure(db,canonicalOwnerId=null){
  try{identity=await db.prepare("SELECT payload,updated FROM workspace WHERE id='composio_account_identities' AND length(payload)<=8192").first()}catch{}
  // Additional provider-account observations are actual-owner, canonical-cookie
  // only; do not read them in legacy bearer or any shared Drive monitor path.
- let providerObservations=null,driveProviderObservations=null;
+ let providerObservations=null,driveProviderObservations=null,capabilitySupplement=null;
  if(canonicalOwnerId){
   try{const row=await db.prepare("SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=? AND EXISTS(SELECT 1 FROM owner_sessions WHERE id=? AND expires>?)").bind(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES,canonicalOwnerId,now()).first();providerObservations=projectProviderObservations(row)}catch{}
   driveProviderObservations=await readDriveStorageObservation(db,{scope:'owner',id:canonicalOwnerId});
+  capabilitySupplement=await readProviderCapabilitySupplement(db,{connections:true,delivery:true,youtube:true});
   if(!await db.prepare("SELECT id FROM owner_sessions WHERE id=? AND expires>?").bind(canonicalOwnerId,now()).first())return denied();
  }
- return infrastructureResponse(cf,cu,identity,providerObservations,driveProviderObservations)
+ return infrastructureResponse(cf,cu,identity,providerObservations,driveProviderObservations,capabilitySupplement)
 }
 async function driveMonitorDenied(db){return await driveRosterFresh(db)?denied():rosterUnavailable()}
 async function driveMonitorRead(db,id){
@@ -775,8 +776,9 @@ async function driveMonitorRead(db,id){
  let providerObservations=null,driveProviderObservations=null;
  try{const p=await db.prepare("SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=? AND "+technicalGuard(actor,actor.role==='full')).bind(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES,...technicalBindings(actor,driveRosterBounds())).first();providerObservations=projectProviderObservations(p)}catch{}
  driveProviderObservations=await readDriveStorageObservation(db,actor);
+ const capabilitySupplement=await readProviderCapabilitySupplement(db,{connections:actor.role==='full',delivery:true});
  if(!await sameConsoleActor(db,actor))return denied(403);
- return infrastructureResponse({payload:row.cfPayload,updated:row.cfUpdated},{payload:row.cuPayload,updated:row.cuUpdated},actor.role==='full'?{payload:row.ciPayload,updated:row.ciUpdated}:null,providerObservations,driveProviderObservations)
+ return infrastructureResponse({payload:row.cfPayload,updated:row.cfUpdated},{payload:row.cuPayload,updated:row.cuUpdated},actor.role==='full'?{payload:row.ciPayload,updated:row.ciUpdated}:null,providerObservations,driveProviderObservations,capabilitySupplement)
 }
 const monitorRevision=async p=>hash(JSON.stringify([p.profile,p.email,p.created,p.verifier,p.mode,p.updated??null]));
 const monitorRegistrationSql="SELECT p.id AS profile,p.label,k.email,k.created,k.verifier,COALESCE(m.mode,'none') AS mode,m.updated FROM drive_profiles p JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) LEFT JOIN monitor_permissions m ON m.profile=p.id AND m.email=k.email WHERE p.active=1 AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 AND "+driveIdentityFresh('k');

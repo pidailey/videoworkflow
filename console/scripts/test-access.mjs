@@ -169,7 +169,7 @@ const fakeStats={status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:1}}
 raw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('cloudflare_stats',JSON.stringify(fakeStats),fakeStats.checkedAt);
 assert.equal((await call('/api/cloudflare-stats','GET',undefined,originHead)).status,401);
 assert.equal((await call('/api/cloudflare-stats','GET',undefined,{origin:'https://evil.test',authorization:'Bearer '+bearer})).status,401);
-const stats=await call('/api/cloudflare-stats','GET',undefined,authorized);assert.equal(stats.status,200);assert.deepEqual(await stats.json(),{...fakeStats,syncedAt:fakeStats.checkedAt,composioUsage:null});
+const stats=await call('/api/cloudflare-stats','GET',undefined,authorized);assert.equal(stats.status,200);const {providerCapabilities:capabilities,...legacyStats}=await stats.json();assert.deepEqual(legacyStats,{...fakeStats,syncedAt:fakeStats.checkedAt,composioUsage:null});assert.equal(capabilities.schema,1);assert(capabilities.items.every(x=>x.status==='unavailable'&&x.connectionStatus==='unknown'));
 // Optional verified dashboard observation: independent storage, bounded
 // projection, explicit scope/time, no provider calls or browser writes.
 const observeSql="INSERT INTO workspace(id,payload,updated) VALUES('composio_usage',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated WHERE julianday(excluded.updated)>julianday(workspace.updated)";
@@ -187,7 +187,7 @@ for(const read of [
  ()=>call('/api/cloudflare-stats','GET',undefined,{cookie:validCookie}),
  ()=>pagesAlias.fetch(new Request(primary+'/api/cloudflare-stats',{headers:{cookie:validCookie}}),aliasEnv)
 ]){
- const res=await read();assert.equal(res.status,200);assert.match(res.headers.get('cache-control'),/no-store/);assert.deepEqual(await res.json(),{...fakeStats,syncedAt:fakeStats.checkedAt,composioUsage:projected});
+ const res=await read();assert.equal(res.status,200);assert.match(res.headers.get('cache-control'),/no-store/);const {providerCapabilities:coverage,...rest}=await res.json();assert.deepEqual(rest,{...fakeStats,syncedAt:fakeStats.checkedAt,composioUsage:projected});assert.equal(coverage?.items.find(x=>x.id==='composio').status,'observed');
 }
 for(const head of [originHead,{}, {origin:'https://evil.test',authorization:'Bearer '+bearer},{'oai-authenticated-user-id':'cloudflare-owner'}]){
  const deniedUsage=await call('/api/cloudflare-stats','GET',undefined,head);assert.equal(deniedUsage.status,401);assert(!JSON.stringify(await deniedUsage.json()).includes('walletBalanceUsdCents'));
@@ -219,7 +219,7 @@ replaceObservation('broken json',observedAt);assert.equal(await readUsage(),null
 replaceObservation({...observation,extra:'x'.repeat(17000)});assert.equal(await readUsage(),null);
 replaceObservation(observation);
 raw.prepare("DELETE FROM workspace WHERE id='cloudflare_stats'").run();
-assert.deepEqual(await(await call('/api/cloudflare-stats','GET',undefined,authorized)).json(),{status:'pending',message:'Awaiting the first verified Cloudflare metrics snapshot.',composioUsage:projected});
+{const {providerCapabilities:coverage,...rest}=await(await call('/api/cloudflare-stats','GET',undefined,authorized)).json();assert.deepEqual(rest,{status:'pending',message:'Awaiting the first verified Cloudflare metrics snapshot.',composioUsage:projected});assert.equal(coverage.items.find(x=>x.id==='cloudflare').status,'unavailable');}
 raw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('cloudflare_stats',JSON.stringify(fakeStats),fakeStats.checkedAt);
 assert.equal((await call('/auth/lock','POST',undefined,{cookie:validCookie})).status,200);
 console.log('PASS: optional Composio dashboard observation owner-only, bounded, stale/unknown, separate from Cloudflare, no write/provider endpoint.');

@@ -109,7 +109,7 @@ export function universalPortal(ctx){
    if(metrics.children.length)body.append(metrics);
    const activity=el('section',undefined,'universal-stack');
    if(detail){
-    const current=el('div',undefined,'universal-current');current.append(el('h3','Current run activity'),el('p',detail.run+' · Revision '+detail.revision,'meta'),ctx.creatorBadge(detailCreator,selected,detail.run,'portal-universal-current'));
+    const current=el('div',undefined,'universal-current');current.append(el('h3','Current run activity'),el('p',detail.run+' · Revision '+detail.revision,'meta'),ctx.creatorBadge(detailCreator,selected,detail.run,'portal-universal-current',detail.revision,detailHead));
     if(detail.objective)current.append(el('p',detail.objective,'meta'));activity.append(current)
    }else activity.append(el('h3','Workflow stages','universal-subheading'));
    const endpoint='/api/pipelines/'+encodeURIComponent(selected)+'/'+encodeURIComponent(run);
@@ -123,7 +123,7 @@ export function universalPortal(ctx){
   }
   if(!detail){body.append(el('p','Select a run.','empty universal-empty'));return}
   const current=el('div',undefined,'universal-current'),stack=el('section',undefined,'universal-stack');
-  current.append(el('h3',detail.run),el('p','Revision '+detail.revision,'meta'),ctx.creatorBadge(detailCreator,selected,detail.run,'portal-universal-current'));
+  current.append(el('h3',detail.run),el('p','Revision '+detail.revision,'meta'),ctx.creatorBadge(detailCreator,selected,detail.run,'portal-universal-current',detail.revision,detailHead));
   if(detail.objective)current.append(el('p',detail.objective,'meta'));body.append(current,stack);
   const stages=detail.definition?.stages||def.stages||[],endpoint='/api/pipelines/'+encodeURIComponent(selected)+'/'+encodeURIComponent(run);
   if(section==='assignments'){

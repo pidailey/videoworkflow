@@ -69,11 +69,35 @@ try{
  const cu={schema:2,source:'dashboard_observation',observedAt:t,accounts:[{id:'account-1',observedAt:t,toolCallsTotal:5,walletBalanceUsdCents:20,chargedLast30DaysUsdCents:0,email:'private@example.test',token:'SECRET_FIXTURE'}]};
  raw.prepare("INSERT INTO workspace(id,payload,updated) VALUES('composio_usage',?,?)").run(JSON.stringify(cu),t);
  const ownerStats=await(await read(ownerCookie)).json(),aStats=await(await read(a)).json(),bStats=await(await read(b)).json();
- assert.deepEqual(aStats,ownerStats);assert.deepEqual(bStats,ownerStats);assert.equal(ownerStats.workers.last24h.requests,100);assert.equal(ownerStats.composioUsage.accounts[0].walletBalanceUsdCents,20);assert.equal(ownerStats.d1.days[0].p90Ms,3);
+ // Local journal counts are measured at read time, so their sample times
+ // need not match between sequential authorized requests.
+ const normalized=x=>{const y=structuredClone(x);for(const item of y.providerCapabilities.items)if(item.activity?.period==='last_30_days'){assert(Number.isFinite(Date.parse(item.observedAt)));assert.equal(item.observedAt,item.activity.observedAt);item.observedAt=item.activity.observedAt='local-snapshot'}return y};
+ assert.deepEqual(normalized(aStats),normalized(ownerStats));assert.deepEqual(normalized(bStats),normalized(ownerStats));assert.equal(ownerStats.workers.last24h.requests,100);assert.equal(ownerStats.composioUsage.accounts[0].walletBalanceUsdCents,20);assert.equal(ownerStats.d1.days[0].p90Ms,3);
  for(const x of ['SECRET_FIXTURE','private@example.test','PRIVATE_ID','PRIVATE_ACCOUNT'])assert(!JSON.stringify(ownerStats).includes(x),x);
  assert.equal(ownerStats.workers.items[1].name,'Worker 2');assert.equal(ownerStats.workers.items[1].url,null);assert.equal(ownerStats.deployments[0].message,'Deployment');assert.equal(ownerStats.deployments[0].versions[0].id,'Version 1');
  assert.equal((await read(c)).status,403);
  assert.equal(ownerStats.composioAccountIdentities,undefined);
+ // Capability supplement adds real safe values only to existing scopes.
+ const capability=(view,id)=>view.providerCapabilities.items.find(x=>x.id===id);
+ raw.prepare("INSERT INTO workspace(id,payload,updated) VALUES('provider_registry',?,?)").run(JSON.stringify({schema:1,observedAt:t,items:[{toolkit:'youtube',status:'connected',privateAccounts:1,email:'SUPPLEMENT_PRIVATE_EMAIL'}]}),t);
+ raw.prepare("INSERT INTO analytics_history(id,payload,updated) VALUES(?,?,?)").run('fixture-provider-capability',JSON.stringify({status:'ok',views:123,videos:[{id:'SUPPLEMENT_PRIVATE_VIDEO',title:'SUPPLEMENT_PRIVATE_TITLE'}]}),t);
+ for(const [cookie,owner,full] of [[ownerCookie,true,true],[a,false,true],[b,false,false]]){
+  const r=await read(cookie);assert.equal(r.status,200);const v=await r.json();assert.equal(v.providerCapabilities.schema,1);
+  assert.equal(capability(v,'youtube').connectionStatus,full?'connected':'unknown');
+  assert.equal(capability(v,'youtube').status,owner?'observed':'unavailable');
+  assert.deepEqual(capability(v,'youtube').activity?.metrics,owner?{views:123,videosObserved:1}:undefined);
+  assert.equal(capability(v,'gmail').activity?.source,'pidailey_mail_delivery_journal');
+  assert.equal(capability(v,'neon').status,'unavailable');
+  assert(!JSON.stringify(v).includes('SUPPLEMENT_PRIVATE_'));
+ }
+ const noGrant=await read(c);assert.equal(noGrant.status,403);assert.equal((await noGrant.json()).providerCapabilities,undefined);
+ beforeRead=async sql=>{if(sql.includes('mail AS (SELECT')){beforeRead=null;raw.prepare('DELETE FROM owner_sessions WHERE id=?').run(ownerId)}};
+ const revoked=await read(ownerCookie);assert.equal(revoked.status,401);assert.equal((await revoked.json()).providerCapabilities,undefined);
+ raw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,epoch()+86400);beforeRead=null;
+ raw.prepare("DELETE FROM workspace WHERE id='provider_registry'").run();
+ raw.prepare("DELETE FROM analytics_history WHERE id='fixture-provider-capability'").run();
+ console.log('PASS provider coverage: role-safe local delivery, owner-only saved Youtube aggregates, connection metadata, revocation fence and no provider API calls');
+
  // Independently verified, paired Drive storage data is visible to an actual
  // owner and live Full only; the separate owner provider row never joins it.
  {

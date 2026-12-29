@@ -7,8 +7,9 @@ export async function portalCreatorAvatar(req,env){
  try{
   const u=new URL(req.url);
   if(req.method!=='GET'||u.origin!==env.WORKFLOW_ORIGIN||u.hash||req.headers.has('origin')&&req.headers.get('origin')!==u.origin)return reply(404,'No creator photo.');
-  const m=/^\/api\/run-creator\/([a-z0-9][a-z0-9-]{0,63})\/([a-z0-9][a-z0-9-]{0,63})\/([a-f0-9]{32})\/avatar$/.exec(u.pathname);
-  if(!m||m.slice(1,3).includes('constructor')||!/^\?v=[1-9][0-9]{0,15}$/.test(u.search)||!Number.isSafeInteger(Number(u.search.slice(3))))return reply(404,'No creator photo.');
+  const m=/^\/api\/run-creator\/([a-z0-9][a-z0-9-]{0,63})\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})\/([a-f0-9]{32})\/avatar$/.exec(u.pathname);
+  if(!m||m.slice(1,3).some(x=>['constructor','prototype','__proto__'].includes(x))||!/^\?v=[1-9][0-9]{0,15}$/.test(u.search)||!Number.isSafeInteger(Number(u.search.slice(3))))return reply(404,'No creator photo.');
+  if(m[1]==='video'?m[2].startsWith('draft-'):!(/^[a-z0-9][a-z0-9-]{0,63}$/).test(m[2]))return reply(404,'No creator photo.');
   if(!portalReady(env))return reply(503,'Creator photo unavailable.');
   const a=await currentAccount(req,env),cookie=readCookie(req);
   if(!a||!cookie)return reply(401,'Sign in required.');

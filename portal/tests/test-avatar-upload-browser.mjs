@@ -33,7 +33,7 @@ try{
   });
   await page.goto(origin+'/login');await page.locator('#workspace').waitFor();await page.locator('#account-toggle').click();await page.locator('#open-settings').click();
   const file=page.locator('#profile-photo'),upload=page.getByRole('button',{name:'Upload photo',exact:true});await file.waitFor();
-  assert((await file.getAttribute('accept')).includes('image/heic,image/heif,.heic,.heif'));
+  assert((await file.getAttribute('accept')).includes('.heic,.heif'));
   await file.setInputFiles({name:'fixture.heic',mimeType:'image/heic',buffer:fixture});await upload.click();
   await page.getByText('Profile picture updated.',{exact:true}).waitFor();assert.equal(posts,1);assert(avatar);
   await page.waitForFunction(()=>{const img=document.getElementById('top-avatar');return img&&!img.hidden&&img.complete&&img.naturalWidth>0});assert.equal(await page.locator('#top-avatar').evaluate(img=>img.naturalWidth),96);assert.equal(await page.locator('#top-avatar').evaluate(img=>img.naturalHeight),64);

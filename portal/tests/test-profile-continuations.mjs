@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {crc32,deflateSync} from 'node:zlib';
 const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
 const FOLDER='application/vnd.google-apps.folder';
 const fm=(id,name,parent,description='')=>({id,name,mimeType:FOLDER,parents:[parent],description,ownedByMe:true,shared:false,trashed:false});
@@ -64,13 +65,29 @@ async function measure(label,fn){
  throw Error('Too many phases');
 }
 const setName=(who,name,t)=>profileRoute(request(who,'/api/profile','POST',JSON.stringify({username:name}),'application/json',t),env);
-const setPhoto=(who,t)=>avatarRoute(request(who,'/api/profile/avatar','POST',png,'image/png',t),env);
+const setPhoto=(who,t,image=png)=>avatarRoute(request(who,'/api/profile/avatar','POST',image,'image/png',t),env);
+// Real RGB PNG close to the byte limit (not merely extra metadata).
+// A stored-block zlib stream is deterministic and includes valid filter bytes.
+const pngChunk=(kind,body)=>{
+ const out=Buffer.alloc(body.length+12);out.writeUInt32BE(body.length);out.write(kind,4);body.copy(out,8);
+ out.writeUInt32BE(crc32(out.subarray(4,-4)),out.length-4);return out
+};
+const edge=576,header=Buffer.alloc(13);header.writeUInt32BE(edge);header.writeUInt32BE(edge,4);header[8]=8;header[9]=2;
+const pixels=Buffer.alloc((edge*3+1)*edge);
+for(let i=0;i<edge;i++)for(let j=1;j<=edge*3;j++)pixels[i*(edge*3+1)+j]=(i*17+j*31)&255;
+const nearCap=Buffer.concat([png.subarray(0,8),pngChunk('IHDR',header),pngChunk('IDAT',deflateSync(pixels,{level:0})),pngChunk('IEND',Buffer.alloc(0))]);
+assert(nearCap.length>950000&&nearCap.length<=1048576);
+
 await measure('fresh username',t=>setName(a,'InitialUser',t));
 await measure('existing username change',t=>setName(a,'UpdatedUser',t));
 await measure('unchanged username',t=>setName(a,'UpdatedUser',t));
 await measure('first avatar existing profile',t=>setPhoto(a,t));
 await measure('existing avatar read',()=>avatarRoute(request(a,'/api/profile/avatar','GET'),env));
-await measure('fresh avatar+manifest',t=>setPhoto(c,t));
+await measure('fresh avatar+manifest near-cap PNG',t=>setPhoto(c,t,nearCap));
+const nearCapRead=await avatarRoute(request(c,'/api/profile/avatar','GET'),env);
+assert.equal(nearCapRead.status,200);assert.equal(nearCapRead.headers.get('content-type'),'image/png');
+assert.deepEqual(Buffer.from(await nearCapRead.arrayBuffer()),nearCap);
+
 await measure('legacy avatar+manifest migration',t=>setName(b,'MigratedUser',t));
 await measure('clear avatar',t=>avatarRoute(request(a,'/api/profile/avatar','DELETE',null,null,t),env));
 

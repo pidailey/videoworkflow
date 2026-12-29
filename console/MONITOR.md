@@ -4,7 +4,7 @@
 
 ## API Monitor
 
-The global authenticated monitor groups saved Composio usage and billing separately from observed Cloudflare, GitHub, vidIQ and Drive metrics. Refresh reads saved observations; it does not poll external providers or imply real-time metering. Unknown observations remain unavailable, and stale values are labeled. Resource Monitor retains detailed infrastructure metrics. Discord notification controls retain their existing permissions. The bottom **APIs / Providers** directory groups fixed dashboard links by category (including dedicated Database for Neon and Infrastructure for Cloudflare/Oracle Cloud); Neon and Oracle Cloud dashboard links do not enable integration or metering, and a tile is not proof of an active connection, quota or newly enabled integration. No external icon request is made at runtime ([icon sources](../LICENSES.md#api-provider-directory-icons)). Disabled experimental AI gateway preference controls are no longer shown; their backend boundary is unchanged ([optional gateway](../docs/ai-gateway.md)).
+The global authenticated API Monitor presents twelve uniformly sized provider logo cards grouped by category. Select a card to disclose only its own saved measurements, supported monitoring capabilities, and controls. **Open dashboard** is a separate fixed provider link inside each card. Google Cloud APIs includes Drive and Google sub-tool observations; there is no collapsed explanatory copy. The Console and Workflow use identical card and presentation modules. Automatic saved-monitor reads occur only when a provider disclosure intersects a visible viewport, with a bounded cadence, shared snapshot and cancellation on collapse, route or visibility loss. Explicit Refresh reads saved observations only. This avoids idle dashboard requests, not essential background workflow/authentication/notification or protective quota checks. Unknown observations remain unavailable, and stale values remain labeled. Resource Monitor retains detailed infrastructure metrics and its separate explicit provider sync; Discord notification controls retain existing permissions. A provider card is not proof of an active connection or billable entitlement. Local icons need no external request ([icon sources](../LICENSES.md#api-provider-directory-icons)). Disabled experimental AI gateway controls remain retired; their backend boundary is unchanged ([optional gateway](../docs/ai-gateway.md)).
 
 ## Optional Composio dashboard observation
 
@@ -75,3 +75,43 @@ Project email templates and account-safe delivery journal are documented in
 only event kinds and recipients explicitly authorized by the owner, from the
 verified configured Gmail account. No separate provider charge or automatic
 connection is authorized.
+
+## Provider capability coverage
+
+The existing monitor snapshot additionally returns a bounded
+`providerCapabilities` schema 1 list. Every provider and Google/vidIQ
+sub-tool has a fixed identifier, a numeric-observation status
+(`observed`, `stale`, or `unavailable`), a fixed explanatory reason and
+the original observation timestamp when available. Connection metadata
+is separate, with its own timestamp and staleness; an authorized
+Composio connection does not prove provider API health, quota, or usage.
+Missing inputs remain unavailable and never become zero. Existing
+provider measurements stay in their original typed projections.
+
+The existing canonical Console owner and verified Full monitor scopes
+may read the saved connector registry, and Console Full/Read-only
+and Workflow verified Full scopes may read aggregate local project
+Gmail/Discord delivery counts for the last 30 days. The single bounded
+D1 supplement reads only counts/statuses: accepted means the provider
+accepted the request, not inbox delivery, and neither journal is a
+provider API call meter. No recipient, message, channel, event, or
+connection identifier is returned. Only the canonical Console owner
+receives aggregate saved YouTube views and observed video count, using
+the recorded ingestion timestamp, not live API usage or quota; no
+video identifier or title is selected or returned. Revocation and
+role checks remain the existing pre-read and post-read guard.
+
+Google per-project API quota telemetry needs an authorized project
+monitoring source ([Google Workspace quota dashboard](https://developers.google.com/workspace/guides/quota-dashboard),
+[YouTube Data API quotas](https://developers.google.com/youtube/data/guides/quota_and_compliance_audits)).
+A delegated content OAuth account does not establish that access.
+Neon's staged SQL writer is not a management API credential;
+[Neon consumption data](https://neon.com/docs/introduction/usage-calculations)
+requires its own authorized project-management scope. OCI usage,
+UptimeRobot monitor account telemetry and GoatCounter analytics reads
+likewise require authorized sources that are not established by a link
+or pixel. PyPI's standard JSON API expressly does not return actual
+download counts; its separate [usage dataset](https://docs.pypi.org/api/bigquery/)
+is not activated here. Provider links do not create or authorize
+connections, paid quota, or extra API traffic. A capability's
+unavailability must not cause automatic external polling or retries.

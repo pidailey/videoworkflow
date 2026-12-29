@@ -1,3 +1,5 @@
+import {nativeGenesis,runLifecycle,creatorRunAvatar as lifecycleAvatar} from '../worker/run-lifecycle.js';
+import {canonical as nativeCanonical,parseNative} from '../worker/canonical-manual-assignment.js';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -153,6 +155,25 @@ assert.equal(Number(update.changes),1);
 const renameAfter=await projectRunCreator(binding,member);
 assert.equal(renameAfter.username,'Newest');assert.equal(renameAfter.avatar_url,renameBefore.avatar_url);assert.equal(renameAfter.profile_revision,renameBefore.profile_revision+1);
 
+// Real modern creation receipt (not obsolete portal_run_creators) across native routes and generic.
+const acct=db.prepare('SELECT owner_ref,drive_profile FROM portal_key_accounts WHERE id=?').get(creator),modernHead='e'.repeat(40),oldHead='f'.repeat(40),genHead='d'.repeat(40),modern=new Map();
+const modernFetch=async(_u,req)=>{const {operationName:o,variables:v}=JSON.parse(req.body);const r={...repo};
+ if(o==='LifecycleHead')r.ref={target:{oid:modernHead}};
+ else if(o==='LifecycleFile'){const path=v.path.split(':').slice(1).join(':');r.item=blob(readFileSync(new URL('../../'+path,import.meta.url),'utf8'))}
+ else if(o==='LifecycleList'){const entry=name=>({name,mode:16384,type:'tree'});r.nativeRoot={oid:modernHead,entries:[...modern.values()].filter(x=>x.pipeline==='video').map(x=>entry(x.run))};r.genericRoot={oid:modernHead,entries:[{...entry('research'),object:{oid:modernHead,entries:[...modern.values()].filter(x=>x.pipeline==='research').map(x=>entry(x.run))}}]};}
+ else if(o==='LifecycleDetail'){const base=v.tree.split(':')[1],x=modern.get(base);if(!x){r.tree=r.state=null;if(v.arts)r.arts=null}else{r.state=blob(v.tree.startsWith(genHead+':')?x.gen:x.state);const entries=[{name:'state.json',mode:33188,type:'blob',object:{oid:r.state.oid}}];if(v.arts){r.arts=blob(x.arts);entries.push({name:'artifacts.json',mode:33188,type:'blob',object:{oid:r.arts.oid}})}r.tree={oid:modernHead,entries}}}
+ else throw Error(o);return Response.json({data:{repository:r}})};
+const addModern=(pipeline,run,ci,gen,state,arts=null)=>{const base=pipeline==='video'?'runs/'+run:'pipeline-runs/'+pipeline+'/'+run;modern.set(base,{pipeline,run,ci,gen,state,arts});db.prepare('INSERT INTO run_ownership(pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,created) VALUES(?,?,?,?,?,?,?,?)').run(pipeline,run,ci,acct.owner_ref,acct.drive_profile,oldHead,hash(gen),now);db.prepare("UPDATE run_ownership SET status='verified',creation_commit=?,verified=? WHERE pipeline=? AND run=? AND creation_instance=?").run(genHead,now,pipeline,run,ci);};
+let serial=0;for(const [run,format,topic,reference] of [['Short_1','short','Original',undefined],['Video_1','video','Original',undefined],['Video_Ref','video','', 'https://youtu.be/ABCDEFGHIJK'],['Clip_1','clip','Clip',undefined]]){
+ const ci=(++serial).toString(16).padStart(32,'0'),q=await nativeGenesis(env,modernFetch,modernHead,{format,run,topic,brief:'Public synthetic',quote:'Create video/'+run,...(reference?{reference}:{})},ci),gen=q.files['state.json'];
+ const changed=parseNative(gen);changed.revision=2;const clean=Object.fromEntries(Object.entries(changed).filter(([k])=>k!=='revision_log'));changed.revision_log.push({revision:2,action:'test',at:new Date().toISOString(),state_sha256:hash(nativeCanonical(clean)),artifacts_sha256:hash(nativeCanonical(parseNative(q.files['artifacts.json'])))});
+ addModern('video',run,ci,gen,nativeCanonical(changed)+'\n',q.files['artifacts.json']);
+}
+const gc='e'.repeat(32),gs=(await pipelineTransition(null,'research','modern',input('research'),gc)).state,gt=canonical(gs)+'\n';addModern('research','modern',gc,gt,gt);
+const modernList=await(await runLifecycle(env,'GET',null,{actor:async()=>({profile:null,access:'read_only'})},modernFetch)).json();assert.equal(modernList.runs.length,5);
+for(const row of modernList.runs){const c=row.creator,expected=modern.get(row.pipeline==='video'?'runs/'+row.run:'pipeline-runs/'+row.pipeline+'/'+row.run);assert.equal(c.kind,'portal');assert.equal(c.username,'Newest');assert(c.avatar_url.includes('/'+row.run+'/'+expected.ci+'/avatar?v='));assert(!JSON.stringify(c).includes(creator)&&!JSON.stringify(c).includes('@private.example'));const u=new URL(c.avatar_url,origin),scope=creatorAvatarScope(u.pathname,u.search);assert(scope);const result=await lifecycleAvatar(env,scope,async()=>true,modernFetch);assert.equal(result.status,200);assert.deepEqual(Buffer.from(result.bytes),png);assert.equal((await lifecycleAvatar(env,scope,async()=>false,modernFetch)).status,403);assert.equal((await lifecycleAvatar(env,{...scope,creation_instance:'9'.repeat(32)},async()=>true,modernFetch)).status,404);}
+db.prepare("INSERT INTO portal_server_profiles(account_id,storage_identity,folder_id,username,profile_revision,avatar_revision,manifest_id,manifest_sha256,manifest_size,avatar_id,avatar_sha256,avatar_size,avatar_mime,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(creator,'f'.repeat(64),'folder-central','Migrated',7,6,'manifest-central','a'.repeat(64),8,'avatar-central',hash(png),png.length,mime,now); const migrated=await(await runLifecycle(env,'GET',null,{actor:async()=>({profile:null,access:'read_only'})},modernFetch)).json(); assert(migrated.runs.every(x=>x.creator.username==='Migrated'&&x.creator.avatar_url.endsWith('?v=6'))); db.prepare('DELETE FROM portal_server_profiles WHERE account_id=?').run(creator);
+const revokedURL=new URL(modernList.runs[0].creator.avatar_url,origin),revokedScope=creatorAvatarScope(revokedURL.pathname,revokedURL.search);db.prepare("UPDATE portal_key_accounts SET status='revoked',revision=revision+1 WHERE id=?").run(creator);assert.equal((await lifecycleAvatar(env,revokedScope,async()=>true,modernFetch)).status,404);db.prepare("UPDATE portal_key_accounts SET status='approved',access='full',revision=revision+1 WHERE id=?").run(creator);
 const rpc=service.creatorAvatar.bind(service);
 env.CONSOLE_SHARED.creatorAvatar=async(...args)=>{const r=await rpc(...args);db.prepare("UPDATE portal_key_accounts SET access='none',revision=revision+1 WHERE id=?").run(reader);return r};
 assert.equal((await call(cookie('R'),path+'?v=5')).status,403,'Late role change no image bytes');

@@ -25,7 +25,7 @@ const createCreatorRefreshPoll = ${createCreatorRefreshPoll.toString()};
 const createCreatorBadges = ${createCreatorBadges.toString()};
 const creatorBadges=createCreatorBadges();
 function consoleCreatorMake(tag,value,cls){const n=document.createElement(tag);if(value!==undefined)n.textContent=String(value);if(cls)n.className=cls;return n}
-function consoleCreatorBadge(record,pipeline,run,allowed,slot){return creatorBadges.badge(consoleCreatorMake,record,{pipeline,run,allowed,slot}).outerHTML}
+function consoleCreatorBadge(record,pipeline,run,allowed,slot,revision=record?.revision,sourceHead=pipeline==='video'?data?.runFreshness?.source_head:null){const fallback=allowed&&typeof runLifecycle!=='undefined'?runLifecycle.creatorRecord(pipeline,run,revision,sourceHead):null;return creatorBadges.badge(consoleCreatorMake,record,{pipeline,run,allowed,slot,fallback}).outerHTML}
 // The shared Portal renderer is pure DOM construction. Serialize the same
 // element tree for the Console's existing string renderer. For clickable
 // list nodes, use only phrasing descendants and retain the inspector key.
@@ -62,7 +62,7 @@ const card=(title,html,span='span6',panel='')=>'<section class="card '+span+(typ
 // Explicit refresh and mutation handlers do not pass through this gate.
 function consolePanelVisible(panel){
  if(!canPoll())return false;
- const selector=panel==='infra'?'#body .monitor-card:not([data-console-poll="native"])':'#body [data-console-poll="'+panel+'"]';
+ const selector=panel==='infra'?(tab==='api'?'#body details[data-api-provider][open]':'#body .monitor-card:not([data-console-poll="native"])'):'#body [data-console-poll="'+panel+'"]';
  return Array.from(document.querySelectorAll(selector)).some(el=>visiblePollPanel(el))
 }
 const stat=(v,t)=>'<div class="stat"><strong>'+esc(v)+'</strong><span>'+esc(t)+'</span></div>';
@@ -371,15 +371,14 @@ function analytics(){
  card('Videos',rows?'<div class="monitor-filter"><label for="videoMetricsSearch">Filter videos</label><input type="search" id="videoMetricsSearch" placeholder="Search by video title" autocomplete="off"></div><div class="infra-table monitor-video-table"><table><thead><tr><th>Video</th><th>Views</th><th>Avg viewed</th><th>Swipe away</th></tr></thead><tbody>'+rows+'</tbody></table></div><p id="videoMetricsEmpty" class="empty" hidden>No matching videos.</p>':'<div class="empty">No verified video-level metrics available yet.</div>','span8')+
  card('Feedback loop','<p class="meta">Verified metrics inform hooks and scripts. Missing metrics stay unknown.</p>'+(a.insights?.length?a.insights.map(i=>'<div class="task">'+esc(i)+'</div>').join(''):'<div class="empty">Waiting for actual published-video performance.</div>')+'<div class="rule"></div><h2>Saved metrics history</h2>'+(history.length?history.slice(0,8).map(x=>'<div class="task"><div class="row"><span>'+esc(x.date||fmt(x.syncedAt))+'</span><strong>'+esc(count(x.views))+' views</strong></div></div>').join(''):'<div class="empty">No successful analytics snapshots yet.</div>'),'span4')
 }
-let infra=null,infraLoading=false,infraDirty=false,infraError='',lastInfraPoll=0,infraReadAt=null,infraNotice='',infraEpoch=0;
+let infra=null,infraLoading=false,infraDirty=false,infraError='',lastInfraPoll=0,infraReadAt=null,infraNotice='',infraEpoch=0,infraRequest=null,infraRequestExplicit=false;
 let discordIdentity=null,discordIdentityBusy=false,discordIdentityEpoch=0;
 let discordNotice=null,discordNoticeBusy=false,discordNoticeEpoch=0,discordNoticeMessage='',discordSetupCode=null,discordDraftEnabled=false,discordDraftDetails=false,discordDraftCategories=[];
 const discordCategoryLabels={run_connected:'Run connected',stage_completed:'Stage completed',handoff:'Handoff ready',approval_waiting:'Approval awaiting review',workflow_complete:'Workflow completed',authentication_success:'Authentication successful'};
 // A stalled mobile fetch or response body must not indefinitely retain
 // loading state or a Full user's last privileged view. Only saved GETs use
 // this deadline; mutating requests and the established polling cadence do not.
-async function savedGet(path,readUnavailableBody=false,headers=null){
- const controller=new AbortController();let timer;
+async function savedGet(path,readUnavailableBody=false,headers=null,controller=new AbortController()){let timer;
  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Saved data request timed out.'));controller.abort()},15000)});
  const read=(async()=>{const response=await fetch(path,{cache:'no-store',signal:controller.signal,...(headers?{headers}:{})});let body=null;
   if(response.ok)body=await response.json();
@@ -463,11 +462,11 @@ function redactInfraIdentity(){
 function pauseInfraIdentity(){
  dashboardETag=null;if(typeof cancelStepUp==='function')cancelStepUp();
  const apiChanged=clearApiEphemeral();
- infraEpoch++;infraLoading=false;lastInfraPoll=0;
+ cancelInactiveInfra(true);lastInfraPoll=0;
  if((redactInfraIdentity()||apiChanged)&&appOpen&&tab==='api')render()
 }
 function clearProviderTelemetry(){
- clearApiEphemeral();
+ clearApiEphemeral();cancelInactiveInfra(true);
  telemetryEpoch++;nativeSources=null;nativeLoading=false;nativeBusy=false;nativeAwaiting=false;nativeReadFailed=false;lastNativePoll=0;
  infra=null;infraLoading=false;infraDirty=false;lastInfraPoll=0;infraError='';infraReadAt=null;infraNotice='';
 }
@@ -521,13 +520,14 @@ async function sourceSync(source){
 }
 function infraControls(){const full=monitorRole()==='full';return '<button class="primary" id="'+(full?'refreshCloudflare':'refreshSavedMonitor')+'" '+(infraLoading?'disabled aria-busy="true"':'')+'>'+(infraLoading?'Checking…':full?'Sync provider':'Refresh saved metrics')+'</button>'}
 function infraStatus(){return '<p class="small" role="status" aria-live="polite">'+esc(infraLoading?'Checking the latest saved metrics…':infraNotice||(infraReadAt?'View checked '+fmt(infraReadAt):'Waiting for the latest snapshot'))+'</p>'}
+function cancelInactiveInfra(force=false){if(infraRequest&&(force||!canPoll()||!['api','cloudflare'].includes(tab)||(!infraRequestExplicit&&!consolePanelVisible('infra')))){const controller=infraRequest;infraRequest=null;infraEpoch++;infraLoading=false;controller.abort()}}
 async function refreshInfra(force=false,immediate=false){
- if(!monitorAccess()||!canPoll()||infraLoading||(!force&&!immediate&&Date.now()-lastInfraPoll<INFRA_POLL_MS))return;
- const previous=infra?.checkedAt,epoch=telemetryEpoch,readEpoch=infraEpoch,mode=accessMode,role=monitorRole(),owns=()=>epoch===telemetryEpoch&&readEpoch===infraEpoch&&mode===accessMode&&role===monitorRole()&&monitorAccess()&&canPoll(),apiView=tab==='api';infraLoading=true;infraDirty=false;const redacted=redactInfraIdentity();if((force&&['cloudflare','api'].includes(tab))||(redacted&&apiView))render();
- try{const {response:r,body:fresh}=await savedGet('/api/cloudflare-stats');if(!r.ok){if(owns()&&monitorPermissionFailure(r.status)){clearDeniedTelemetry();return}throw Error('Cloudflare snapshot unavailable ('+r.status+')')}if(!owns())return;infra=fresh;if(role!=='full')redactInfraIdentity();infraError='';infraReadAt=new Date().toISOString();
+ if(!monitorAccess()||!canPoll()||!['api','cloudflare'].includes(tab)||(!force&&!consolePanelVisible('infra'))||infraLoading||(!force&&!immediate&&Date.now()-lastInfraPoll<INFRA_POLL_MS))return;
+ const previous=infra?.checkedAt,epoch=telemetryEpoch,readEpoch=infraEpoch,mode=accessMode,role=monitorRole(),activeTab=tab,controller=new AbortController(),owns=()=>epoch===telemetryEpoch&&readEpoch===infraEpoch&&mode===accessMode&&role===monitorRole()&&monitorAccess()&&canPoll()&&tab===activeTab&&(force||consolePanelVisible('infra')),apiView=tab==='api';infraRequest=controller;infraRequestExplicit=force;infraLoading=true;infraDirty=false;const redacted=redactInfraIdentity();if((force&&['cloudflare','api'].includes(tab))||(redacted&&apiView))render();
+ try{const {response:r,body:fresh}=await savedGet('/api/cloudflare-stats',false,null,controller);if(!r.ok){if(owns()&&monitorPermissionFailure(r.status)){clearDeniedTelemetry();return}throw Error('Cloudflare snapshot unavailable ('+r.status+')')}if(!owns())return;infra=fresh;if(role!=='full')redactInfraIdentity();infraError='';infraReadAt=new Date().toISOString();
  if(force){infraNotice=apiView?'Saved API observations checked; no live billing or provider calls made.':fresh.status==='ok'?(fresh.checkedAt!==previous?'New provider snapshot loaded.':'Latest saved metrics loaded; no newer provider snapshot yet. Source updates approximately every 30 minutes.'):'No verified snapshot has been collected yet.';toast(infraNotice)}
  else if(fresh.checkedAt!==previous)infraNotice='';
- }catch(e){if(owns()){infraError=e.message;if(force){infraNotice='Could not refresh. Last confirmed metrics retained.';toast(infraNotice)}}}finally{if(epoch===telemetryEpoch&&readEpoch===infraEpoch){lastInfraPoll=Date.now();infraLoading=false;if(monitorAccess()&&['cloudflare','api'].includes(tab))render()}}
+ }catch(e){if(owns()){infraError=e.message;if(force){infraNotice='Could not refresh. Last confirmed metrics retained.';toast(infraNotice)}}}finally{if(infraRequest===controller)infraRequest=null;if(epoch===telemetryEpoch&&readEpoch===infraEpoch){lastInfraPoll=Date.now();infraLoading=false;if(monitorAccess()&&['cloudflare','api'].includes(tab))render()}}
 }
 function monitorBadge(kind,text){const tone=['up','down','warn','neutral'].includes(kind)?kind:'neutral';return '<span class="monitor-badge monitor-'+tone+'"><i aria-hidden="true"></i>'+esc(text)+'</span>'}
 const nfmt=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString():'—';
@@ -671,12 +671,13 @@ function workers24hMetrics(rolling,studio,rate){return stat(nfmt(rolling.request
 function d1QueryActivity(days){return days.length?'<div class="infra-table"><table><thead><tr><th>UTC day</th><th>Database</th><th>Read queries</th><th>Write queries</th><th>Rows read</th><th>Rows written</th><th>p90 SQL</th></tr></thead><tbody>'+days.map(x=>'<tr><td>'+esc(x.date)+'</td><td>'+esc(x.database)+'</td><td>'+esc(nfmt(x.readQueries))+'</td><td>'+esc(nfmt(x.writeQueries))+'</td><td>'+esc(nfmt(x.rowsRead))+'</td><td>'+esc(nfmt(x.rowsWritten))+'</td><td>'+esc(mfmt(x.p90Ms))+'</td></tr>').join('')+'</tbody></table></div><p class="small">D1 p90 reflects SQL execution only; network latency is excluded.</p>':'<div class="empty">No query metrics returned.</div>'}
 function usageDashboardLink(url,label){return '<a class="cf-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'+esc(label)+'</a>'}
 function apiMonitor(){
- const {composioAccounts,cloudflareApiUsage,ownerProviderObservations,driveProviderQuota}=createApiMonitorPresentation({infra,esc,fmt,pill,stat,monitorBadge,nfmt,bytesfmt,observed,monitorAccess,technicalWrite,canPoll});
+ const {providerPanels}=createApiMonitorPresentation({infra,esc,fmt,pill,stat,monitorBadge,nfmt,bytesfmt,observed,monitorAccess,technicalWrite,canPoll});
  if(!monitorAccess())return card('API Monitor','<p class="notice">Monitor access is not enabled for this Drive key. Ask someone with Full access to change your permissions.</p><button type="button" data-tab="dashboard">Back to workflow</button>','span12');
  const status=infraLoading?'Checking saved observations…':infraNotice||(infraReadAt?'View checked '+fmt(infraReadAt):'Waiting for saved observations');
  let out='<section class="runbar cf-head monitor-overview"><div><h2>API Monitor</h2><p class="meta">Saved observations · not live metering.</p></div><div class="cf-actions"><button class="primary" id="refreshApiUsage" '+(infraLoading?'disabled aria-busy="true"':'')+'>'+(infraLoading?'Checking…':'Refresh')+'</button></div><p class="small" role="status" aria-live="polite">'+esc(status)+'</p></section>';
  if(infraError)out+=card('Refresh note','<p class="notice">'+esc(infraError)+' · Last confirmed observations retained if available.</p>','span12');
- return out+card('Composio usage & billing',composioAccounts(),'span12')+card('Provider usage',cloudflareApiUsage()+ownerProviderObservations()+driveProviderQuota(),'span12')+discordIdentityCard()+providerDirectory()
+ const openIds=typeof document==='undefined'?[]:Array.from(document.querySelectorAll?.('#body [data-api-provider][open]')||[],node=>node.dataset.apiProvider);
+ return out+providerDirectory(providerPanels(discordIdentityCard()),openIds)
 }
 function hardwareProfile(){
  return card('Configured hardware profile','<div class="hardware-profile"><div><strong>RAM</strong><span>128 GB</span></div><div><strong>GPU</strong><span>NVIDIA RTX PRO 6000 Blackwell Workstation Edition</span></div><div><strong>VRAM</strong><span>96 GB GDDR7</span></div><div><strong>CPU</strong><span>Intel Xeon Platinum 8592+ · 64 cores / 128 threads</span></div><div><strong>VM disk</strong><span>12 TB</span></div></div>','span4')
@@ -1157,7 +1158,7 @@ function refreshVisiblePending(){if(!canPoll()||!data)return;
 }
 function navigateConsoleTab(name,focus=false,persist=true){
  if(!viewAllowed(name))return false;
- const previousTab=tab;if(typeof universalDesk!=='undefined'&&universalDesk.isTab(previousTab)&&!universalDesk.isTab(name))universalDesk.clear();if(tab==='users'&&name!=='users'){clearMonitorPermissions();clearPortalAccounts()}if(tab==='api'&&name!=='api')clearApiEphemeral();tab=name;const closeMobile=sectionMenuOpen();
+ const previousTab=tab;if(typeof universalDesk!=='undefined'&&universalDesk.isTab(previousTab)&&!universalDesk.isTab(name))universalDesk.clear();if(tab==='users'&&name!=='users'){clearMonitorPermissions();clearPortalAccounts()}if(tab==='api'&&name!=='api')clearApiEphemeral();if(previousTab!==name&&typeof cancelInactiveInfra==='function')cancelInactiveInfra(true);tab=name;const closeMobile=sectionMenuOpen();
  if(typeof workflowPicker!=='undefined')workflowPicker.close(false);closeShellPopovers();resetConsoleSearch();render(previousTab!==tab);if(previousTab!==tab)animateSectionChange(sectionDirection(previousTab,tab));if(closeMobile)setSectionMenu(false,'heading');else if(focus)$('#heading')?.focus?.({preventScroll:true});
  if(persist&&typeof history!=='undefined'&&typeof consoleWorkflowViewUrl!=='undefined')history.replaceState?.(null,'',consoleWorkflowViewUrl(tab));nextPoll=lastPoll+pollDelay();if(canPoll()&&Date.now()>=nextPoll)refresh(true);return true
 }
@@ -1205,23 +1206,25 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('click',e=>{if(typeof workflowPicker!=='undefined')workflowPicker.outside(e);const sidebar=$('#section-sidebar'),trigger=$('#section-menu');if(sectionMenuOpen()&&sidebar&&!sidebar.contains(e.target)&&!trigger?.contains(e.target))setSectionMenu(false,sidebar.contains(document.activeElement)?'toggle':'');if(!shellPopovers.some(id=>$('#'+id+'-menu')?.contains(e.target)||$('#'+id+'-toggle')?.contains(e.target)))closeShellPopovers()});
 window.addEventListener('popstate',()=>showConsoleRoute(consoleWantsApp()));
-window.addEventListener('pagehide',()=>setSectionMenu(false));
+window.addEventListener('pagehide',()=>{setSectionMenu(false);cancelInactiveInfra(true)});
+function monitorViewportChanged(){if(tab!=='api')return;cancelInactiveInfra();if(canPoll()&&consolePanelVisible('infra'))void refreshInfra(false,infraDirty)}
+document.addEventListener('toggle',e=>{if(e.target?.matches?.('details[data-api-provider]'))monitorViewportChanged()},true);
+window.addEventListener('scroll',monitorViewportChanged,{passive:true});
 
 // The lock page's one-navigation resume marker is never part of the user's URL.
 {const q=new URLSearchParams(location.search);if(q.has('_resume')){q.delete('_resume');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q.toString():''))}}
-const universalDesk=(${createPipelineDesk.toString()})({esc,card,toast,activityRow:consoleActivity,creatorBadge:(record,pipeline,run,slot)=>consoleCreatorBadge(record,pipeline,run,technicalRead(),slot),updateCreatorBadges:resolve=>creatorBadges.replaceVisible($('#workflow-shell'),consoleCreatorMake,resolve,technicalRead()),readable:technicalRead,writable:technicalWrite,lifecycleControls:consoleLifecycleControls,refreshLifecycle:()=>runLifecycle.invalidate(),openLifecycle:opts=>runLifecycle.open(opts),scope:()=>[consoleRouteEpoch,profile,data?.actorProfile,monitorRole()].join('|'),eligible:canPoll,tab:()=>tab,paint:()=>render(true)});
+const universalDesk=(${createPipelineDesk.toString()})({esc,card,toast,activityRow:consoleActivity,creatorBadge:(record,pipeline,run,slot,revision,sourceHead)=>consoleCreatorBadge(record,pipeline,run,technicalRead(),slot,revision,sourceHead),updateCreatorBadges:resolve=>creatorBadges.replaceVisible($('#workflow-shell'),consoleCreatorMake,resolve,technicalRead()),readable:technicalRead,writable:technicalWrite,lifecycleControls:consoleLifecycleControls,refreshLifecycle:()=>runLifecycle.invalidate(),openLifecycle:opts=>runLifecycle.open(opts),scope:()=>[consoleRouteEpoch,profile,data?.actorProfile,monitorRole()].join('|'),eligible:canPoll,tab:()=>tab,paint:()=>render(true)});
 function consoleLifecycleScope(){
  if(!canPoll()||!technicalRead()||!data)return null;
  const detail=tab==='dashboard'?JSON.stringify((data.workspace?.runs||[]).map(r=>[r.run,r.revision]).concat([['selected',activeRun()?.run]])):universalDesk.lifecycleScope();
- return detail===null?null:JSON.stringify([consoleRouteEpoch,profile,data?.actorProfile,monitorRole(),tab,detail]);
+ return detail===null?null:JSON.stringify([consoleRouteEpoch,profile,data?.actorProfile,monitorRole(),tab,detail,tab==='dashboard'?data?.runFreshness?.source_head:null]);
 }
 function consoleLifecycleControls(domain,definition,run,revision){
  if(typeof runLifecycle==='undefined'||!technicalRead())return '';
  const generic=domain!=='video',attribute=generic?'data-universal-action':'data-run-lifecycle-action',create=generic?'lifecycle-create':'create',remove=generic?'lifecycle-delete':'delete',record=generic?'data-universal-run':'data-native-run',rev=generic?'data-universal-revision':'data-native-revision';
- const label=run?'<p class="run-creator-account">Creator account: '+esc(runLifecycle.creatorLabel(domain,run,revision))+'</p>':'';
  const controls=(runLifecycle.mayCreate()?'<button type="button" class="primary" '+attribute+'="'+create+'">Create run</button>':'')+(run&&runLifecycle.mayDelete(domain,run,revision)?'<button type="button" '+attribute+'="'+remove+'" '+record+'="'+esc(run)+'" '+rev+'="'+esc(revision)+'">Delete run</button>':'');
  const pending=runLifecycle.repairs(domain),repairs=pending.map(r=>'<button type="button" '+attribute+'="'+(generic?'lifecycle-repair':'repair-drive')+'" '+record+'="'+esc(r.run)+'" '+rev+'="'+esc(r.revision)+'" data-creation-instance="'+esc(r.creationInstance)+'">Repair Drive · '+esc(r.run)+(pending.filter(x=>x.run===r.run).length>1?' · '+esc(r.creationInstance.slice(-8)):'')+'</button>').join('');
- return label||controls||repairs?card('Run management',label+(controls?'<div class="run-lifecycle-controls">'+controls+'</div>':'')+(repairs?'<p class="meta">Pending managed Drive changes</p><div class="run-lifecycle-controls">'+repairs+'</div>':''),'span12'):'';
+ return controls||repairs?card('Run management',(controls?'<div class="run-lifecycle-controls">'+controls+'</div>':'')+(repairs?'<p class="meta">Pending managed Drive changes</p><div class="run-lifecycle-controls">'+repairs+'</div>':''),'span12'):'';
 }
 function openNativeRunLifecycle(b){
  if(tab!=='dashboard'||!technicalWrite()||!canPoll())return;const action=b.dataset.runLifecycleAction,s=activeRun(),key=consoleLifecycleScope();if(!['create','delete','repair-drive'].includes(action)||action==='delete'&&(!s||b.dataset.nativeRun!==s.run||b.dataset.nativeRevision!==String(s.revision)))return;

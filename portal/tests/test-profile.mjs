@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import portal from '../worker/index.js';
 import {sessionHash} from '../worker/auth.js';
 import {validAvatar} from '../worker/profile.js';
-import {MAX_AVATAR,sharedAvatarBytes,storedBytes} from '../worker/profile-image.js';
+import {MAX_AVATAR,avatarValidation,sharedAvatarBytes,storedBytes} from '../worker/profile-image.js';
 
 const fixtureOwner=p=>createHash('sha256').update('fixture-owner:'+p).digest('hex');
 const origin='https://workflow.example.test',raw=new DatabaseSync(':memory:');
@@ -126,13 +126,34 @@ assert(!validAvatar(types.JPEG,bytes.BIGJPEG),'JPEG large width rejected');
 assert(!validAvatar(types.WEBP,bytes.BIGWEBP),'WebP large width rejected');
 assert(validAvatar(types.JPEG,bytes.PROGRESSIVE),'progressive JPEG');
 assert(validAvatar(types.WEBP,bytes.LOSSLESS),'lossless WebP');
+// A highly compressed image can exceed pixel dimensions while well under
+// the byte cap. Keep the same rejection boundary with a precise safe reason.
+for(const format of ['PNG','JPEG','WEBP']){
+ const oversized=bytes['BIG'+format];
+ assert(oversized.length<MAX_AVATAR);
+ assert.equal(avatarValidation(types[format],oversized),'avatar_dimensions');
+ assert.equal(avatarValidation(types[format],bytes[format]),null);
+}
+assert.equal(avatarValidation(types.PNG,corruptPng),'avatar_invalid');
+assert.equal(avatarValidation(types.PNG,paddedPng(MAX_AVATAR+1)),'avatar_size');
+async function rejectAvatar(who,mime,body,status,code){
+ const res=await photo(who,mime,body);assert.equal(res.status,status);
+ const result=await res.json();assert.equal(result.code,code);
+ assert.equal(typeof result.error,'string');assert.equal(res.headers.get('cache-control'),'private, no-store');
+ assert(!JSON.stringify(result).includes('<svg'));assert(!JSON.stringify(result).includes('<html'));
+}
 clearLimits();
-assert.equal((await photo(a,'image/svg+xml',utf8('<svg/>'))).status,400);
-assert.equal((await photo(a,'image/png',bytes.JPEG)).status,400);
-assert.equal((await photo(a,'image/png',bytes.BIGPNG)).status,400);
-assert.equal((await photo(a,'image/png',Buffer.alloc(MAX_AVATAR+1))).status,413);
-assert.equal((await photo(a,'image/png',utf8('<html>unsafe</html>'))).status,400);
-assert.equal((await photo(a,'image/png; charset=utf-8',bytes.PNG)).status,400);
+await rejectAvatar(a,'image/svg+xml',utf8('<svg/>'),400,'avatar_format');
+await rejectAvatar(a,'image/png',bytes.JPEG,400,'avatar_invalid');
+await rejectAvatar(a,'image/png',bytes.BIGPNG,400,'avatar_dimensions');
+await rejectAvatar(a,'image/png',Buffer.alloc(MAX_AVATAR+1),413,'avatar_size');
+await rejectAvatar(a,'image/png',utf8('<html>unsafe</html>'),400,'avatar_invalid');
+await rejectAvatar(a,'image/png; charset=utf-8',bytes.PNG,400,'avatar_format');
+clearLimits();
+await rejectAvatar(a,types.JPEG,bytes.BIGJPEG,400,'avatar_dimensions');
+await rejectAvatar(a,types.WEBP,bytes.BIGWEBP,400,'avatar_dimensions');
+await rejectAvatar(a,types.PNG,corruptPng,400,'avatar_invalid');
+assert.deepEqual(Buffer.from(await(await call('/api/profile/avatar',{session:a})).arrayBuffer()),exactAvatar,'invalid input never overwrites current avatar');
 clearLimits();
 assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:a})).status,200);
 await checkProfile(a,{username:'Pidailey.Test',hasAvatar:false});
@@ -145,7 +166,7 @@ await checkProfile(a,{username:null,hasAvatar:false});
 const stmt=raw.prepare('INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) VALUES(?,\'image/png\',zeroblob(524288),?)');
 const acc=raw.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) VALUES(?,?,?,?,\'approved\',\'none\',1,?,?)');
 for(let i=0;i<64;i++){const id='quota-'+i;acc.run(id,id+'@example.test','googledrive_'+id,fixtureOwner('googledrive_'+id),now(),now());stmt.run(id,now())}
-assert.equal((await photo(c,'image/png',bytes.PNG)).status,409);
+await rejectAvatar(c,'image/png',bytes.PNG,409,'avatar_storage');
 assert.equal((await call('/api/profile/avatar',{session:c})).status,404);
 raw.exec("DELETE FROM portal_key_accounts WHERE id LIKE 'quota-%'");
 assert.equal(raw.prepare("SELECT count(*) n FROM portal_key_account_profiles WHERE account_id LIKE 'quota-%'").get().n,0);

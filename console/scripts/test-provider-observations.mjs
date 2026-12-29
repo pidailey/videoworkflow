@@ -62,3 +62,74 @@ test('strict format and timestamp fences reject malformed snapshots, never leak 
  assert.equal(projectProviderObservations({payload:'{"x":'+JSON.stringify('x'.repeat(17000))+'}',updated:at},now),null);
  assert.equal(projectProviderObservations({payload:'not json',updated:at},now),null);
 });
+
+import {DatabaseSync} from 'node:sqlite';
+import {projectProviderCapabilities,readProviderCapabilitySupplement} from '../worker/provider-capabilities.js';
+const findCapability=(v,id)=>v.items.find(x=>x.id===id);
+test('all provider capabilities retain fixed scopes and honest unavailable metrics',()=>{
+ const p=projectProviderCapabilities({providerObservations:get(),
+  cloudflare:{status:'ok',checkedAt:at,workers:{today:{requests:0}}},
+  composioUsage:{source:'dashboard_observation',observedAt:at,accounts:[{toolCallsTotal:0}]}
+ },null,now);
+ assert.equal(p.schema,1);assert.equal(p.items.length,18);
+ assert.equal(new Set(p.items.map(x=>x.id)).size,18);
+ for(const id of ['cloudflare','github','composio','vidiq','google-drive']){
+  const x=findCapability(p,id);assert.equal(x.status,'observed',id);assert.equal(x.connectionStatus,'unknown');assert.equal(x.activity,undefined);
+ }
+ for(const id of ['oracle-cloud','neon','pypi','google-cloud','youtube','goatcounter','uptimerobot','discord','gmail','google-sheets','google-calendar','google-docs','vidiq-mcp']){
+  const x=findCapability(p,id);assert.equal(x.status,'unavailable',id);assert.equal(x.observedAt,null);assert.equal(x.activity,undefined);assert(x.reason);
+ }
+ const aged=projectProviderCapabilities({providerObservations:get(fixture(),now+PROVIDER_OBSERVATIONS_MAX_AGE)},null,now+PROVIDER_OBSERVATIONS_MAX_AGE);
+ assert.equal(findCapability(aged,'github').status,'stale');
+});
+test('registry metadata cannot masquerade as fresh API health or expose identities',()=>{
+ const payload=JSON.stringify({schema:1,observedAt:at,items:[
+  {toolkit:'github',status:'connected',privateAccounts:1,email:'private@example.test'},
+  {toolkit:'youtube',status:'connected',privateAccounts:2,token:'SECRET_FIXTURE'},
+  {toolkit:'uptimerobot',status:'not_connected',privateAccounts:0},
+  {toolkit:'googlesheets',status:'connected',privateAccounts:3},
+  {toolkit:'googlesheets',status:'connected',privateAccounts:3}
+ ]});
+ const snapshot={registryPayload:payload,registryUpdated:at};
+ let p=projectProviderCapabilities({},snapshot,now);
+ const y=findCapability(p,'youtube');assert.equal(y.connectionStatus,'connected');assert.equal(y.status,'unavailable');assert.equal(y.observedAt,null);assert.equal(y.connectionStale,false);
+ assert.equal(findCapability(p,'uptimerobot').connectionStatus,'not_connected');
+ assert.equal(findCapability(p,'google-sheets').connectionStatus,'unknown');
+ for(const secret of ['private@example.test','SECRET_FIXTURE'])assert(!JSON.stringify(p).includes(secret));
+ p=projectProviderCapabilities({},snapshot,now+27*3600000);assert.equal(findCapability(p,'youtube').connectionStale,true);assert.equal(findCapability(p,'youtube').status,'unavailable');
+ p=projectProviderCapabilities({},{...snapshot,registryUpdated:soon},now);assert.equal(findCapability(p,'youtube').connectionStatus,'unknown');
+});
+test('one authorized local query returns only numeric saved activity, never provider quota or identifiers',async()=>{
+ const raw=new DatabaseSync(':memory:');raw.exec(`
+ CREATE TABLE workspace(id TEXT,payload TEXT,updated TEXT);
+ CREATE TABLE project_mail_events(status TEXT,updated TEXT,recipient TEXT,message_id TEXT);
+ CREATE TABLE discord_notice_outbox(status TEXT,created INTEGER,event_id TEXT);
+ CREATE TABLE discord_notification_config(id INTEGER,enabled INTEGER,guild_id TEXT,channel_id TEXT);
+ CREATE TABLE analytics_history(updated TEXT,payload TEXT);
+ `);
+ const reg={schema:1,observedAt:at,items:[{toolkit:'gmail',status:'connected',privateAccounts:1}]};
+ raw.prepare('INSERT INTO workspace VALUES(?,?,?)').run('provider_registry',JSON.stringify(reg),at);
+ raw.prepare('INSERT INTO project_mail_events VALUES(?,?,?,?)').run('sent',at,'private@example.test','SECRET_ID');
+ raw.prepare('INSERT INTO project_mail_events VALUES(?,?,?,?)').run('pending',at,'private@example.test','OTHER_ID');
+ raw.prepare('INSERT INTO project_mail_events VALUES(?,?,?,?)').run('sent','2025-11-01T12:00:00Z','private@example.test','OLD_ID');
+ raw.prepare('INSERT INTO discord_notice_outbox VALUES(?,?,?)').run('accepted',now/1000,'DISCORD_PRIVATE');
+ raw.prepare('INSERT INTO discord_notice_outbox VALUES(?,?,?)').run('uncertain',now/1000,'DISCORD_PRIVATE2');
+ raw.prepare('INSERT INTO discord_notification_config VALUES(?,?,?,?)').run(1,1,'GUILD_ID','CHANNEL_ID');
+ raw.prepare('INSERT INTO analytics_history VALUES(?,?)').run(at,JSON.stringify({status:'ok',views:432,videos:[{id:'PRIVATE_VIDEO',title:'PRIVATE_TITLE'}]}));
+ let calls=0;
+ const db={prepare(sql){calls++;const q=raw.prepare(sql);return{first:async()=>q.get(),bind:(...args)=>({first:async()=>q.get(...args)})}}};
+ const owner=await readProviderCapabilitySupplement(db,{connections:true,delivery:true,youtube:true},now);
+ assert.equal(calls,1);const result=projectProviderCapabilities({},owner,now);
+ assert.deepEqual(findCapability(result,'gmail').activity.metrics,{accepted:1,pending:1,sending:0,uncertain:0,cancelled:0});
+ assert.deepEqual(findCapability(result,'discord').activity.metrics,{accepted:1,pending:0,sending:0,uncertain:1,failed:0,cancelled:0});
+ assert.deepEqual(findCapability(result,'youtube').activity.metrics,{views:432,videosObserved:1});
+ assert.match(findCapability(result,'youtube').reason,/not YouTube API quota/);
+ for(const v of [owner,result])for(const secret of ['private@example.test','SECRET_ID','OTHER_ID','OLD_ID','DISCORD_PRIVATE','GUILD_ID','CHANNEL_ID','PRIVATE_VIDEO','PRIVATE_TITLE'])assert(!JSON.stringify(v).includes(secret),secret);
+ const ro=await readProviderCapabilitySupplement(db,{delivery:true},now);assert.equal(calls,2);
+ const read=projectProviderCapabilities({},ro,now);assert.equal(findCapability(read,'gmail').activity.metrics.accepted,1);assert.equal(findCapability(read,'gmail').connectionStatus,'unknown');assert.equal(findCapability(read,'youtube').activity,undefined);
+ const full=await readProviderCapabilitySupplement(db,{connections:true,delivery:true},now);assert.equal(calls,3);
+ assert.equal(findCapability(projectProviderCapabilities({},full,now),'youtube').activity,undefined);
+ assert.equal(await readProviderCapabilitySupplement(db,{},now),null);assert.equal(calls,3);
+ const disabled=await readProviderCapabilitySupplement({prepare(){throw Error('missing migration')}},{connections:true,delivery:true,youtube:true},now);
+ assert.equal(disabled,null);assert.equal(findCapability(projectProviderCapabilities({},disabled,now),'gmail').status,'unavailable');
+});

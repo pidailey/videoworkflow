@@ -55,6 +55,6 @@ assert.match(portalCss,/\.sidebar>\.drawer-footer\{margin-top:0[^}]*position:rel
 assert.match(portalHtml,/<\/nav><div class="drawer-footer"><button id="logout"/);
 assert.match(source,/if\(sectionMenuOpen\(\)\)\{e.preventDefault\(\);setSectionMenu\(false,'toggle'\)\}/);
 assert.match(portalClient,/if\(\$\('menu'\).getAttribute\('aria-expanded'\)==='true'\)\{closeNav\(\)/);
-assert(source.includes("window.addEventListener('pagehide',()=>setSectionMenu(false))"));
+assert(source.includes("window.addEventListener('pagehide',()=>{setSectionMenu(false);cancelInactiveInfra(true)})"));
 assert(portalClient.includes("window.addEventListener('pagehide',closeNav)"));
 console.log('PASS: Console and Portal 320/375/390 mobile drawer event handlers, touch/wheel containment, stable footer CSS, independent scroll region, repeat/resize restoration, desktop no-lock, Escape/pagehide source contracts.');

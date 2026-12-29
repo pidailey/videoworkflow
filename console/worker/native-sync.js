@@ -362,16 +362,17 @@ export async function nativeStatus(env,requested=sources){
 
 // A saved workspace timestamp can be refreshed by a coordinator enrichment
 // without a new GitHub read. Match the exact observed run/revision set.
-export async function runFreshness(db,runs){
+export async function runFreshness(db,runs,snapshot=null){
  // One current, coherent read; no provider request or cached authorization.
  // Both flags are derived from the same SQLite snapshot as the observation.
  const row=await db.prepare(`SELECT
  (SELECT payload FROM workspace WHERE id='github_observation') AS payload,
+ EXISTS(SELECT 1 FROM workspace w JOIN workspace o ON o.id='github_observation' AND o.updated=w.updated WHERE w.id='workflow' AND w.payload=? AND w.updated=?) AS coherent,
  EXISTS(SELECT 1 FROM sync_inbox WHERE status IN ('pending','processing') AND (id LIKE 'snapshot:%' OR id LIKE 'github:%' OR id LIKE 'native:github:%')) AS pending,
- (SELECT strftime('%Y-%m-%dT%H:%M:%fZ',MAX(COALESCE(julianday(next_attempt),CASE WHEN status='failed' THEN julianday(updated,'+30 minutes') END))) FROM sync_inbox WHERE (id LIKE 'native:github:%' OR id LIKE 'github:%') AND failure_kind='transient' AND status IN ('pending','failed')) AS until`).first();
+ (SELECT strftime('%Y-%m-%dT%H:%M:%fZ',MAX(COALESCE(julianday(next_attempt),CASE WHEN status='failed' THEN julianday(updated,'+30 minutes') END))) FROM sync_inbox WHERE (id LIKE 'native:github:%' OR id LIKE 'github:%') AND failure_kind='transient' AND status IN ('pending','failed')) AS until`).bind(snapshot?.payload??null,snapshot?.updated??null).first();
  let o;try{o=JSON.parse(row?.payload||'null')}catch{}
  const t=Date.now(),when=Date.parse(o?.observedAt||''),source=['native','webhook','coordinator','action'].includes(o?.source)?o.source:null;
  const valid=source&&gitSHA(o?.sha)&&Number.isFinite(when)&&when<=t+5000&&Array.isArray(runs)&&Array.isArray(o?.runs)&&o.runs.length===runs.length&&new Set(o.runs.map(r=>r?.run)).size===runs.length&&runs.every(r=>o.runs.some(x=>x?.run===r?.run&&x.revision===r.revision));
  const end=Date.parse(row?.until||'');
- return {observedAt:valid?new Date(when).toISOString():null,source:valid?source:null,pending:!!row?.pending,cooldownUntil:Number.isFinite(end)&&end>t?new Date(end).toISOString():null,stale:!valid||t-when>70*60000};
+ return {observedAt:valid?new Date(when).toISOString():null,source:valid?source:null,...(valid&&row?.coherent===1?{source_head:o.sha}:{}),pending:!!row?.pending,cooldownUntil:Number.isFinite(end)&&end>t?new Date(end).toISOString():null,stale:!valid||t-when>70*60000};
 }

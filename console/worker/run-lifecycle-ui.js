@@ -3,7 +3,6 @@
 export const runLifecycleCss=`
 .run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
 .run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
-.run-creator-account{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere;margin:5px 0}
 .run-lifecycle-dialog{width:min(520px,calc(100vw - 28px));max-height:min(88dvh,740px);overflow:auto;padding:20px;border:1px solid var(--line-hi,#525252);border-radius:10px;background:var(--surface,#080808);color:var(--text,#f0f0f0);box-shadow:0 12px 40px #000}
 .run-lifecycle-dialog::backdrop{background:#000b}
 .run-lifecycle-dialog h2{margin:0 0 10px}
@@ -42,7 +41,14 @@ export function createRunLifecycleDialog(deps){
    // Stable opaque creator identity is retained only for stale-plan comparisons;
    // it is never rendered. A server-projected false or absent creator is unknown.
    const creator=c&&typeof c==='object'&&typeof c.id==='string'&&/^[a-f0-9]{64}$/.test(c.id)&&typeof c.label==='string'&&c.label.trim()&&c.label.length<=128?{id:c.id,label:c.label}:null;
-   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance:/^[a-f0-9]{32}$/.test(r.creation_instance||'')?r.creation_instance:null,drive_pending:r.drive_pending===true});
+   // Keep the independently verified account/profile display projection separate
+   // from the opaque ownership comparison. A label alone never proves a profile.
+   const creation_instance=/^[a-f0-9]{32}$/.test(r.creation_instance||'')?r.creation_instance:null;
+   const displayInstance=/^[a-f0-9]{32}$/.test(c?.creation_instance||'')?c.creation_instance:null;
+   const avatar=c?.avatar_url,avatarPrefix='/api/run-creator/'+r.pipeline+'/'+r.run+'/'+displayInstance+'/avatar?v=';
+   const avatarVersion=typeof avatar==='string'&&displayInstance&&avatar.startsWith(avatarPrefix)?avatar.slice(avatarPrefix.length):null;
+   const display=creator&&displayInstance&&(!creation_instance||creation_instance===displayInstance)&&c.kind==='portal'&&(c.username===null||typeof c.username==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(c.username))&&Number.isSafeInteger(c.profile_revision)&&c.profile_revision>0&&(avatar===null||typeof avatarVersion==='string'&&/^[1-9][0-9]{0,15}$/.test(avatarVersion)&&Number.isSafeInteger(Number(avatarVersion)))?{kind:'portal',username:c.username,avatar_url:avatar,profile_revision:c.profile_revision}:null;
+   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,display,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance,drive_pending:r.drive_pending===true});
   }
   const repairs=[],repairKeys=new Set();
   if(j.repairs!==undefined){if(!Array.isArray(j.repairs)||j.repairs.length>500)throw Error('Drive repair listing unavailable.');for(const r of j.repairs){
@@ -69,6 +75,7 @@ export function createRunLifecycleDialog(deps){
  }
  function invalidate(){scope=null;snapshot=null;++seq;dismiss();sync()}
  function creatorLabel(pipeline,run,revision){return row(pipeline,run,revision)?.creator?.label||'Unknown'}
+ function creatorRecord(pipeline,run,revision,sourceHead){const display=Number.isSafeInteger(revision)&&headPattern.test(sourceHead||'')&&current()?.source_head===sourceHead&&row(pipeline,run,revision)?.display;return display?{creator:display}:null}
  function open(target){
   const {pipeline,action,definition,run,revision,creationInstance}=target||{},key=deps.scope(),owns=()=>deps.canRead()&&deps.canWrite()&&deps.scope()===key&&scope===key&&(!target.owns||target.owns());
   if(!owns()||!pipelinePattern.test(pipeline||'')||!['create','delete','repair-drive'].includes(action)||!mayCreate()||dialog||action==='delete'&&!mayDelete(pipeline,run,revision)||action==='repair-drive'&&!repairRow(current(),pipeline,run,revision,creationInstance))return false;
@@ -188,5 +195,5 @@ export function createRunLifecycleDialog(deps){
   void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
   return true;
  }
- return {sync,reset,invalidate,creatorLabel,mayCreate,mayDelete,repairs,open};
+ return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,repairs,open};
 }

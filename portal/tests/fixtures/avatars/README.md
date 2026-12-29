@@ -1,0 +1,3 @@
+# Synthetic avatar fixtures
+
+All images here were generated locally from rectangles in RGBA using Pillow (13.0.0); the interlaced PNG was locally re-encoded with ImageMagick. No photographs, account data, or external assets are included. The original wide fixtures (2049×31 and 3000×2000) and their proportionally resized counterparts test the client-to-server dimension contract independently of byte size. The resized files stand in for browser canvas output only in the deterministic Node tests; the browser suite decodes/re-encodes actual uploaded fixture bytes when an executable Chromium is available.

@@ -77,7 +77,8 @@ assert.match(html,/<section class="provider-directory span12" aria-labelledby="p
 const categories=[...html.matchAll(/<div class="provider-directory-group" role="group" aria-labelledby="provider-category-(\d+)"><h3 class="provider-directory-category" id="provider-category-\1">([^<]+)<\/h3><div class="provider-directory-grid">([\s\S]*?)<\/div><\/div>/g)];
 assert.deepEqual(categories.map(x=>x[2]),['Infrastructure','Database','Development','APIs &amp; automation','Content','Monitoring','Communications']);
 assert.deepEqual(categories.map(x=>[...x[3].matchAll(/class="provider-directory-name">([^<]+)<\/span>/g)].map(m=>m[1])),[['Cloudflare','Oracle Cloud'],['Neon'],['GitHub','PyPI'],['Composio','Google Cloud APIs'],['YouTube','vidIQ'],['GoatCounter','UptimeRobot'],['Discord']]);
-const links=[...html.matchAll(/<a class="provider-directory-tile" href="([^"]+)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">([\s\S]*?)<\/a>/g)];
+const cards=[...html.matchAll(/<details class="provider-directory-item" data-api-provider="([^"]+)"><summary class="provider-directory-tile">([\s\S]*?)<\/summary><div class="provider-directory-panel monitor-card">([\s\S]*?)<a class="cf-link provider-directory-dashboard" href="([^"]+)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open dashboard[\s\S]*?<\/details>/g)];
+const links=cards.map(c=>[c[0],c[4],c[2]]);
 assert.equal(links.length,expected.length);
 for(let i=0;i<expected.length;i++){
  const [,href,markup]=links[i], [name,url,digest]=expected[i];
@@ -92,13 +93,14 @@ for(let i=0;i<expected.length;i++){
   assert.equal(createHash('sha256').update(png).digest('hex'),digest);
  }
 }
-assert.match(html,/Drive · Gmail · Sheets · Calendar · Docs/);
+assert.doesNotMatch(html,/Drive · Gmail · Sheets · Calendar · Docs/);
+const expanded=providerDirectory({github:'<p>Synthetic metric</p>'},['github']);assert.match(expanded,/data-api-provider="github" open><summary/);assert.match(expanded,/data-api-provider="github"[\s\S]*?Synthetic metric[\s\S]*?Open dashboard/);assert.equal((expanded.match(/ open><summary/g)||[]).length,1);
 assert.equal(new Set(links.map(x=>x[1])).size,expected.length);
 assert.equal((html.match(/<img/g)||[]).length,11);
 assert.doesNotMatch(html,/<(?:script|iframe|form|input|button)|(?:src|href)="(?!data:image\/png;base64,|https:\/\/)/i);
 assert.doesNotMatch(html,/Sentry|CodeRabbit|BigQuery|Auth0|Shopify|NVIDIA|OpenRouter|connected|active|status|usage/i);
 assert(css.includes(providerDirectoryCss));
 assert.match(providerDirectoryCss,/grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,158px\),1fr\)\)/);
-assert.match(providerDirectoryCss,/min-height:52px/);
+assert.match(providerDirectoryCss,/height:54px/);
 assert.match(providerDirectoryCss,/:focus-visible/);
-console.log('PASS provider directory: 12 fixed external links, 11 official PNG hashes, seven categorized groups, no external asset calls, Oracle text-only, emitted client serialization, safe link attributes, responsive grid.');
+console.log('PASS provider directory: 12 native disclosure cards with fixed dashboard links, 11 official PNG hashes, seven categorized groups, no external asset calls, Oracle text-only, emitted client serialization, safe link attributes, responsive grid.');

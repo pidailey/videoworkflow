@@ -252,7 +252,7 @@ export async function workspace(req,env){
  const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',version:r.version,...(r.version===8?{route:r.route}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(r.version>=7?{required_agent:s.required_agent,deps:[...s.deps]}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude','Unassigned'].includes(s.agent)?{agent:s.agent==='Muse/Subhajit'?'Muse':s.agent}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude'].includes(s.agent)&&s.assignment_mode==='manual_external'?{assignment_mode:'manual_external'}:{})}))})}
  // Only public freshness scalars, never provider or GitHub identity data.
  const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
- const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
+ const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,...(/^[a-f0-9]{40}$/.test(f?.source_head||'')?{source_head:f.source_head}:{}),pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
  return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,can_admin_users:a.email===workflowOwnerEmail(env)&&access==='full',runs:safe,runFreshness});
 }
 // Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
@@ -291,7 +291,7 @@ export async function apiMonitor(req,env){
  if(!currentGrant(a,await currentAccount(req,env)))return json({error:'Account access changed'},403);
  // The named RPC applies the canonical, fixed Console projections. Do not forward arbitrary RPC fields.
  if(!data||!['ok','pending'].includes(data.status))return json({error:'API monitor temporarily unavailable'},503);
- const out={status:data.status,checkedAt:data.checkedAt??null,window:{todayUTC:data.window?.todayUTC??null},workers:{today:{requests:data.workers?.today?.requests??null,errors:data.workers?.today?.errors??null,subrequests:data.workers?.today?.subrequests??null}},composioUsage:data.composioUsage??null,composioAccountIdentities:data.composioAccountIdentities??null,providerObservations:data.providerObservations??null,driveProviderObservations:data.driveProviderObservations??null};
+ const out={status:data.status,checkedAt:data.checkedAt??null,window:{todayUTC:data.window?.todayUTC??null},workers:{today:{requests:data.workers?.today?.requests??null,errors:data.workers?.today?.errors??null,subrequests:data.workers?.today?.subrequests??null}},composioUsage:data.composioUsage??null,composioAccountIdentities:data.composioAccountIdentities??null,providerObservations:data.providerObservations??null,driveProviderObservations:data.driveProviderObservations??null,providerCapabilities:data.providerCapabilities??null};
  return json(out);
 }
 export async function prune(env){
