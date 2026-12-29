@@ -128,7 +128,7 @@ assert.equal((await call('/api/push/subscribe','POST',sub,a)).status,200);assert
 role(A,'read_only');assert.equal(raw.prepare('SELECT active FROM push_subscriptions WHERE id=?').get(sid).active,0);assert.equal((await call('/api/push/subscribe','POST',sub,a)).status,403);
 role(A,'full');assert.equal(raw.prepare('SELECT active FROM push_subscriptions WHERE id=?').get(sid).active,0);
 // Legacy migration pauses only canonical global master rows, not private Site rows.
-const migrationFixture=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')&&!x.startsWith('0015')).sort())migrationFixture.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+const migrationFixture=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')&&x<'0015').sort())migrationFixture.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 for(const actor of ['cloudflare-owner','site-fixture'])migrationFixture.prepare('INSERT INTO push_subscriptions(id,actor,endpoint,p256dh,auth,created,updated) VALUES(?,?,?,?,?,?,?)').run(actor,actor,'fixture','fixture','fixture','fixture','fixture');
 migrationFixture.exec(readFileSync(new URL('../migrations/0015_console_roles.sql',import.meta.url),'utf8'));assert.equal(migrationFixture.prepare("SELECT active FROM push_subscriptions WHERE actor='cloudflare-owner'").get().active,0);assert.equal(migrationFixture.prepare("SELECT active FROM push_subscriptions WHERE actor='site-fixture'").get().active,1);
 // Expired rate rows only; current and previous bucket preserved.
