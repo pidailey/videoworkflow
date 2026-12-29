@@ -403,6 +403,7 @@ await nameForm.onsubmit({preventDefault(){}});
 assert.equal(h.requests.filter(([p,o])=>p==='/api/profile'&&o.method==='POST').length,1,'invalid username does not transmit');
 const photoField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo');
 const photoForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(photoField));
+assert.equal(photoField.getAttribute('accept'),'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif');
 photoField.files=[{type:'image/svg+xml',size:100}];await photoForm.onsubmit({preventDefault(){}});
 assert(!h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST'),'SVG upload blocked');
 assert.match(n['workspace-content'].textContent,/maximum 1 MB and 2048 × 2048 pixels/);
@@ -417,6 +418,20 @@ const removePhoto=find(n['workspace-content'],e=>e.tagName==='button'&&e.textCon
 assert(n['top-avatar'].hidden);assert.equal(n['top-avatar'].getAttribute('src'),null);
 assert(n['sidebar-avatar'].hidden);assert.equal(n['sidebar-avatar'].getAttribute('src'),null);
 assert(h.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='DELETE'));
+const badHeifField=find(n['workspace-content'],e=>e.getAttribute('id')==='profile-photo');
+const badHeifForm=find(n['workspace-content'],e=>e.tagName==='form'&&e.children.includes(badHeifField));
+badHeifField.files=[{type:'image/heic',name:'bad.heic',size:32,arrayBuffer:async()=>new ArrayBuffer(32)}];await badHeifForm.onsubmit({preventDefault(){}});
+assert.equal(h.requests.filter(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST').length,1,'invalid HEIF never transmits');
+assert.match(n['workspace-content'].textContent,/could not be converted/);
+// A local decode may be asynchronous. Logout must invalidate its upload and
+// suppress the late error; never send old-account image bytes or UI notices.
+const heifRace=makeHarness(login,'/login',{emailCode:true});await flush();
+heifRace.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});await heifRace.open('refresh');await heifRace.open('nav-account');
+const heifRaceField=find(heifRace.nodes['workspace-content'],e=>e.getAttribute('id')==='profile-photo'),heifRaceForm=find(heifRace.nodes['workspace-content'],e=>e.tagName==='form'&&e.children.includes(heifRaceField));
+let finishDecode;heifRaceField.files=[{type:'image/heic',name:'fixture.heic',size:32,arrayBuffer:()=>new Promise(r=>{finishDecode=r})}];
+const pendingDecode=heifRaceForm.onsubmit({preventDefault(){}});assert.equal(typeof finishDecode,'function');
+await heifRace.open('logout');finishDecode(new ArrayBuffer(32));await pendingDecode;
+assert(!heifRace.requests.some(([p,o])=>p==='/api/profile/avatar'&&o.method==='POST'));assert(!heifRace.nodes['workspace-content'].textContent.includes('could not be converted'));
 await h.open('nav-assignments');await flush();assert.match(n['workspace-content'].textContent,/Recorded assignments/);assert.match(n['workspace-content'].textContent,/Gemini/);
 assert(n['nav-resources'].hidden);
 await h.open('nav-runs');
