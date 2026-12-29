@@ -42,6 +42,51 @@ def _path(pipeline, run):
     return "/api/pipelines/" + pipeline + "/" + run
 
 
+
+_VIDEO_DELETE_RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+_DELETION_REVIEW_KEYS = frozenset(("pipeline", "run", "revision", "source_head", "source_review",
+                                   "file_count", "confirmation", "eligible"))
+_DELETION_RESULT_KEYS = frozenset(("pipeline", "run", "revision", "publication", "source_head",
+                                   "execution_authorized"))
+
+
+def _deletion_path(pipeline, run):
+    if pipeline == "video":
+        if not _id(_VIDEO_DELETE_RUN, run) or run.startswith("draft-"):
+            raise ValueError("Invalid native Video run ID")
+        return "/api/pipelines/video/" + run + "/deletion"
+    return _path(pipeline, run) + "/deletion"
+
+
+def _nonzero_hash(pattern, value):
+    return matches(pattern, value) and any(ch != "0" for ch in value)
+
+
+def _deletion_review(payload, pipeline, run):
+    # Exact service contract. Unexpected fields, a sibling run, ambiguous
+    # authorization, or incomplete scope must never become a confirmation.
+    marker = "DELETE " + pipeline + "/" + run
+    _check(isinstance(payload, dict) and set(payload) == _DELETION_REVIEW_KEYS
+           and payload.get("pipeline") == pipeline and payload.get("run") == run
+           and integer(payload.get("revision"), 1)
+           and (pipeline == "video" or payload["revision"] <= 1000)
+           and _nonzero_hash(HEAD, payload.get("source_head"))
+           and _nonzero_hash(HASH, payload.get("source_review"))
+           and integer(payload.get("file_count"), 1)
+           and payload["file_count"] <= (128 if pipeline == "video" else 25)
+           and payload.get("confirmation") == marker and payload.get("eligible") is True)
+    return dict(payload)
+
+
+def _deletion_result(payload, pipeline, run, review):
+    _check(isinstance(payload, dict) and set(payload) == _DELETION_RESULT_KEYS
+           and payload.get("pipeline") == pipeline and payload.get("run") == run
+           and integer(payload.get("revision"), 1) and payload["revision"] == review["revision"]
+           and payload.get("publication") == "deleted" and payload.get("execution_authorized") is False
+           and _nonzero_hash(HEAD, payload.get("source_head"))
+           and payload["source_head"] != review["source_head"])
+    return dict(payload)
+
 def _definition(d, pipeline):
     _check(isinstance(d, dict))
     custom = pipeline == "builder" and matches(CUSTOM, d.get("id"))
@@ -171,6 +216,34 @@ class PipelineOperations:
             seen.add(pair)
             runs.append(dict(zip(("pipeline", "run"), pair)))
         return {"catalog": {"schemaVersion": 1, "pipelines": defs}, "runs": runs, "source_head": _source(data)}
+
+    def pipeline_deletion_review(self, pipeline, run):
+        """Read a Full-only exact deletion preview; neither Git nor Drive is changed."""
+        path = _deletion_path(pipeline, run)
+        self._approved_workspace(full=True)
+        data, _ = self._request("GET", path, 200, authenticated=True)
+        return _deletion_review(data, pipeline, run)
+
+    def delete_pipeline_run(self, pipeline, run, review, *, confirmation, confirmed=False):
+        """Delete only one reviewed Git run. No automatic retry or Drive deletion.
+
+        Caller must obtain the current review and the exact human-typed marker.
+        After an uncertain transport/protocol result, refresh and verify before
+        attempting any new review; do not replay the previous write.
+        """
+        path = _deletion_path(pipeline, run)
+        if confirmed is not True or confirmation != "DELETE " + pipeline + "/" + run:
+            raise ValueError("Explicit exact run deletion confirmation required")
+        try:
+            reviewed = _deletion_review(review, pipeline, run)
+        except ProtocolError:
+            raise ValueError("A valid exact deletion review is required") from None
+        self._approved_workspace(full=True)
+        body = {"confirmed": True, "expected_revision": reviewed["revision"],
+                "expected_source_head": reviewed["source_head"],
+                "expected_source_review": reviewed["source_review"], "confirmation": confirmation}
+        data, _ = self._request("POST", path, 200, body=body, authenticated=True)
+        return _deletion_result(data, pipeline, run, reviewed)
 
     def pipeline_run(self, pipeline, run):
         path = _path(pipeline, run)

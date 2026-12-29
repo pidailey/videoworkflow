@@ -8,6 +8,7 @@ import json
 import sys
 
 from . import module_cli, terminal_ui, pipeline_tools
+from .errors import WorkflowError, HTTPStatusError, AccessDeniedError
 
 
 def available():
@@ -131,14 +132,66 @@ class WorkspaceNavigation:
         if workspace.get("access") == "full":
             action = _pick("Run: " + terminal_ui.line(run),
                  [("Open run", "View current progress and details.", "open"),
-                  ("Delete run (not available yet)", "Protected run deletion is not enabled.", "delete")],
+                  ("Delete run (not available yet)" if self.module == "video" else "Delete run",
+                   "Native Video deletion is not enabled." if self.module == "video" else
+                   "Review this exact run before confirming Git removal.", "delete")],
                  hint="Back returns to your workflow.", default="open")
             if action == "delete":
-                terminal_ui.message("Run deletion requires a protected server operation that is not enabled. Nothing was deleted.", kind="warning")
+                # Native Video's coordinator has a separate lifecycle fence.
+                # Until that backend is enabled, do not even request a preview.
+                if self.module == "video":
+                    terminal_ui.message("Native Video deletion is not available yet. Nothing was deleted.", kind="warning")
+                else:
+                    self._delete(client, run)
                 return []
             if action is None:
                 return []
         return [self.module, "run", run]
+
+    def _delete(self, client, run):
+        # Capture the selected scope, not a later menu state. The client
+        # independently authorizes both preview and publication.
+        pipeline = self.module
+        try:
+            review = terminal_ui.spinner(client.pipeline_deletion_review, pipeline, run,
+                                         label="Reviewing exact run deletion")
+            review = pipeline_tools._deletion_review(review, pipeline, run)
+        except (WorkflowError, ValueError):
+            terminal_ui.message("No deletion was submitted. Refresh the run and review again.", kind="warning")
+            raise
+        marker = "DELETE " + pipeline + "/" + run
+        terminal_ui.message(
+            f"Remove {pipeline}/{run} from Git? Revision {review['revision']}, "
+            f"{review['file_count']} file(s), reviewed commit {review['source_head']}. "
+            "This permanently retires this run ID; use a new ID for future runs. Managed data cleanup is separate.",
+            kind="warning")
+        try:
+            # No trimming, casing normalization, default or generic YES.
+            typed = input(f"Type {marker} exactly to delete, or Enter to cancel: ")
+        except (EOFError, KeyboardInterrupt):
+            typed = None
+        if typed != marker:
+            terminal_ui.message("Cancelled. No deletion was submitted.", kind="info")
+            return
+        try:
+            result = terminal_ui.spinner(client.delete_pipeline_run, pipeline, run, review,
+                                         confirmation=typed, confirmed=True,
+                                         label="Verifying exact Git removal")
+            result = pipeline_tools._deletion_result(result, pipeline, run, review)
+        except AccessDeniedError:
+            # Local fresh-role preflight blocked the actual submission.
+            terminal_ui.message("Full access is no longer available. No deletion was submitted.", kind="warning")
+            raise
+        except (WorkflowError, KeyboardInterrupt) as exc:
+            if isinstance(exc, HTTPStatusError) and exc.status == 409:
+                terminal_ui.message("The run is busy, retired, or the reviewed source changed. Check current runs before a new review.", kind="warning")
+            else:
+                terminal_ui.message("Deletion outcome unconfirmed. Check current runs before any new attempt; do not retry automatically.", kind="warning")
+            raise
+        terminal_ui.message(
+            f"Verified Git removal: {pipeline}/{run}. Commit {result['source_head']}. "
+            "Managed data cleanup is separate and has not been verified here.",
+            kind="success")
 
     def _create(self, client, approved_workspace):
         workspace = approved_workspace(client)

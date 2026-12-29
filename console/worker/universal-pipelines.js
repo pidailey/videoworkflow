@@ -11,12 +11,14 @@ const keyed=(a,ks)=>obj(a)&&Object.keys(a).sort().join(',')===ks.slice().sort().
 const txt=(s,n)=>typeof s==='string'&&!!s.trim()&&!s.includes('\0')&&enc.encode(s).length<=n;
 const json=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 class Issue extends Error{constructor(status){super('Pipeline operation failed');this.status=status}}
+class RetiredRun extends Issue{constructor(){super(409);this.retired=true}}
+class DeletionReserved extends Issue{constructor(){super(503);this.reserved=true}}
 function fail(s){throw new Issue(s)}
 const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,enc.encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
 const canonical=v=>v===null||typeof v==='string'||typeof v==='boolean'||Number.isSafeInteger(v)?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':obj(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':fail(400);
 const definitions=new Map(catalog.pipelines.map(d=>[d.id,d]));
 export const pipelineRoute=p=>p==='/api/pipelines'||p.startsWith('/api/pipelines/');
-const views=new Set(['agents','recovery','quality','handoffs','review','analytics','reports']);
+const views=new Set(['agents','recovery','quality','handoffs','review','analytics','reports','deletion']);
 function pathParts(path){
  const m=/^\/api\/pipelines\/([a-z0-9-]+)\/([a-z0-9-]+)(?:\/([a-z]+)(?:\/([a-z0-9-]+))?)?$/.exec(path);
  if(!m||!ids(m[1])||!runs(m[2])||!definitions.has(m[1])||m[3]&&!views.has(m[3])||m[4]&&(m[3]!=='reports'||!ids(m[4])))fail(404);
@@ -30,6 +32,14 @@ const LIST='query PipelineList($tree:String!){'+wrap('root:object(expression:$tr
 const DETAIL='query PipelineDetail($tree:String!,$state:String!){'+wrap('runTree:object(expression:$tree){... on Tree{entries{name mode type object{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
 const COMMIT='mutation PipelineCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}';
 const VERIFY='query PipelineVerify($state:String!,$report:String!,$commit:String!){'+wrap('commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}}}} state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}} report:object(expression:$report){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
+const TREE_FIELDS='oid entries{name nameRaw mode type oid}';
+const DELETE_SOURCE='query PipelineDeleteSource($head:String!,$root:String!,$kind:String!,$scope:String!,$reports:String!,$state:String!){'+wrap(
+ 'source:object(expression:$head){... on Commit{oid tree{'+TREE_FIELDS+'}}} '+
+ ['root','kind','scope','reports'].map(k=>k+':object(expression:$'+k+'){... on Tree{'+TREE_FIELDS+'}}').join(' ')+
+ ' state:object(expression:$state){... on Blob{oid text byteSize isBinary isTruncated}}')+'}';
+const DELETE_VERIFY='query PipelineDeleteVerify($commit:String!,$scope:String!){'+wrap(
+ 'commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}} tree{oid}}} removed:object(expression:$scope){oid}')+'}';
+
 async function graph(env,fetcher,operationName,query,variables={},write=false){
  if(typeof env.GITHUB_TOKEN!=='string'||!/^github_pat_[A-Za-z0-9_]{20,250}$/.test(env.GITHUB_TOKEN))fail(503);
  let r;try{r=await fetcher('https://api.github.com/graphql',{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(write?12000:8000),headers:{authorization:'Bearer '+env.GITHUB_TOKEN,'content-type':'application/json','user-agent':'Pidailey-Pipelines/1.0'},body:JSON.stringify({operationName,query,variables})})}catch{fail(503)}
@@ -214,11 +224,188 @@ function projectView(s,view,reports){
  default:fail(404)
  }
 }
+// Run deletion is separate from the existing state-transition journal. Only
+// the named Portal service binding provides a private session-bound scope.
+// Direct Console routes, ordinary read roles and old clients cannot use it.
+const DELETE_MODES=new Map([[16384,'tree'],[33188,'blob'],[33261,'blob'],[40960,'blob'],[57344,'commit']]);
+const DELETE_TREE_LIMIT=1024,DELETE_FILE_LIMIT=25;
+
+function treeCompare(a,b){
+ const x=a.rawName,y=b.rawName,n=Math.min(x.length,y.length);
+ for(let k=0;k<n;k++)if(x[k]!==y[k])return x[k]-y[k];
+ // Git sorts a directory as if its name ended with '/', not a NUL.
+ const end=(e,i)=>i<e.rawName.length?e.rawName[i]:e.type==='tree'?47:0;
+ return end(a,n)-end(b,n);
+}
+async function treeOid(entries){
+ const ordered=[...entries].sort(treeCompare),chunks=[];let length=0;
+ for(const e of ordered){
+  const prefix=enc.encode(e.mode.toString(8)+' '),sha=Uint8Array.from(e.oid.match(/../g),x=>parseInt(x,16));
+  chunks.push(prefix,e.rawName,new Uint8Array([0]),sha);length+=prefix.length+e.rawName.length+1+sha.length;
+ }
+ const header=enc.encode('tree '+length+'\0'),bytes=new Uint8Array(header.length+length);bytes.set(header);let at=header.length;
+ for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length}
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function checkedTree(node,max=DELETE_TREE_LIMIT){
+ if(!hex(node?.oid,40)||!Array.isArray(node.entries)||node.entries.length>max)fail(503);
+ const names=new Set(),entries=[];
+ for(const e of node.entries){
+  if(!e||typeof e.name!=='string'||!e.name||e.name==='.'||e.name==='..'||/[\0/]/.test(e.name)||names.has(e.name)||typeof e.nameRaw!=='string'||e.nameRaw.length>1024||!hex(e.oid,40)||!DELETE_MODES.has(e.mode)||DELETE_MODES.get(e.mode)!==e.type)fail(503);
+  let raw;
+  try{raw=atob(e.nameRaw);if(btoa(raw).replace(/=+$/,'')!==e.nameRaw.replace(/=+$/,''))fail(503);raw=Uint8Array.from(raw,c=>c.charCodeAt(0));if(dec.decode(raw)!==e.name)fail(503)}catch{fail(503)}
+  if(!raw.length||raw.length>255||raw.includes(0)||raw.includes(47))fail(503);
+  names.add(e.name);entries.push({name:e.name,rawName:raw,mode:e.mode,type:e.type,oid:e.oid});
+ }
+ if(await treeOid(entries)!==node.oid)fail(503);
+ return {oid:node.oid,entries};
+}
+function exactTreeChild(parent,name,child,type='tree',mode=16384){
+ const e=parent.entries.find(x=>x.name===name);
+ if(!e||e.type!==type||e.mode!==mode||e.oid!==child.oid)fail(503);
+ return e;
+}
+async function replaceTreeChild(parent,name,child,newOid){
+ exactTreeChild(parent,name,child);
+ const entries=newOid?parent.entries.map(e=>e.name===name?{...e,oid:newOid}:e):parent.entries.filter(e=>e.name!==name);
+ return entries.length?await treeOid(entries):null;
+}
+// JSON.parse validates grammar; this bounded second pass rejects duplicate
+// object names (including equivalent escaped spellings) before state replay.
+function uniqueJSON(raw){
+ let parsed;
+ try{parsed=JSON.parse(raw)}catch{fail(503)}
+ let i=0;const ws=()=>{while(/[ \t\r\n]/.test(raw[i]||'')&&i<raw.length)i++};
+ const stringToken=()=>{if(raw[i++]!=='"')fail(503);const start=i-1;while(i<raw.length){const c=raw[i++];if(c==='\\'){i++;continue}if(c==='"')return raw.slice(start,i)}fail(503)};
+ const value=depth=>{
+  if(depth>64)fail(503);ws();const c=raw[i];
+  if(c==='{'){
+   i++;ws();const seen=new Set();if(raw[i]==='}'){i++;return}
+   for(;;){ws();const name=JSON.parse(stringToken());if(seen.has(name))fail(503);seen.add(name);ws();if(raw[i++]!==':')fail(503);value(depth+1);ws();const next=raw[i++];if(next==='}')return;if(next!==',')fail(503)}
+  }else if(c==='['){
+   i++;ws();if(raw[i]===']'){i++;return}
+   for(;;){value(depth+1);ws();const next=raw[i++];if(next===']')return;if(next!==',')fail(503)}
+  }else if(c==='"')stringToken();
+  else{const start=i;while(i<raw.length&&!/[ \t\r\n,}\]]/.test(raw[i]))i++;if(i===start)fail(503)}
+ };
+ value(0);ws();if(i!==raw.length)fail(503);return parsed;
+}
+async function creationSettled(env,state){
+ // Newly published runs have a server-issued incarnation. Do not delete
+ // one whose exact creator transaction is still pending or unverified.
+ const member=await creatorMember(state);
+ if(!member)return; // legacy states predate the creator ledger
+ if(!env.WORKFLOW_DB)fail(503);
+ const receipt=await env.WORKFLOW_DB.prepare('SELECT status FROM portal_run_creators WHERE pipeline=? AND run=? AND creation_instance=? AND state_sha256=?').bind(member.pipeline,member.run,member.creation_instance,member.state_sha256).first();
+ if(receipt?.status!=='verified')fail(409);
+}
+// Revision-only legacy mutation contracts cannot distinguish a deleted and
+// recreated run. A protected deletion therefore permanently retires this
+// exact namespace/run ID. No missing-DB fallback is permitted for writes.
+async function assertRunIdWritable(env,pipeline,run){
+ if(!env.WORKFLOW_DB)fail(503);
+ const row=await env.WORKFLOW_DB.prepare('SELECT status FROM portal_pipeline_run_deletions WHERE pipeline=? AND run=?').bind(pipeline,run).first();
+ if(row)throw new RetiredRun();
+}
+function deletionPrincipal(auth){
+ const p=auth.deletionPrincipal;
+ if(!p||!keyed(p,['accountId','revision','sessionHash'])||typeof p.accountId!=='string'||!/^[A-Za-z0-9_-]{22}$/.test(p.accountId)||!Number.isSafeInteger(p.revision)||p.revision<1||!hex(p.sessionHash,64))fail(403);
+ return p;
+}
+async function reserveDeletion(env,auth,receipt){
+ const p=deletionPrincipal(auth),token=newCreationInstance();
+ // Reservation and the current Full grant are one private D1 write. The
+ // unique pathname also serializes two concurrent reviews/deletion attempts.
+ const row=await env.WORKFLOW_DB.prepare("INSERT OR IGNORE INTO portal_pipeline_run_deletions(pipeline,run,reservation_id,source_head,source_revision,creation_instance,state_sha256,review_sha256,account_id,grant_revision,created) SELECT ?,?,?,?,?,?,?,?,?,?,unixepoch() WHERE EXISTS(SELECT 1 FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>unixepoch() AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?) RETURNING reservation_id").bind(receipt.pipeline,receipt.run,token,receipt.head,receipt.revision,receipt.instance,receipt.stateDigest,receipt.review,p.accountId,p.revision,p.sessionHash,p.accountId,p.revision).first();
+ if(row?.reservation_id!==token){
+  if(!await auth.recheck(true))fail(403);
+  throw new RetiredRun();
+ }
+ return token;
+}
+async function finalizeDeletion(env,receipt,token,commit){
+ const row=await env.WORKFLOW_DB.prepare("UPDATE portal_pipeline_run_deletions SET status='verified',deletion_commit=?,verified=unixepoch() WHERE pipeline=? AND run=? AND reservation_id=? AND source_head=? AND source_revision=? AND creation_instance IS ? AND state_sha256=? AND review_sha256=? AND status='pending' RETURNING reservation_id").bind(commit,receipt.pipeline,receipt.run,token,receipt.head,receipt.revision,receipt.instance,receipt.stateDigest,receipt.review).first();
+ if(row?.reservation_id!==token)throw new DeletionReserved();
+}
+async function deletionPlan(env,fetcher,pipeline,run,auth,body,write){
+ if(!hex(auth.deletionScope,64)||!await auth.recheck(true))fail(403);
+ deletionPrincipal(auth);await assertRunIdWritable(env,pipeline,run);
+ const confirmation='DELETE '+pipeline+'/'+run;
+ if(write&&(!keyed(body,['confirmed','confirmation','expected_revision','expected_source_head','expected_source_review'])||body.confirmed!==true||body.confirmation!==confirmation||!Number.isSafeInteger(body.expected_revision)||body.expected_revision<1||body.expected_revision>1000||!hex(body.expected_source_head,40)||!hex(body.expected_source_review,64)))fail(400);
+ const {oid:h,name}=await head(env,fetcher);
+ if(write&&body.expected_source_head!==h)fail(409);
+ const prefix='pipeline-runs/'+pipeline+'/'+run;
+ const r=(await graph(env,fetcher,'PipelineDeleteSource',DELETE_SOURCE,{head:h,root:h+':pipeline-runs',kind:h+':pipeline-runs/'+pipeline,scope:h+':'+prefix,reports:h+':'+prefix+'/reports',state:h+':'+prefix+'/state.json'})).repository;
+ if(!repoOk(r)||r.source?.oid!==h)fail(503);
+ if(r.scope===null&&r.state===null)fail(write?409:404);
+ const [root,runRoot,kind,scope]=await Promise.all([checkedTree(r.source.tree),checkedTree(r.root),checkedTree(r.kind),checkedTree(r.scope,2)]);
+ exactTreeChild(root,'pipeline-runs',runRoot);exactTreeChild(runRoot,pipeline,kind);exactTreeChild(kind,run,scope);
+ if(!r.state)fail(503);
+ exactTreeChild(scope,'state.json',r.state,'blob',33188);
+ const raw=await blob(r.state),state=await checkState(uniqueJSON(raw),pipeline,run);
+ if(write&&state.revision!==body.expected_revision)fail(409);
+ // Generic workflows have no autonomous dispatch. A canonical claimed step
+ // is the authoritative in-flight marker and must be released/recovered
+ // separately before an explicitly confirmed cancellation is permitted.
+ if(Object.values(state.steps).some(v=>v.state==='claimed'))fail(409);
+ const done=Object.entries(state.steps).filter(([,v])=>v.state==='done').map(([id])=>id);
+ const files=[{path:prefix+'/state.json',oid:r.state.oid}];
+ if(done.length){
+  const reports=await checkedTree(r.reports,24);
+  if(scope.entries.length!==2||reports.entries.length!==done.length)fail(503);
+  exactTreeChild(scope,'reports',reports);
+  const evidence=await verifyEvidence(env,fetcher,h,prefix,state);
+  for(const id of done){
+   const entry=reports.entries.find(e=>e.name===id+'.md'),text=evidence.get(id);
+   if(!entry||entry.type!=='blob'||entry.mode!==33188||typeof text!=='string'||await hash('blob '+enc.encode(text).length+'\0'+text,'SHA-1')!==entry.oid)fail(503);
+   files.push({path:prefix+'/reports/'+id+'.md',oid:entry.oid});
+  }
+ }else if(scope.entries.length!==1||r.reports!==null)fail(503);
+ if(files.length>DELETE_FILE_LIMIT)fail(503);
+ await creationSettled(env,state);
+ // Rehash only the three ancestor trees after removing the exact run
+ // directory. Each original tree was checked cryptographically against
+ // its immutable oid. The expected root therefore binds ALL siblings,
+ // not merely the absence of the named run after the write.
+ const afterKind=await replaceTreeChild(kind,run,scope,null);
+ const afterRoot=await replaceTreeChild(runRoot,pipeline,kind,afterKind);
+ const expectedTree=await replaceTreeChild(root,'pipeline-runs',runRoot,afterRoot);
+ if(!expectedTree)fail(503);
+ files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+ const instance=state.creation_instance??null,stateDigest=await hash(raw);
+ const review=await hash(canonical({schema:1,scope:auth.deletionScope,pipeline,run,revision:state.revision,source_head:h,instance,state_sha256:stateDigest,files,resulting_tree:expectedTree}));
+ if((await head(env,fetcher)).oid!==h)fail(409);
+ if(!await auth.recheck(true))fail(403);
+ if(!write){await assertRunIdWritable(env,pipeline,run);return {pipeline,run,revision:state.revision,source_head:h,source_review:review,file_count:files.length,confirmation,eligible:true}}
+ if(body.expected_source_review!==review)fail(409);
+ const receipt={pipeline,run,head:h,revision:state.revision,instance,stateDigest,review};let token;
+ try{token=await reserveDeletion(env,auth,receipt)}catch(e){if(e instanceof Issue)throw e;throw new DeletionReserved()}
+ // The ID is now permanently guarded, including for revision-only old
+ // clients. Git and D1 cannot share a transaction. Any result after this
+ // point that cannot be proved leaves the guard pending, never unlocks or
+ // retries; even a competing HEAD update requires explicit reconciliation.
+ try{
+  const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:'Delete confirmed manual pipeline run'},fileChanges:{deletions:files.map(({path})=>({path}))}}},true)).createCommitOnBranch?.commit;
+  if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
+  const verified=(await graph(env,fetcher,'PipelineDeleteVerify',DELETE_VERIFY,{commit:c.oid,scope:c.oid+':'+prefix})).repository;
+  if(!repoOk(verified)||verified.commit?.oid!==c.oid||verified.commit.parents?.nodes?.length!==1||verified.commit.parents.nodes[0].oid!==h||verified.commit.tree?.oid!==expectedTree||verified.removed!==null)fail(503);
+  // Record the verified immutable receipt even if access changes or main
+  // advances before the response. It does not authorize another mutation.
+  await finalizeDeletion(env,receipt,token,c.oid);
+  if((await head(env,fetcher)).oid!==c.oid)fail(503);
+  if(!await auth.recheck(true))fail(403);
+  return {pipeline,run,revision:state.revision,publication:'deleted',source_head:c.oid,execution_authorized:false};
+ }catch(e){
+  if(e instanceof Issue&&e.status===403)throw e;
+  throw new DeletionReserved();
+ }
+}
 export async function universalPipelines(env,path,method,body,auth,fetcher=fetch){
  try{
   const write=method==='POST';if(!['GET','POST'].includes(method)||typeof auth?.recheck!=='function'||!await auth.recheck(write))fail(403);
   if(path==='/api/pipelines'&&method==='GET'){const v=await list(env,fetcher);if(!await auth.recheck(false))fail(403);return json(v)}
-  const [pipeline,run,view,reportStep]=pathParts(path);if(write&&view)fail(404);
+  const [pipeline,run,view,reportStep]=pathParts(path);if(view==='deletion')return json(await deletionPlan(env,fetcher,pipeline,run,auth,body,write));if(write&&view)fail(404);
+  if(write)await assertRunIdWritable(env,pipeline,run);
   const {oid:h,name}=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
   if(!write){
    if(!state)fail(404);if(reportStep&&state.steps[reportStep]?.state!=='done')fail(404);
@@ -250,12 +437,17 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
   }
   const additions=[{path:prefix+'/state.json',contents:to64(stateText)}];
   if(q.report)additions.push({path:prefix+'/'+q.report.path,contents:to64(q.report.text)});
+  // A deletion reservation may have appeared while earlier source or
+  // creator checks awaited D1/GitHub. Recheck it before the canonical CAS;
+  // if the two requests still race, only one exact parent can commit.
+  await assertRunIdWritable(env,pipeline,run);
+  if(!await auth.recheck(true))fail(403);
   const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
   if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
   const verify=(await graph(env,fetcher,'PipelineVerify',VERIFY,{commit:c.oid,state:c.oid+':'+prefix+'/state.json',report:c.oid+':'+prefix+'/'+(q.report?.path||'state.json')})).repository;
   if(!repoOk(verify)||verify.commit?.oid!==c.oid||verify.commit.parents?.nodes?.length!==1||verify.commit.parents.nodes[0].oid!==h||await blob(verify.state)!==stateText||q.report&&await blob(verify.report,65536)!==q.report.text)fail(503);
   if(creatorReceipt&&!await finalizeRunCreator(env.WORKFLOW_DB,creatorReceipt,c.oid))fail(503);
   if(!await auth.recheck(true))fail(403);return json({state:q.state,publication:'committed',source_head:c.oid,execution_authorized:false});
- }catch(e){const s=e instanceof Issue?e.status:503;return json({error:s===409?'Exact state changed or action unavailable; refresh.':s===403?'Access denied.':s===404?'Pipeline or run not found.':s===400?'Invalid pipeline action.':'Pipeline unavailable or write outcome unconfirmed; refresh before retry.'},s)}
+ }catch(e){const s=e instanceof Issue?e.status:503;return json({error:e instanceof DeletionReserved?'Deletion or reservation outcome unconfirmed. Run ID may be reserved; reconciliation required, do not retry.':e instanceof RetiredRun?'Run ID retired or deletion pending. Use a new run ID; pending deletion requires reconciliation.':s===409?'Exact state changed or action unavailable; refresh.':s===403?'Access denied.':s===404?'Pipeline or run not found.':s===400?'Invalid pipeline action.':'Pipeline unavailable or write outcome unconfirmed; refresh before retry.'},s)}
 }
 

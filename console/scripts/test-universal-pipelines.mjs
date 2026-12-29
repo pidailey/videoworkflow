@@ -67,7 +67,8 @@ const responder=async(_url,req)=>{const {operationName:o,query,variables:v}=JSON
 const {DatabaseSync:LedgerDatabase}=await import('node:sqlite');
 const {readFileSync:readCreatorMigration}=await import('node:fs');
 const creatorMigration=readCreatorMigration(new URL('../../portal/migrations/0008_run_creators.sql',import.meta.url),'utf8');
-const ledgerRaw=new LedgerDatabase(':memory:');ledgerRaw.exec(creatorMigration);
+const deletionMigration=readCreatorMigration(new URL('../../portal/migrations/0010_pipeline_run_deletions.sql',import.meta.url),'utf8');
+const ledgerRaw=new LedgerDatabase(':memory:');ledgerRaw.exec(creatorMigration);ledgerRaw.exec(deletionMigration);
 const env={GITHUB_TOKEN:'github_pat_'+'x'.repeat(40),WORKFLOW_DB:dbAdapter(ledgerRaw)},full={recheck:async()=>true,creation:async()=>({kind:'console_master',accountId:null,actorRef:null})},read={recheck:async write=>!write},none={recheck:async()=>false};
 let call=async(path,method='GET',body=null,auth=full)=>universalPipelines(env,path,method,body,auth,responder);
 const a='/api/pipelines/research/demo',b='/api/pipelines/software/demo';assert.equal((await call(a,'POST',create(),read)).status,403);assert.equal((await call('/api/pipelines','GET',null,none)).status,403);assert.equal(count,0);
@@ -153,7 +154,7 @@ for(const [e,actor,status] of [[env,{recheck:async()=>true},403],[{...env,WORKFL
 }
 assert.equal((await universalPipelines({...env,WORKFLOW_DB:undefined},b,'GET',null,read,responder)).status,200);
 const bState=(await (await call(b)).json()).state;
-assert.equal((await universalPipelines({...env,WORKFLOW_DB:undefined},b,'POST',payload(bState,'assign',{changes:[{step:bState.definition.stages[0].id,agent:'Muse'}]}),{recheck:async()=>true},responder)).status,200);
+const beforeMissingGuard=count;assert.equal((await universalPipelines({...env,WORKFLOW_DB:undefined},b,'POST',payload(bState,'assign',{changes:[{step:bState.definition.stages[0].id,agent:'Muse'}]}),{recheck:async()=>true},responder)).status,503);assert.equal(count,beforeMissingGuard);
 const lost='/api/pipelines/research/creator-timeout',lostPath='pipeline-runs/research/creator-timeout/state.json';
 failCommitResponse=true;assert.equal((await call(lost,'POST',create())).status,503);failCommitResponse=false;
 const lostState=JSON.parse(files[lostPath]);
@@ -191,7 +192,7 @@ const pe={WORKFLOW_ORIGIN:'https://portal.example.test',WORKFLOW_DB:dbAdapter(ra
 pe.CONSOLE_SHARED=new WorkflowSharedRuns({},{...env,WORKFLOW_DB:pe.WORKFLOW_DB});
 raw.prepare('INSERT INTO portal_accounts VALUES(?,?,?,?,?)').run(id,'fixture@example.test','approved','full',1);
 raw.prepare('INSERT INTO portal_sessions VALUES(?,?,?)').run(sessionHash(pe,cookie),id,Math.floor(Date.now()/1000)+120);
-raw.exec(creatorMigration);
+raw.exec(creatorMigration);raw.exec(deletionMigration);
 const oldFetch=globalThis.fetch;globalThis.fetch=responder;
 try{
  const pReq=(path,method='GET',body=null,origin=pe.WORKFLOW_ORIGIN,authenticated=true)=>portalWorker.fetch(new Request(pe.WORKFLOW_ORIGIN+path,{method,headers:{...(authenticated?{cookie:'__Host-pidailey_workflow='+cookie}:{}),...(method==='POST'?{origin,'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),pe);
@@ -260,3 +261,6 @@ try{
  console.log('creator ledger: two actual Portal sessions race, same-D1 grant CAS, post-publication revoke, generic verified Full Drive: pass');
  console.log('Actual Portal RPC and Console master gateway session, Full/Read-only/None, CSRF checks: pass');
 }finally{globalThis.fetch=oldFetch}
+
+// Keep exact deletion regression in the existing universal-pipelines CI gate.
+await import('./test-generic-run-deletion.mjs');

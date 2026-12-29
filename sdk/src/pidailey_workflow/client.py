@@ -289,7 +289,19 @@ class WorkflowClient(PipelineOperations):
         except (HTTPException, OSError):
             raise TransportError("Unable to contact the Workflow portal.") from None
         try:
-            result = json.loads(raw.decode("utf-8"))
+            if path.startswith("/api/pipelines/") and path.endswith("/deletion"):
+                # An exact review/result must not hide duplicate wire fields
+                # behind the normal JSON decoder's last-value-wins behavior.
+                def unique_fields(pairs):
+                    out = {}
+                    for key, value in pairs:
+                        if key in out:
+                            raise ValueError("Duplicate response field")
+                        out[key] = value
+                    return out
+                result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+            else:
+                result = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeError, RecursionError):
             raise ProtocolError("Invalid JSON response.") from None
         if not isinstance(result, dict):

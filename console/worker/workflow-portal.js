@@ -67,7 +67,12 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
  async pipelineRequest(path,method,body,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{error:'Access denied.'}};
   const recheck=async write=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id,a.access FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id&&(write?a.access==='full':['full','read_only'].includes(a.access))};
-  const r=await universalPipelines(this.env,path,method,body,{recheck,creation:()=>portalCreationPrincipal(auth)});return {status:r.status,body:await r.json()}
+  // Destructive run review/commit belongs only to this named Portal RPC.
+  // Bind its digest to the verified account, grant revision and hashed
+  // session. Ordinary Console callers never obtain this private scope.
+  const deletionScope=typeof path==='string'&&path.endsWith('/deletion')?
+   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['pipeline-delete-v1',auth.id,auth.revision,auth.sessionHash])))),x=>x.toString(16).padStart(2,'0')).join(''):undefined;
+  const r=await universalPipelines(this.env,path,method,body,{recheck,creation:()=>portalCreationPrincipal(auth),deletionScope,deletionPrincipal:deletionScope?{accountId:auth.id,revision:auth.revision,sessionHash:auth.sessionHash}:undefined});return {status:r.status,body:await r.json()}
  }
  // Named private RPC, independent authentication and exact source checks.
  async creatorAvatar(path,search,auth){
