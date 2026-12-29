@@ -222,6 +222,8 @@ body{background:var(--bg);color:var(--text)}
 
 }
 
+/* A translated incoming view must not extend the document horizontally. */
+html{overflow-x:clip}
 /* Restrained interaction motion: transitions never delay authorization or controls. */
 @media(prefers-reduced-motion:no-preference){
  :root{--console-motion-fast:130ms;--console-motion-press:80ms;--console-motion-ease:cubic-bezier(.22,.8,.24,1)}

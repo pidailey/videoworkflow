@@ -1,11 +1,9 @@
 """Command-line interface for the Pidailey Workflow Python package."""
 
 import argparse
-import getpass
 import os
 import shlex
 import sys
-import warnings
 
 from .client import WorkflowClient
 from .auth_token import normalized_token, read_auth_file
@@ -93,29 +91,8 @@ def _tty_input():
         return False
 
 
-class _SecureInputUnavailable(WorkflowError):
-    pass
-
-
-def _secret(prompt):
-    # Explicit redirected input remains supported for existing scripts. The
-    # hidden-input path must never fall back to an echoing prompt.
-    if not _tty_input():
-        return input(prompt)
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            return getpass.getpass(prompt)
-    except (getpass.GetPassWarning, OSError):
-        raise _SecureInputUnavailable() from None
-
-
-def _visible_credential(prompt, hide_flag):
-    """Visible entry, without retaining the credential in CLI history."""
-    hide = bool(hide_flag) and os.environ.get(hide_flag, "").strip().lower() in (
-        "1", "true", "yes", "on")
-    if hide:
-        return _secret(prompt)
+def _visible_credential(prompt):
+    """Visible private-terminal entry, without retaining CLI readline history."""
     # Python input can add the line to GNU readline history if loaded.
     # Remove any history entries created by this specific prompt.
     history = sys.modules.get("readline")
@@ -138,17 +115,14 @@ def _visible_credential(prompt, hide_flag):
 
 
 def _verification_code():
-    return _visible_credential("CODE: ", "PIDAILEY_HIDE_CODE")
+    return _visible_credential("CODE: ")
 
 
 def _authenticate(client, *, written=False):
     if written:
-        # Do not fall back to an echoing terminal for the written secret.
-        if not _tty_input():
-            raise _SecureInputUnavailable()
-        key = normalized_token(_secret("Auth token: "))
+        key = normalized_token(_visible_credential("Auth Token: "))
     else:
-        path = _visible_credential("Auth token (drag auth.subhajitkey here or enter its path): ", "")
+        path = _visible_credential("Auth Key: ")
         try:
             key = read_auth_file(path)
         finally:
@@ -178,9 +152,7 @@ def _json(value):
 
 
 def _report_error(exc):
-    if isinstance(exc, _SecureInputUnavailable):
-        message = "Hidden input unavailable. Use a private compatible terminal."
-    elif isinstance(exc, InvalidCredentialsError):
+    if isinstance(exc, InvalidCredentialsError):
         message = ("Auth token was not accepted. Check the registered auth.subhajitkey file."
                    if terminal_ui.is_interactive(sys.stderr) else exc.code)
     elif isinstance(exc, InvalidVerificationCodeError):

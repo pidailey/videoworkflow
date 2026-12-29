@@ -58,6 +58,9 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  });
  await page.goto('http://localhost:9876/');
  await page.locator('#workspace').waitFor({state:'visible'});
+ const glyph=await page.locator('.workflow-start-icon').evaluate(el=>({width:el.offsetWidth,height:el.offsetHeight,svg:el.firstElementChild.getBoundingClientRect().width}));
+ assert.equal(glyph.width,34,'landing icon slot width unchanged');assert.equal(glyph.height,34,'landing icon slot height unchanged');assert(glyph.svg<34&&glyph.svg>28,'landing glyph slightly smaller');
+ assert.equal(await page.locator('.intro').isVisible(),false,'intro cannot obscure authorized page');
  async function chooseFramework(id){await page.evaluate(id=>{document.getElementById('workflow-select-toggle').click();document.querySelector('#workflow-select-options [data-workflow="'+id+'"]').click()},id);await page.locator('#workflow-select-panel').waitFor({state:'hidden'});}
  async function chooseTab(tab,id){
   if(width<761){await page.evaluate(()=>document.getElementById('menu').click());}
@@ -78,7 +81,24 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
    if(tab==='quality'&&def.stages.length>=3){const report=page.getByRole('button',{name:'View verified report',exact:true}).first();if(await report.count()){await report.evaluate(e=>e.click());await page.locator('pre').waitFor();await bounds(def.id+' quality report');}}
   }
  }
- await chooseFramework('video');await page.locator('.card-runs').waitFor();await bounds('Video native Runs');if(screenshotDir)await page.screenshot({path:join(screenshotDir,'video-'+width+'.png'),fullPage:true});
+ await chooseFramework('video');await page.locator('.card-runs').waitFor();await bounds('Video native Runs');
+ const search=page.locator('.filter-bar .search input[aria-label="Search runs"]');
+ await search.waitFor();
+ const searchGap=await search.evaluate(el=>{const field=el.getBoundingClientRect(),icon=el.parentElement.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(el);return field.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft)-icon.right});
+ assert(searchGap>=5,'search icon has a separate text inset: '+searchGap);
+ await search.fill('fixture-video');assert.equal(await search.inputValue(),'fixture-video');await search.fill('');
+ await chooseTab('assignments','video');
+ const labels=await page.locator('select[aria-label="Assignment run"] option').evaluateAll(els=>els.filter(e=>e.value.startsWith('draft-')).map(e=>e.textContent));
+ assert.deepEqual(labels,['Short (Topic)','Short (Reference)','Long (Topic)','Long (Reference)','Clip']);
+ // Animation only on user navigation; reduced motion remains animation free.
+ assert.equal(await page.locator('#workspace-content').evaluate(el=>el.getAnimations().length),0);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ const forward=await page.evaluate(()=>{document.getElementById('nav-runs').click();return document.getElementById('workspace-content').getAnimations().map(a=>a.effect?.getKeyframes()?.[0]?.transform)});
+ assert(forward.includes('translateX(14px)'),JSON.stringify(forward));
+ const backward=await page.evaluate(()=>{document.getElementById('nav-overview').click();return document.getElementById('workspace-content').getAnimations().map(a=>a.effect?.getKeyframes()?.[0]?.transform)});
+ assert(backward.includes('translateX(-14px)'),JSON.stringify(backward));
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await chooseTab('runs','video');await bounds('Video native Runs after transition');if(screenshotDir)await page.screenshot({path:join(screenshotDir,'video-'+width+'.png'),fullPage:true});
  for(const tab of ['handoffs','recovery','quality','review','analytics']){await chooseTab(tab,'video');await bounds('Video '+tab);}
  if(width<761){for(const view of ['account','users','resources']){await page.evaluate(view=>{document.getElementById('menu').click();const e=document.querySelector('.nav-item[data-view='+view+']');if(!e)throw Error('Missing global view '+view);e.click()},view);if(view==='users')await page.getByText('fixture_long_email_address_abcdefghijabcdefghij@example.invalid',{exact:true}).waitFor();if(view==='resources')await page.getByText('D1 storage',{exact:true}).waitFor();await bounds('Global '+view);if(screenshotDir)await page.screenshot({path:join(screenshotDir,view+'-'+width+'.png'),fullPage:true});}}
  await page.close();

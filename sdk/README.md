@@ -33,7 +33,7 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.5.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
@@ -95,9 +95,10 @@ On first sign-in, drag the registered `auth.subhajitkey` file onto the
 terminal prompt (or enter its path). The file name and token format are checked
 locally; the server verifies the token and sends a six-digit code to its
 registered address. Enter the code to complete authentication. A newly registered exact connected Drive account gets Full access automatically after private key provisioning and verification; existing owner-set roles or revocations remain authoritative. No routine acceptance is needed. Use a private
-terminal; codes are visible by default. Set `PIDAILEY_HIDE_CODE=1` to hide them
-on compatible terminals. Authentication shows animated status, and redirected
-file-path/code input is supported without animation. Unrecognized tokens
+terminal: the `Auth Key` file path, `Auth Token` with `pidailey login written_key`,
+and `CODE` entries are visible while typing or pasting. Avoid screen sharing or
+terminal recording; never pass credentials as command arguments. Authentication
+shows animated status; redirected input works without animation. Unrecognized tokens
 return `INVALID_CREDENTIALS` without identifying an account. The SDK never saves
 the token, proof or code. After verified sign-in it
 can remember only the current HTTPS session in Windows Credential Locker,

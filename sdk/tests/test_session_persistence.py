@@ -58,11 +58,8 @@ class PersistentCLI(unittest.TestCase):
 
     def call(self, args, *responses, tty=True, input_values=(), secret_values=(), store=True):
         if tty and secret_values:
-            visible, hidden = [], []
-            for value, flag in zip(secret_values[1:], ("PIDAILEY_HIDE_CODE",)):
-                (hidden if os.environ.get(flag) == "1" else visible).append(value)
-            input_values = [*input_values, *visible]
-            secret_values = hidden
+            input_values = [*input_values, *secret_values[1:]]
+            secret_values = []
         opener = MockOpener(*responses)
         client = WorkflowClient(_opener=opener)
         out, err = io.StringIO(), io.StringIO()
@@ -85,7 +82,7 @@ class PersistentCLI(unittest.TestCase):
                           input_values=[EMAIL], secret_values=[TOKEN, OTP])
         self.assertEqual(first[0], 0)
         self.assertEqual(first[3], ["/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace"])
-        self.assertEqual([call.args[0] for call in first[4].call_args_list], ["Auth token (drag auth.subhajitkey here or enter its path): ", "CODE: "])
+        self.assertEqual([call.args[0] for call in first[4].call_args_list], ["Auth Key: ", "CODE: "])
         first[5].assert_not_called()
         saved = self.store.load()
         self.assertEqual(saved.token, SESSION)
@@ -259,10 +256,10 @@ class StorageBoundary(unittest.TestCase):
             return entries[-1]
         with patch.dict(sys.modules, {"readline":history}), \
                 patch("builtins.input", echo):
-            self.assertEqual(cli._visible_credential("Auth token: ", ""), "/private/auth.subhajitkey")
+            self.assertEqual(cli._visible_credential("Auth Key: "), "/private/auth.subhajitkey")
         self.assertEqual(entries, ["existing command"])
 
-    def test_visible_code_and_optional_hidden_code(self):
+    def test_visible_code_even_with_old_hide_flag(self):
         from unittest.mock import Mock
         history = Mock()
         entries = ["existing command"]
@@ -272,29 +269,13 @@ class StorageBoundary(unittest.TestCase):
             self.assertEqual(prompt, "CODE: ")
             entries.append(OTP)
             return OTP
-        with patch.dict(sys.modules, {"readline":history}), \
-                patch.dict(os.environ, {"PIDAILEY_HIDE_CODE":""}), \
-                patch("builtins.input", echo), patch("getpass.getpass") as hidden:
-            self.assertEqual(cli._verification_code(), OTP)
-            hidden.assert_not_called()
-            self.assertEqual(entries, ["existing command"])
-        with patch.dict(os.environ, {"PIDAILEY_HIDE_CODE":"1"}), \
-                patch.object(cli, "_tty_input", return_value=True), \
-                patch("builtins.input") as visible, patch("getpass.getpass", return_value=OTP) as hidden:
-            self.assertEqual(cli._verification_code(), OTP)
-            visible.assert_not_called()
-            hidden.assert_called_once_with("CODE: ")
-
-    def test_tty_secret_never_echoes_on_getpass_fallback(self):
-        import warnings
-        from getpass import GetPassWarning
-        def fallback(*args, **kw):
-            warnings.warn("echo is unsafe", GetPassWarning)
-            raise AssertionError("must never reach echo fallback")
-        with patch.object(cli, "_tty_input", return_value=True), patch("getpass.getpass", fallback), patch("builtins.input") as echoed:
-            with self.assertRaises(cli._SecureInputUnavailable):
-                cli._secret("Password: ")
-            echoed.assert_not_called()
+        for flag in ("", "1"):
+            with patch.dict(sys.modules, {"readline":history}), \
+                    patch.dict(os.environ, {"PIDAILEY_HIDE_CODE":flag}), \
+                    patch("builtins.input", echo), patch("getpass.getpass") as hidden:
+                self.assertEqual(cli._verification_code(), OTP)
+                hidden.assert_not_called()
+                self.assertEqual(entries, ["existing command"])
 
 
 if __name__ == "__main__":

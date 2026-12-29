@@ -293,7 +293,7 @@ class CLITests(unittest.TestCase):
                 patch.object(sys, "stdin", inp), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["workspace"])
         self.assertEqual(rc, 0)
-        self.assertIn("Auth token (drag auth.subhajitkey here or enter its path): ", out.getvalue())
+        self.assertIn("Auth Key: ", out.getvalue())
         self.assertIn("CODE: ", out.getvalue())
         self.assertNotIn(TOKEN, out.getvalue() + err.getvalue())
         self.assertNotIn(OTP, out.getvalue() + err.getvalue())
@@ -338,7 +338,7 @@ class CLITests(unittest.TestCase):
         client.workspace.return_value = APPROVED
         rc, out, err, _, prompt = self.invoke(["workspace"], client, [EMAIL], [TOKEN, OTP])
         self.assertEqual(rc, 0)
-        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Auth token (drag auth.subhajitkey here or enter its path): ", "CODE: "])
+        self.assertEqual([call.args[0] for call in prompt.call_args_list], ["Auth Key: ", "CODE: "])
         for removed in ("Password entered", "Requesting email", "Check your mail inbox", "Code entered"):
             self.assertNotIn(removed, out)
         self.assertNotIn(TOKEN, out + err)
