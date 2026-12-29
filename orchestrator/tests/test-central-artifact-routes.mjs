@@ -8,7 +8,7 @@ import {createWorker} from '../worker/index.js';
 import {AUDIENCE} from '../worker/auth.js';
 
 const sql=new DatabaseSync(':memory:');
-for(const name of ['0001_orchestration.sql','0002_collaboration.sql','0005_central_artifact_scope.sql','0006_native_artifact_upload.sql'])sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+for(const name of ['0001_orchestration.sql','0002_collaboration.sql','0005_central_artifact_scope.sql','0006_native_artifact_upload.sql','0008_relay_artifact_transport.sql'])sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
 const db={prepare(query){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>sql.prepare(query).get(...params)??null,all:async()=>({results:sql.prepare(query).all(...params)}),run:async()=>({meta:{changes:Number(sql.prepare(query).run(...params).changes)}}),_exec(){const q=sql.prepare(query);if(/\bRETURNING\b/i.test(query)||/^SELECT\b/i.test(query)){const results=q.all(...params);return {results,meta:{changes:results.length}}}return {meta:{changes:Number(q.run(...params).changes)}}}});return make()},async batch(stmts){sql.exec('BEGIN');try{const result=stmts.map(s=>s._exec());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
 const sha=x=>createHash('sha256').update(x).digest('hex');
 let tick=1000,rev=0,instance='1'.repeat(32),active=true,calls=0,afterSeal=async()=>{},badRead=false;
@@ -105,6 +105,82 @@ nr=await call('POST',privatePath+'/finalize');assert.equal(nr.status,200);assert
 let lost={...nativeMeta,kind:'temporary',filename:'lost.mp4',public_safe:false};nativeLostStart=true;assert.notEqual((await call('POST','/native-uploads',lost)).status,201);
 const n2=nativeCalls;nr=await call('POST','/native-uploads',lost);assert.equal(nr.status,201);assert.equal((await nr.json()).status,'starting');assert.equal(nativeCalls,n2);nativeLostStart=false;
 assert.equal(sql.prepare("SELECT count(*) n FROM orch_native_uploads WHERE status='starting' AND receipt IS NULL AND file_id IS NOT NULL").get().n,1);
+// Private relay fixture uses the same lease and shared quota, but never
+// sends staging credentials or buffers the caller's stream in the broker.
+let relaySeq=0,stageCalls=0,commitCalls=0,inspectCalls=0,stageLost=false,commitLost=false,stageRace=()=>{},commitRace=()=>{},relayTTL=3600000;
+const relayObjects=new Map();
+nativeProvider.serverStorageRelay=async(scope,verb,args,stream)=>{
+ assert.deepEqual(scope,{pipeline:'video',run:'demo',creation_instance:instance});assert.equal(args.expectedIdentity,storage_identity);
+ if(verb==='reserve'){assert.equal(args.publicSafe,false);return {identity:storage_identity,fileId:'relay-'+(++relaySeq)}}
+ if(verb==='stage'){
+  stageCalls++;assert(stream instanceof ReadableStream);assert.equal(args.publicSafe,false);
+  const data=new Uint8Array(await new Response(stream).arrayBuffer()); // synthetic fixture only
+  if(data.byteLength!==args.size||sha(data)!==args.sha256||createHash('md5').update(data).digest('hex')!==args.md5)throw Error('invalid bytes');
+  const receipt='b'.repeat(50)+'.'+args.fileId;
+  relayObjects.set(receipt,{a:args,ready:false});await stageRace();
+  if(stageLost)throw Error('stage response lost');
+  return {identity:storage_identity,fileId:args.fileId,receipt,expiresAt:tick*1000+relayTTL};
+ }
+ assert.equal(stream,undefined);const x=relayObjects.get(args.receipt);assert(x);
+ if(verb==='commit'){commitCalls++;assert(!x.ready);x.ready=true;await commitRace();if(commitLost)throw Error('commit response lost')}
+ else{assert.equal(verb,'inspect');inspectCalls++}
+ return {identity:storage_identity,folderId:x.a.folderId,fileId:x.a.fileId,state:x.ready?'ready':'missing',size:x.a.size,sha256:x.a.sha256};
+};
+env.CENTRAL_RELAY_UPLOAD_MODE='enabled';
+const relayMeta={...nativeMeta,filename:'relay.mp4',public_safe:false};
+const relayHeader={'content-length':String(large.length)};
+assert.equal((await call('POST','/relay-uploads',relayMeta,{useEnv:{...env,CENTRAL_RELAY_UPLOAD_MODE:undefined}})).status,503);
+assert.equal((await call('POST','/relay-uploads',relayMeta,{who:owner})).status,403);
+assert.equal((await call('POST','/relay-uploads',relayMeta,{leaseEpoch:lease.lease_epoch+1})).status,403);
+assert.equal((await call('POST','/relay-uploads',{...relayMeta,public_safe:true})).status,400);
+assert.equal((await call('POST','/relay-uploads',{...relayMeta,size_bytes:32*1048576+1})).status,400);
+availableBytes=large.length; // unresolved native upload consumes this budget
+assert.notEqual((await call('POST','/relay-uploads',relayMeta)).status,201);
+availableBytes=2*1024*1024*1024;
+let rr=await call('POST','/relay-uploads',relayMeta);assert.equal(rr.status,201);
+let rs=await rr.json(),rp='/relay-uploads/'+rs.upload_id;
+assert.equal(rs.status,'reserved');assert.equal(rs.transport,'relay');assert(!('receipt' in rs)&&!('file_id' in rs)&&!('view_url' in rs));
+assert.equal((await call('POST','/relay-uploads',relayMeta)).status,201);assert.equal(relaySeq,1);
+assert.notEqual((await call('GET','/native-uploads/'+rs.upload_id)).status,200);
+assert.notEqual((await call('GET','/relay-uploads/'+ns.upload_id)).status,200);
+assert.notEqual((await call('POST',rp+'/finalize')).status,200);
+assert.notEqual((await call('PUT',rp+'/content',large)).status,200);
+assert.notEqual((await call('PUT',rp+'/content',large,{headers:{'content-length':'01'}})).status,200);
+assert.notEqual((await call('PUT',rp+'/content',large,{headers:{...relayHeader,'content-encoding':'gzip'}})).status,200);
+assert.notEqual((await call('PUT',rp+'/content',large,{headers:{'content-length':String(large.length-1)}})).status,200);
+assert.equal(stageCalls,0);
+rr=await call('PUT',rp+'/content',large,{headers:relayHeader});assert.equal(rr.status,200);rs=await rr.json();assert.equal(rs.status,'staged');assert.equal(rs.offset,large.length);
+assert(!('receipt' in rs)&&!('file_id' in rs));assert.equal(commitCalls,0);
+assert.notEqual((await call('PUT',rp+'/content',large,{headers:relayHeader})).status,200);assert.equal(stageCalls,1);
+instance='2'.repeat(32);assert.notEqual((await call('POST',rp+'/finalize')).status,200);instance='1'.repeat(32);
+commitLost=true;assert.notEqual((await call('POST',rp+'/finalize')).status,200);commitLost=false;
+assert.equal(commitCalls,1);assert.equal((await (await call('GET',rp)).json()).status,'committing');
+rr=await call('POST',rp+'/finalize');assert.equal(rr.status,200);rs=await rr.json();
+assert.equal(rs.status,'ready');assert.equal(commitCalls,1);assert.equal(inspectCalls,1);assert(!('view_url' in rs)&&!('receipt' in rs));
+assert.equal(sql.prepare('SELECT receipt FROM orch_native_uploads WHERE upload_id=?').get(rs.upload_id).receipt,null);
+assert.throws(()=>sql.prepare("UPDATE orch_native_uploads SET transport='native' WHERE upload_id=?").run(rs.upload_id),/immutable/);
+assert.equal((await call('POST',rp+'/finalize')).status,200);assert.equal(commitCalls,1);assert.equal(inspectCalls,1);
+const relayBegin=async filename=>{const r=await call('POST','/relay-uploads',{...relayMeta,filename});assert.equal(r.status,201);return '/relay-uploads/'+(await r.json()).upload_id};
+const badPath=await relayBegin('bad.mp4');
+assert.notEqual((await call('PUT',badPath+'/content',altered,{headers:relayHeader})).status,200);
+assert.notEqual((await call('PUT',badPath+'/content',large,{headers:relayHeader})).status,200);
+assert.notEqual((await call('POST',badPath+'/finalize')).status,200);
+const lostPath=await relayBegin('lost-stage.mp4');stageLost=true;
+assert.notEqual((await call('PUT',lostPath+'/content',large,{headers:relayHeader})).status,200);stageLost=false;
+assert.notEqual((await call('PUT',lostPath+'/content',large,{headers:relayHeader})).status,200);
+const revokePath=await relayBegin('revoked-stage.mp4');stageRace=()=>{active=false};
+assert.notEqual((await call('PUT',revokePath+'/content',large,{headers:relayHeader})).status,200);active=true;stageRace=()=>{};
+assert.notEqual((await call('POST',revokePath+'/finalize')).status,200);
+const revokedCommitPath=await relayBegin('revoked-commit.mp4');assert.equal((await call('PUT',revokedCommitPath+'/content',large,{headers:relayHeader})).status,200);
+commitRace=()=>{active=false};assert.notEqual((await call('POST',revokedCommitPath+'/finalize')).status,200);active=true;commitRace=()=>{};
+assert.equal((await (await call('GET',revokedCommitPath)).json()).status,'committing');assert.equal(commitCalls,2);
+assert.equal((await call('POST',revokedCommitPath+'/finalize')).status,200);assert.equal(commitCalls,2);assert.equal(inspectCalls,2);
+const expiryPath=await relayBegin('expired-stage.mp4');relayTTL=1000;assert.equal((await call('PUT',expiryPath+'/content',large,{headers:relayHeader})).status,200);tick+=2;
+assert.notEqual((await call('POST',expiryPath+'/finalize')).status,200);assert.equal(commitCalls,2);
+const expCommitPath=await relayBegin('expired-commit.mp4');assert.equal((await call('PUT',expCommitPath+'/content',large,{headers:relayHeader})).status,200);
+commitLost=true;assert.notEqual((await call('POST',expCommitPath+'/finalize')).status,200);commitLost=false;tick+=2;
+assert.equal((await call('POST',expCommitPath+'/finalize')).status,200);assert.equal(commitCalls,3);assert.equal(inspectCalls,3);relayTTL=3600000;
+console.log('PASS bounded private relay: disabled, role/lease/length/hash/scope, shared quota, no credentials/view URL, cross-transport denial, one commit, stage/commit loss, expiry and revocation fences');
 const b2=Uint8Array.of(4),r2=await call('POST','/transfers',{...meta,sha256:sha(b2),size_bytes:1});const id2=(await r2.json()).transfer_id;
 assert.equal((await call('PUT','/transfers/'+id2+'/chunks/0',b2)).status,200);
 afterSeal=async()=>completeJob(db,agent,lease.job_id,{lease_epoch:lease.lease_epoch,lease_token:lease.lease_token,result_digest:sha('result')},tick);

@@ -30,7 +30,7 @@ Use exact existing environment names; never choose a secret by display name. Ser
 | Neon external index (staged) | `NEON_POINTER_DATABASE_URL`, `NEON_POINTER_EXPECTED_HOST`, `NEON_POINTER_DB_NAME`, `NEON_POINTER_DB_ROLE`; one private Portal credential, non-owner writer role `pidailey_pointer_writer`. |
 | D1 / private services | Console `DB`, Portal `WORKFLOW_DB`, orchestration `ORCHESTRATION_DB`; `WORKFLOW_DRIVE_PROVIDER` and `CONSOLE_SHARED` are distinct scoped service bindings. |
 
-Staged storage gates remain independent: `SERVER_DRIVE_STORAGE_ENABLED`, `SERVER_DRIVE_PROFILE_STORAGE_ENABLED`, `SERVER_DRIVE_BOOTSTRAP_ENABLED`, `SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED`, `SERVER_ARTIFACT_RESOLVER_ENABLED`, `CENTRAL_ARTIFACT_MODE`, `CENTRAL_NATIVE_UPLOAD_MODE`, `NEON_POINTERS_ENABLED`. Their exact activation conditions belong in the storage deployment guide, not provider labels. No setup flag implies working transfer, public-link permission or live index writes.
+Staged storage gates remain independent: `SERVER_DRIVE_STORAGE_ENABLED`, `SERVER_DRIVE_PROFILE_STORAGE_ENABLED`, `SERVER_DRIVE_BOOTSTRAP_ENABLED`, `SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED`, `SERVER_ARTIFACT_RESOLVER_ENABLED`, `CENTRAL_ARTIFACT_MODE`, `CENTRAL_NATIVE_UPLOAD_MODE`, `CENTRAL_RELAY_UPLOAD_MODE`, `SERVER_DRIVE_RELAY_PRIVATE_ENABLED`, `NEON_POINTERS_ENABLED`. Their exact activation conditions belong in the storage deployment guide, not provider labels. No setup flag implies working transfer, public-link permission or live index writes.
 
 ## Runs, folders and file references
 

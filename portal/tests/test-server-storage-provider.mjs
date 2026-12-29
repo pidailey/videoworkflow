@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact} from '../worker/server-storage-provider.js';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay} from '../worker/server-storage-provider.js';
 import {createHash} from 'node:crypto';
 const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
 const scope={pipeline:'video',run:'run1',creation_instance:'a'.repeat(32)};
@@ -26,7 +26,7 @@ async function fetcher(url,opts){
   if(session.offset===session.size){const x=session.metadata;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(session.size),sha256Checksum:hash(session.bytes,'sha256'),md5Checksum:hash(session.bytes,'md5')});return new Response('{}',{status:200});}
   return new Response(null,{status:308,headers:{Range:'bytes=0-'+(session.offset-1)}});
  }
- if(['bucket.s3.amazonaws.com',r2Host,otherR2].includes(new URL(url).hostname)){presignedCalls++;const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);assert.equal(opts.headers?.Authorization,undefined);assert.equal(opts.redirect,'error');if(opts.method==='PUT'){if(stageRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});staged.set(key,new Uint8Array(opts.body));return new Response(null,{status:200});}if(downloadRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});return new Response(contents.get(key.split('/').at(-1)));}
+ if(['bucket.s3.amazonaws.com',r2Host,otherR2].includes(new URL(url).hostname)){presignedCalls++;const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);assert.equal(opts.headers?.Authorization,undefined);assert.equal(opts.redirect,'error');if(opts.method==='PUT'){if(stageRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});staged.set(key,opts.body instanceof ReadableStream?new Uint8Array(await new Response(opts.body).arrayBuffer()):new Uint8Array(opts.body));return new Response(null,{status:200});}if(downloadRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});return new Response(contents.get(key.split('/').at(-1)));}
  assert.equal(new URL(url).hostname,'backend.composio.dev');assert.equal(opts.headers['x-api-key'],env.SERVER_DRIVE_COMPOSIO_API_KEY);
  if(url.includes('connected_accounts'))return Response.json({items:[{id:'ca_test',user_id:'server',toolkit:{slug:'googledrive'},auth_config:{id:'ac_test'},account_type:'PRIVATE',status:'ACTIVE'}]});
  if(url.includes('/files/upload/request')){const b=JSON.parse(opts.body);assert.equal(b.tool_slug,'GOOGLEDRIVE_RESUMABLE_UPLOAD');assert.match(b.md5,/^[a-f0-9]{32}$/);const key='stage/'+(++stageSeq);return Response.json({key,type:'new',metadata:{storage_backend:'s3'},new_presigned_url:signed(key)});}
@@ -112,3 +112,27 @@ assert.equal((await artifact('chunk',{receipt,offset:1024*1024,bytes:large.slice
 const finalized=await artifact('finalize',{receipt});assert.equal(finalized.state,'ready');assert.equal(finalized.viewLink,'https://drive.google.com/open?id='+artifactId);assert.equal((await artifact('finalize',{receipt})).viewLink,finalized.viewLink);assert.equal(files.get(layout.videos).shared,false);
 await assert.rejects(()=>artifact('reserve',{...artifactArgs,size:512*1024*1024+1}));await assert.rejects(()=>artifact('reserve',{...artifactArgs,kind:'temporary',containerId:layout.temporary}));
 console.log('Private native resumable transport, strict Location, encrypted receipt, bounded chunks, status resume and exact viewer ACL verified synthetically.');
+// Node fixture models FixedLengthStream; actual Workers RPC/fetch transport
+// must still pass an independently authorized live canary before enabling.
+globalThis.FixedLengthStream=class{constructor(size){let count=0;const t=new TransformStream({transform(v,c){count+=v.byteLength;if(count>size)throw Error('overflow');c.enqueue(v)},flush(){if(count!==size)throw Error('underflow')}});this.readable=t.readable;this.writable=t.writable;}};
+const relay=(verb,more={},stream=null)=>serverStorageRelay(env,scope,verb,{...args,...more},stream,fetcher);
+const relayArgs={...artifactArgs,publicSafe:false},streamOf=(...chunks)=>new ReadableStream({start(c){for(const chunk of chunks)c.enqueue(chunk);c.close();}});
+await assert.rejects(()=>relay('reserve',relayArgs));env.SERVER_DRIVE_RELAY_PRIVATE_ENABLED='1';
+await assert.rejects(()=>relay('reserve',relayArgs));env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;signedHost=r2Host;
+await assert.rejects(()=>relay('reserve',artifactArgs));await assert.rejects(()=>relay('reserve',{...relayArgs,size:32*1024*1024+1}));
+const relayId=(await relay('reserve',relayArgs)).fileId,relayStageArgs={...relayArgs,fileId:relayId},beforeRelay=mutations;
+await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(large.slice(0,-1))));
+await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(large,new Uint8Array(1))));
+await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(new Uint8Array(large.length))));
+await assert.rejects(()=>relay('stage',{...relayStageArgs,md5:'0'.repeat(32)},streamOf(large)));
+signedHost=otherR2;await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(large)));signedHost='bucket.s3.amazonaws.com';await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(large)));signedHost=r2Host;
+stageRedirect=true;await assert.rejects(()=>relay('stage',relayStageArgs,streamOf(large)));stageRedirect=false;
+assert.equal(mutations,beforeRelay);
+const relayReceipt=await relay('stage',relayStageArgs,streamOf(large.slice(0,123),large.slice(123)));assert.equal(relayReceipt.identity,identity.identity);assert.equal(relayReceipt.fileId,relayId);assert.ok(relayReceipt.expiresAt>Date.now()&&relayReceipt.expiresAt<=Date.now()+3600000);assert.ok(!JSON.stringify(relayReceipt).includes('cloudflarestorage.com'));assert.equal(mutations,beforeRelay);
+const ra={receipt:relayReceipt.receipt};assert.equal((await relay('inspect',ra)).state,'missing');
+await assert.rejects(()=>relay('commit',{receipt:receipt}));await assert.rejects(()=>relay('commit',{receipt:ra.receipt.slice(0,-4)+'AAAA'}));
+await assert.rejects(()=>serverStorageRelay(env,{...scope,run:'other'},'commit',{...args,...ra},null,fetcher));
+env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=otherR2;await assert.rejects(()=>relay('commit',ra));env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;
+assert.equal(mutations,beforeRelay);const rel=await relay('commit',ra);assert.equal(rel.state,'ready');assert.equal(rel.fileId,relayId);assert.equal(rel.viewLink,undefined);assert.equal(files.get(relayId).shared,false);assert.equal(mutations,beforeRelay+1);
+assert.deepEqual(await relay('inspect',ra),rel);assert.equal(mutations,beforeRelay+1);
+console.log('Default-off trusted relay exact scope/host, length and two streamed hashes, sealed stage receipt, one private commit and read-only reconciliation verified synthetically.');

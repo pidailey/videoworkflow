@@ -23,6 +23,7 @@ const SAFE_NAME=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
 const ACCOUNT=/^[A-Za-z0-9_-]{22}$/;
 const LAYOUT=['thumbnails','captions','packages','videos','temporary','manifest'];
 const CHUNK=1024*1024,ALIGN=256*1024,MAX_ARTIFACT=512*1024*1024;
+const MAX_RELAY=32*1024*1024;
 const SESSION_TTL=24*60*60*1000;
 const MAX_FREE_BYTES=15_000_000_000;
 const HEADROOM=256*1024*1024;
@@ -236,6 +237,55 @@ function uploadSession(raw){
 function artifactObject(raw,s,args,id){
  if(!LAYOUT.slice(0,-1).includes(args.kind)||typeof args.name!=='string'||!SAFE_NAME.test(args.name)||args.name.includes('..')||args.name==='auth.subhajitkey'||typeof args.mime!=='string'||!MIME.test(args.mime)||!Number.isSafeInteger(args.size)||args.size<1||args.size>MAX_ARTIFACT||typeof args.sha256!=='string'||!SHA.test(args.sha256)||typeof args.md5!=='string'||!MD5.test(args.md5)||typeof args.publicSafe!=='boolean'||args.kind==='temporary'&&args.publicSafe)throw denied();
  return {id,parent:args.containerId,name:args.name,marker:s.marker+' artifact '+args.kind+' '+args.sha256,mime:args.mime,size:args.size,sha256:args.sha256,md5:args.md5};
+}
+// Private trusted relay, separate from the native session transport. The
+// broker owns durable reservation/one-shot commit CAS and current run grant.
+// A staged object is temporary provider storage only; no Drive write until
+// both independent streamed hashes have matched and the broker reauthorizes.
+async function relayStage(c,o,stream,fetcher){
+ if(!(stream instanceof ReadableStream)||stream.locked||typeof FixedLengthStream!=='function'||!c.stagingHost)throw denied();
+ const st=await stage(c,o.name,o.mime,o.md5,fetcher);
+ if(new URL(st.url).hostname!==c.stagingHost)throw denied();
+ const {readable,writable}=new FixedLengthStream(o.size),reader=stream.getReader(),writer=writable.getWriter();
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
+ const abort=()=>{controller.abort();reader.cancel().catch(()=>{});writer.abort().catch(()=>{});};
+ controller.signal.addEventListener('abort',abort,{once:true});
+ try{
+  const pump=async()=>{
+   const sha=createHash('sha256'),md5=createHash('md5');let count=0;
+   while(true){const {done,value}=await reader.read();if(done)break;
+    if(controller.signal.aborted||!(value instanceof Uint8Array)||value.byteLength===0||count+value.byteLength>o.size)throw denied();
+    count+=value.byteLength;sha.update(value);md5.update(value);await writer.write(value);
+   }
+   if(controller.signal.aborted||count!==o.size||sha.digest('hex')!==o.sha256||md5.digest('hex')!==o.md5)throw denied();
+   await writer.close();
+  };
+  const put=async()=>{const r=await fetcher(st.url,{method:'PUT',headers:{'content-type':o.mime},body:readable,redirect:'error',cache:'no-store',signal:controller.signal});if(!r.ok)throw denied();if(r.body)await r.body.cancel();};
+  await Promise.all([pump(),put()]);if(controller.signal.aborted||st.expires<=Date.now())throw denied();return {key:st.key,expiresAt:st.expires};
+ }catch{abort();throw denied()}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',abort);}
+}
+export async function serverStorageRelay(env,raw,verb,args,stream=null,fetcher=fetch){
+ if(env.SERVER_DRIVE_RELAY_PRIVATE_ENABLED!=='1')throw denied();
+ const s=runScope(raw),c=config(env);if(!c.stagingHost)throw denied();
+ const initial=verb==='reserve'||verb==='stage',base='containerId,expectedIdentity,folderId,kind,md5,mime,name,publicSafe,sha256,size';
+ const keys=initial?(base+(verb==='stage'?',fileId':'')).split(',').sort().join(','):['commit','inspect'].includes(verb)?'expectedIdentity,receipt':null;
+ if(!keys||!exact(args,keys)||verb!=='stage'&&stream!==null||verb==='stage'&&(!(stream instanceof ReadableStream)||stream.locked))throw denied();
+ const a=await verified(c,fetcher),identity=a.identity;if(args.expectedIdentity!==identity)throw denied();
+ if(initial){
+  const o=artifactObject(raw,s,args,args.fileId);if(o.size>MAX_RELAY||args.publicSafe!==false||a.availableBytes<o.size)throw denied();await checkArtifactContainer(c,s,args,fetcher);
+  if(verb==='reserve'){const [fileId]=await generated(c,1,fetcher);if([args.folderId,args.containerId].includes(fileId))throw denied();return {identity,fileId};}
+  if(forbidden(c,o.id)||[args.folderId,args.containerId].includes(o.id)||await objectReadback(c,o,fetcher,false,true))throw denied();
+  const {key,expiresAt}=await relayStage(c,o,stream,fetcher);
+  const payload={transport:'trusted-relay-v1',scope:raw,folderId:args.folderId,containerId:args.containerId,kind:args.kind,name:args.name,mime:args.mime,size:args.size,sha256:args.sha256,md5:args.md5,publicSafe:false,fileId:o.id,key,expiresAt,stagingHost:c.stagingHost};
+  return {identity,fileId:o.id,receipt:await sealUpload(c,identity,payload),expiresAt};
+ }
+ const p=await openUpload(c,identity,args.receipt);
+ if(!exact(p,'containerId,expiresAt,fileId,folderId,key,kind,md5,mime,name,publicSafe,scope,sha256,size,stagingHost,transport')||p.transport!=='trusted-relay-v1'||p.stagingHost!==c.stagingHost||!clean(p.key,600)||p.key.includes('..')||p.publicSafe!==false||!exact(p.scope,'creation_instance,pipeline,run')||p.scope.pipeline!==raw.pipeline||p.scope.run!==raw.run||p.scope.creation_instance!==raw.creation_instance||!Number.isSafeInteger(p.expiresAt)||p.expiresAt>Date.now()+3600000||verb==='commit'&&p.expiresAt<=Date.now())throw denied();
+ const o=artifactObject(raw,s,p,p.fileId);if(o.size>MAX_RELAY||forbidden(c,o.id)||[p.folderId,p.containerId].includes(o.id))throw denied();await checkArtifactContainer(c,s,p,fetcher);
+ const exists=await objectReadback(c,o,fetcher,false,true);
+ if(verb==='commit'&&!exists){if(a.availableBytes<o.size)throw denied();await finishObject(c,o,p.key,fetcher);}
+ // Inspect is read-only, and absent is never proof an ambiguous commit failed.
+ return {identity,folderId:p.folderId,fileId:o.id,state:exists||verb==='commit'?'ready':'missing',size:o.size,sha256:o.sha256};
 }
 async function checkArtifactContainer(c,s,args,fetcher){
  if(forbidden(c,args.folderId)||forbidden(c,args.containerId)||args.folderId===args.containerId||await inspect(c,s,args.folderId,fetcher)!=='ready'||!await child(c,args.containerId,args.kind,args.folderId,s.marker+' '+args.kind,fetcher))throw denied();

@@ -4,7 +4,7 @@
 import {createCentralArtifactBroker} from './central-artifact-broker.js';
 import {createCollaboration} from './collaboration.js';
 import {leaseFence,QueueError} from './queue.js';
-import {createNativeArtifactUpload,validNativeUpload} from './native-artifact-upload.js';
+import {createNativeArtifactUpload,validNativeUpload,validRelayUpload,relayMax} from './native-artifact-upload.js';
 import {flushPointerOutbox} from './pointer-outbox.js';
 
 const root=/^\/v1\/jobs\/([a-f0-9]{32})\/artifacts(?:\/(.*))?$/;
@@ -42,6 +42,24 @@ export async function handleArtifactRoute(req,env,actor,clock){
  const fence=(job,a,now)=>{if(now>=a.exp)throw new QueueError(403,'forbidden');return leaseFence(job,a,now)};
  const g=await fence(lease,actor,clock());
  if(!await db.prepare('SELECT 1 AS ok WHERE ('+g.sql+')').bind(...g.params).first())return err(403,'forbidden');
+ if(tail==='relay-uploads'||tail.startsWith('relay-uploads/')){
+  if(env.CENTRAL_RELAY_UPLOAD_MODE!=='enabled'||!env.WORKFLOW_DRIVE_PROVIDER)return err(503,'artifact_storage_unavailable');
+  const relay=createNativeArtifactUpload({db,resolver:env.CENTRAL_ARTIFACT_STORAGE,provider:env.WORKFLOW_DRIVE_PROVIDER,lease,actor,fence,clock,transport:'relay',pointerFlush:()=>flushPointerOutbox(env,db,'orchestrator')});
+  if(tail==='relay-uploads'&&method==='POST'){
+   let v;try{v=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(req,16384,'application/json')))}catch(e){if(e instanceof QueueError)throw e;return err(400,'invalid_request')}
+   if(!validRelayUpload(v))return err(400,'invalid_request');
+   return json(await relay.start(v),201);
+  }
+  const q=/^relay-uploads\/([a-f0-9]{64})(?:\/(finalize|content))?$/.exec(tail);
+  if(q&&method==='GET'&&!q[2]&&!req.body)return json(await relay.inspect(q[1]));
+  if(q&&method==='POST'&&q[2]==='finalize'&&!req.body)return json(await relay.finalize(q[1]));
+  if(q&&method==='PUT'&&q[2]==='content'){
+   const length=req.headers.get('content-length');
+   if(!/^[1-9][0-9]{0,7}$/.test(length||'')||Number(length)>relayMax||req.headers.get('content-type')!=='application/octet-stream'||req.headers.has('content-encoding')||!req.body)return err(400,'invalid_request');
+   return json(await relay.stage(q[1],req.body,Number(length)));
+  }
+  return err(404,'not_found');
+ }
  if(tail==='native-uploads'||tail.startsWith('native-uploads/')){
   if(env.CENTRAL_NATIVE_UPLOAD_MODE!=='enabled'||!env.WORKFLOW_DRIVE_PROVIDER)return err(503,'artifact_storage_unavailable');
   const native=createNativeArtifactUpload({db,resolver:env.CENTRAL_ARTIFACT_STORAGE,provider:env.WORKFLOW_DRIVE_PROVIDER,lease,actor,fence,clock,pointerFlush:()=>flushPointerOutbox(env,db,'orchestrator')});
