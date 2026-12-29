@@ -536,5 +536,18 @@ def main(argv=None):
         return 2
 
 
+def _entrypoint():
+    # Partial controller checkouts may omit the optional SDK source tree.
+    if not os.getenv("PIDAILEY_PIPELINE_SENTRY_DSN"):
+        return main()
+    path = Path(__file__).resolve().parents[1] / "sdk/src/pidailey_workflow/monitoring.py"
+    import runpy
+    try:
+        monitored = runpy.run_path(str(path))["monitored"]
+    except (OSError, ImportError, KeyError, SyntaxError):
+        return main()
+    return monitored(main, "Pipeline controller", "PIDAILEY_PIPELINE_SENTRY_DSN")
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_entrypoint())
