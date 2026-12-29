@@ -4,6 +4,7 @@ import {activityLayoutCss} from './activity-layout.js';
 import {creatorBadgeCss} from './creator-badge.js';
 import {runLifecycleCss} from './run-lifecycle-ui.js';
 import {pipelineDeskCss} from './pipeline-ui.js';
+import {providerDirectoryCss} from './provider-directory.js';
 const css=`
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#000;--panel:#101010;--panel2:#181818;--line:#383838;--text:#fff;--muted:#b8b8b8;--accent:#c1c1c1;--blue:#b7b7b7;--warn:#bcbcbc;--red:#acacac;--radius:7px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -506,6 +507,7 @@ html{overflow-x:clip}
 #workflow-shell .monitor-video-table [hidden],#workflow-shell #videoMetricsEmpty[hidden]{display:none!important}
 #workflow-shell .monitor-card .task{background:transparent;padding:13px 0;border-bottom:1px solid #303030}
 #workflow-shell .monitor-card .task:last-child{border-bottom:0}
+#workflow-shell .monitor-card .task > h3{font-size:13px;font-weight:650;line-height:1.35;margin:0 0 6px}
 #workflow-shell .monitor-card .task strong{font-weight:600;overflow-wrap:anywhere;min-width:0}
 #workflow-shell .monitor-card .empty{border:1px dashed #424242;border-radius:8px;color:#aaa;background:#000;padding:18px 12px}
 #workflow-shell .monitor-card .notice{background:#090909;border-left:2px solid #a58843;color:#ccc;border-radius:5px}
@@ -625,6 +627,6 @@ html{overflow-x:clip}
 #workflow-shell .flowlist button.activity-layout-row.selected{background:#383838;border-color:#525252}
 #workflow-shell .activity-list-legend .dot{background:#ffdf43}#workflow-shell .activity-list-legend .dot.done{background:#64cf93}#workflow-shell .activity-list-legend .dot.blocked{background:#f08a8a}
 #workflow-shell .activity-layout-actions{display:grid;gap:8px;min-width:0}
-`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+pipelineDeskCss;
+`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+pipelineDeskCss+providerDirectoryCss;
 
 export {css};

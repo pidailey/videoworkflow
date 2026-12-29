@@ -224,6 +224,10 @@ Verify each intended grant and no other account. Do not overwrite later owner
 role choices or infer grants from a connection list. No provider key, webhook
 permission, or public CORS grant is created.
 
+## API Monitor
+
+The global authenticated monitor groups saved Composio usage and billing separately from observed Cloudflare, GitHub, vidIQ and Drive metrics. Refresh reads saved observations; it does not poll external providers or imply real-time metering. Unknown observations remain unavailable, and stale values are labeled. Resource Monitor retains detailed infrastructure metrics. Discord notification controls retain their existing permissions. The bottom **APIs / Providers** directory contains fixed dashboard links for current services and coordinator tools, including Oracle Cloud as a link only; a tile is not proof of an active connection, quota or newly enabled integration. No external icon request is made at runtime ([icon sources](../LICENSES.md#api-provider-directory-icons)). Disabled experimental AI gateway preference controls are no longer shown; their backend boundary is unchanged ([optional gateway](../docs/ai-gateway.md)).
+
 ## Optional Composio dashboard observation
 
 The existing authenticated, monitor-authorized `GET /api/cloudflare-stats` response has an additive

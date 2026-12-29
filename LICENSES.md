@@ -29,3 +29,18 @@ The ChatGPT, Gemini, Claude and Meta product favicons are provider-owned marks u
 - [chatgpt](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png) — official product site favicon, retrieved December 28, 2026.
 - [claude](https://claude.com/icon.png) — official product site favicon, retrieved December 28, 2026.
 - [Meta](https://about.meta.com/favicon.ico) — official site favicon; used locally for the Muse handoff, retrieved December 28, 2026.
+
+## API provider directory icons
+
+Provider-owned official site icons identify external dashboard links in the authenticated Console, not affiliation or integration status. The ten local PNGs were prepared on December 29, 2026, from the sources below; no external asset host is contacted at runtime. All marks remain their respective owners’ property, outside this repository’s software license. Oracle Cloud is a text link only, not a reproduced mark.
+
+- [Cloudflare](https://dash.cloudflare.com/favicon.ico) — 64×62 embedded PNG; source SHA-256 `5414bc6e4b3f6e10f99b5d37abf4420da4dcaece66f8f2c08e090e87267adbc5`, PNG SHA-256 `69b9c2942d7183475f509180e2bc20e134303c65de0fa1745368e9d769d73b9b`.
+- [GitHub](https://github.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `2ee43237d196100210f1786e7b73b57cd140f6013c072c70dbdffd9e9bc695f8`, PNG SHA-256 `99f4edb33272b70febb8d210ee7d5244cff4fcc40c179b0baee58f56c0f7bef8`.
+- [Composio](https://composio.dev/favicon.ico) — 48×48 embedded PNG; source SHA-256 `fcb74cde158c43fd80e0e22e024357fd382e351748af9f6a2cfb4bc1fcd42772`, PNG SHA-256 `d7e225571daa318c1a5a2572ca65cf7e358c87b08a227355a453f852f46fc40f`.
+- [Google Cloud APIs](https://ssl.gstatic.com/pantheon/images/favicon.ico) — 32×32 embedded PNG; source SHA-256 `c062cef3a073f683e9961bd0b6ec538b2b5c8b976a70e8367bb7625779c81a93`, PNG SHA-256 `d7bd51f3352606c0576282087389be1f87e4dd948769c596914211899d31f853`.
+- [YouTube](https://www.youtube.com/favicon.ico) — 16×16 embedded PNG; source SHA-256 `8bb1d0fa43a17436d59dd546f6f74c76dc44735def7522c22d8031166db8911d`, PNG SHA-256 `fb522efdff2f65a647c64368defa49e970418db88cce632fa5fde28be96f56f8`.
+- [Discord](https://cdn.prod.website-files.com/6257adef93867e50d84d30e2/62fddf0fde45a8baedcc7ee5_847541504914fd33810e70a0ea73177e%20(2)-1.png) (linked from [official site](https://discord.com/)) — 32×32 embedded PNG; source SHA-256 `11848b5f1c8a7f294c6211c2f0d0dc83a8a28bfe1ef0829a8dacfdf475c5e5a2`, PNG SHA-256 `092c8111301c1a9a6bbf8a247bbb3b862d17ccf0ed04dc77ab930e9e87d76b5e`.
+- [GoatCounter](https://static.zgo.at/favicon/favicon-32x32.png) (linked from [official site](https://www.goatcounter.com/)) — 32×32 embedded PNG; source SHA-256 `a8987191d5faddf413e0ae8d0e48cab6a79c67eb4ebf7d8da048878aa771439d`, PNG SHA-256 `ec24c969e4822b6e9494dd9fec78ae61539be925910830dc6d7fbe2924070ca8`.
+- [PyPI](https://pypi.org/static/images/favicon.35549fe8.ico) — 32×30 embedded PNG; source SHA-256 `e1ac4fd303110a6002276947b833592cb9d390c3248cd87d9bcb9fe275b4a580`, PNG SHA-256 `b6f8750c8e45211d2567e8a693d0d5d9094c616399284ed2fc7149ee427c230e`.
+- [vidIQ](https://vidiq.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `49c3c1783d5063c0cf762c005d3bd5e421b15bfff882f709410fa8621c75b33a`, PNG SHA-256 `5bebd7b22fcba358473d28a11c47056f34068c34f07956b94ee94b80dfec526a`.
+- [UptimeRobot](https://uptimerobot.com/favicon.ico) — 48×48 embedded PNG; source SHA-256 `af10e266ea144e654575fe9feed8c40532390ae154da8c7c5bc0b93e5822445d`, PNG SHA-256 `5e341d07a368b4665648d21733d5d8ac2dace57ff5abd7f70624df0cbfc5d310`.
