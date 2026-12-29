@@ -15,6 +15,9 @@ from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
 from .pipeline_tools import PipelineOperations
+from . import platform_access
+from .platform_jobs import PlatformJobs
+from .platform_files import PlatformFiles
 from .run_lifecycle import RunLifecycleOperations, creator_label
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
@@ -171,7 +174,7 @@ def _resource_summary(payload):
     return result
 
 
-class WorkflowClient(RunLifecycleOperations, PipelineOperations):
+class WorkflowClient(PlatformJobs, PlatformFiles, RunLifecycleOperations, PipelineOperations):
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
@@ -214,19 +217,30 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         """The fixed, trusted origin for this session."""
         return self._origin
 
-    def _request(self, method, path, expected, *, body=None, authenticated=False):
+    def _request(self, method, path, expected, *, body=None, authenticated=False,
+                 octets=None, binary_limit=None):
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
-        if method == "POST":
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
             headers["Origin"] = self.origin
         data = None
-        if body is not None:
+        if binary_limit is not None:
+            headers["Accept"] = "application/octet-stream"
+        if octets is not None:
+            if not isinstance(octets, bytes) or not 1 <= len(octets) <= (1 << 20) or body is not None:
+                raise ValueError("Invalid file content")
+            data = octets
+            headers["Content-Type"] = "application/octet-stream"
+        elif body is not None:
             try:
                 # Pipeline fields are bounded in UTF-8 bytes by the server.
                 # ASCII escaping can inflate valid non-ASCII reports past its body cap.
-                data = json.dumps(body, ensure_ascii=not (path.startswith("/api/pipelines/") or path == "/api/run-lifecycle"), separators=(",", ":")).encode("utf-8")
-            except (TypeError, ValueError, UnicodeError):
+                bounded = path.startswith(("/api/pipelines/", "/api/platform/")) or path == "/api/run-lifecycle"
+                data = json.dumps(body, allow_nan=False, ensure_ascii=not bounded, separators=(",", ":")).encode("utf-8")
+            except (TypeError, ValueError, UnicodeError, RecursionError):
                 raise ValueError("Invalid request fields") from None
-            if len(data) > (131072 if path.startswith("/api/pipelines/") or path == "/api/run-lifecycle" else 4096):
+            limit = (4096 if path.startswith("/api/platform/files") else
+                     32768 if path.startswith("/api/platform/") else 131072 if bounded else 4096)
+            if len(data) > limit:
                 raise ValueError("Request exceeds the portal size limit")
             headers["Content-Type"] = "application/json"
         elif method == "POST":
@@ -239,8 +253,15 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
             with self._opener.open(req, timeout=self.timeout) as resp:
                 if resp.geturl() != url:
                     raise ProtocolError("Unexpected response URL; redirects are disabled.")
-                if resp.status != expected:
+                if resp.status not in (expected if isinstance(expected, tuple) else (expected,)):
                     raise HTTPStatusError(resp.status)
+                if binary_limit is not None:
+                    if resp.headers.get_content_type() != "application/octet-stream":
+                        raise ProtocolError("Expected a binary file response.")
+                    raw = resp.read(binary_limit + 1)
+                    if len(raw) != binary_limit:
+                        raise ProtocolError("File length does not match its private record.")
+                    return raw, resp.headers
                 if resp.headers.get_content_type() != "application/json":
                     raise ProtocolError("Expected a JSON response.")
                 raw = resp.read(_MAX_RESPONSE + 1)
@@ -334,6 +355,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         if type(owner) is not bool or owner and (status != "approved" or access != "full"):
             raise ProtocolError("Invalid approval authority projection.")
         capability = {"can_admin_users": owner} if "can_admin_users" in payload else {}
+        platform = platform_access.projection(payload)
         if (status not in ("pending", "approved") or not isinstance(email, str)
                 or not isinstance(rows, list) or not isinstance(access, str)
                 or access not in _ACCESS):
@@ -343,7 +365,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         if status == "pending" or access == "none":
             if rows or (status == "pending" and access != "none"):
                 raise ProtocolError("Restricted account returned unexpected run data or access.")
-            return {"status": status, "access": access, "email": email, "runs": []}
+            return {"status": status, "access": access, "email": email, "runs": [], **platform}
         safe, seen_runs = [], set()
         for row in rows:
             if not isinstance(row, dict):
@@ -394,7 +416,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                          "version": version,
                          **({"route": route} if version == VIDEO_SCHEMA else {}),
                          **({"creator": creator_label(row)} if "creator" in row else {})})
-        return {"status": status, "access": access, "email": email, "runs": safe, **capability}
+        return {"status": status, "access": access, "email": email, "runs": safe, **capability, **platform}
 
     def _approved_workspace(self, *, full=False, owner=False):
         workspace = self.workspace()
@@ -423,12 +445,12 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         return next((r for r in self.list_runs() if r["name"] == name), None)
 
     def resources(self):
-        """Return the current safe recorded aggregate resource summary (Full only).
+        """Return the safe recorded resource summary (Admin or Owner).
 
         The role is checked fresh before this request and the server rechecks it
         independently. A pending resource snapshot is not a usage estimate.
         """
-        self._approved_workspace(full=True)
+        platform_access.require_monitor(self._approved_workspace())
         payload, _ = self._request("GET", "/api/resources", 200, authenticated=True)
         return _resource_summary(payload)
 

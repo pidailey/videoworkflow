@@ -1,3 +1,5 @@
+import {preapplyPlatformRefresh} from './platform-delegation.js';
+import {platformAdmins,platformFromPortal,onlyPublic,samePlatform} from './platform-role-policy.js';
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
@@ -59,6 +61,13 @@ export function projectSharedResources(row){
 let wakeAuthenticationInbox=null;
 export function installAuthenticationInboxWake(wake){wakeAuthenticationInbox=wake}
 export class WorkflowSharedRuns extends WorkerEntrypoint {
+ async preapplyPlatformRefresh(id,claim){try{return await preapplyPlatformRefresh(this.env,id,claim)}catch{return null}}
+ async platformPrincipal(auth){
+  const p=await platformFromPortal(this.env,auth);return p?onlyPublic(p):null;
+ }
+ async platformAdminRequest(auth,method,body,after){
+  return platformAdmins(this.env,()=>platformFromPortal(this.env,auth),method,body,after);
+ }
  async reconcileDriveActivation(targetDigest){return reconcileDriveActivation(this.env,targetDigest)}
  async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
@@ -107,7 +116,7 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   const recheck=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&['full','read_only'].includes(a.access)};
   return creatorRunAvatar(this.env,scope,recheck)
  }
- async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
+ async sharedResources(auth){try{const p=await platformFromPortal(this.env,auth);if(!p?.capabilities.view_technical)return null;const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return samePlatform(p,await platformFromPortal(this.env,auth))?projectSharedResources(row):null}catch{return null}}
 }
 // The shared master cannot prove an email identity. Only the live registered
 // Drive owner, with an independently approved exact Workflow owner grant, may administer accounts.

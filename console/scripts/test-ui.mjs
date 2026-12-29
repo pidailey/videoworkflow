@@ -29,8 +29,21 @@ assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'))
 assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,ERROR_POLL_MS=120000'));assert(!app.includes('createScopedPollScheduler'));assert(!app.includes('ASSIGNMENT_REVIEW_MS'));
 assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
+// Sign-in method, native workflow permission, and platform authority are separate.
+// These are synthetic *server response* shapes; never grant technical access merely
+// because a fixture can edit a native workflow. The master key is maintenance Admin,
+// not the verified Drive-bound platform Owner.
+function projected(platform_role, role, monitorAccess, access='drive'){
+  const technical=['admin','owner'].includes(platform_role);
+  return {access,role,monitorAccess,platform_role,capabilities:{use_workspace:role!=='none',view_technical:technical,manage_technical:technical,manage_admins:platform_role==='owner'}};
+}
+const maintenance=()=>projected('admin','full','full','owner');
+const verifiedOwner=()=>projected('owner','full','full');
+const technician=mode=>projected('admin',mode,mode);
+const userViewGrant=(role='full')=>projected('user',role,'none');
+const signedInContext=globals=>vm.createContext({appOpen:true,studioLocked:false,tab:'api',modelDesk:{clear(){}},grantDesk:{clear(){}},...globals});
 const statsCode='const providerDirectory='+providerDirectory.toString()+';'+app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
-const statsContext=vm.createContext({consolePanelVisible:()=>true,accessMode:'owner',data:{role:'full',access:'owner'},canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
+const statsContext=signedInContext({consolePanelVisible:()=>true,accessMode:'owner',data:maintenance(),canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
 Object.assign(statsContext,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,statsContext);
 const fixture={status:'ok',checkedAt:new Date().toISOString(),window:{todayUTC:'2026-12-25',start:'2026-12-25T06:00:00Z',end:'2026-12-26T06:00:00Z'},workers:{count:1,today:{requests:42},last24h:{requests:42,errors:0,subrequests:2,cpuP50Ms:2.4,cpuP99Ms:8.9},studio:{requests:12,errors:0,cpuP50Ms:1.2,cpuP99Ms:6.8},hourly:[{time:'2026-12-25T21:00Z',requests:42,cpuP50Ms:2.1,cpuP99Ms:9.2},{time:'2026-12-25T22:00Z',requests:0,cpuP50Ms:null,cpuP99Ms:null}],outcomes:[{status:'success',requests:42,errors:0}],items:[{name:'synthetic-worker',publicEndpoint:true}]},d1:{count:1,storageBytes:131072,days:[{date:'2026-12-25',database:'example',rowsRead:88,rowsWritten:11,readQueries:5,writeQueries:2,p90Ms:0.5}],items:[]},limits:{requestsDaily:100000,d1ReadsDaily:5000000,d1WritesDaily:100000,d1StorageBytes:5000000000,cpuMs:10},deployments:[],cron:[],build:{has_reached_build_minutes_limit:false}};
 statsContext.fixture=fixture;vm.runInContext('infra=fixture',statsContext);
@@ -46,23 +59,23 @@ const unknownUsage={...fixture,workers:{today:{requests:0,errors:null,subrequest
 statsContext.unknownUsage=unknownUsage;vm.runInContext('infra=unknownUsage',statsContext);const unknownHtml=vm.runInContext('apiMonitor()',statsContext);
 for(const part of ['0 Account UTC-day requests','— Account UTC-day errors','— Account UTC-day subrequests'])assert(unknownHtml.includes(part),part);
 assert(!unknownHtml.includes('Observed UTC-day rows read'));assert(vm.runInContext('cloudflare()',statsContext).includes('3 Rows read today'));
-statsContext.accessMode='drive';for(const role of ['full','read_only','none']){statsContext.data={access:'drive',role:role,monitorAccess:role};const page=vm.runInContext('apiMonitor()',statsContext);assert.equal(page.includes('Cloudflare usage'),role!=='none');assert.equal(page.includes('Verify Discord bot'),role==='full');assert.equal(page.includes('provider-directory-title'),role!=='none');assert.equal(page.includes('Privacy notice'),role!=='none');assert(!page.includes('Native Discord API usage: unavailable.'))};statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};vm.runInContext('infra=fixture',statsContext);
+statsContext.accessMode='drive';for(const role of ['full','read_only','none']){statsContext.data=technician(role);const page=vm.runInContext('apiMonitor()',statsContext);assert.equal(page.includes('Cloudflare usage'),role!=='none');assert.equal(page.includes('Verify Discord bot'),role==='full');assert.equal(page.includes('provider-directory-title'),role!=='none');assert.equal(page.includes('Privacy notice'),role!=='none');assert(!page.includes('Native Discord API usage: unavailable.'))};statsContext.accessMode='owner';statsContext.data=maintenance();vm.runInContext('infra=fixture',statsContext);
 console.log('PASS: compact API groups reuse same saved snapshot, measured UTC-day totals, resource-only D1/CPU detail, directory last, no duplicate links and role gating.');
 const nowObservation=new Date().toISOString(),pastReset=new Date(Date.now()-1000).toISOString(),futureReset=new Date(Date.now()+3600000).toISOString();
 const ownerObservations={schema:1,observedAt:nowObservation,github:{source:'github_oauth_rate_limit',period:'current_rate_limit_window',observedAt:nowObservation,stale:true,status:'stale',buckets:{core:{limit:100,used:3,remaining:97,resetAt:futureReset,stale:false,status:'observed'},graphql:{limit:50,used:0,remaining:50,resetAt:pastReset,stale:false,status:'observed'},search:null,code_search:{limit:5,used:5,remaining:0,resetAt:futureReset,stale:false,status:'observed'}}},drive:{source:'drive_storage_quota',period:'point_in_time',observedAt:nowObservation,stale:false,status:'observed',accounts:[{id:'drive-1',observedAt:nowObservation,limitBytes:100,usageBytes:120,usageInDriveBytes:40,usageInDriveTrashBytes:5,stale:false,status:'observed',email:'not-displayed@example.test'},{id:'drive-2',observedAt:nowObservation,limitBytes:null,usageBytes:0,usageInDriveBytes:0,usageInDriveTrashBytes:0,stale:false,status:'observed'}]},vidiq:{source:'vidiq_credit_balance',period:'current_credit_balance',observedAt:nowObservation,type:'limited',totalCredits:12,renewableCredits:7,maxRenewableCredits:10,addOnCredits:5,maxAddOnCredits:10,renewableResetsAt:pastReset,stale:false,status:'observed'}};
 fixture.providerObservations=ownerObservations;let directApi=vm.runInContext('apiMonitor()',statsContext);for(const part of ['GitHub · API rate windows','Core REST','100 Observed window limit','3 Observed window used','97 Observed window remaining','0 Observed window remaining','Window reset since observation','No verified counts for this resource family','Google Drive · storage quota','Drive account 1','100 B Storage limit','120 B Storage usage','40 B Usage in Drive','5 B Usage in Drive trash','Drive account 2','Unavailable Storage limit','0 B Storage usage','vidIQ · credit balance','12 Credits balance','7 Renewable credits','10 Renewable credit limit','5 Add-on credits','Renewal passed since observation','Last observation stale'])assert(directApi.includes(part),part);assert(!directApi.includes('not-displayed@example.test'));assert(!directApi.includes('150 Observed window limit'));
-for(const role of ['full','read_only','none']){statsContext.accessMode='drive';statsContext.data={access:'drive',role:role,monitorAccess:role};directApi=vm.runInContext('apiMonitor()',statsContext);for(const privateLabel of ['GitHub · API rate windows','Google Drive · storage quota','vidIQ · credit balance','97 Observed window remaining','120 B Storage usage','12 Credits balance'])assert.equal(directApi.includes(privateLabel),role!=='none',privateLabel)}
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.data={role:'full',access:'owner'};ownerObservations.vidiq={...ownerObservations.vidiq,type:'unlimited',totalCredits:null,renewableCredits:null,maxRenewableCredits:null,renewableResetsAt:null};directApi=vm.runInContext('apiMonitor()',statsContext);assert(directApi.includes('Unlimited as reported Credits balance'));assert(!directApi.includes('0 Credits balance'));delete fixture.providerObservations;assert(!vm.runInContext('apiMonitor()',statsContext).includes('GitHub · API rate windows'));
+for(const role of ['full','read_only','none']){statsContext.accessMode='drive';statsContext.data=technician(role);directApi=vm.runInContext('apiMonitor()',statsContext);for(const privateLabel of ['GitHub · API rate windows','Google Drive · storage quota','vidIQ · credit balance','97 Observed window remaining','120 B Storage usage','12 Credits balance'])assert.equal(directApi.includes(privateLabel),role!=='none',privateLabel)}
+statsContext.accessMode='owner';statsContext.data=maintenance();ownerObservations.vidiq={...ownerObservations.vidiq,type:'unlimited',totalCredits:null,renewableCredits:null,maxRenewableCredits:null,renewableResetsAt:null};directApi=vm.runInContext('apiMonitor()',statsContext);assert(directApi.includes('Unlimited as reported Credits balance'));assert(!directApi.includes('0 Credits balance'));delete fixture.providerObservations;assert(!vm.runInContext('apiMonitor()',statsContext).includes('GitHub · API rate windows'));
 console.log('PASS: authenticated Full/Read-only numeric GitHub window families, Drive storage quotas and vidIQ credits; individual reset expiry, unknown/zero and overquota semantics, no identity/aggregate leak.');
 const pairedDrive={source:'drive_storage_quota_verified',period:'point_in_time',observedAt:nowObservation,accounts:[{...ownerObservations.drive.accounts[0],email:'paired-a@example.test'},{...ownerObservations.drive.accounts[1],email:'paired-b@example.test'}]};
 fixture.driveProviderObservations=pairedDrive;fixture.providerObservations=ownerObservations;
 for(const role of ['owner','full','read_only','none']){
- statsContext.accessMode=role==='owner'?'owner':'drive';statsContext.data=role==='owner'?{role:'full',access:'owner'}:{access:'drive',role:role,monitorAccess:role};const page=vm.runInContext('apiMonitor()',statsContext),allowed=['owner','full'].includes(role);
+ statsContext.accessMode=role==='owner'?'owner':'drive';statsContext.data=role==='owner'?maintenance():technician(role);const page=vm.runInContext('apiMonitor()',statsContext),allowed=['owner','full'].includes(role);
  for(const part of ['paired-a@example.test','paired-b@example.test'])assert.equal(page.includes(part),allowed,role+' '+part);
  for(const part of ['120 B Storage usage','Google Drive · storage quota','GitHub · API rate windows','vidIQ · credit balance'])assert.equal(page.includes(part),role!=='none',role+' '+part);
  assert.equal(page.includes('Drive account 1'),role==='read_only');
 }
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.data={role:'full',access:'owner'};
+statsContext.accessMode='owner';statsContext.data=maintenance();
 pairedDrive.accounts[0].stale=true;assert(!vm.runInContext('apiMonitor()',statsContext).includes('paired-a@example.test'));pairedDrive.accounts[0].stale=false;
 pairedDrive.accounts[0].observedAt=new Date(Date.now()-6*3600000-1000).toISOString();assert(!vm.runInContext('apiMonitor()',statsContext).includes('paired-a@example.test'));pairedDrive.accounts[0].observedAt=nowObservation;
 pairedDrive.accounts[0].email='<img src=x onerror=alert(1)>';assert(!vm.runInContext('apiMonitor()',statsContext).includes('onerror=alert(1)'));pairedDrive.accounts[0].email='paired-a@example.test';
@@ -101,7 +114,7 @@ const cardCode=app.match(/const card=(.*);\n/)[1];statsContext.card=vm.runInCont
 billingFixture.composioAccountIdentities=[{id:'account-1',email:'verified-account@example.test'},{id:'account-2',email:'unobserved@example.test'}];let identityHtml=vm.runInContext('apiMonitor()',statsContext);assert(identityHtml.includes('Composio · Account 1 · verified-account@example.test'));assert(!identityHtml.includes('unobserved@example.test'));assert(!vm.runInContext('cloudflare()',statsContext).includes('verified-account@example.test'));
 billingFixture.composioAccountIdentities=[{id:'account-1',email:'<img onerror=alert(1)>@example.test'}];identityHtml=vm.runInContext('apiMonitor()',statsContext);assert(identityHtml.includes('&lt;img onerror=alert(1)&gt;@example.test'));assert(!identityHtml.includes('<img onerror=alert(1)>'));
 billingFixture.composioAccountIdentities=[{id:'account-1',email:'verified-account@example.test'},{id:'account-1',email:'duplicate@example.test'}];assert(!vm.runInContext('apiMonitor()',statsContext).includes('verified-account@example.test'));billingFixture.composioAccountIdentities=[{id:'account-1',email:'verified-account@example.test'}];
-statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};assert(!vm.runInContext('apiMonitor()',statsContext).includes('verified-account@example.test'));statsContext.data.role=statsContext.data.monitorAccess='full';assert(vm.runInContext('apiMonitor()',statsContext).includes('Composio · Account 1 · verified-account@example.test'));statsContext.data.role=statsContext.data.monitorAccess='read_only';assert(!vm.runInContext('apiMonitor()',statsContext).includes('verified-account@example.test'));assert(vm.runInContext('apiMonitor()',statsContext).includes('733 Total tool calls'));statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};delete billingFixture.composioAccountIdentities;statsContext.card=oldCard;statsContext.esc=oldEsc;
+statsContext.accessMode='drive';statsContext.data=userViewGrant('none');assert(!vm.runInContext('apiMonitor()',statsContext).includes('verified-account@example.test'));Object.assign(statsContext.data,technician('full'));assert(vm.runInContext('apiMonitor()',statsContext).includes('Composio · Account 1 · verified-account@example.test'));Object.assign(statsContext.data,technician('read_only'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('verified-account@example.test'));assert(vm.runInContext('apiMonitor()',statsContext).includes('733 Total tool calls'));statsContext.accessMode='owner';statsContext.data=maintenance();delete billingFixture.composioAccountIdentities;statsContext.card=oldCard;statsContext.esc=oldEsc;
 console.log('PASS: explicitly verified Composio email beside matching account label only, HTML escaped, Full role display only; read-only metrics unchanged.');
 assert(!billingHtml.includes('7.33%'));assert(!billingHtml.includes('CPU time by observed hour'));assert(!vm.runInContext('cloudflare()',statsContext).includes('USD 12.65'));assert(!billingHtml.includes('Estimated balance'));assert(!billingHtml.includes('monthly quota used 733'));
 billAccount.observedAt=new Date(Date.now()-25*3600000).toISOString();billAccount.toolCallsPeriod='current_billing_period';billAccount.toolCallsTotal=null;billAccount.walletBalanceUsdCents=null;
@@ -113,10 +126,10 @@ const separateAccounts=vm.runInContext('apiMonitor()',statsContext);assert(separ
 billingFixture.composioUsage.accounts[0].toolBreakdown=[{provider:'github',tool:'SECRET@example.test',toolCalls:2,period:'lifetime'}];assert(!vm.runInContext('apiMonitor()',statsContext).includes('SECRET@example.test'));
 billingFixture.composioUsage.accounts=[{...accountObservation,id:'secret@example.test'}];const invalidList=vm.runInContext('apiMonitor()',statsContext);assert(!invalidList.includes('secret@example.test'));assert(!invalidList.includes('11 Total tool calls'));assert(invalidList.includes('No verified Composio billing observation'));assert(!invalidList.includes('Calls by account'));
 billingFixture.composioUsage.accounts=null;assert(vm.runInContext('apiMonitor()',statsContext).includes('No verified Composio billing observation'));billingFixture.composioUsage.source='unknown';assert(vm.runInContext('apiMonitor()',statsContext).includes('No verified Composio billing observation'));
-billingFixture.composioUsage.source='dashboard_observation';billingFixture.composioUsage.accounts=[billAccount];statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};assert(vm.runInContext('apiMonitor()',statsContext).includes('Monitor access is not enabled'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('USD 0.00'));statsContext.data.role=statsContext.data.monitorAccess='read_only';assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));statsContext.data.role=statsContext.data.monitorAccess='full';assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};console.log('PASS: owner-only observed Composio billing panel with unknown fallback, true zero charges, source and period labels, staleness, separate plan and no quota arithmetic.');
-statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};vm.runInContext('infra=fixture',statsContext);const resourceDenied=vm.runInContext('cloudflare()',statsContext);assert(resourceDenied.includes('Monitor access is not enabled'));assert(!resourceDenied.includes('synthetic-worker'));assert(!resourceDenied.includes('CPU time by observed hour'));assert(!resourceDenied.includes('Configured hardware profile'));statsContext.data.role=statsContext.data.monitorAccess='read_only';const readOnlyResource=vm.runInContext('cloudflare()',statsContext);assert(readOnlyResource.includes('CPU time by observed hour'));assert(readOnlyResource.includes('Refresh saved metrics'));assert(!readOnlyResource.includes('Sync provider'));statsContext.data.role=statsContext.data.monitorAccess='full';assert(vm.runInContext('cloudflare()',statsContext).includes('Sync provider'));statsContext.data.roster={accessState:'paused'};assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));statsContext.data={role:'full',access:'owner'};assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};vm.runInContext('infra=null',statsContext);const noMetricsWithProfile=vm.runInContext('cloudflare()',statsContext);assert(noMetricsWithProfile.includes('Configured hardware profile'));assert.equal((noMetricsWithProfile.match(/Configured hardware profile/g)||[]).length,1);assert(!noMetricsWithProfile.includes('not live hardware'));assert(noMetricsWithProfile.includes('96 GB GDDR7'));assert(!noMetricsWithProfile.includes('CPU time by observed hour'));vm.runInContext('infra=fixture',statsContext);
+billingFixture.composioUsage.source='dashboard_observation';billingFixture.composioUsage.accounts=[billAccount];statsContext.accessMode='drive';statsContext.data=userViewGrant('none');assert(vm.runInContext('apiMonitor()',statsContext).includes('Monitor access is not enabled'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('USD 0.00'));Object.assign(statsContext.data,technician('read_only'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));Object.assign(statsContext.data,technician('full'));assert(!vm.runInContext('apiMonitor()',statsContext).includes('Charged · last 30 days'));
+statsContext.accessMode='owner';statsContext.data=maintenance();console.log('PASS: owner-only observed Composio billing panel with unknown fallback, true zero charges, source and period labels, staleness, separate plan and no quota arithmetic.');
+statsContext.accessMode='drive';statsContext.data=userViewGrant('none');vm.runInContext('infra=fixture',statsContext);const resourceDenied=vm.runInContext('cloudflare()',statsContext);assert(resourceDenied.includes('Monitor access is not enabled'));assert(!resourceDenied.includes('synthetic-worker'));assert(!resourceDenied.includes('CPU time by observed hour'));assert(!resourceDenied.includes('Configured hardware profile'));Object.assign(statsContext.data,technician('read_only'));const readOnlyResource=vm.runInContext('cloudflare()',statsContext);assert(readOnlyResource.includes('CPU time by observed hour'));assert(readOnlyResource.includes('Refresh saved metrics'));assert(!readOnlyResource.includes('Sync provider'));Object.assign(statsContext.data,technician('full'));assert(vm.runInContext('cloudflare()',statsContext).includes('Sync provider'));statsContext.data.roster={accessState:'paused'};assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));statsContext.data=maintenance();assert(!vm.runInContext('cloudflare()',statsContext).includes('CPU time by observed hour'));
+statsContext.accessMode='owner';statsContext.data=maintenance();vm.runInContext('infra=null',statsContext);const noMetricsWithProfile=vm.runInContext('cloudflare()',statsContext);assert(noMetricsWithProfile.includes('Configured hardware profile'));assert.equal((noMetricsWithProfile.match(/Configured hardware profile/g)||[]).length,1);assert(!noMetricsWithProfile.includes('not live hardware'));assert(noMetricsWithProfile.includes('96 GB GDDR7'));assert(!noMetricsWithProfile.includes('CPU time by observed hour'));vm.runInContext('infra=fixture',statsContext);
 console.log('PASS: Resource Monitor permissions, measured CPU/traffic/D1, separately labeled static hardware profile, unknown quota and stale observations, legacy authenticated route.');
 
 // Exercise the generated entry script across fresh tab lifecycles; no real key or browser data.
@@ -147,7 +160,7 @@ await vm.runInContext('refreshInfra(true)',statsContext);assert(messages.at(-1).
 console.log('PASS: refresh shows loading, unchanged snapshot and newer snapshot feedback.');
 let apiFetches=[];statsContext.tab='api';statsContext.render=()=>renders.push(vm.runInContext('apiMonitor()',statsContext));statsContext.window.studioFetch=async(path,opts)=>{apiFetches.push([path,opts]);return {ok:true,json:async()=>billingFixture}};
 await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,1);assert.equal(apiFetches[0][0],'/api/cloudflare-stats');assert(messages.at(-1).includes('Saved API observations checked'));assert(renders.at(-1).includes('API Monitor'));
-await vm.runInContext('refreshInfra(false)',statsContext);assert.equal(apiFetches.length,1);statsContext.accessMode='drive';statsContext.data={access:'drive',role:'none',monitorAccess:'none'};await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,1);statsContext.data.role=statsContext.data.monitorAccess='read_only';await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,2);statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.tab='cloudflare';
+await vm.runInContext('refreshInfra(false)',statsContext);assert.equal(apiFetches.length,1);statsContext.accessMode='drive';statsContext.data=userViewGrant('none');await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,1);Object.assign(statsContext.data,technician('read_only'));await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(apiFetches.length,2);statsContext.accessMode='owner';statsContext.data=maintenance();statsContext.tab='cloudflare';
 
 
 // Polling gates: no API reads while hidden/offline; normal dashboard uses 30 seconds, assignment review reads only occur explicitly.
@@ -184,7 +197,7 @@ pulse.data.runFreshness.pending=true;pulseState('Sync queued','warm');pulse.data
 pulse.tab='cloudflare';pulseState('Live','good');
 console.log('PASS: status dot distinguishes healthy live, offline/paused/loading/stale/unsynced, actual refresh error, and recovered live.');
 {
- const calls=[],notices=[];let refreshed=0;const c=vm.createContext({accessMode:'owner',data:{role:'full',access:'owner'},tab:'dashboard',canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast:x=>notices.push(x),refresh:async()=>refreshed++,AbortController,setTimeout,clearTimeout,window:{studioFetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({jobs:[{source:'github',status:'deferred_backoff',nextAttempt:'2026-12-28T00:00:00Z'}]})}}}});
+ const calls=[],notices=[];let refreshed=0;const c=signedInContext({accessMode:'owner',data:maintenance(),tab:'dashboard',canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast:x=>notices.push(x),refresh:async()=>refreshed++,AbortController,setTimeout,clearTimeout,window:{studioFetch:async(path,opts)=>{calls.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({jobs:[{source:'github',status:'deferred_backoff',nextAttempt:'2026-12-28T00:00:00Z'}]})}}}});
  vm.runInContext(statsCode,c);await vm.runInContext('sourceSync("github")',c);assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/native-sync');assert.equal(calls[0][1].source,'github');assert(notices.some(x=>x.includes('held by GitHub')));assert.equal(refreshed,0);
 }
 
@@ -197,13 +210,13 @@ console.log('PASS: adaptive visible polling, error backoff, offline/hidden gatin
 let releaseNative;
 statsContext.window.studioFetch=()=>new Promise(resolve=>releaseNative=resolve);
 const lateNative=vm.runInContext('readNative(true)',statsContext);
-statsContext.accessMode='drive';statsContext.data={role:'none',access:'drive'};vm.runInContext('clearProviderTelemetry()',statsContext);
+statsContext.accessMode='drive';statsContext.data=userViewGrant('none');vm.runInContext('clearProviderTelemetry()',statsContext);
 releaseNative({ok:true,json:async()=>({sources:[{source:'private-owner-only'}]})});
 await lateNative;assert.equal(vm.runInContext('nativeSources',statsContext),null);
-await vm.runInContext('readNative(true)',statsContext);statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};
+await vm.runInContext('readNative(true)',statsContext);statsContext.accessMode='owner';statsContext.data=maintenance();
 // Google Drive's authorized Composio policy is not evidence of a live
 // connection. Render roster freshness separately and leave other sources unchanged.
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.data={role:'full',roster:{accessState:'fresh',syncedAt:new Date().toISOString()}};
+statsContext.accessMode='owner';statsContext.data={...maintenance(),roster:{accessState:'fresh',syncedAt:new Date().toISOString()}};
 statsContext.pill=(tone,label)=>'<span data-tone="'+tone+'">'+label+'</span>';
 const driveManagedFixture={sources:[{source:'github',status:'done',configured:true,message:'GitHub reconciled'},{source:'drive',status:'needs_setup',configured:false,message:'Provider credential setup required'},{source:'cloudflare',status:'done',configured:true,message:'Cloudflare checked'}]};
 statsContext.driveManagedFixture=driveManagedFixture;vm.runInContext('nativeSources=driveManagedFixture',statsContext);
@@ -235,8 +248,8 @@ nativeFixture.lastSuccessAt=freshNative;nativeFixture.stale=true;managed=vm.runI
 nativeFixture.stale=false;managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes(nativeBadge('up','done')));assert(managed.includes('GitHub reconciled'));
 assert(managed.includes('<div class="task"><div class="row">'));assert(!managed.includes(String.fromCharCode(92,34)));
 assert(managed.includes('<button data-kind="refresh" data-value="">Sync all sources</button>'));
-statsContext.data.role='read_only';statsContext.data.access='drive';statsContext.accessMode='drive';assert.equal(vm.runInContext('monitorRole()',statsContext),'read_only');assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync all sources'));
-statsContext.data.role='full';statsContext.data.access='owner';statsContext.accessMode='owner';
+Object.assign(statsContext.data,technician('read_only'));statsContext.accessMode='drive';assert.equal(vm.runInContext('monitorRole()',statsContext),'read_only');assert(!vm.runInContext('nativeStatusCard()',statsContext).includes('Sync all sources'));
+Object.assign(statsContext.data,maintenance());statsContext.accessMode='owner';
 console.log('PASS: native saved cooldown expiry and malformed deadlines, stale success display, exact markup, Full-only all-source sync.');
 statsContext.data.roster.accessState='paused';managed=vm.runInContext('nativeStatusCard()',statsContext);assert(managed.includes('Roster stale or access paused'));assert(!managed.includes('Roster verified at last check'));
 statsContext.data.roster={accessState:'fresh',syncedAt:new Date(Date.now()-71*60000).toISOString()};assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Roster stale or access paused'));
@@ -250,15 +263,15 @@ statsContext.window.studioFetch=async(path,opts)=>({ok:true,json:async()=>opts.m
 await vm.runInContext('sourceSync("all")',statsContext);assert(messages.at(-1).includes('Google Drive is managed through Composio'));assert(!messages.at(-1).includes('setup'));
 statsContext.pill=(tone,label)=>label;
 console.log('PASS: Drive Composio-only policy and truthful authoritative roster freshness, no misleading Drive setup prompt; unchanged GitHub and Cloudflare status.');
-const roleRequests=[];statsContext.accessMode='drive';statsContext.tab='cloudflare';statsContext.data={access:'drive',role:'full',monitorAccess:'full'};statsContext.setTimeout=()=>1;statsContext.clearTimeout=()=>{};statsContext.refresh=async()=>{};statsContext.render=()=>{};
+const roleRequests=[];statsContext.accessMode='drive';statsContext.tab='cloudflare';statsContext.data=technician('full');statsContext.setTimeout=()=>1;statsContext.clearTimeout=()=>{};statsContext.refresh=async()=>{};statsContext.render=()=>{};
 statsContext.window.studioFetch=async(path,opts)=>{roleRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:true,json:async()=>path==='/api/native-sync'?(opts.method==='POST'?{jobs:[]}:{sources:[{source:'cloudflare',status:'done'},{source:'drive',status:'done',message:'private-drive-not-authorized'}]}):fixture}};
 await vm.runInContext('readNative(true)',statsContext);assert.equal(roleRequests.length,1);assert(vm.runInContext('nativeStatusCard()',statsContext).includes('Sync all sources'));
 await vm.runInContext('sourceSync("cloudflare")',statsContext);assert(roleRequests.some(x=>x[0]==='/api/native-sync'&&x[1]==='POST'&&x[2]==='{"source":"cloudflare"}'));
-await vm.runInContext('sourceSync("all")',statsContext);assert(roleRequests.some(x=>x[1]==='POST'&&x[2]==='{"source":"all"}'));const requestsAfterFull=roleRequests.length;statsContext.data.role=statsContext.data.monitorAccess='read_only';await vm.runInContext('readNative(true)',statsContext);await vm.runInContext('sourceSync("cloudflare")',statsContext);assert.equal(roleRequests.length,requestsAfterFull+1);
+await vm.runInContext('sourceSync("all")',statsContext);assert(roleRequests.some(x=>x[1]==='POST'&&x[2]==='{"source":"all"}'));const requestsAfterFull=roleRequests.length;Object.assign(statsContext.data,technician('read_only'));await vm.runInContext('readNative(true)',statsContext);await vm.runInContext('sourceSync("cloudflare")',statsContext);assert.equal(roleRequests.length,requestsAfterFull+1);
 await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(roleRequests.at(-1)[0],'/api/cloudflare-stats');assert.equal(roleRequests.at(-1)[1],'GET');
 statsContext.window.studioFetch=async()=>({ok:false,status:403});await vm.runInContext('refreshInfra(true)',statsContext);assert.equal(vm.runInContext('infra',statsContext),null);assert.equal(vm.runInContext('nativeSources',statsContext),null);
-let lateMonitor;statsContext.window.studioFetch=()=>new Promise(r=>lateMonitor=r);const lateMonitorRead=vm.runInContext('refreshInfra(true)',statsContext);statsContext.data.role=statsContext.data.monitorAccess='none';vm.runInContext('clearProviderTelemetry()',statsContext);lateMonitor({ok:true,json:async()=>fixture});await lateMonitorRead;assert.equal(vm.runInContext('infra',statsContext),null);
-statsContext.accessMode='owner';statsContext.data={role:'full',access:'owner'};statsContext.data={role:'full',access:'owner'};console.log('PASS: Full all source controls; Read-only saved GET only; None/paused and late denied results clear telemetry.');
+let lateMonitor;statsContext.window.studioFetch=()=>new Promise(r=>lateMonitor=r);const lateMonitorRead=vm.runInContext('refreshInfra(true)',statsContext);Object.assign(statsContext.data,userViewGrant('none'));vm.runInContext('clearProviderTelemetry()',statsContext);lateMonitor({ok:true,json:async()=>fixture});await lateMonitorRead;assert.equal(vm.runInContext('infra',statsContext),null);
+statsContext.accessMode='owner';statsContext.data=maintenance();console.log('PASS: Full all source controls; Read-only saved GET only; None/paused and late denied results clear telemetry.');
 
 // The framework has no model or runner and is deliberately not exposed in
 // the browser. Server compatibility/step-up enforcement is tested separately.
@@ -272,13 +285,13 @@ console.log('PASS: inactive gateway presentation, state and automatic API reads 
 {
  const email='verified-cache@example.test',driveEmail='drive-cache@example.test',snapshot={...billingFixture,composioUsage:{...billingFixture.composioUsage,accounts:[{...billAccount,toolCallsTotal:733,walletBalanceUsdCents:1265}]},composioAccountIdentities:[{id:'account-1',email}],driveProviderObservations:{...pairedDrive,accounts:[{...pairedDrive.accounts[0],email:driveEmail}]}};
  let visible=true,online=true,paint='',events={},calls=0,resolveOld,resolveFresh;
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',monitorAccess:'full'},appOpen:true,tab:'api',loading:false,consoleRouteEpoch:0,
+ const c=signedInContext({accessMode:'drive',data:technician('full'),appOpen:true,tab:'api',loading:false,consoleRouteEpoch:0,
   canPoll:()=>visible&&online,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},updatePulse(){},refresh(){},relevantOwnerMaintenance(){},
   document:{addEventListener:(name,fn)=>events[name]=fn},window:{addEventListener:(name,fn)=>events[name]=fn,studioFetch:async()=>{calls++;return {ok:true,json:async()=>snapshot}}}});
  Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);c.render=()=>{paint=vm.runInContext('apiMonitor()',c)};c.refresh=()=>vm.runInContext('refreshInfra(false,true)',c); // successful authorized entry projection
  const start=app.indexOf('function resumeVisible(){'),end=app.indexOf('\n',start);
  vm.runInContext(app.slice(start,end),c);
- const eventStart=app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())resumeVisible()");
+ const eventStart=app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())");
  vm.runInContext(app.slice(eventStart,app.indexOf('\n',eventStart)),c);
  const read=()=>vm.runInContext('refreshInfra(true)',c),cached=()=>vm.runInContext('infra',c);
  const isRedacted=()=>{assert(!paint.includes(email));assert(!paint.includes(driveEmail));assert(paint.includes('733 Total tool calls'));assert(!Object.hasOwn(cached(),'composioAccountIdentities'));assert(cached().driveProviderObservations.accounts.every(a=>!Object.hasOwn(a,'email')));assert.equal(cached().driveProviderObservations.accounts[0].usageBytes,120)};
@@ -296,7 +309,7 @@ console.log('PASS: inactive gateway presentation, state and automatic API reads 
  resolveFresh({ok:true,json:async()=>snapshot});await new Promise(r=>setImmediate(r));assert(paint.includes(email));assert(paint.includes(driveEmail));
  visible=false;events.visibilitychange();isRedacted();c.data.role=c.data.monitorAccess='read_only';
  visible=true;c.window.studioFetch=async()=>({ok:true,json:async()=>snapshot});events.visibilitychange();await new Promise(r=>setImmediate(r));isRedacted();assert(paint.includes('120 B Storage usage'));assert(paint.includes('Drive account 1'));
- c.accessMode='owner';c.data={role:'full',access:'owner'};await read();assert(paint.includes(email));assert(paint.includes(driveEmail));
+ c.accessMode='owner';c.data=maintenance();await read();assert(paint.includes(email));assert(paint.includes(driveEmail));
  c.window.studioFetch=()=>new Promise(r=>resolveOld=r);const inFlight=read();isRedacted();
  online=false;events.offline();resolveOld({ok:true,json:async()=>snapshot});await inFlight;isRedacted();
  assert.equal(snapshot.composioAccountIdentities[0].email,email); // never mutate input fixtures
@@ -304,13 +317,13 @@ console.log('PASS: inactive gateway presentation, state and automatic API reads 
 console.log('PASS: identity redaction preserves numerical metrics through pending/error/offline/hidden rechecks, ignores late reads, and restores only fresh Full/owner results.');
 {
  let visible=true,calls=0,paint='',finish;
- const c=vm.createContext({accessMode:'owner',data:{access:'owner',role:'full'},appOpen:true,tab:'api',canPoll:()=>visible,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x).replaceAll('<','&lt;'),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},window:{studioFetch:async(url,opts)=>{calls++;assert.equal(url,'/api/discord/verify');assert.equal(opts.method,'POST');assert.equal(opts.body,'{"confirmed":true}');assert.equal(opts.cache,'no-store');return {ok:true,json:async()=>({ok:true,bot:true,id:'123456789012345678',username:'<synthetic_bot>'})}}}});
+ const c=signedInContext({accessMode:'owner',data:maintenance(),appOpen:true,tab:'api',canPoll:()=>visible,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x).replaceAll('<','&lt;'),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},window:{studioFetch:async(url,opts)=>{calls++;assert.equal(url,'/api/discord/verify');assert.equal(opts.method,'POST');assert.equal(opts.body,'{"confirmed":true}');assert.equal(opts.cache,'no-store');return {ok:true,json:async()=>({ok:true,bot:true,id:'123456789012345678',username:'<synthetic_bot>'})}}}});
  Object.assign(c,{AbortController,setTimeout,clearTimeout});vm.runInContext(statsCode,c);c.render=()=>{paint=vm.runInContext('apiMonitor()',c)};c.render();
  assert(paint.includes('<h2>Discord</h2>'));assert(!paint.includes('<h2>Discord bot identity</h2>'));assert(paint.includes('Verify Discord bot'));assert.equal(calls,0);
  for(const role of ['read_only','none']){
-  c.accessMode='drive';c.data={access:'drive',role:role,monitorAccess:role};c.render();assert(!paint.includes('Verify Discord bot'));await vm.runInContext('verifyDiscordBot()',c)
+  c.accessMode='drive';c.data=technician(role);c.render();assert(!paint.includes('Verify Discord bot'));await vm.runInContext('verifyDiscordBot()',c)
  }
- assert.equal(calls,0);c.data={role:'full',access:'drive',actorProfile:'fixture'};await vm.runInContext('verifyDiscordBot()',c);assert(paint.includes('&lt;synthetic_bot>'));assert.equal(calls,1);c.accessMode='owner';c.data={role:'full',access:'owner'};await vm.runInContext('verifyDiscordBot()',c);assert(paint.includes('&lt;synthetic_bot>'));assert.equal(calls,2);
+ assert.equal(calls,0);c.data={...technician('full'),actorProfile:'fixture'};await vm.runInContext('verifyDiscordBot()',c);assert(paint.includes('&lt;synthetic_bot>'));assert.equal(calls,1);c.accessMode='owner';c.data=maintenance();await vm.runInContext('verifyDiscordBot()',c);assert(paint.includes('&lt;synthetic_bot>'));assert.equal(calls,2);
  visible=false;vm.runInContext('pauseInfraIdentity()',c);assert(!paint.includes('synthetic_bot'));assert(!paint.includes('123456789012345678'));visible=true;
  c.window.studioFetch=()=>new Promise(r=>finish=r);const pending=vm.runInContext('verifyDiscordBot()',c);assert(finish);visible=false;vm.runInContext('pauseInfraIdentity()',c);finish({ok:true,json:async()=>({ok:true,bot:true,id:'123456789012345678',username:'late_bot'})});await pending;assert(!paint.includes('late_bot'));
  visible=true;c.window.studioFetch=async()=>({ok:false,json:async()=>({ok:false,health:'cooldown'})});await vm.runInContext('verifyDiscordBot()',c);assert(paint.includes('Wait at least one minute'));
@@ -320,7 +333,7 @@ console.log('PASS: identity redaction preserves numerical metrics through pendin
  let visible=true,calls=[],paint='',resolveLate;
  const cfg={generation:2,linked:true,guildId:'123456789012345679',channelId:'123456789012345680',enabled:false,categories:[],cooldownUntil:null,counts:{},last30Days:{accepted:0,pending:0,sending:0,uncertain:0,failed:0,cancelled:0}};
  const code='AAAAAAAAAAAAAAAAAAAAAA';
- const c=vm.createContext({accessMode:'owner',data:{access:'owner',role:'full'},appOpen:true,tab:'api',canPoll:()=>visible,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},confirm:()=>true,window:{studioFetch:async(url,options)=>{
+ const c=signedInContext({accessMode:'owner',data:maintenance(),appOpen:true,tab:'api',canPoll:()=>visible,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,toast(){},confirm:()=>true,window:{studioFetch:async(url,options)=>{
    calls.push({url,body:options.body?JSON.parse(options.body):null});
    const value=url.endsWith('/code')?{code,expiresAt:new Date(Date.now()+300000).toISOString()}:url.endsWith('/test')?{ok:true,status:'queued'}:{ready:true,registrationReady:true,registration:'registered',registrationRetryAt:null,config:url.endsWith('/delete')?{...cfg,linked:false,guildId:null,channelId:null,generation:3}:cfg};
    return {ok:true,json:async()=>value}
@@ -334,14 +347,14 @@ console.log('PASS: identity redaction preserves numerical metrics through pendin
  for(const status of ['conflict','uncertain','blocked','registering','registered']){c.status={...initial,registration:status};vm.runInContext('discordNotice=status',c);await act('register');assert.equal(calls.length,1,status)}
  c.status={...initial,registration:'rate_limited',registrationRetryAt:new Date(Date.now()+60000).toISOString()};vm.runInContext('discordNotice=status',c);await act('register');assert.equal(calls.length,1);
  c.status={...initial,registration:'rate_limited',registrationRetryAt:new Date(Date.now()-1000).toISOString()};vm.runInContext('discordNotice=status',c);await act('register');assert.equal(calls.length,2);
- c.accessMode='drive';c.data={role:'read_only',access:'drive',actorProfile:'fixture'};vm.runInContext('discordNotice=initial',c);c.render();assert(!paint.includes('Register /setup command'));await act('register');assert.equal(calls.length,2);
- c.accessMode='owner';c.data={role:'full',access:'owner'};vm.runInContext('clearDiscordIdentity()',c);calls.length=0;c.window.studioFetch=beforeRegister;
+ c.accessMode='drive';c.data={...technician('read_only'),actorProfile:'fixture'};vm.runInContext('discordNotice=initial',c);c.render();assert(!paint.includes('Register /setup command'));await act('register');assert.equal(calls.length,2);
+ c.accessMode='owner';c.data=maintenance();vm.runInContext('clearDiscordIdentity()',c);calls.length=0;c.window.studioFetch=beforeRegister;
  assert(app.includes("'/api/discord/notifications/register'"));
  console.log('PASS: explicit Full-only fixed /setup registration, safe command status/retry gate, privacy link, no implicit code or notification.');
 
  c.render();assert(paint.includes('Check notification setup'));assert.equal(calls.length,0);
- for(const role of ['none']){c.accessMode='drive';c.data={access:'drive',role:role,monitorAccess:role};c.render();assert(!paint.includes('Check notification setup'));await act('check')}
- assert.equal(calls.length,0);c.data={role:'read_only',access:'drive',actorProfile:'fixture'};const originalFetch=c.window.studioFetch;c.window.studioFetch=async(url,opts)=>{calls.push({url,body:opts.body||null});return {ok:true,json:async()=>({ready:true,registrationReady:true,registration:'registered',registrationRetryAt:null,config:{...cfg,guildId:null,channelId:null}})}};await act('check');assert(paint.includes('Linked channel'));assert(!paint.includes(cfg.channelId));const roCalls=calls.length;for(const a of ['code','apply','test','delete'])await act(a);assert.equal(calls.length,roCalls);calls.length=0;c.window.studioFetch=originalFetch;c.accessMode='owner';c.data={role:'full',access:'owner'};await act('check');assert(paint.includes('Linked channel'));assert.equal(calls[0].url,'/api/discord/notifications');assert.equal(calls[0].body,null);
+ for(const role of ['none']){c.accessMode='drive';c.data=technician(role);c.render();assert(!paint.includes('Check notification setup'));await act('check')}
+ assert.equal(calls.length,0);c.data={...technician('read_only'),actorProfile:'fixture'};const originalFetch=c.window.studioFetch;c.window.studioFetch=async(url,opts)=>{calls.push({url,body:opts.body||null});return {ok:true,json:async()=>({ready:true,registrationReady:true,registration:'registered',registrationRetryAt:null,config:{...cfg,guildId:null,channelId:null}})}};await act('check');assert(paint.includes('Linked channel'));assert(!paint.includes(cfg.channelId));const roCalls=calls.length;for(const a of ['code','apply','test','delete'])await act(a);assert.equal(calls.length,roCalls);calls.length=0;c.window.studioFetch=originalFetch;c.accessMode='owner';c.data=maintenance();await act('check');assert(paint.includes('Linked channel'));assert.equal(calls[0].url,'/api/discord/notifications');assert.equal(calls[0].body,null);
  await act('code');assert(paint.includes(code));assert.deepEqual(calls.at(-1).body,{confirmed:true});assert(paint.includes('/setup'));
  visible=false;vm.runInContext('pauseInfraIdentity()',c);assert(!paint.includes(code));assert(!paint.includes(cfg.channelId));visible=true;
  await act('check');
@@ -401,9 +414,9 @@ console.log('PASS: mandatory current intake, fixed role, true readiness, owner g
 
 const renderBackendCode=app.slice(app.indexOf('function renderBackendLabel('),app.indexOf('async function request(kind'));
 const toolsCode=renderBackendCode+app.slice(app.indexOf('const STUDIO_NAMES='),app.indexOf('function render(opened=false){'));
-const techCode=app.slice(app.indexOf('function monitorRole()'),app.indexOf('function monitorNativeAccess()'));
+const techCode=app.slice(app.indexOf('function workflowConsoleRole()'),app.indexOf('function monitorNativeAccess()'));
 const techFixture="let monitorPermissions=null;"+techCode;
-const dctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
+const dctx=signedInContext({URL,data:{...maintenance(),profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[{...modern,view:statusFor(modern)}]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),card:(t,v)=>'<h2>'+t+'</h2>'+v,stat:(v,t)=>String(v)+' '+t,pill:(v,t)=>t||v,fmt:x=>x||'Not synced',link:()=>'',usageCard:(x,u,l)=>x+' '+u+'/'+l,statusLabel:x=>x.state,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('Unexpected write from local drafts')}},Date});
 dctx.qa=()=>'<p>Read-only QA</p>';vm.runInContext(techFixture+toolsCode,dctx);
 assert(!vm.runInContext('validGraph(graphDependencies(null))',dctx));
 assert(!vm.runInContext('validGraph({"01-reference":["02-voiceover"],"02-voiceover":["01-reference"]},{version:7,format:"short"})',dctx));
@@ -460,30 +473,30 @@ vm.runInContext('desk().ideas.push({title:"<script>private</script>",why:"origin
 assert(vm.runInContext('persistedDesk(desk()).ideas.length',dctx)===1);
 dctx.profile='profile-b';assert.equal(vm.runInContext('desk().ideas.length',dctx),0);
 dctx.profile='profile-a';assert.equal(vm.runInContext('desk().ideas.length',dctx),1);
-dctx.accessMode='drive';dctx.data.role='none';dctx.data.access='drive';assert.equal(vm.runInContext('desk()',dctx),null);
+dctx.accessMode='drive';Object.assign(dctx.data,userViewGrant('none'));assert.equal(vm.runInContext('desk()',dctx),null);
 assert(vm.runInContext('review()',dctx).includes('Video review · read-only'));
 assert.equal(vm.runInContext('securityControls()',dctx),'');
 assert.equal(vm.runInContext('checkpointControls()',dctx),'');
 let blockedReads=0;dctx.window.studioFetch=()=>{blockedReads++};await vm.runInContext('readOwnerMaintenance(true)',dctx);assert.equal(blockedReads,0);
-dctx.accessMode='owner';dctx.data.role='full';dctx.data.access='owner';dctx.tab='users';
+dctx.accessMode='owner';Object.assign(dctx.data,maintenance());dctx.tab='users';
 assert(vm.runInContext('review()',dctx).includes('local video'));
 vm.runInContext('relay={security:{ownerSessions:1,driveSessions:[{profile:"profile-a",count:2}]},checkpoints:[{id:"checkpoint-fixture",created:"2026-12-26T10:43:09Z",runCount:1}],mailDelivery:{privateRecipient:"not-rendered@example.test"},providerRegistry:{privateTool:"not-rendered-tool"},queue:{deadLetter:[{error:"not-rendered-error"}]}}',dctx);
 const securityView=vm.runInContext('securityControls()',dctx);
 assert(securityView.includes('Authenticated sessions'));assert(securityView.includes('Revoke master-key sessions'));assert(securityView.includes('Revoke profile sessions'));assert(securityView.includes('Drive key rotation'));assert(securityView.includes('Rotation service not yet verified'));
 assert(!securityView.includes('Private recovery checkpoints'));assert(!securityView.includes('Project email delivery'));assert(!securityView.includes('not-rendered@example.test'));assert(!securityView.includes('not-rendered-tool'));assert(!securityView.includes('not-rendered-error'));
 dctx.tab='recovery';const checkpointView=vm.runInContext('checkpointControls()',dctx);assert(checkpointView.includes('Export private checkpoint'));assert(checkpointView.includes('checkpoint-fixture'));assert(!checkpointView.includes('Revoke master-key sessions'));assert(!checkpointView.includes('not-rendered-error'));
-dctx.accessMode='drive';dctx.data.role='none';dctx.data.access='drive';assert.equal(vm.runInContext('securityControls()+checkpointControls()',dctx),'');dctx.accessMode='owner';dctx.data.role='full';dctx.data.access='owner';
+dctx.accessMode='drive';Object.assign(dctx.data,userViewGrant('none'));assert.equal(vm.runInContext('securityControls()+checkpointControls()',dctx),'');dctx.accessMode='owner';Object.assign(dctx.data,maintenance());
 assert(html.includes('data-tab="review" hidden'));
 assert(!html.includes('data-tab="reliability"'));assert(!app.includes('function reliability(){'));assert(!app.includes('data-relay-retry='));assert(!html.includes('data-tab="planner"'));assert(!app.includes('function planner(){'));assert(!app.includes('data-desk-action'));
 console.log('PASS: owner session and key maintenance preserved in Users; checkpoint export in Recovery; standalone Reliability pane removed.');
 // Technical access is intentionally separate from the user's own Drive files.
-dctx.tab='users';dctx.accessMode='drive';dctx.data.role='none';dctx.data.access='drive';dctx.data={access:'drive',role:'full',monitorAccess:'full',roster:{accessState:'fresh'},profiles:[{id:'profile-own',label:'Own account'},{id:'profile-a',label:'Fixture A'},{id:'profile-b',label:'Revoked fixture'}]};
+dctx.tab='users';dctx.accessMode='drive';Object.assign(dctx.data,userViewGrant('none'));dctx.data={...technician('full'),roster:{accessState:'fresh'},profiles:[{id:'profile-own',label:'Own account'},{id:'profile-a',label:'Fixture A'},{id:'profile-b',label:'Revoked fixture'}]};
 vm.runInContext('monitorPermissions=[{profile:"profile-a",label:"Fixture A",mode:"read_only"}];relay={security:{ownerSessions:1,driveSessions:[{profile:"profile-a",count:2}]},sessionInfo:{observedAt:1700000000,total:1,sessions:[{scope:"drive",profile:"profile-a",id:"12345678-0000-0000-0000-000000000000",device:"Phone",browser:"Safari",os:"iOS",current:true,loginAt:null,lastSeen:1700000000,expires:1700086400,location:{city:"<fixture>",region:null,country:"IN",approximate:true}}]}};rotationStatus={accounts:[{profile:"profile-a",label:"Fixture A",status:"registered"},{profile:"profile-b",label:"Revoked fixture",status:"revoked"}],jobs:[]};rotationAt=Date.now();relayAt=rotationAt;relayError="";rotationError="";',dctx);
 // Reduced fixture has role card helper but the real account-permission selector is tested below.
 dctx.monitorPermissionControl=()=>'';dctx.monitorPermissionsLoading=false;dctx.monitorPermissionsError='';dctx.currentMonitorPermissionRows=()=>dctx.monitorPermissions||[];
 let techView=vm.runInContext('securityControls()',dctx);assert(techView.includes('Master-key sessions'));assert(techView.includes('Phone · Safari · iOS'));assert(techView.includes('Approximate location: &lt;fixture&gt;, IN'));assert(techView.includes('Login Unknown'));assert(techView.includes('This device'));assert(techView.includes('Revoked fixture'));assert(techView.includes('Revoke profile sessions'));assert(techView.includes('Revoke master-key sessions'));assert(vm.runInContext('checkpointControls()',dctx).includes('Private recovery checkpoints'));assert.equal(dctx.data.profiles.length,3);
-dctx.data.role=dctx.data.monitorAccess='read_only';techView=vm.runInContext('securityControls()',dctx);assert(techView.includes('Read-only technical access'));assert(techView.includes('Phone · Safari · iOS'));assert(!techView.includes('Revoke master-key sessions'));assert(!techView.includes('Revoke profile sessions'));assert.match(techView,/data-key-action="generate" data-key-profile="profile-b" disabled/);
-dctx.data.role=dctx.data.monitorAccess='none';assert.equal(vm.runInContext('securityControls()',dctx),'');dctx.accessMode='owner';dctx.data.role='full';dctx.data.access='owner';
+dctx.data.role=dctx.data.monitorAccess='read_only';techView=vm.runInContext('securityControls()',dctx);assert(techView.includes('View workflow grants'));assert(techView.includes('Phone · Safari · iOS'));assert(!techView.includes('Revoke master-key sessions'));assert(!techView.includes('Revoke profile sessions'));assert.match(techView,/data-key-action="generate" data-key-profile="profile-b" disabled/);
+dctx.data.role=dctx.data.monitorAccess='none';assert.equal(vm.runInContext('securityControls()',dctx),'');dctx.accessMode='owner';Object.assign(dctx.data,maintenance());
 console.log('PASS: technical device session display, Full/read-only/None policy, owner recovery protected and workflow account isolation.');
 
 assert(html.includes('media-src blob:'));const assetVersion=html.match(/key\.js\?v=([a-f0-9]{16})/)[1];assert(keyCode.includes('app.js?v='+assetVersion));assert(keyCode.includes('studio.css?v='+assetVersion));
@@ -492,7 +505,7 @@ console.log('PASS: validated local proposals, safe URL and judgment scoring, cyc
 
 // Users/Recovery maintenance reads only when visible and due; retain last
 // actual verified timestamps on failure and block stale rotation controls.
-const rctx=vm.createContext({URL,data:{role:'full',profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[]}},profile:'profile-a',accessMode:'owner',activeRun:()=>null,esc:dctx.esc,card:dctx.card,stat:dctx.stat,pill:dctx.pill,fmt:dctx.fmt,link:dctx.link,usageCard:dctx.usageCard,statusLabel:dctx.statusLabel,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('unexpected request')}},Date});
+const rctx=signedInContext({URL,data:{...verifiedOwner(),profiles:[{id:'profile-a',label:'Primary'}],workspace:{runs:[]}},profile:'profile-a',accessMode:'drive',activeRun:()=>null,esc:dctx.esc,card:dctx.card,stat:dctx.stat,pill:dctx.pill,fmt:dctx.fmt,link:dctx.link,usageCard:dctx.usageCard,statusLabel:dctx.statusLabel,canPoll:()=>true,toast(){},render(){},clearProviderTelemetry(){},console,window:{studioFetch(){throw Error('unexpected request')}},Date});
 vm.runInContext(techFixture+toolsCode,rctx);
 let clock=Date.now(),relayReads=[],relayVisible=true,relayFailure=false,rotationFailure=false;
 class RelayDate extends Date{static now(){return clock}}
@@ -521,12 +534,12 @@ clock+=299999;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.eq
 clock++;await vm.runInContext('relevantOwnerMaintenance()',rctx);assert.equal(relayReads.length,2,'settled maintenance is not polled');await vm.runInContext('relevantOwnerMaintenance(true)',rctx);assert.equal(relayReads.length,4);
 const confirmedAt=vm.runInContext('relayAt',rctx);
 relayFailure=true;clock+=300000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
-assert.equal(relayReads.length,5);assert.equal(vm.runInContext('relayAt',rctx),confirmedAt);
+assert.equal(relayReads.length,5);assert.equal(vm.runInContext('relayAt',rctx),0);
 assert.equal(vm.runInContext('relayAttemptAt',rctx),clock);assert.equal(vm.runInContext('maintenanceDelay()',rctx),120000);
-assert(!vm.runInContext('rotationCurrent()',rctx));assert(vm.runInContext('securityControls()',rctx).includes('Last confirmed snapshot shown'));
+assert(!vm.runInContext('rotationCurrent()',rctx));assert.equal(vm.runInContext('relay',rctx),null);assert.equal(vm.runInContext('rotationStatus',rctx),null);assert(!vm.runInContext('securityControls()',rctx).includes('Last confirmed snapshot shown'));
 relayFailure=false;rotationFailure=true;clock+=120000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
-assert.equal(relayReads.length,7);assert.equal(vm.runInContext('relayAt',rctx),clock);
-assert.equal(vm.runInContext('rotationAt',rctx),confirmedAt);
+assert.equal(relayReads.length,7);assert.equal(vm.runInContext('relayAt',rctx),0);
+assert.equal(vm.runInContext('rotationAt',rctx),0);
 assert(vm.runInContext('securityControls()',rctx).includes('Key replacement controls disabled until verified'));
 assert(!vm.runInContext('rotationCurrent()',rctx));
 rotationFailure=false;clock+=120000;await vm.runInContext('readOwnerMaintenance(true)',rctx);
@@ -539,7 +552,7 @@ relayVisible=true;
 let releaseRelay;
 rctx.window.studioFetch=()=>new Promise(resolve=>releaseRelay=resolve);
 const lateRelay=vm.runInContext('readOwnerMaintenance(true)',rctx);
-rctx.$=()=>null;rctx.creatorBadges={clear(){}};rctx.clearAssignmentPlan=()=>{};rctx.manualResults=new Map([['fixture',{canonical_agent:'Claude'}]]);rctx.manualResultScope='fixture';rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';rctx.data.role='none';vm.runInContext('clearPrivateDesk()',rctx);
+rctx.$=()=>null;rctx.creatorBadges={clear(){}};rctx.clearAssignmentPlan=()=>{};rctx.manualResults=new Map([['fixture',{canonical_agent:'Claude'}]]);rctx.manualResultScope='fixture';rctx.assignmentChoices=new Map();rctx.assignmentSearch='';rctx.assignmentStatus='all';rctx.accessMode='drive';Object.assign(rctx.data,userViewGrant('none'));vm.runInContext('clearPrivateDesk()',rctx);
 releaseRelay({ok:true,json:async()=>relayFixture});await lateRelay;
 assert.equal(rctx.manualResults.size,0);assert.equal(rctx.manualResultScope,'');assert.equal(vm.runInContext('relay',rctx),null);assert.equal(vm.runInContext('rotationStatus',rctx),null);
 assert.equal(vm.runInContext('relayAt',rctx),0);assert.equal(vm.runInContext('rotationAt',rctx),0);
@@ -562,8 +575,8 @@ dctx.window.studioFetch=async()=>({ok:true,json:async()=>({profile:'profile-a',r
 assert.equal(await vm.runInContext('savedDesk("save")',dctx),false);assert(notices.at(-1).includes('revision not verified'));
 dctx.window.studioFetch=async()=>({ok:false,status:503});assert.equal(await vm.runInContext('savedDesk("save")',dctx),false);assert(notices.at(-1).includes('Local drafts kept'));
 let finishDraft;dctx.window.studioFetch=()=>new Promise(r=>finishDraft=r);const pendingDraft=vm.runInContext('savedDesk("save")',dctx);dctx.profile='profile-b';finishDraft({ok:true,json:async()=>({profile:'profile-a',revision:2})});assert.equal(await pendingDraft,false);dctx.profile='profile-a';assert.equal(vm.runInContext('draftRevisions.get(profile)',dctx),1);
-dctx.accessMode='drive';dctx.data.role='none';dctx.data.access='drive';let denied=0;dctx.window.studioFetch=async()=>{denied++};assert.equal(await vm.runInContext('savedDesk("save")',dctx),false);assert.equal(denied,0);
-dctx.accessMode='owner';dctx.data.role='full';dctx.data.access='owner';dctx.window.studioFetch=async()=>({ok:true,json:async()=>({profile:'profile-a',revision:2,drafts:{ideas:[{title:'Restored',why:'Evidence',hook:2,fit:3,confidence:4}]}})});
+dctx.accessMode='drive';Object.assign(dctx.data,userViewGrant('none'));let denied=0;dctx.window.studioFetch=async()=>{denied++};assert.equal(await vm.runInContext('savedDesk("save")',dctx),false);assert.equal(denied,0);
+dctx.accessMode='owner';Object.assign(dctx.data,maintenance());dctx.window.studioFetch=async()=>({ok:true,json:async()=>({profile:'profile-a',revision:2,drafts:{ideas:[{title:'Restored',why:'Evidence',hook:2,fit:3,confidence:4}]}})});
 assert.equal(await vm.runInContext('savedDesk("load")',dctx),true);assert.equal(vm.runInContext('desk().ideas[0].title',dctx),'Restored');assert.equal(vm.runInContext('desk().ideas[0].score',dctx),9);assert.equal(vm.runInContext('draftRevisions.get(profile)',dctx),2);
 const {mountStyles}=await import('../worker/style-library.js');
 async function styleSaveFixture(result){
@@ -596,30 +609,30 @@ const accessCode=app.slice(app.indexOf('function discardDashboard('),app.indexOf
 const els={},navigations=[],alerts=[];
 const el=k=>els[k]??=( {textContent:'private label',innerHTML:'private content',classList:{add(){},toggle(){}},disabled:false} );
 let accessResponse={ok:false,status:503,json:async()=>({code:'drive_roster_stale'})},clearCount=0,renderCount=0;
-const ac=vm.createContext({data:{account:'profile-fixture',workspace:{runs:[{run:'old-private'}]},events:[]},profile:'profile-fixture',runIndex:0,selectedNode:'old-node',lastPoll:42,accessMode:'drive',tab:'users',assignmentRunId:'',assignmentStepId:'',assignmentAgent:'',draftRefreshPending:false,studioLocked:false,appOpen:true,consoleRouteEpoch:0,pollError:false,loading:false,nextPoll:0,Date,window:{studioFetch:async()=>accessResponse},location:{pathname:'/',search:'',replace:x=>navigations.push(x)},document:{querySelectorAll:()=>[]},localStorage:{setItem(){}},$:el,esc:String,clearPrivateDesk:()=>clearCount++,updatePulse(){},canPoll:()=>true,pollDelay:()=>120000,activeRun(){return null},toast:m=>alerts.push(m),ensurePushConfig(){},draftUserEditing:()=>false,render:()=>renderCount++});
+const ac=signedInContext({data:{account:'profile-fixture',workspace:{runs:[{run:'old-private'}]},events:[]},profile:'profile-fixture',runIndex:0,selectedNode:'old-node',lastPoll:42,accessMode:'drive',tab:'users',assignmentRunId:'',assignmentStepId:'',assignmentAgent:'',draftRefreshPending:false,studioLocked:false,appOpen:true,consoleRouteEpoch:0,pollError:false,loading:false,nextPoll:0,Date,window:{studioFetch:async()=>accessResponse},location:{pathname:'/',search:'',replace:x=>navigations.push(x)},document:{querySelectorAll:()=>[]},localStorage:{setItem(){}},$:el,esc:String,clearPrivateDesk:()=>clearCount++,updatePulse(){},canPoll:()=>true,pollDelay:()=>120000,activeRun(){return null},toast:m=>alerts.push(m),ensurePushConfig(){},draftUserEditing:()=>false,render:()=>renderCount++});
 Object.assign(ac,{AbortController,setTimeout,clearTimeout});vm.runInContext(techCode+savedGetCode+accessCode,ac);await vm.runInContext('refresh()',ac);
 assert.equal(ac.data,null);assert.equal(ac.accessMode,'drive');assert.equal(ac.studioLocked,false);assert.equal(clearCount,1);assert.equal(navigations.length,0);
 assert(els['#body'].innerHTML.includes('Access resumes automatically'));assert(!els['#body'].innerHTML.includes('private content'));assert.equal(els['#profiles'].textContent,'');
-accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',access:'drive',role:'none',workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.data.access,'drive');assert.equal(renderCount,1);
+accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',...userViewGrant('none'),workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.data.access,'drive');assert.equal(renderCount,1);
 let clearedMonitor=0;ac.clearPrivateDesk=()=>clearedMonitor++;
-for(const mode of ['full','read_only','none']){ac.tab='api';accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',access:'drive',role:mode,monitorAccess:mode,workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.tab,mode==='none'?'dashboard':'api')}
-assert.equal(clearedMonitor,3);ac.tab='cloudflare';accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',access:'drive',role:'full',monitorAccess:'full',workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.tab,'cloudflare');
+for(const mode of ['full','read_only','none']){ac.tab='api';accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',...technician(mode),workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.tab,mode==='none'?'dashboard':'api')}
+assert.equal(clearedMonitor,3);ac.tab='cloudflare';accessResponse={ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',...technician('full'),workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert.equal(ac.tab,'cloudflare');
 // Same-role identity switch invalidates prior data and caches; a denied or
 // failed dashboard read cannot leave the previous Full view actionable.
-const beforeSwitch=clearedMonitor;accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert(clearedMonitor>beforeSwitch);assert.equal(ac.data.actorProfile,'other-fixture');await new Promise(r=>setImmediate(r));
+const beforeSwitch=clearedMonitor;accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('full'),workspace:{runs:[]},events:[]})};await vm.runInContext('refresh()',ac);assert(clearedMonitor>beforeSwitch);assert.equal(ac.data.actorProfile,'other-fixture');await new Promise(r=>setImmediate(r));
 accessResponse={ok:false,status:500};await vm.runInContext('refresh()',ac);assert.equal(ac.data,null);assert(els['#body'].innerHTML.includes('Access check unavailable'));
-let lateDashboard;ac.window.studioFetch=()=>new Promise(r=>lateDashboard=r);ac.canPoll=()=>true;const hiddenRead=vm.runInContext('refresh()',ac);ac.canPoll=()=>false;lateDashboard({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[]},events:[]})});await hiddenRead;assert.equal(ac.data,null);ac.canPoll=()=>true;ac.window.studioFetch=async()=>accessResponse;
+let lateDashboard;ac.window.studioFetch=()=>new Promise(r=>lateDashboard=r);ac.canPoll=()=>true;const hiddenRead=vm.runInContext('refresh()',ac);ac.canPoll=()=>false;lateDashboard({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('full'),workspace:{runs:[]},events:[]})});await hiddenRead;assert.equal(ac.data,null);ac.canPoll=()=>true;ac.window.studioFetch=async()=>accessResponse;
 // Read-only technical views are also private to the current authority. A failed
 // read cannot leave stale Monitoring/Settings on screen after another session
 // changes permissions. Unknown authority is not a substitute for a saved role.
-for(const priorView of ['api','users']){
+for(const priorView of ['api','runtimes']){
   ac.tab=priorView;
-  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})};
+  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('read_only'),workspace:{runs:[{run:'allowed'}]},events:[]})};
   await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');assert.equal(ac.tab,priorView);
   els['#body'].innerHTML='old monitoring or settings snapshot';
   accessResponse={ok:false,status:500};await vm.runInContext('refresh()',ac);
   assert.equal(ac.data,null);assert(els['#body'].innerHTML.includes('Access check unavailable'));assert(!els['#body'].innerHTML.includes('old monitoring or settings snapshot'));assert.equal(vm.runInContext("viewAllowed('api')",ac),false);
-  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})};
+  accessResponse={ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...userViewGrant('none'),workspace:{runs:[{run:'allowed'}]},events:[]})};
   await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'none');assert.equal(ac.tab,'dashboard');assert.equal(ac.data.workspace.runs[0].run,'allowed');assert.equal(vm.runInContext("viewAllowed('api')",ac),false);
 }
 // Actual generated visibility/offline handlers must invalidate Read-only epochs
@@ -629,10 +642,10 @@ Object.assign(ac,{navigator:{onLine:true},pauseInfraIdentity(){},resumeVisible()
 ac.document.addEventListener=(event,handler)=>roleEvents[event]=handler;
 ac.window.addEventListener=(event,handler)=>roleEvents[event]=handler;
 ac.document.visibilityState='visible';ac.canPoll=()=>ac.document.visibilityState==='visible'&&ac.navigator.onLine;
-vm.runInContext(app.slice(app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())resumeVisible()"),app.indexOf('let resizeTimer;')),ac);
+vm.runInContext(app.slice(app.indexOf("document.addEventListener('visibilitychange',()=>{if(canPoll())"),app.indexOf('let resizeTimer;')),ac);
 for(const event of ['visibilitychange','offline']){
   ac.document.visibilityState='visible';ac.navigator.onLine=true;
-  ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[]},events:[]})});ac.tab='api';
+  ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('read_only'),workspace:{runs:[]},events:[]})});ac.tab='api';
   await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');
   let lateRole;ac.window.studioFetch=()=>new Promise(r=>lateRole=r);
   const pendingRole=vm.runInContext('refresh()',ac),oldEpoch=ac.consoleRouteEpoch;
@@ -643,13 +656,13 @@ for(const event of ['visibilitychange','offline']){
   // would now accept it, so the incremented epoch must reject it.
   ac.document.visibilityState='visible';ac.navigator.onLine=true;
   let nextRole;ac.window.studioFetch=()=>new Promise(r=>nextRole=r);
-  lateRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[]},events:[]})});
+  lateRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('read_only'),workspace:{runs:[]},events:[]})});
   await pendingRole;assert.equal(ac.data,null);assert.equal(vm.runInContext("viewAllowed('api')",ac),false);assert.equal(typeof nextRole,'function');
-  nextRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})});
+  nextRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...userViewGrant('none'),workspace:{runs:[{run:'allowed'}]},events:[]})});
   await new Promise(r=>setImmediate(r));assert.equal(ac.data.role,'none');assert.equal(ac.tab,'dashboard');assert.equal(ac.data.workspace.runs[0].run,'allowed');
 }
 ac.document.visibilityState='visible';ac.navigator.onLine=true;ac.canPoll=()=>true;
-ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})});
+ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('read_only'),workspace:{runs:[{run:'allowed'}]},events:[]})});
 ac.tab='api';await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'read_only');assert.equal(ac.tab,'api');assert.equal(ac.data.workspace.runs[0].run,'allowed');assert.equal(vm.runInContext("viewAllowed('api')",ac),true);
 console.log('PASS: Read-only Monitoring/Settings redacts on failed authorization, hidden/offline epoch fences reject late reads, and only fresh role restores access.');
 // Initial/restore checks have no verified role yet. A hidden/offline
@@ -659,7 +672,7 @@ for(const prior of [null,'none'])for(const event of ['visibilitychange','offline
   ac.document.visibilityState='visible';ac.navigator.onLine=true;ac.canPoll=()=>ac.document.visibilityState==='visible'&&ac.navigator.onLine;
   ac.tab=prior==='none'?'dashboard':'api';
   if(prior==='none'){
-    ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'none',workspace:{runs:[{run:'allowed'}]},events:[]})});
+    ac.window.studioFetch=async()=>({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...userViewGrant('none'),workspace:{runs:[{run:'allowed'}]},events:[]})});
     await vm.runInContext('refresh()',ac);assert.equal(ac.data.role,'none');
   }else ac.data=null;
   const beforeData=ac.data,priorClear=clearedMonitor;
@@ -670,9 +683,9 @@ for(const prior of [null,'none'])for(const event of ['visibilitychange','offline
   if(prior==='none')assert.equal(ac.data.workspace.runs[0].run,'allowed');
   ac.document.visibilityState='visible';ac.navigator.onLine=true;
   let nextInitialRole;ac.window.studioFetch=()=>new Promise(r=>nextInitialRole=r);
-  initialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[{run:'old'}]},events:[]})});
+  initialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('full'),workspace:{runs:[{run:'old'}]},events:[]})});
   await check;assert.equal(ac.data,beforeData);assert.equal(vm.runInContext("viewAllowed('api')",ac),false);assert.equal(typeof nextInitialRole,'function');
-  nextInitialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'read_only',workspace:{runs:[{run:'allowed'}]},events:[]})});
+  nextInitialRole({ok:true,json:async()=>({account:'other-fixture',actorProfile:'other-fixture',...technician('read_only'),workspace:{runs:[{run:'allowed'}]},events:[]})});
   await new Promise(r=>setImmediate(r));assert.equal(ac.data.role,'read_only');assert.equal(ac.data.workspace.runs[0].run,'allowed');
 }
 ac.canPoll=()=>true;
@@ -780,31 +793,31 @@ console.log('PASS: static first paint shows discreet loading, offline/stale reta
 // verify the authoritative For You roster. Drive users can only read snapshots.
 const usersCode=app.slice(app.indexOf('let accountSyncBusy=false'),app.indexOf('// Owner-only saved draft and review compatibility logic'));
 const accountRequests=[],accountToasts=[];let accountReads=0;
-const uctx=vm.createContext({data:{role:'full',roster:{accessState:'fresh',syncedAt:'2026-12-26T10:00:00Z'},profiles:[{id:'googledrive_a',label:'Primary',email:'a@example.test',accessKeyRegistered:true},{id:'googledrive_b',label:'Secondary',accessKeyRegistered:false}],requests:[],drive:{files:[]}},profile:'googledrive_a',tab:'users',accessMode:'owner',telemetryEpoch:0,canPoll:()=>true,render(){},toast:x=>accountToasts.push(x),refresh:async()=>{accountReads++},esc:dctx.esc,card:dctx.card,pill:dctx.pill,fmt:dctx.fmt,link:()=>'',window:{studioFetch:async(path,opts)=>{accountRequests.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,id:'account-fixture',message:'Account sync queued'})}}}});
+const uctx=signedInContext({data:{...maintenance(),roster:{accessState:'fresh',syncedAt:'2026-12-26T10:00:00Z'},profiles:[{id:'googledrive_a',label:'Primary',email:'a@example.test',accessKeyRegistered:true},{id:'googledrive_b',label:'Secondary',accessKeyRegistered:false}],requests:[],drive:{files:[]}},profile:'googledrive_a',tab:'users',accessMode:'owner',telemetryEpoch:0,canPoll:()=>true,render(){},toast:x=>accountToasts.push(x),refresh:async()=>{accountReads++},esc:dctx.esc,card:dctx.card,pill:dctx.pill,fmt:dctx.fmt,link:()=>'',window:{studioFetch:async(path,opts)=>{accountRequests.push([path,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true,id:'account-fixture',message:'Account sync queued'})}}}});
 vm.runInContext(techCode+usersCode,uctx);
-let userView=vm.runInContext('users()',uctx);assert(app.includes("users:'Users'"));assert(!app.includes("users:'Drive users'"));assert(!userView.includes('Separate Drive users'));assert(userView.includes('Request account sync'));assert(userView.includes('Roster verified'));assert(userView.includes('Key registered'));assert(userView.includes('Registration pending'));
+let userView=vm.runInContext('users()',uctx);assert(app.includes("users:'Workflow access'"));assert(!app.includes("users:'Drive users'"));assert(!userView.includes('Separate Drive users'));assert(userView.includes('Request account sync'));assert(userView.includes('Roster verified'));assert(userView.includes('Key registered'));assert(userView.includes('Registration pending'));
 await vm.runInContext('requestAccountSync()',uctx);
 assert.equal(accountRequests.length,1);assert.equal(accountRequests[0][0],'/api/request');assert.deepEqual(accountRequests[0][1],{kind:'refresh',value:'accounts',profile:'workspace',confirmed:true});
 vm.runInContext("data.requests=[{kind:'refresh',value:'accounts',status:'pending',created:'2026-12-26T10:02:00Z'}];data.roster.accessState='paused'",uctx);
 assert(vm.runInContext('users()',uctx).includes('Drive access paused'));assert(vm.runInContext('users()',uctx).includes('Account sync queued'));
 await vm.runInContext('requestAccountSync()',uctx);assert.equal(accountRequests.length,1);
-const permCode=app.slice(app.indexOf('let monitorPermissions=null'),app.indexOf('function users(){'));const permRequests=[],permToasts=[];let permMode='full';const permRevision='a'.repeat(64);const permCtx=vm.createContext({accessMode:'owner',tab:'users',data:{role:'full',profiles:[{id:'synthetic-profile',label:'Fixture'}]},canPoll:()=>true,render(){},toast:m=>permToasts.push(m),esc:String,window:{studioFetch:async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);if(opts.method==='POST'){const b=JSON.parse(opts.body);permMode=b.mode;return {ok:true,json:async()=>({ok:true,profile:b.profile,mode:b.mode})}}return {ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',mode:permMode,revision:permRevision,updated:null}]})}}}});
+const permCode=app.slice(app.indexOf('let monitorPermissions=null'),app.indexOf('function users(){'));const permRequests=[],permToasts=[];let permMode='full';const permRevision='a'.repeat(64);const permCtx=signedInContext({accessMode:'owner',tab:'users',data:{...maintenance(),profiles:[{id:'synthetic-profile',label:'Fixture'}]},canPoll:()=>true,render(){},toast:m=>permToasts.push(m),esc:String,window:{studioFetch:async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);if(opts.method==='POST'){const b=JSON.parse(opts.body);permMode=b.mode;return {ok:true,json:async()=>({ok:true,profile:b.profile,mode:b.mode})}}return {ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',mode:permMode,revision:permRevision,updated:null}]})}}}});
 const stepCode=app.slice(app.indexOf('const stepUpPaths='),app.indexOf('// Identity is private;'));permCtx.confirm=()=>true;permCtx.telemetryEpoch=0;permCtx.rotationStatus=null;vm.runInContext(techCode+stepCode+permCode,permCtx);await vm.runInContext('refreshMonitorPermissions()',permCtx);const permissionControl=vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx);assert(permissionControl.includes('Full access'));assert(permissionControl.includes('Read-only'));assert(permissionControl.includes('None'));assert(permissionControl.includes('Apply'));assert(permissionControl.includes('disabled'));
-vm.runInContext('pendingMonitorModes.set("synthetic-profile","read_only")',permCtx);assert.equal(permRequests.length,1);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests[1][0],'/api/monitor-permissions');assert.deepEqual(JSON.parse(permRequests[1][2]),{profile:'synthetic-profile',mode:'read_only',revision:permRevision,confirmed:true});assert(permToasts.includes('Technical access updated.'));assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Technical access: <strong>Read-only'));
+vm.runInContext('pendingMonitorModes.set("synthetic-profile","read_only")',permCtx);assert.equal(permRequests.length,1);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests[1][0],'/api/monitor-permissions');assert.deepEqual(JSON.parse(permRequests[1][2]),{profile:'synthetic-profile',mode:'read_only',revision:permRevision,confirmed:true});assert(permToasts.includes('Drive workflow grant updated.'));assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Drive workflow access: <strong>Read-only'));
 // Conflict must never reuse stale CAS without explicit re-Apply.
 permCtx.window.studioFetch=async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);return opts.method==='POST'?{ok:false,status:409}:{ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',mode:'full',revision:'b'.repeat(64)}]})}};
-vm.runInContext('pendingMonitorModes.set("synthetic-profile","none")',permCtx);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert(permToasts.some(x=>x.includes('Apply again')));assert.equal(permRequests.filter(x=>x[1]==='POST').length,2);assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Technical access: <strong>Full access'));
+vm.runInContext('pendingMonitorModes.set("synthetic-profile","none")',permCtx);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert(permToasts.some(x=>x.includes('Apply again')));assert.equal(permRequests.filter(x=>x[1]==='POST').length,2);assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Drive workflow access: <strong>Full access'));
 permCtx.window.studioFetch=async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:false,status:503}};await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert(!vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));assert(vm.runInContext('monitorPermissionsError',permCtx).includes('Refresh permissions'));
 let latePermissionList;permCtx.window.studioFetch=()=>new Promise(r=>latePermissionList=r);const waitingPermission=vm.runInContext('refreshMonitorPermissions(true)',permCtx);permCtx.accessMode='drive';permCtx.data.role='none';vm.runInContext('clearMonitorPermissions()',permCtx);latePermissionList({ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',mode:'full',revision:'c'.repeat(64)}]})});await waitingPermission;assert.equal(vm.runInContext('monitorPermissions',permCtx),null);
 const requestsBeforeDrive=permRequests.length;
 permCtx.accessMode='drive';permCtx.data.role='none';await vm.runInContext('refreshMonitorPermissions(true)',permCtx);await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests.length,requestsBeforeDrive);assert.equal(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx),'');
-permCtx.data={access:'drive',role:'read_only',monitorAccess:'read_only',roster:{accessState:'fresh'},profiles:[{id:'own-only',label:'Own'}]};permCtx.window.studioFetch=async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',label:'Fixture',mode:'full',revision:permRevision,updated:null}]})}};await vm.runInContext('refreshMonitorPermissions(true)',permCtx);assert(!vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));const before=permRequests.filter(x=>x[1]==='POST').length;await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests.filter(x=>x[1]==='POST').length,before);permCtx.data.role=permCtx.data.monitorAccess='full';permCtx.data.profiles.push({id:'synthetic-profile',label:'Fixture'});assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));assert.equal(permCtx.data.profiles[0].id,'own-only');console.log('PASS: technical Full explicit Apply/CAS; Read-only views without writes; None denied, workflow profile stays isolated.');
+permCtx.data={...technician('read_only'),roster:{accessState:'fresh'},profiles:[{id:'own-only',label:'Own'}]};permCtx.window.studioFetch=async(path,opts)=>{permRequests.push([path,opts.method||'GET',opts.body||null]);return {ok:true,json:async()=>({permissions:[{profile:'synthetic-profile',label:'Fixture',mode:'full',revision:permRevision,updated:null}]})}};await vm.runInContext('refreshMonitorPermissions(true)',permCtx);assert(!vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));const before=permRequests.filter(x=>x[1]==='POST').length;await vm.runInContext('applyMonitorPermission("synthetic-profile")',permCtx);assert.equal(permRequests.filter(x=>x[1]==='POST').length,before);permCtx.data.role=permCtx.data.monitorAccess='full';permCtx.data.profiles.push({id:'synthetic-profile',label:'Fixture'});assert(vm.runInContext('monitorPermissionControl("synthetic-profile")',permCtx).includes('Apply'));assert.equal(permCtx.data.profiles[0].id,'own-only');console.log('PASS: technical Full explicit Apply/CAS; Read-only views without writes; None denied, workflow profile stays isolated.');
 // A master-key owner must not be stuck on a cached 503 after the coordinator
 // re-verifies Drive identities. Keep old grants hidden until the fresh GET,
 // clear role drafts, and ignore late responses from a prior roster epoch.
 {
  const requests=[];let stale=true,rev='d'.repeat(64),lateResolve;
- const profile='googledrive_fixture',context=vm.createContext({accessMode:'owner',tab:'users',data:{access:'owner',role:'full',roster:{accessState:'paused',syncedAt:'2026-12-26T01:00:00Z'},profiles:[{id:profile,label:'Fixture'}]},canPoll:()=>true,render(){},toast(){},esc:String,telemetryEpoch:0,rotationStatus:null,confirm:()=>true,window:{studioFetch:async(path,opts)=>{requests.push([path,opts.method||'GET']);return stale?{ok:false,status:503,json:async()=>({code:'drive_roster_stale'})}:{ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'full',revision:rev}]})}}}});
+ const profile='googledrive_fixture',context=signedInContext({accessMode:'owner',tab:'users',data:{...maintenance(),roster:{accessState:'paused',syncedAt:'2026-12-26T01:00:00Z'},profiles:[{id:profile,label:'Fixture'}]},canPoll:()=>true,render(){},toast(){},esc:String,telemetryEpoch:0,rotationStatus:null,confirm:()=>true,window:{studioFetch:async(path,opts)=>{requests.push([path,opts.method||'GET']);return stale?{ok:false,status:503,json:async()=>({code:'drive_roster_stale'})}:{ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'full',revision:rev}]})}}}});
  vm.runInContext(techCode+stepCode+permCode,context);
  await vm.runInContext('refreshMonitorPermissions()',context);
  assert.match(vm.runInContext('monitorPermissionsError',context),/Request account sync/);
@@ -825,7 +838,7 @@ permCtx.data={access:'drive',role:'read_only',monitorAccess:'read_only',roster:{
  context.data.roster={accessState:'fresh',syncedAt:'2026-12-26T03:30:00Z'};
  context.window.studioFetch=async()=>({ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'read_only',revision:'e'.repeat(64)}]})});
  await vm.runInContext('refreshMonitorPermissions()',context);lateResolve({ok:true,json:async()=>({permissions:[{profile,label:'Fixture',mode:'full',revision:rev}]})});await late;
- assert(vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Technical access: <strong>Read-only'));
+ assert(vm.runInContext('monitorPermissionControl("googledrive_fixture")',context).includes('Drive workflow access: <strong>Read-only'));
  assert.equal(vm.runInContext('monitorPermissionsLoading',context),false);
  assert(requests.every(x=>x[1]==='GET'));
  console.log('PASS: owner permissions recover from stale roster, reject stale draft writes and late prior-roster responses.');
@@ -838,12 +851,12 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
 {
  const recoveryCode=app.slice(app.indexOf('async function recoverMasterKey()'),app.indexOf('async function handleOwnerMaintenance(')),sent=[],downloaded=[],notices=[];
  let yes=true,downloadCount=0,hidden=false;
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',actorProfile:'fixture'},telemetryEpoch:1,canPoll:()=>!hidden,crypto:globalThis.crypto,TextEncoder,btoa,Blob,Date,URL:{createObjectURL(b){downloaded.push(b);return 'blob:fixture'},revokeObjectURL(){}},document:{createElement(){return {click(){downloadCount++},remove(){}}},body:{append(){}}},setTimeout(){},confirm:()=>yes,toast:m=>notices.push(m),refresh:async()=>{},readOwnerMaintenance:async()=>{},discardDashboard(){},location:{replace(){}},window:{studioFetch:async()=>({ok:true,json:async()=>({salt:'d'.repeat(64)})})}});
+ const c=signedInContext({accessMode:'drive',data:{...verifiedOwner(),actorProfile:'fixture'},telemetryEpoch:1,canPoll:()=>!hidden,crypto:globalThis.crypto,TextEncoder,btoa,Blob,Date,URL:{createObjectURL(b){downloaded.push(b);return 'blob:fixture'},revokeObjectURL(){}},document:{createElement(){return {click(){downloadCount++},remove(){}}},body:{append(){}}},setTimeout(){},confirm:()=>yes,toast:m=>notices.push(m),refresh:async()=>{},readOwnerMaintenance:async()=>{},discardDashboard(){},location:{replace(){}},window:{studioFetch:async()=>({ok:true,json:async()=>({salt:'d'.repeat(64)})})}});
  vm.runInContext(techCode+stepCode+recoveryCode,c);c.post=async(path,body)=>{sent.push([path,JSON.stringify(body)]);return {ok:true,json:async()=>({ok:true})}};vm.runInContext('securityPost=post',c);
  await vm.runInContext('recoverMasterKey()',c);assert.equal(downloadCount,1);assert.equal(sent.length,1);assert.equal(sent[0][0],'/api/security/recover-owner');const raw=await downloaded[0].text(),body=JSON.parse(sent[0][1]);assert.equal(raw.length,43);assert(!sent[0][1].includes(raw));assert.equal(body.newSalt.length,64);assert.equal(body.newProof.length,43);assert.equal(body.confirmed,true);assert(!Object.hasOwn(body,'currentProof'));
- c.data.role='read_only';await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,1);
- c.data.role='full';yes=false;await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,1);
- c.accessMode='owner';c.data={access:'owner',role:'full'};yes=true;vm.runInContext('localProofDialog=async()=>"synthetic-master-key"',c);await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,2);assert.equal(sent[1][0],'/api/security/rotate-owner');assert.equal(JSON.parse(sent[1][1]).currentProof.length,43);assert(!sent[1][1].includes('synthetic-master-key'));assert.equal(downloadCount,2);
+ c.data.role=c.data.monitorAccess='read_only';await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,1);
+ c.data.role=c.data.monitorAccess='full';yes=false;await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,1);
+ c.accessMode='owner';c.data=maintenance();yes=true;vm.runInContext('localProofDialog=async()=>"synthetic-master-key"',c);await vm.runInContext('recoverMasterKey()',c);assert.equal(sent.length,2);assert.equal(sent[1][0],'/api/security/rotate-owner');assert.equal(JSON.parse(sent[1][1]).currentProof.length,43);assert(!sent[1][1].includes('synthetic-master-key'));assert.equal(downloadCount,2);
  console.log('PASS: synthetic Full/master recovery shares one UI, local replacement key and explicit consent, only new proof/salt sent by delegated Full; old master proof stays required for master credential.')
 }
 
@@ -852,15 +865,15 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
 // expiry or role loss.
 {
  const body={confirmed:true},path='/api/discord/notifications/register',key='A'.repeat(43),salt='b'.repeat(64),challenge='C'.repeat(43),calls=[];
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',actorProfile:'fixture'},canPoll:()=>true,telemetryEpoch:1,crypto:globalThis.crypto,TextEncoder,btoa,Date,window:{studioFetch:async(url,opts)=>{calls.push([url,opts]);if(url.endsWith('/challenge'))return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})};return {ok:true}}}});
+ const c=signedInContext({accessMode:'drive',data:{...technician('full'),actorProfile:'fixture'},canPoll:()=>true,telemetryEpoch:1,crypto:globalThis.crypto,TextEncoder,btoa,Date,window:{studioFetch:async(url,opts)=>{calls.push([url,opts]);if(url.endsWith('/challenge'))return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})};return {ok:true}}}});
  vm.runInContext(techCode+stepCode,c);c.syntheticKey=key;c.syntheticBody=body;c.syntheticPath=path;
  vm.runInContext('localProofDialog=async()=>syntheticKey',c);
  assert((await vm.runInContext('securityPost(syntheticPath,syntheticBody)',c)).ok);assert.equal(calls.length,2);const raw=JSON.stringify(body),expected=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.deepEqual(JSON.parse(calls[0][1].body),{action:path,payloadHash:expected});assert.equal(calls[1][0],path);assert.equal(calls[1][1].body,raw);assert.equal(calls[1][1].headers['X-Console-Step-Up'],challenge);assert.equal(calls[1][1].headers['X-Console-Step-Up-Proof'].length,43);assert(!JSON.stringify(calls).includes(key));
  vm.runInContext('localProofDialog=async()=>null',c);await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,2);
- c.data.role='read_only';await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,2);
- c.data.role='full';vm.runInContext('localProofDialog=async()=>syntheticKey',c);c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);c.data.role='none';return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,3);
- c.data.role='full';c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()-1).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,4);
+ c.data.role=c.data.monitorAccess='read_only';await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,2);
+ c.data.role=c.data.monitorAccess='full';vm.runInContext('localProofDialog=async()=>syntheticKey',c);c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);c.data.role=c.data.monitorAccess='none';return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,3);
+ c.data.role=c.data.monitorAccess='full';c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()-1).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,4);
  for(const scheme of ['sha256-token-v2','unknown-version',null]){
   const before=calls.length;
   c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return url.endsWith('/challenge')?{ok:true,json:async()=>({challenge,salt,scheme,expiresAt:new Date(Date.now()+120000).toISOString()})}:{ok:true}};
@@ -872,7 +885,7 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
 
  // A critical API action binds a confirmed but not-yet-sent request to its current view.
  c.syntheticPath='/api/discord/notifications/config';c.syntheticBody={confirmed:true,expectedGeneration:1,enabled:false,detailsEnabled:false,categories:[]};let viewCurrent=true,dispatches=[];
- c.currentView=()=>viewCurrent;c.data.role='full';c.data.actorProfile='fixture';
+ c.currentView=()=>viewCurrent;c.data.role=c.data.monitorAccess='full';c.data.actorProfile='fixture';
  const challengeResult=()=>({ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})});
  c.window.studioFetch=async(url,opts)=>{dispatches.push(url);return url.endsWith('/challenge')?challengeResult():{ok:true}};
  let finishProof;c.proofFixture=()=>new Promise(r=>finishProof=r);vm.runInContext('localProofDialog=proofFixture',c);
@@ -896,10 +909,10 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
  const pushCode=app.slice(app.indexOf('function pushActor(){'),app.indexOf('async function disablePush(){')+app.slice(app.indexOf('async function disablePush(){')).indexOf('\n'));
  let resolveSub,resolveConfig,remote=0,unsub=0,toasts=[];
  const sub={endpoint:'https://fixture.invalid/push',unsubscribe:async()=>unsub++};
- const c=vm.createContext({accessMode:'drive',data:{access:'drive',role:'full',actorProfile:'one'},telemetryEpoch:1,canPoll:()=>true,pushReady:Promise.resolve({pushManager:{getSubscription:()=>new Promise(r=>resolveSub=r)}}),pushConfig:null,pushConfigEpoch:0,pushConfigLoading:false,pushConfigAttemptAt:null,tab:'handoffs',toast:m=>toasts.push(m),window:{studioFetch:async(url,opts)=>{remote++;return {ok:true,json:async()=>({message:'OK'})}}}});
+ const c=signedInContext({accessMode:'drive',data:{...technician('full'),actorProfile:'one'},telemetryEpoch:1,canPoll:()=>true,pushReady:Promise.resolve({pushManager:{getSubscription:()=>new Promise(r=>resolveSub=r)}}),pushConfig:null,pushConfigEpoch:0,pushConfigLoading:false,pushConfigAttemptAt:null,tab:'handoffs',toast:m=>toasts.push(m),window:{studioFetch:async(url,opts)=>{remote++;return {ok:true,json:async()=>({message:'OK'})}}}});
  vm.runInContext(techCode+pushCode,c);const stale=vm.runInContext('testPush()',c);await new Promise(r=>setImmediate(r));c.data.actorProfile='two';resolveSub(sub);await stale;assert.equal(remote,0);
- c.pushReady=Promise.resolve({pushManager:{getSubscription:async()=>sub}});c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);const remove=vm.runInContext('disablePush()',c);await new Promise(r=>setImmediate(r));c.data.role='none';resolveConfig({ok:true,json:async()=>({message:'OK'})});await remove;assert.equal(unsub,0);assert.equal(toasts.length,0);
- c.data.role='full';c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);vm.runInContext('ensurePushConfig()',c);vm.runInContext('clearPushConfig()',c);resolveConfig({ok:true,json:async()=>({available:true,publicKey:'fixture'})});await new Promise(r=>setImmediate(r));assert.equal(c.pushConfig,null);
+ c.pushReady=Promise.resolve({pushManager:{getSubscription:async()=>sub}});c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);const remove=vm.runInContext('disablePush()',c);await new Promise(r=>setImmediate(r));c.data.role=c.data.monitorAccess='none';resolveConfig({ok:true,json:async()=>({message:'OK'})});await remove;assert.equal(unsub,0);assert.equal(toasts.length,0);
+ c.data.role=c.data.monitorAccess='full';c.window.studioFetch=()=>new Promise(r=>resolveConfig=r);vm.runInContext('ensurePushConfig()',c);vm.runInContext('clearPushConfig()',c);resolveConfig({ok:true,json:async()=>({available:true,publicKey:'fixture'})});await new Promise(r=>setImmediate(r));assert.equal(c.pushConfig,null);
  console.log('PASS: pending browser push tasks cannot submit as a changed actor or unsubscribe after downgrade; stale config discarded.')
 }
 
@@ -990,7 +1003,7 @@ const dotRules=[...css.matchAll(/\.live-dot(?:\.(?:good|warm|bad))?:before\{[^}]
 assert.equal(dotRules.length,4);assert(dotRules[0].includes('background:#facc15;box-shadow:none'));
 assert.deepEqual(dotRules.slice(1),['.live-dot.good:before{background:#22c55e}','.live-dot.warm:before{background:#facc15}','.live-dot.bad:before{background:#ef4444}']);
 assert(!dotRules.join('').includes('box-shadow:0'));assert(!dotRules.join('').includes('filter:'));
-const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455','ffe66b','a58843','64cf93','35694a','f08a8a','834949','e8c66a','786338','e96060','14281d','302818','301a1a']);
+const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455','ffe66b','a58843','64cf93','35694a','f08a8a','834949','e8c66a','786338','e96060','14281d','302818','301a1a','303033','f0cf4f']);
 const charcoalCSS=dotRules.reduce((remaining,rule)=>remaining.replace(rule,''),css);
 for(const [color] of charcoalCSS.matchAll(/#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{4}\b|#[0-9a-f]{3}\b/gi)){
  const h=color.slice(1),n=h.length<=4?1:2;assert(h.slice(0,n)===h.slice(n,n*2)&&h.slice(0,n)===h.slice(n*2,n*3)||semanticColors.has(h),color);
@@ -1037,25 +1050,25 @@ for(const markup of [staticModuleTemplate,hostedModules]){
 for(const detail of ['#workflow-shell{--bg:#000','grid-template-columns:260px minmax(0,1fr)','#workflow-shell .nav-group','#workflow-shell .sidebar[data-menu-open="true"] #section-nav{display:flex','@media(max-width:760px)','@media(max-width:360px)','#workflow-shell .account #runSelect{flex:1;max-width:100%;font-size:16px;min-height:44px}','min-height:44px','#workflow-shell .infra-table{max-width:100%','overflow-x:auto','font-variant-numeric:tabular-nums','#workflow-shell .primary','#workflow-shell :is(button,a,select,input,textarea,summary):focus-visible'])assert(css.includes(detail),detail);
 const navRoleCode=app.slice(app.indexOf('function mobileSections(){'),app.indexOf("document.addEventListener('click',e=>{let b"));
 const menuListenerCode=app.slice(app.indexOf("$('#section-menu')?.addEventListener"),app.indexOf("window.addEventListener('popstate'"));
-const roleIds=['dashboard','handoffs','assignments','recovery','qa','review','analytics','cloudflare','api','users'];
+const roleIds=['dashboard','handoffs','assignments','recovery','qa','review','analytics','cloudflare','api','users','runtimes','admins'];
 const menuHarness=(width)=>{
  let focused=null;const listeners={},actions={},els={},buttons=roleIds.map(id=>({dataset:{tab:id},textContent:id,hidden:true,attrs:{},classList:{toggle(){}},closest:()=>({}),setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},focus(){focused=id}}));
  const groups=[buttons.slice(0,6),buttons.slice(6,9),buttons.slice(9)].map(arr=>({hidden:false,querySelectorAll:()=>arr}));
  const element=k=>els[k]??=({dataset:{menuOpen:'false'},attrs:{},hidden:false,textContent:'',innerHTML:'',classList:{toggle(){}},setAttribute(name,val){this.attrs[name]=val},focus(){focused=k},addEventListener(n,fn){actions[k+':'+n]=fn},insertAdjacentHTML(position,content){this.innerHTML+=content},contains(x){return buttons.includes(x)},querySelectorAll(sel){return k==='#section-nav'?buttons:[]},querySelector(sel){return sel.includes('aria-current')?buttons.find(x=>x.attrs['aria-current']==='page'&&!x.hidden):buttons.find(x=>!x.hidden)}});
  const doc={activeElement:null,querySelectorAll(sel){if(sel==='.nav-group')return groups;if(sel==='[data-tab]')return buttons;return []},addEventListener(n,fn){listeners[n]=fn}};
- const stub=()=>'',ctx=vm.createContext({window:{matchMedia:q=>({matches:width<=760}),innerWidth:width},document:doc,$:element,appOpen:true,studioLocked:false,tab:'api',accessMode:'owner',data:{workspace:{runs:[]},profiles:[],access:'owner',role:'full'},profile:'fixture',STUDIO_NAMES:{review:'Video review'},esc:String,fmt:String,monitorNativeAccess(){return ctx.data?.role!=='none'},current:stub,handoffs:stub,assignments:stub,recovery:stub,qa:stub,analytics:stub,cloudflare:stub,apiMonitor:stub,users:stub,review:stub,securityControls:()=>'<p>owner-security-fixture</p>',checkpointControls:()=>'<p>owner-checkpoint-fixture</p>',nativeStatusCard:stub,clearDiscordIdentity(){},clearApiEphemeral(){},creatorBadges:{hydrate(){}},refreshInfra(){},refreshMonitorPermissions(){},relevantOwnerMaintenance(){},refreshAssignmentPlan(){},clearAssignmentPlan(){},planKey:'',requestAnimationFrame(){},drawGraph(){}});
+ const stub=()=>'',ctx=signedInContext({window:{matchMedia:q=>({matches:width<=760}),innerWidth:width},document:doc,$:element,appOpen:true,studioLocked:false,tab:'api',accessMode:'owner',data:{workspace:{runs:[]},profiles:[],...maintenance()},profile:'fixture',STUDIO_NAMES:{review:'Video review'},esc:String,fmt:String,monitorNativeAccess(){return ctx.data?.role!=='none'},current:stub,handoffs:stub,assignments:stub,recovery:stub,qa:stub,analytics:stub,cloudflare:stub,apiMonitor:stub,users:stub,review:stub,securityControls:()=>'<p>owner-security-fixture</p>',checkpointControls:()=>'<p>owner-checkpoint-fixture</p>',nativeStatusCard:stub,clearDiscordIdentity(){},clearApiEphemeral(){},creatorBadges:{hydrate(){}},refreshInfra(){},refreshMonitorPermissions(){},relevantOwnerMaintenance(){},refreshAssignmentPlan(){},clearAssignmentPlan(){},planKey:'',requestAnimationFrame(){},drawGraph(){}});
  // No review video exists in this fixture.
  ctx.$=k=>k==='#reviewPlayer'?null:element(k);vm.runInContext(modeCode+freshnessCode+techCode+navRoleCode,ctx);vm.runInContext(menuListenerCode,ctx);
  return {ctx,buttons,groups,els,element,actions,listeners,focus:()=>focused}
 };
 for(const width of [320,375,390,1440]){
  const h=menuHarness(width),by=id=>h.buttons.find(x=>x.dataset.tab===id);
- for(const mode of ['owner','full','read_only','none']){
-  h.ctx.accessMode=mode==='owner'?'owner':'drive';h.ctx.data={workspace:{runs:[]},profiles:[],access:h.ctx.accessMode,role:mode==='owner'?'full':mode,monitorAccess:mode};h.ctx.tab='api';
-  vm.runInContext('render()',h.ctx);assert.equal(by('api').hidden,mode==='none');assert.equal(by('cloudflare').hidden,mode==='none');assert.equal(by('assignments').hidden,false);assert.equal(by('agents'),undefined);assert.equal(by('live'),undefined);assert.equal(by('users').hidden,mode==='none');assert.equal(h.groups[1].hidden,mode==='none');
-  assert.equal(h.element('#refresh').hidden,mode!=='none');assert.equal(h.element('#heading').textContent,mode==='none'?'Pipeline':'API Monitor');
+ for(const [grant,monitors,settings] of [[verifiedOwner(),true,true],[maintenance(),true,false],[technician('full'),true,false],[technician('read_only'),true,false],[userViewGrant('full'),false,false],[userViewGrant('none'),false,false]]){
+  h.ctx.accessMode=grant.access;h.ctx.data={workspace:{runs:[]},profiles:[],...grant};h.ctx.tab='api';
+  vm.runInContext('render()',h.ctx);assert.equal(by('api').hidden,!monitors);assert.equal(by('cloudflare').hidden,!monitors);assert.equal(by('runtimes').hidden,!monitors);assert.equal(by('assignments').hidden,false);assert.equal(by('agents'),undefined);assert.equal(by('live'),undefined);assert.equal(by('users').hidden,!settings);assert.equal(by('admins').hidden,!settings);
+  assert.equal(h.element('#refresh').hidden,monitors);assert.equal(h.element('#heading').textContent,monitors?'API Monitor':'Pipeline');
  }
- h.ctx.accessMode='owner';h.ctx.data={workspace:{runs:[]},profiles:[],access:'owner',role:'full'};h.ctx.tab='api';vm.runInContext('render()',h.ctx);
+ h.ctx.accessMode='drive';h.ctx.data={workspace:{runs:[]},profiles:[],...verifiedOwner()};h.ctx.tab='api';vm.runInContext('render()',h.ctx);
  h.actions['#section-menu:click']();assert.equal(h.element('#section-menu').attrs['aria-expanded'],width<=760?'true':'false');
  if(width<=760){assert.equal(h.focus(),'api');assert.equal(h.element('#section-sidebar').dataset.menuOpen,'true');assert.equal(h.element('#workflow-shell main').inert,true);assert.equal(h.element('#section-backdrop').hidden,false);let prevented=false;h.listeners.keydown({key:'Escape',preventDefault(){prevented=true}});assert(prevented);assert.equal(h.element('#section-menu').attrs['aria-expanded'],'false');assert.equal(h.focus(),'#section-menu');assert.equal(h.element('#workflow-shell main').inert,false);assert.equal(h.element('#section-sidebar').inert,true);assert.equal(h.element('#section-backdrop').hidden,true);h.actions['#section-menu:click']();h.listeners.click({target:{}});assert.equal(h.element('#section-menu').attrs['aria-expanded'],'false');h.actions['#section-menu:click']();vm.runInContext("setSectionMenu(false,'heading')",h.ctx);assert.equal(h.focus(),'#heading')}
  else assert.equal(h.element('#section-sidebar').dataset.menuOpen,'false');
@@ -1063,7 +1076,7 @@ for(const width of [320,375,390,1440]){
  h.ctx.tab='users';vm.runInContext('render()',h.ctx);assert(h.element('#body').innerHTML.includes('owner-security-fixture'));assert(!h.element('#body').innerHTML.includes('owner-checkpoint-fixture'));
  h.ctx.tab='recovery';vm.runInContext('render()',h.ctx);assert(h.element('#body').innerHTML.includes('owner-checkpoint-fixture'));assert(!h.element('#body').innerHTML.includes('owner-security-fixture'));
  for(const retired of ['reliability','planner']){h.ctx.tab=retired;vm.runInContext('render()',h.ctx);assert.equal(h.ctx.tab,'dashboard');assert.equal(h.element('#heading').textContent,'Pipeline')}
- h.ctx.accessMode='drive';h.ctx.data.role='none';h.ctx.tab='users';vm.runInContext('render()',h.ctx);assert(!h.element('#body').innerHTML.includes('owner-security-fixture'));
+ h.ctx.accessMode='drive';Object.assign(h.ctx.data,userViewGrant('full'));h.ctx.tab='users';vm.runInContext('render()',h.ctx);assert(!h.element('#body').innerHTML.includes('owner-security-fixture'));
 }
 console.log('PASS: grouped role-filtered control-panel navigation; 320/375/390 disclosure and focus, Escape/outside close and desktop state, single workflow refresh and monitor-specific controls.');
 
@@ -1072,7 +1085,7 @@ console.log('PASS: grouped role-filtered control-panel navigation; 320/375/390 d
 let releaseAppDashboard;ac.studioLocked=false;ac.appOpen=true;ac.consoleRouteEpoch=7;ac.profile='profile-fixture';ac.loading=false;ac.data=null;ac.canPoll=()=>ac.appOpen;
 const previousRenders=renderCount;ac.window.studioFetch=()=>new Promise(resolve=>releaseAppDashboard=resolve);
 const closingApp=vm.runInContext('refresh()',ac);ac.appOpen=false;ac.consoleRouteEpoch++;
-releaseAppDashboard({ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',access:'drive',role:'none',workspace:{runs:[{run:'private-late'}]},events:[]})});await closingApp;
+releaseAppDashboard({ok:true,json:async()=>({account:'profile-fixture',actorProfile:'profile-fixture',...userViewGrant('none'),workspace:{runs:[{run:'private-late'}]},events:[]})});await closingApp;
 assert.equal(ac.data,null);assert.equal(renderCount,previousRenders);
 timing.studioLocked=false;vm.runInContext('appOpen=false',timing);assert.equal(vm.runInContext('canPoll()',timing),false);
 console.log('PASS: launcher blocks dashboard polling and ignores late private app response.');
@@ -1107,7 +1120,7 @@ const guarded=await cookieResumeFixture({search:'?app=pidailey&view=api&_resume=
 const lockSource=moduleLock;
 for(const lockResult of ['success','error','offline']){
  const hooks={},elements=Object.fromEntries(['body','profiles','runSelect','lock-studio','lock-mobile'].map(id=>[id,{textContent:'',addEventListener(n,fn){hooks[id]=fn}}])),navigations=[];
- const ctx=vm.createContext({document:{getElementById:id=>elements[id]},location:{replace:x=>navigations.push(x)},studioLocked:false,accessMode:'owner',data:{private:true},clearPrivateDesk(){},fetch:async()=>{if(lockResult==='offline')throw TypeError('offline');return {ok:lockResult==='success'}}});
+ const ctx=signedInContext({document:{getElementById:id=>elements[id]},location:{replace:x=>navigations.push(x)},studioLocked:false,accessMode:'owner',data:{private:true},clearPrivateDesk(){},fetch:async()=>{if(lockResult==='offline')throw TypeError('offline');return {ok:lockResult==='success'}}});
  vm.runInContext(lockSource,ctx);await hooks['lock-mobile']({preventDefault(){}});assert.equal(ctx.studioLocked,true);assert.equal(ctx.data,null);
  if(lockResult==='success')assert.deepEqual(navigations,['/']);else{assert.equal(navigations.length,0);assert(elements.body.textContent.includes('Lock not confirmed'))}
 }
@@ -1228,7 +1241,7 @@ function deadlineClock(context){
  return {fire(){assert.equal(timers.size,1);const [id,fn]=timers.entries().next().value;timers.delete(id);fn()},empty(){assert.equal(timers.size,0)},count:()=>scheduled};
 }
 {
- const clock=deadlineClock(ac),snapshot={account:'other-fixture',actorProfile:'other-fixture',access:'drive',role:'full',workspace:{runs:[]},events:[]};
+ const clock=deadlineClock(ac),snapshot={account:'other-fixture',actorProfile:'other-fixture',...technician('full'),workspace:{runs:[]},events:[]};
  let count=0,signal,late;
  const reset=()=>{ac.data=snapshot;ac.accessMode='drive';ac.profile=snapshot.account;ac.studioLocked=false;ac.appOpen=true;ac.canPoll=()=>true;ac.tab='api';ac.loading=false;ac.consoleRouteEpoch++;els['#body'].innerHTML='private content'};
  const assertHidden=()=>{assert.equal(ac.data,null);assert.equal(ac.loading,false);assert.equal(els['#refresh'].disabled,false);assert(els['#body'].innerHTML.includes('Access check unavailable'));assert(!els['#body'].innerHTML.includes('private content'));assert.equal(ac.pollError,true);clock.empty()};
@@ -1242,7 +1255,7 @@ function deadlineClock(context){
 {
  const c=statsContext,clock=deadlineClock(c),email='deadline-private@example.test';
  const snapshot={...billingFixture,composioAccountIdentities:[{id:'account-1',email}]};
- c.deadlineSnapshot=snapshot;c.accessMode='owner';c.data={role:'full',access:'owner'};c.tab='api';c.canPoll=()=>true;c.render=()=>{};c.toast=()=>{};
+ c.deadlineSnapshot=snapshot;c.accessMode='owner';c.data=maintenance();c.tab='api';c.canPoll=()=>true;c.render=()=>{};c.toast=()=>{};
  vm.runInContext('infra=deadlineSnapshot;infraLoading=false;nativeLoading=false',c);
  let count=0,signal,late;c.window.studioFetch=(path,opts)=>{count++;assert.equal(path,'/api/cloudflare-stats');signal=opts.signal;return new Promise(r=>late=r)};
  let pending=vm.runInContext('refreshInfra(true)',c);assert.equal(vm.runInContext('infraLoading',c),true);clock.fire();await pending;assert(signal.aborted);assert.equal(vm.runInContext('infraLoading',c),false);assert(!JSON.stringify(vm.runInContext('infra',c)).includes(email));assert.match(vm.runInContext('infraError',c),/timed out/);clock.empty();
@@ -1258,7 +1271,7 @@ console.log('PASS: 15s saved GET deadline covers fetch/body, aborts stalled tran
 // Monitoring redesign retains source-truthful metrics and only marks explicit measured failures/successes.
 {
  const a=app.slice(app.indexOf('function analytics(){'),app.indexOf('let infra=null'));
- const c=vm.createContext({data:{workspace:{analytics:{status:'ok',channel:'Test channel',checkedAt:'2026-12-25T09:00:00Z',views:0,subscribersGained:-3,videos:[{title:'<video-test>',views:0,avgViewPercentage:null}]}},history:[{syncedAt:'2026-12-25T12:01:00Z',views:0},{syncedAt:'2026-12-26T12:02:00Z',views:19},{date:'not-a-date',views:9999}]},tab:'analytics',accessMode:'owner',canPoll:()=>true,esc:x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fmt:x=>x,card:(t,b)=>'<h2>'+t+'</h2>'+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Redesign should not request new data')},AbortController,setTimeout,clearTimeout});
+ const c=signedInContext({data:{workspace:{analytics:{status:'ok',channel:'Test channel',checkedAt:'2026-12-25T09:00:00Z',views:0,subscribersGained:-3,videos:[{title:'<video-test>',views:0,avgViewPercentage:null}]}},history:[{syncedAt:'2026-12-25T12:01:00Z',views:0},{syncedAt:'2026-12-26T12:02:00Z',views:19},{date:'not-a-date',views:9999}]},tab:'analytics',accessMode:'owner',canPoll:()=>true,esc:x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fmt:x=>x,card:(t,b)=>'<h2>'+t+'</h2>'+b,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Redesign should not request new data')},AbortController,setTimeout,clearTimeout});
  vm.runInContext(statsCode+'\n'+a,c);
  let content=vm.runInContext('analytics()',c);assert(content.includes('0 Views'));assert(content.includes('-3 Subscribers gained'));assert(content.includes('— Avg viewed'));assert(content.includes('2026-12-25T12:01:00.000Z'));assert(!content.includes('9999'));assert(content.includes('monitor-neutral'));assert(!content.includes('monitor-up'));assert(content.includes('data-video-row'));assert(content.includes('&lt;video-test&gt;'));assert(!content.includes('<video-test>'));assert(content.includes('videoMetricsSearch'));assert(content.includes('gaps not filled with zero'));
  c.data.workspace.analytics.status='failed';content=vm.runInContext('analytics()',c);assert(content.includes('monitor-down'));assert(content.includes('Last check failed'));
@@ -1272,13 +1285,13 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
 // another read, unchanged results must preserve the rendered account controls,
 // and an explicit refresh remains available.
 {
- let now=100000,reads=0,paints=0,release,visible=true,write=true;
+ let now=100000,reads=0,paints=0,release,visible=true;
  class Clock extends Date{static now(){return now}}
  const row={id:'a'.repeat(22),email:'fixture@example.invalid',status:'pending',access:'none',revision:2};
  const payload={accounts:[row],pendingCount:1,next:null};
- const c=vm.createContext({Date:Clock,tab:'users',data:{can_admin_users:true},technicalWrite:()=>write,canPoll:()=>visible,
+ const c=signedInContext({Date:Clock,tab:'users',accessMode:'drive',data:{...verifiedOwner(),can_admin_users:true},canPoll:()=>visible,
   monitorModes:['full','read_only','none'],render:()=>paints++,$:()=>({disabled:false}),window:{studioFetch:()=>{reads++;return new Promise(r=>release=r)}}});
- vm.runInContext(app.slice(app.indexOf('let portalAccounts=null'),app.indexOf('async function changePortalAccess(')),c);
+ vm.runInContext(techCode+app.slice(app.indexOf('let portalAccounts=null'),app.indexOf('async function changePortalAccess(')),c);
  const first=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1);
  now+=65000;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1,'no concurrent list read');
  release({ok:true,json:async()=>payload});await first;assert.equal(paints,1);
@@ -1286,8 +1299,8 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  now+=30000;const again=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
  release({ok:true,json:async()=>structuredClone(payload)});await again;assert.equal(paints,1,'unchanged saved list does not rebuild controls');
  visible=false;now+=30000;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
- visible=true;write=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);write=true;c.data.can_admin_users=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2,'nonowner Full cannot fetch account list');c.data.can_admin_users=true;
- write=true;const manual=vm.runInContext('refreshPortalAccounts(null,true)',c);assert.equal(reads,3);
+ visible=true;Object.assign(c.data,technician('full'));await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2,'Admin cannot see Owner-only accounts even with legacy Full');Object.assign(c.data,verifiedOwner());c.data.can_admin_users=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2,'missing server grant denies the Owner');c.data.can_admin_users=true;
+ const manual=vm.runInContext('refreshPortalAccounts(null,true)',c);assert.equal(reads,3);
  release({ok:true,json:async()=>({accounts:[{...row,revision:3}],pendingCount:1,next:null})});await manual;
  assert.equal(paints,2);assert.equal(vm.runInContext('portalAccounts[0].revision',c),3);
  console.log('PASS: slow account reads schedule from completion, unchanged snapshots preserve controls, role/visibility gates and explicit refresh retained.');
@@ -1334,10 +1347,10 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
 {
  let reads=[],parses=0,paints=0,clears=0,visible=true,clock=100000,pendingChecks=0;
  class Clock extends Date{static now(){return clock}}
- const snapshot={account:'fixture-account',actorProfile:'fixture-account',access:'drive',role:'full',workspace:{runs:[]},events:[]};
+ const snapshot={account:'fixture-account',actorProfile:'fixture-account',...technician('full'),workspace:{runs:[]},events:[]};
  const etag='"'+ 'a'.repeat(64)+'"',nextTag='"'+ 'b'.repeat(64)+'"';
  let response={ok:true,status:200,headers:{get:()=>etag},json:async()=>{parses++;return structuredClone(snapshot)}};
- const c=vm.createContext({dashboardETag:null,data:null,profile:snapshot.account,runIndex:0,selectedNode:null,lastPoll:0,accessMode:'unknown',tab:'dashboard',assignmentRunId:'',draftRefreshPending:false,studioLocked:false,appOpen:true,consoleRouteEpoch:0,pollError:false,loading:false,nextPoll:0,Date:Clock,AbortController,setTimeout,clearTimeout,
+ const c=signedInContext({dashboardETag:null,data:null,profile:snapshot.account,runIndex:0,selectedNode:null,lastPoll:0,accessMode:'unknown',tab:'dashboard',assignmentRunId:'',draftRefreshPending:false,studioLocked:false,appOpen:true,consoleRouteEpoch:0,pollError:false,loading:false,nextPoll:0,Date:Clock,AbortController,setTimeout,clearTimeout,
   window:{studioFetch:async(path,opts)=>{reads.push({path,headers:opts.headers});return response}},location:{pathname:'/',search:'',replace(){}},document:{querySelectorAll:()=>[]},localStorage:{setItem(){}},$:el,esc:String,clearPrivateDesk:()=>clears++,updatePulse(){},canPoll:()=>visible,pollDelay:()=>30000,activeRun:()=>null,toast(){},draftUserEditing:()=>false,render:()=>paints++,refreshVisiblePending:()=>pendingChecks++});
  vm.runInContext(techCode+savedGetCode+accessCode,c);
  c.profile='workspace';await vm.runInContext('refresh()',c);assert.equal(reads.length,1,'server-authorized profile normalization does not trigger duplicate read');assert.equal(c.profile,snapshot.account);assert.equal(reads[0].headers,undefined);assert.equal(parses,1);assert.equal(paints,1);assert.equal(c.dashboardETag,etag);
@@ -1365,7 +1378,7 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  const current=()=>({sources:[{source:'cloudflare',status:nativeStatus,configured:true}]});
  const makePanel=name=>({hidden:false,closest:()=>null,getClientRects:()=>[{}],getBoundingClientRect:()=>shown.has(name)?{left:5,right:300,top:20,bottom:100}:{left:5,right:300,top:1200,bottom:1400}});
  const doc={get visibilityState(){return visible?'visible':'hidden'},querySelectorAll:selector=>selector.includes('.monitor-card')?[makePanel('infra')]:[makePanel(selector.match(/data-console-poll="([^"]+)"/)?.[1])]};
- const c=vm.createContext({Date:Clock,AbortController,setTimeout,clearTimeout,accessMode:'owner',data:{role:'full',access:'owner',can_admin_users:true},tab:'cloudflare',canPoll:()=>visible,document:doc,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+t,pill:(x,t)=>t,render(){},toast(){},$:()=>({disabled:false}),refresh(){throw Error('extra dashboard refresh')},window:{innerWidth:390,innerHeight:844,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'}),studioFetch:async(path,opts)=>{reads.push([path,opts.method||'GET']);if(path==='/api/native-sync')return {ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'cloudflare',status:'queued'}]}:current()};if(path==='/api/cloudflare-stats')return {ok:true,json:async()=>snapshot};if(path.startsWith('/api/workflow-portal/users?'))return {ok:true,json:async()=>({accounts:portalStatus==='pending'?[{id:'p'.repeat(22),email:'preparing@example.test',status:'approved',access:'full',revision:1,awaiting_key:true}]:[],next:null,pendingCount:0})};if(path==='/api/reliability')return {ok:true,json:async()=>({sources:[],queue:{pending:0}})};if(path==='/api/drive-key/rotations')return {ok:true,json:async()=>({jobs:[],accounts:[]})};throw Error('Unexpected '+path)}}});
+ const c=signedInContext({Date:Clock,AbortController,setTimeout,clearTimeout,accessMode:'drive',data:{...verifiedOwner(),can_admin_users:true},tab:'cloudflare',canPoll:()=>visible,document:doc,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+t,pill:(x,t)=>t,render(){},toast(){},$:()=>({disabled:false}),refresh(){throw Error('extra dashboard refresh')},window:{innerWidth:390,innerHeight:844,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'}),studioFetch:async(path,opts)=>{reads.push([path,opts.method||'GET']);if(path==='/api/native-sync')return {ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'cloudflare',status:'queued'}]}:current()};if(path==='/api/cloudflare-stats')return {ok:true,json:async()=>snapshot};if(path.startsWith('/api/workflow-portal/users?'))return {ok:true,json:async()=>({accounts:portalStatus==='pending'?[{id:'p'.repeat(22),email:'preparing@example.test',status:'approved',access:'full',revision:1,awaiting_key:true}]:[],next:null,pendingCount:0})};if(path==='/api/reliability')return {ok:true,json:async()=>({sources:[],queue:{pending:0}})};if(path==='/api/drive-key/rotations')return {ok:true,json:async()=>({jobs:[],accounts:[]})};throw Error('Unexpected '+path)}}});
  const {visiblePollPanel}=await import('../worker/scoped-poll.js');
  vm.runInContext('const visiblePollPanel='+visiblePollPanel.toString()+';'+app.slice(app.indexOf('function consolePanelVisible('),app.indexOf('const stat=')),c);
  vm.runInContext(statsCode,c);

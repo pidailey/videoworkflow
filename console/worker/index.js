@@ -1,3 +1,4 @@
+import {platformFromConsole,masterMaintenanceRole,publicPlatformRole,onlyPublic,samePlatform,platformAdmins} from './platform-role-policy.js';
 import {managedDriveGuard,driveIdentityFresh} from './monitor.js';
 import {monitoredFetch} from './monitoring.js';
 import {visitPage,visitAsset} from './visit-analytics.js';
@@ -30,6 +31,7 @@ import {readDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
 import {authNoticeLocation} from './discord-protocol.js';
+import {handlePlatformModels} from './platform-models.js';
 import {aiGatewayApi} from './ai-gateway.js';
 import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
 import {runDriveEnrollmentSchedule,reconcileRegisteredWorkflowOwnerRoles} from './workflow-drive-enrollments.js';
@@ -758,10 +760,10 @@ async function ownerInfrastructure(db,canonicalOwnerId=null){
  return infrastructureResponse(cf,cu,identity,providerObservations,driveProviderObservations)
 }
 async function driveMonitorDenied(db){return await driveRosterFresh(db)?denied():rosterUnavailable()}
-async function driveMonitorRead(db,id){
+async function driveMonitorRead(db,id,trusted=null){
  const row=await monitorSnapshotRows(db,id,driveRosterBounds());if(!row)return driveMonitorDenied(db);
  if(!['full','read_only'].includes(row.mode))return denied(403);
- const actor=await resolveConsoleActor(db,'drive',id);if(!actor||actor.role!==row.mode)return denied(403);
+ const actor=trusted||await resolveConsoleActor(db,'drive',id);if(!actor||(actor.workflowRole??actor.role)!==row.mode||trusted&&!await sameConsoleActor(db,actor))return denied(403);
  let providerObservations=null,driveProviderObservations=null;
  try{const p=await db.prepare("SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=? AND "+technicalGuard(actor,actor.role==='full')).bind(PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES,...technicalBindings(actor,driveRosterBounds())).first();providerObservations=projectProviderObservations(p)}catch{}
  driveProviderObservations=await readDriveStorageObservation(db,actor);
@@ -962,6 +964,7 @@ async function technicalKeyRoute(req,env,path,actor,canonical){
 
 // Notification channel management is not a delegated technical role.
 const discordNotificationsReady=env=>policyReady(env)&&!!env.DISCORD_IDENTITY&&typeof env.DISCORD_IDENTITY.notify==='function';
+const ownerPlatformMutation=p=>p==='/api/platform/admins'||p==='/api/workflow-portal/users'||p.startsWith('/api/security/')&&p!=='/api/security/step-up/challenge'||p.startsWith('/api/drive-key/')||p==='/api/monitor-permissions';
 const discordNotificationRoutes=new Set(['/api/discord/notifications','/api/discord/notifications/register','/api/discord/notifications/code','/api/discord/notifications/config','/api/discord/notifications/test','/api/discord/notifications/delete']);
 async function discordNotificationApi(req,env,path,ownerId){
  const u=new URL(req.url),db=env.DB;
@@ -1046,13 +1049,14 @@ async function activeDashboard(req,response){
  };
  return json({...d,events:ev.filter(active),historicalEvents:ev.filter(e=>!active(e))},response.status);
 }
-async function nativeApi(req,env,ctx,monitorSessionId=null){
+async function nativeApi(req,env,ctx,monitorSessionId=null,platformActor=null){
  const isMonitor=monitorSessionId!==null;
- if(isMonitor){const grant=await monitorSession(env.DB,monitorSessionId,driveRosterBounds());if(!grant)return driveMonitorDenied(env.DB);if(!['full','read_only'].includes(grant.mode)||req.method!=='GET'&&grant.mode!=='full')return json({error:'Technical access required'},403)}
+ const liveGrant=async()=>platformActor?await sameConsoleActor(env.DB,platformActor)&&await technicalAllowed(env.DB,platformActor,driveRosterBounds(),req.method!=='GET')?{mode:platformActor.role}:null:monitorSession(env.DB,monitorSessionId,driveRosterBounds());
+ if(isMonitor){const grant=await liveGrant();if(!grant)return platformActor&&await resolveConsoleActor(env.DB,'drive',monitorSessionId)?denied(403):driveMonitorDenied(env.DB);if(!['full','read_only'].includes(grant.mode)||req.method!=='GET'&&grant.mode!=='full')return json({error:'Technical access required'},403)}
  if(req.method==='GET'){
   if(!isMonitor)return json(await nativeStatus(env));
   const result=await nativeStatus(env);
-  const grant=await monitorSession(env.DB,monitorSessionId,driveRosterBounds());if(!grant)return driveMonitorDenied(env.DB);if(!['full','read_only'].includes(grant.mode))return denied(403);
+  const grant=await liveGrant();if(!grant)return platformActor&&await resolveConsoleActor(env.DB,'drive',monitorSessionId)?denied(403):driveMonitorDenied(env.DB);if(!['full','read_only'].includes(grant.mode))return denied(403);
   // Status only, no free-form failure messages or other source metadata.
   return json(projectMonitorStatus(result))
  }
@@ -1065,8 +1069,8 @@ async function nativeApi(req,env,ctx,monitorSessionId=null){
  const requested=body.source==='all'?['github','drive','cloudflare']:[body.source];
  const guarded=['near_limit','exhausted'].includes((await quotaStatus(env.DB)).status);
  const allowed=guarded?requested.filter(x=>x==='github'):requested;
- const jobs=await queueNative(env,allowed,undefined,isMonitor?{id:monitorSessionId,bounds:driveRosterBounds,actor:await resolveConsoleActor(env.DB,'drive',monitorSessionId)}:null);
- if(isMonitor){const grant=await monitorSession(env.DB,monitorSessionId,driveRosterBounds());if(!grant)return driveMonitorDenied(env.DB);if(grant.mode!=='full')return json({error:'Full monitor access required'},403)}
+ const jobs=await queueNative(env,allowed,undefined,isMonitor?{id:monitorSessionId,bounds:driveRosterBounds,actor:platformActor||await resolveConsoleActor(env.DB,'drive',monitorSessionId)}:null);
+ if(isMonitor){const grant=await liveGrant();if(!grant)return platformActor&&await resolveConsoleActor(env.DB,'drive',monitorSessionId)?denied(403):driveMonitorDenied(env.DB);if(grant.mode!=='full')return json({error:'Full monitor access required'},403)}
  if(guarded)for(const source of requested)if(source!=='github')jobs.push({source,status:'deferred_quota'});
  if(jobs.some(x=>x.status==='queued'||x.status==='pending')&&ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,jobs,intervalMinutes:30},202);
@@ -1094,7 +1098,7 @@ async function handleRequest(req,env,ctx){
     const ownerId=await bearerSession(req,env.DB);
     if(!ownerId){
      const ds=await driveSession(req,env.DB,true);if(!ds)return cors(denied());
-     if(req.method==='GET'&&path==='/api/dashboard'){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);return cors(view?json(view):await driveRosterFresh(env.DB)?denied():rosterUnavailable())}
+     if(req.method==='GET'&&path==='/api/dashboard'){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);return cors(view?json({...view,workspace:null,runFreshness:null,events:[],history:[],requests:[],monitorAccess:'none',...publicPlatformRole('user',false),can_admin_users:false}):await driveRosterFresh(env.DB)?denied():rosterUnavailable())}
      return cors(json({error:'Full access required'},403));
     }
     if(path==='/api/cloudflare-stats'&&req.method==='GET')return cors(await ownerInfrastructure(env.DB));
@@ -1122,13 +1126,26 @@ async function handleRequest(req,env,ctx){
    const ds=await driveSession(req,env.DB,false);
    if(id&&ds)return req.method==='GET'&&['/','/unlock','/stats'].includes(path)?visitPage(req,'console',keyPage,{...headers,'content-type':'text/html;charset=utf-8'}):denied(403);
    if(ds){
-    const actor=await resolveConsoleActor(env.DB,'drive',ds.id);
-    if(!actor)return await driveRosterFresh(env.DB)?denied():rosterUnavailable();
+    const identity=await resolveConsoleActor(env.DB,'drive',ds.id);
+    if(!identity)return await driveRosterFresh(env.DB)?denied():rosterUnavailable();
     const canonical=url.origin===CONSOLE_BROWSER_ORIGIN,write=req.method!=='GET';
+    // Workflow permissions remain independent from the platform account role.
+    // Unknown API routes are private by default, not legacy-Full fallbacks.
+    const workflowPath=creatorAvatarRoute(path)||path==='/api/run-lifecycle'||pipelineRoute(path)||['/api/assignment-plan','/api/assignment-blueprint','/api/manual-assignment','/api/manual-assignment/readiness'].includes(path);
+    const refresh=async()=>{const live=await resolveConsoleActor(env.DB,'drive',ds.id);return live?platformFromConsole(env,live):null};
+    const platform=await platformFromConsole(env,identity),technical=platform.capabilities.view_technical;
+    const ownerOnly=path==='/api/platform/admins'||path==='/api/workflow-portal/users'||write&&ownerPlatformMutation(path);
+    if(ownerOnly&&platform.platform_role!=='owner'||workflowPath&&!platform.capabilities.use_workspace)return denied(403);
+    if(path.startsWith('/api/')&&!workflowPath&&path!=='/api/dashboard'&&!technical)return denied(403);
+    const recheckPlatform=async()=>samePlatform(platform,await refresh());
+    const actor=workflowPath?{...identity,workflowRole:identity.role,role:platform.account?.access||'none',recheckPlatform}:technical?{...identity,...onlyPublic(platform),workflowRole:identity.role,role:path==='/api/platform/models'||path==='/api/security/step-up/challenge'?'full':identity.role,platformSnapshot:platform,recheckPlatform}:{...identity,...onlyPublic(platform)};
+    const authorizedResponse=async()=>{
     if(write&&(!sameOrigin(req)||!canChange(actor)))return denied(403);
     if(canonical&&path==='/api/security/step-up/challenge'&&req.method==='POST'){
      if(url.search)return denied(400);
-     const result=await createStepup(env.DB,actor,await smallBody(req,512));const {status,...payload}=result;return status===200?json(payload):denied(status);
+     const challengeBody=await smallBody(req,512);
+     if(typeof challengeBody?.action==='string'&&(ownerPlatformMutation(challengeBody.action)&&platform.platform_role!=='owner'||challengeBody.action!=='/api/platform/models'&&identity.role!=='full'))return denied(403);
+     const result=await createStepup(env.DB,actor,challengeBody);const {status,...payload}=result;return status===200?json(payload):denied(status);
     }
     let scoped=actor,authorization=null;
     if(canonical&&requiresStepup(actor,path,req.method)){
@@ -1142,6 +1159,10 @@ async function handleRequest(req,env,ctx){
     if(canonical&&path==='/api/security/recover-owner'&&req.method==='POST'){
      const ok=await recoverOwnerKey(env.DB,authorization,await smallBody(req,512));return ok?json({ok:true,message:'Master key replaced; previous master sessions revoked.'}):denied(409);
     }
+    if(path==='/api/platform/admins'){
+     if(!canonical||url.hash||url.searchParams.getAll('after').length>1||[...url.searchParams.keys()].some(k=>k!=='after')||write&&url.search)return denied(403);
+     const r=await platformAdmins(env,refresh,req.method,req.method==='POST'?await smallBody(req,1024):null,url.searchParams.get('after')||'');return json(r.body,r.status);
+    }
     if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
      if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,scoped))):json({error:'Not found'},404)}
@@ -1150,33 +1171,42 @@ async function handleRequest(req,env,ctx){
      if(path==='/api/assignment-plan'||path==='/api/assignment-blueprint'){if(req.method==='POST'&&(!sameOrigin(req)||!canChange(scoped)))return denied(403);return assignmentPlanGateway(req,env,scoped,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,scoped))}
      if(path==='/api/manual-assignment/readiness'){if(!canonical||req.method!=='GET'||url.search||!canChange(scoped)||!await sameConsoleActor(env.DB,scoped))return denied(403);const result=await manualAssignmentReadiness(env);return await sameConsoleActor(env.DB,scoped)?result:denied(403)}
      if(path==='/api/manual-assignment'){if(!canonical||req.method!=='POST'||!sameOrigin(req)||!canChange(scoped))return denied(403);return consoleManualAssignment(req,env,scoped,await smallBody(req,2048),()=>sameConsoleActor(env.DB,scoped))}
+     if(path==='/api/platform/models')return handlePlatformModels(req,env,{actor:scoped,recheck:()=>sameConsoleActor(env.DB,scoped)});
      if(path==='/api/ai-gateway')return aiGatewayApi(req,env.DB,scoped,write?await smallBody(req,512):undefined);
      if(path==='/api/monitor-permissions')return monitorPermissionsApi(req,env.DB,scoped);
      if(path==='/api/drive-key/lifecycle'||driveKeyRoute(path))return technicalKeyRoute(req,env,path,scoped,true);
      if(ownerReliabilityRoute(path))return reliabilityApi(req,env,path,ctx,scoped);
-     if(req.method==='GET'&&path==='/api/cloudflare-stats')return driveMonitorRead(env.DB,ds.id);
-     if(path==='/api/native-sync')return nativeApi(req,env,ctx,ds.id);
+     if(req.method==='GET'&&path==='/api/cloudflare-stats')return driveMonitorRead(env.DB,ds.id,scoped);
+     if(path==='/api/native-sync')return nativeApi(req,env,ctx,ds.id,scoped);
      if(discordNotificationRoutes.has(path))return discordNotificationApi(req,env,path,scoped);
      if(path==='/api/discord/verify'&&canChange(actor))return discordIdentityApi(req,env,scoped);
      if(path==='/api/planner-drafts'&&(canChange(actor)||req.method==='GET'))return plannerDraftApi(req,env,path,scoped);
     }
     if(req.method==='GET'&&path==='/api/dashboard'){
-     if(!canonical||!canChange(actor)){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);if(!view||!await sameConsoleActor(env.DB,actor))return await driveRosterFresh(env.DB)?denied():rosterUnavailable();return canonical?conditionalDashboard(req,actor,view):json(view)}
+     if(!canonical||!technical||actor.role!=='full'){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);if(!view||!await sameConsoleActor(env.DB,actor))return await driveRosterFresh(env.DB)?denied():rosterUnavailable();const safe={...view,...(!platform.capabilities.use_workspace?{workspace:null,events:[],history:[],requests:[]}:{}),...onlyPublic(platform),monitorAccess:canonical&&technical?actor.role:'none',can_admin_users:false};return canonical?conditionalDashboard(req,actor,safe):json(safe)}
      h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,actor));
      if(!response.ok)return response;
-     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);if(!await sameConsoleActor(env.DB,actor))return denied(403);return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile,can_admin_users:await consolePortalAdminAccess(env,actor)});
+     const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);if(!await sameConsoleActor(env.DB,actor))return denied(403);return conditionalDashboard(req,actor,{...view,access:'drive',role:identity.role,monitorAccess:'full',actorProfile:actor.profile,...onlyPublic(platform),can_admin_users:platform.capabilities.manage_admins});
     }
     if(req.method==='GET'&&(path==='/'||path==='/stats'||path==='/app.js')){h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await studio.fetch(new Request(req,{headers:h}),env);if(path!=='/app.js'&&response.ok)await noteSession(env.DB,req,'drive',ds.id);return response}
     if(canonical&&canChange(actor)&&['/api/request','/api/push/config','/api/push/subscribe','/api/push/unsubscribe','/api/push/test'].includes(path)){
      h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);return studio.fetch(new Request(req,{headers:h}),env,scoped);
     }
     return denied(403);
+    };
+    const outgoing=await authorizedResponse();
+    // An asynchronous technical read can span both D1s. Recheck the exact
+    // platform identity/grant before releasing its body, including old aliases.
+    if(outgoing.ok&&!write&&canonical&&path.startsWith('/api/')&&technical&&!workflowPath&&!await sameConsoleActor(env.DB,actor))return denied(403);
+    return outgoing;
    }
    if(!id){
     if(req.method==='GET'&&(path==='/'||path==='/unlock'||path==='/stats'))return visitPage(req,'console',keyPage,{...headers,'content-type':'text/html;charset=utf-8'});
     return denied();
    }
-   const ownerActor={scope:'owner',id,role:'full',profile:null};
+   const ownerActor={scope:'owner',id,role:'full',profile:null,...masterMaintenanceRole()};
+   if(path==='/api/platform/admins')return denied(403);
+   if(path==='/api/platform/models')return handlePlatformModels(req,env,{actor:ownerActor,recheck:()=>sameConsoleActor(env.DB,ownerActor)});
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
    if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.origin!==CONSOLE_BROWSER_ORIGIN||url.hash||!await sameConsoleActor(env.DB,ownerActor))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,ownerActor))):json({error:'Not found'},404)}
    if(path==='/api/run-lifecycle'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.method!=='GET')return denied(403);return runLifecycle(env,req.method,null,{actor:async write=>!write&&await sameConsoleActor(env.DB,ownerActor)?{profile:null,access:'full'}:null})}
@@ -1195,7 +1225,7 @@ async function handleRequest(req,env,ctx){
    if(ownerReliabilityRoute(path)){if(req.method==='POST'&&!sameOrigin(req))return denied(403);return reliabilityApi(req,env,path,ctx,ownerActor)}
    if(path==='/unlock'&&req.method==='GET')return new Response(null,{status:302,headers:{location:'/',...headers}});
    h.set('oai-authenticated-user-id','cloudflare-owner');
-   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null,can_admin_users:false};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
+   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null,...masterMaintenanceRole(),can_admin_users:false};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
   }catch{return json({error:'Studio temporarily unavailable'},503)}
  }
 

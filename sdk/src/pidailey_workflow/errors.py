@@ -51,17 +51,21 @@ class RateLimitError(HTTPStatusError):
 class AccessDeniedError(WorkflowError):
     """The current owner-assigned access does not permit the requested operation."""
 
-    def __init__(self, status, access, *, full=False, owner=False):
+    def __init__(self, status, access, *, full=False, owner=False, capability=None):
         self.status = status
         self.access = access
         self.full_required = full
         self.owner_required = owner
+        self.capability = capability
         if status == "pending":
             message = "Account is not active."
         elif access == "none":
             message = "The owner has not granted operational access."
         elif owner:
             message = "Verified Workflow owner authority is required."
+        elif capability:
+            message = ("An Admin or Owner account is required." if capability in ("view_technical", "manage_technical")
+                       else "This action is not available for your account.")
         else:
             message = "Full access is required."
         super().__init__(message)

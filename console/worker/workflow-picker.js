@@ -4,7 +4,7 @@ export function resolveConsoleWorkflowView(pathname,search,videoTabs,navigation)
  if(pathname==='/stats'||view==='cloudflare')return {tab:'cloudflare',normalize:false};
  if(view==='api')return {tab:'api',normalize:false};
  if(!view)return {tab:'select',normalize:false};
- if(videoTabs.includes(view)||['analytics','users'].includes(view))return {tab:view,normalize:false};
+ if(videoTabs.includes(view)||['analytics','users','admins','runtimes'].includes(view))return {tab:view,normalize:false};
  if(['live','agents','reliability','planner','planning'].includes(view))return {tab:'dashboard',normalize:true};
  const m=/^pipeline:([a-z0-9-]+):([a-z]+)$/.exec(view);
  if(m&&Object.hasOwn(navigation,m[1])){

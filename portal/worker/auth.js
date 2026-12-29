@@ -230,9 +230,31 @@ function workspaceResponse(req,env,a,data){
  const h={...headers,etag:tag};
  return req.headers.get('if-none-match')===tag?new Response(null,{status:304,headers:h}):new Response(body,{headers:h});
 }
+export async function resolvePortalPlatform(req,env,a){
+ const used=a?.status==='approved'&&['full','read_only'].includes(a.access);
+ const no={platform_role:'user',capabilities:{use_workspace:!!used,view_technical:false,manage_technical:false,manage_admins:false}};
+ if(!used||!readCookie(req)||typeof env.CONSOLE_SHARED?.platformPrincipal!=='function')return no;
+ const p=await env.CONSOLE_SHARED.platformPrincipal({id:a.id,revision:a.revision,sessionHash:sessionHash(env,readCookie(req))});
+ if(!p||!['user','admin','owner'].includes(p.platform_role))return no;
+ const tech=p.platform_role!=='user',owner=p.platform_role==='owner';
+ if(p.capabilities?.use_workspace!==true||p.capabilities.view_technical!==tech||p.capabilities.manage_technical!==tech||p.capabilities.manage_admins!==owner)return no;
+ return {platform_role:p.platform_role,capabilities:{use_workspace:true,view_technical:tech,manage_technical:tech,manage_admins:owner}};
+}
+export async function platformAdminEndpoint(req,env){
+ const u=new URL(req.url);
+ if(u.origin!==env.WORKFLOW_ORIGIN||req.headers.get('origin')&&req.headers.get('origin')!==u.origin||req.method==='POST'&&req.headers.get('origin')!==u.origin||u.hash||u.searchParams.getAll('after').length>1||[...u.searchParams.keys()].some(k=>k!=='after')||req.method==='POST'&&u.search)return json({error:'Forbidden'},403);
+ const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
+ if(a.status!=='approved'||a.access!=='full'||a.email!==workflowOwnerEmail(env))return json({error:'Verified platform Owner required.'},403);
+ if(!['GET','POST'].includes(req.method))return json({error:'Method not allowed'},405);
+ if(typeof env.CONSOLE_SHARED?.platformAdminRequest!=='function')return json({error:'Platform access temporarily unavailable.'},503);
+ const b=req.method==='POST'?await body(req,'account_id,confirmed,expected_revision,role'):null;
+ if(req.method==='POST'&&!b)return json({error:'Invalid account role request.'},400);
+ const v=await env.CONSOLE_SHARED.platformAdminRequest({id:a.id,revision:a.revision,sessionHash:sessionHash(env,readCookie(req))},req.method,b,u.searchParams.get('after')||'');
+ return v&&[200,400,403,409,503].includes(v.status)&&v.body?json(v.body,v.status):json({error:'Platform access temporarily unavailable.'},503);
+}
 export async function workspace(req,env){
  const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- const access=effectiveAccess(a);if(access==='none')return workspaceResponse(req,env,a,{status:a.status,email:a.email,access,can_admin_users:false,runs:[]});
+ const access=effectiveAccess(a);if(access==='none')return workspaceResponse(req,env,a,{status:a.status,email:a.email,access,...await resolvePortalPlatform(req,env,a),can_admin_users:false,runs:[]});
  if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.listSharedRuns!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
  const runs=await env.CONSOLE_SHARED.listSharedRuns();
  const latest=await currentAccount(req,env);if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
@@ -253,7 +275,7 @@ export async function workspace(req,env){
  // Only public freshness scalars, never provider or GitHub identity data.
  const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
  const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
- return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,can_admin_users:a.email===workflowOwnerEmail(env)&&access==='full',runs:safe,runFreshness});
+ const platform=await resolvePortalPlatform(req,env,latest);return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,...platform,can_admin_users:platform.capabilities.manage_admins,runs:safe,runFreshness});
 }
 // Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -276,10 +298,10 @@ export function safeResources(m){
 }
 export async function resources(req,env){
  const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- if(effectiveAccess(a)!=='full')return json({error:'Full access required'},403);
+ const before=await resolvePortalPlatform(req,env,a);if(!before.capabilities.view_technical)return json({error:'Platform Admin access required'},403);
  if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.sharedResources!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
- const snapshot=await env.CONSOLE_SHARED.sharedResources(),latest=await currentAccount(req,env);
- if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
+ const snapshot=await env.CONSOLE_SHARED.sharedResources({id:a.id,revision:a.revision,sessionHash:sessionHash(env,readCookie(req))}),latest=await currentAccount(req,env);
+ if(!currentGrant(a,latest)||(await resolvePortalPlatform(req,env,latest)).platform_role!==before.platform_role)return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
 export async function prune(env){

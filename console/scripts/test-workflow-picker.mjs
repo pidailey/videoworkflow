@@ -14,11 +14,12 @@ for(const view of ['dashboard','assignments','api','users','pipeline:software:da
 assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:software:controls',video,pipelineNavigation),{tab:'pipeline:software:dashboard',normalize:true});
 assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:unknown:dashboard',video,pipelineNavigation),{tab:'select',normalize:true});
 assert.equal(consoleWorkflowViewUrl('select'),'/?app=pidailey');assert.equal(consoleWorkflowViewUrl('pipeline:software:dashboard'),'/?app=pidailey&view=pipeline%3Asoftware%3Adashboard');
-const roleCtx=vm.createContext({monitorAccess:()=>roleCtx.role!=='none',role:'full'});
-const va=client.indexOf('const workflowTabs='),vb=client.indexOf('\n\nfunction technicalAccounts',va);
+const grants=(platform_role='user',role='full',monitorAccess='none')=>({access:'drive',platform_role,role,monitorAccess,capabilities:{use_workspace:role!=='none',view_technical:platform_role!=='user',manage_technical:platform_role!=='user',manage_admins:platform_role==='owner'}});
+const roleCtx=vm.createContext({appOpen:true,studioLocked:false,accessMode:'drive',data:grants(),tab:'select'});
+const va=client.indexOf('function workflowConsoleRole()'),vb=client.indexOf('\n\nfunction technicalAccounts',va);
 vm.runInContext(client.slice(va,vb)+';this.allowed=viewAllowed;',roleCtx);
-assert.equal(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed).length,Object.keys(pipelineLabels).length+1);
-roleCtx.role='none';assert.equal(roleCtx.allowed('select'),true);assert.deepEqual(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed),[{id:'video',label:'Video',target:'dashboard'}]);roleCtx.role='full';
+assert.equal(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed).length,Object.keys(pipelineLabels).length+1);assert(!roleCtx.allowed('api'));assert(!roleCtx.allowed('users'));roleCtx.data=grants('admin','full','full');assert(roleCtx.allowed('api'));assert(!roleCtx.allowed('users'));roleCtx.data=grants('owner','full','full');assert(roleCtx.allowed('api'));assert(roleCtx.allowed('users'));
+roleCtx.data=grants('user','none');assert.equal(roleCtx.allowed('select'),true);assert.deepEqual(consoleWorkflowChoices(pipelineLabels,roleCtx.allowed),[{id:'video',label:'Video',target:'dashboard'}]);roleCtx.data=grants();
 class Style{constructor(){this.map=new Map()}getPropertyValue(k){return this.map.get(k)?.[0]||''}getPropertyPriority(k){return this.map.get(k)?.[1]||''}setProperty(k,v,p=''){this.map.set(k,[v,p])}removeProperty(k){this.map.delete(k)}}
 const doc={activeElement:null,visibilityState:'visible',documentElement:{style:new Style()},body:{style:new Style()},events:new Map(),addEventListener(k,f,o){assert(!this.events.has(k),k);this.events.set(k,{f,o})},removeEventListener(k,f){assert.equal(this.events.get(k)?.f,f);this.events.delete(k)}};
 doc.documentElement.style.setProperty('scroll-behavior','smooth');doc.body.style.setProperty('position','relative','important');
@@ -51,6 +52,6 @@ e=evt('Escape');assert(picker.key(e)&&e.prevented);assert.equal(doc.activeElemen
 assert(picker.open());picker.outside({target:node('outside')});assert(!picker.openNow());assert.equal(doc.activeElement,trigger);
 const row=list.children.find(x=>x.id==='software');assert(picker.open());assert(picker.pick(row.id,row.dataset.workflowRevision));assert.deepEqual(choicesMade,['pipeline:software:dashboard']);assert(!picker.openNow());
 picker.clear();allowed=false;assert(!picker.open());assert(!picker.pick(row.id,row.dataset.workflowRevision));assert(trigger.hidden);assert.equal(list.innerHTML,'');
-allowed=true;roleCtx.role='none';picker.sync();assert.equal((picker.startMarkup().match(/data-console-workflow-choice=/g)||[]).length,1);assert(!picker.pick('software',list.children[0].dataset.workflowRevision));
+allowed=true;roleCtx.data=grants('user','none');picker.sync();assert.equal((picker.startMarkup().match(/data-console-workflow-choice=/g)||[]).length,1);assert(!picker.pick('software',list.children[0].dataset.workflowRevision));
 assert(page.includes('id="profiles"')&&page.includes('class="sidebar-profile-icon"'));assert.match(page,/<section id="workflow-select-panel"[^>]*role="dialog" aria-modal="true"[^>]*hidden inert>/);
 console.log('PASS: real Console picker model/authorized choices, no-selection route, exact owner-scoped scroll lock, focus/Tab/Escape/outside, stale-choice rejection and Video-only None access.');

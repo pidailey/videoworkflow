@@ -1,3 +1,4 @@
+import {platformRoleFixture} from './platform-role-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -19,6 +20,7 @@ await applyRoster(DB,{roster:[A,B,C],drives:[A,B,C].map(x=>({...x,files:[]}))});
 for(const p of [A,B,C])raw.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?,?)').run(p.id,p.email,verifier,'folder-'+p.id,'key-'+p.id,'generation-'+p.id);
 let roleSeq=0;const role=(p,mode)=>raw.prepare("INSERT INTO monitor_permissions VALUES(?,?,?,?) ON CONFLICT(profile) DO UPDATE SET mode=excluded.mode,updated=excluded.updated").run(p.id,p.email,mode,new Date(Date.now()+roleSeq++).toISOString());
 role(A,'full');role(B,'read_only');
+const linked=platformRoleFixture(env,raw,[A,B,C]);linked.admin(A);linked.admin(B);
 const call=(route=path,method='GET',body,who,headers={},host=base)=>worker.fetch(new Request(host+route,{method,headers:{...(method==='POST'?{origin:host,'content-type':'application/json'}:{}),...(who?{cookie:who}:{}),...headers},body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)}),env);
 const login=async p=>{const r=await call('/auth/drive-unlock','POST',{email:p.email,proof});assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0]};
 const a=await login(A),b=await login(B),c=await login(C);

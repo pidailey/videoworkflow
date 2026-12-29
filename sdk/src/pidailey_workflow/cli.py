@@ -7,7 +7,7 @@ import sys
 
 from .client import WorkflowClient
 from .session_store import open_session_store, SessionStoreError
-from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli
+from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli, platform_cli, platform_access
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -17,8 +17,8 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
+                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS | platform_cli.COMMANDS
+_FULL_COMMANDS = frozenset(("draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
 _OWNER_COMMANDS = frozenset(("users", "restore-user", "set-user-access", "revoke-user"))
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
@@ -40,7 +40,7 @@ def _parser():
     status.add_argument("run", metavar="RUN")
     assignments = sub.add_parser("assignments", help="Show recorded AI assignments (Read only or Full).")
     assignments.add_argument("run", metavar="RUN", nargs="?")
-    sub.add_parser("resources", help="Show safe resource usage summary (Full access only).")
+    sub.add_parser("resources", help="Show safe resource usage (Admin or Owner).")
     plan = sub.add_parser("plan", help="Read your plan and live-source review (Read only or Full).")
     plan.add_argument("run", metavar="RUN")
     draft = sub.add_parser("draft", help="Create or refresh an unassigned account draft (Full; confirm).")
@@ -73,6 +73,7 @@ def _parser():
         if name != "revoke-user":
             action.add_argument("access", choices=("full", "read_only", "none"))
     pipeline_cli.register(sub)
+    platform_cli.register(sub)
     lifecycle_cli.register(sub)
     sub.add_parser("logout", help="Revoke and remove the saved CLI session.")
     return parser
@@ -140,7 +141,9 @@ def _json(value):
 
 
 def _report_error(exc):
-    if isinstance(exc, InvalidCredentialsError):
+    if getattr(exc,"byok_unconfirmed",False) is True:
+        message = "No hosted result could be verified. If the provider received the request it may still charge. Check your account and provider usage before resubmitting; nothing was retried."
+    elif isinstance(exc, InvalidCredentialsError):
         message = ("Account is not available."
                    if terminal_ui.is_interactive(sys.stderr) else exc.code)
     elif isinstance(exc, InvalidVerificationCodeError):
@@ -148,6 +151,8 @@ def _report_error(exc):
     elif isinstance(exc, AccessDeniedError):
         if exc.owner_required:
             message = "Only the verified Workflow owner can manage account access."
+        elif getattr(exc,"capability",None):
+            message = str(exc)
         elif exc.status == "pending":
             message = "Account is not active. Operational commands are unavailable."
         elif exc.access == "none":
@@ -163,6 +168,8 @@ def _report_error(exc):
     elif isinstance(exc, HTTPStatusError):
         if exc.status == 409:
             message = "Plan or account changed. Reload and review before confirming again."
+        elif exc.status == 503:
+            message = "This service is temporarily unavailable. No fallback was used."
         else:
             message = f"Workflow request failed (HTTP {exc.status})."
     elif isinstance(exc, ProtocolError):
@@ -172,6 +179,8 @@ def _report_error(exc):
                    "if you requested a code, wait for email before retrying.")
     elif isinstance(exc, TransportError):
         message = "Unable to contact the Workflow portal. Try pidailey readiness to check your connection."
+    elif isinstance(exc, platform_cli.PlatformInputError):
+        message = str(exc)
     elif isinstance(exc, ValueError):
         message = "Invalid input."
     else:
@@ -223,6 +232,14 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         raise AccessDeniedError(workspace["status"], workspace["access"], owner=True)
     if workspace is not None and command in _FULL_COMMANDS and workspace["access"] != "full":
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
+    if command == "resources" and workspace is not None:
+        platform_access.require_monitor(workspace)
+    if command in platform_cli.COMMANDS:
+        if workspace is not None:
+            capability = ("manage_admins" if command in ("admins","local-model") else
+                          "manage_technical" if command == "byok-model" else "use_workspace")
+            platform_access.require(workspace, capability)
+        return platform_cli.execute(client, command, options, _confirm, _json, _visible_credential)
     # Only the authenticated, approved projection is used. Every subsequent
     # action obtains a fresh projection and re-checks the server status.
     if command in module_cli.INTERNAL_READS:
@@ -234,6 +251,7 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         return pipeline_cli.execute(client, command, options, _confirm, _json)
     if command == "workspace":
         _json({"status": workspace["status"], "access": workspace["access"], "runs": workspace["runs"],
+               **{k:workspace[k] for k in ("platform_role","capabilities") if k in workspace},
                **({"can_admin_users": workspace["can_admin_users"]} if "can_admin_users" in workspace else {})})
     elif command == "list-runs":
         _json(workspace["runs"])
@@ -297,9 +315,9 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     return 0
 
 
-def _interactive(client):
+def _interactive(client, workspace=None):
     terminal_ui.welcome()
-    navigation = guided_cli.WorkspaceNavigation() if guided_cli.available() else None
+    navigation = guided_cli.WorkspaceNavigation(workspace) if guided_cli.available() else None
     if navigation is not None and not navigation.select():
         return 0
     while True:
@@ -509,7 +527,7 @@ def _authenticated_command(client, args):
                 else:
                     _storage_warning()
         if args.command == "login":
-            result = _interactive(client)
+            result = _interactive(client, workspace)
         else:
             result = _action(client, args.command, getattr(args, "run", None), workspace=workspace, options=args)
         if result in (_END_SESSION, _SIGN_OUT):

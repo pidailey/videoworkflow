@@ -73,6 +73,9 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [docs/immutable-snapshot.md](../docs/immutable-snapshot.md)
 - [docs/mcp.md](../docs/mcp.md)
 - [docs/naming.md](../docs/naming.md)
+- [docs/platform.md](../docs/platform.md) — platform roles, execution surfaces and migration
+- [docs/platform-files.md](../docs/platform-files.md) — private workspace files and sharing
+- [docs/platform-services.md](../docs/platform-services.md) — deterministic jobs, approvals and triggers
 - [docs/production-reference.md](../docs/production-reference.md)
 - [docs/production-tools.md](../docs/production-tools.md)
 - [docs/production.md](../docs/production.md)

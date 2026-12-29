@@ -1,3 +1,4 @@
+import {platformRoleFixture} from './platform-role-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -34,6 +35,7 @@ const cloudSync=cookie=>call('/api/native-sync','POST',{source:'cloudflare'},coo
 const view=async cookie=>{const res=await call('/api/dashboard','GET',undefined,cookie);assert.equal(res.status,200);return res.json()};
 const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw Error('No live provider calls in fixture')};
 try{
+ const fixture=platformRoleFixture(env,raw,roster);
  const a=await login(A),b=await login(B),c=await login(C);
  const initial=await rows();assert.equal(initial.length,3);assert(initial.every(x=>x.mode==='none'&&/^[a-f0-9]{64}$/.test(x.revision)&&x.updated===null));assert(!JSON.stringify(initial).includes('@'));assert(!JSON.stringify(initial).includes(keys.get(A.id).hash));
  assert.equal((await view(a)).monitorAccess,'none');assert.equal((await read(a)).status,403);assert.equal((await read(c)).status,403);
@@ -44,6 +46,7 @@ try{
  assert.equal(seed.run(now(),A.id,A.email,'wrong-generation',...bounds).changes,0);
  for(const p of [A,B])assert.equal(seed.run(now(),p.id,p.email,keys.get(p.id).created,...bounds).changes,1);
  assert.equal(seed.run(now(),A.id,A.email,keys.get(A.id).created,...bounds).changes,0);
+ assert.equal((await view(a)).platform_role,'user');assert.equal((await read(a)).status,403,'legacy Full never grants monitoring');fixture.admin(A);fixture.admin(B);
  assert.equal((await view(a)).monitorAccess,'full');assert.equal((await view(b)).monitorAccess,'full');assert.equal((await view(c)).monitorAccess,'none');
  const mailCount=raw.prepare("SELECT COUNT(*) n FROM project_mail_events").get().n;
  const previous=(await rows()).find(x=>x.profile===B.id).revision;
@@ -106,7 +109,7 @@ try{
   raw.prepare("UPDATE drive_profiles SET active=1 WHERE id=?").run(B.id);
   // The existing disconnect trigger deliberately deletes the role; restore
   // the fixture only through the actual owner's authorized role path.
-  assert.equal((await set(B.id,'read_only')).status,200);
+  assert.equal((await set(B.id,'read_only')).status,200);fixture.admin(B);
   raw.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(new Date(Date.now()-71*60000).toISOString());
   assert.equal((await(await read(ownerCookie)).json()).driveProviderObservations,undefined);
   raw.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(rosterAt);

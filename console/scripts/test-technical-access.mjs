@@ -1,3 +1,4 @@
+import {platformRoleFixture} from './platform-role-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -23,6 +24,7 @@ const login=async p=>{const r=await call('/auth/drive-unlock','POST',{email:p.em
 const a=await login(A), b=await login(B), c=await login(C);
 const now=()=>new Date().toISOString(),setRole=(p,mode)=>raw.prepare("INSERT INTO monitor_permissions(profile,email,mode,updated) VALUES(?,?,?,?) ON CONFLICT(profile) DO UPDATE SET mode=excluded.mode,updated=excluded.updated").run(p.id,p.email,mode,now());
 setRole(A,'full');setRole(B,'read_only');
+const fixture=platformRoleFixture(env,raw,[A,B,C],{owner:A});fixture.admin(B);
 for(const suffix of ['', '/code','/config','/test','/delete']){
  const route='/api/discord/notifications'+suffix;
  for(const [who,status] of [[a,suffix?403:200],[b,suffix?403:200],[c,403]]){
@@ -130,7 +132,7 @@ for(const [p,body] of [[roles,{profile:C.id,mode:'full',revision:'0'.repeat(64),
 for(const [p,method,body,status] of [['/api/reliability/checkpoint','GET',undefined,400],['/api/planner-drafts','GET',undefined,200],['/api/request','POST',{},400],['/api/security/rotate-owner','POST',{},403],['/api/security/revoke','POST',{scope:'owner',confirmed:true},403],['/api/security/revoke','POST',{scope:'drive',confirmed:true},403],['/api/native-sync','POST',{source:'all'},202],['/api/native-sync','POST',{source:'drive'},202],['/api/reliability/retry','POST',{source:'github',confirmed:true},409],['/api/reliability/retry','POST',{source:'drive',confirmed:true},409]])assert.equal((await call(p,method,body,a)).status,status,p);
 assert.equal((await call(lifecycle,'POST',{profile:C.id,action:'revoke',revision:'0'.repeat(64),confirmed:true},a,{origin:'https://else.test'})).status,403);
 assert.equal((await change(C,'read_only')).status,200);
-assert.equal((await call(lifecycle,'GET',undefined,c)).status,200);
+assert.equal((await call(lifecycle,'GET',undefined,c)).status,403,'workflow grant does not grant technical access');
 assert.equal((await change(C,'full',c)).status,403);
 assert.equal((await change(C,'none')).status,200);
 assert.equal((await call(lifecycle,'GET',undefined,c)).status,403);
@@ -165,7 +167,7 @@ assert.equal((await keyAction(C,'revoke')).status,409);
 // Self role demotion takes effect immediately, but never revokes master owner.
 assert.equal((await change(A,'read_only')).status,200);
 assert.equal((await call('/api/drive-key/rotate','POST',{profile:A.id,confirmed:true},a)).status,403);
-assert.equal((await call(lifecycle,'GET',undefined,a)).status,200);
+assert.equal((await call(lifecycle,'GET',undefined,a)).status,403,'Owner role requires the full linked grant');
 assert.equal((await change(A,'full',ownerCookie)).status,200);
 const a2=await login(A);
 assert.equal((await stepped('/api/security/revoke',{profile:A.id,scope:'drive',confirmed:true},a)).status,200);

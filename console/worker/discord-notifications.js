@@ -1,3 +1,4 @@
+import {liveTechnicalSession} from './platform-role-policy.js';
 import {technicalGuard,technicalBindings,driveRosterBounds,MONITOR_SESSION_FROM} from './monitor.js';
 // Standalone Console core. Integrate via actual-owner cookie routes and the
 // existing ingest batch/cron lease only; do not call from browser-supplied
@@ -31,8 +32,11 @@ export async function acceptSignedSetup(db,env,raw,signature,timestamp,ms=Date.n
  const p=await verifyInteraction(raw,signature,timestamp,{applicationId:env.DISCORD_APPLICATION_ID,publicKey:env.DISCORD_PUBLIC_KEY},ms);
  if(p?.type!=='setup')return 'denied';
  const h=await sha(p.code),t=epoch(clock());
- const result=await db.prepare("UPDATE discord_notification_config SET generation=generation+1,guild_id=?,channel_id=?,enabled=0,category_mask=0,details_enabled=0,setup_hash=NULL,setup_session=NULL,setup_expires=NULL,setup_role_updated=NULL,last_interaction=?,updated=? WHERE id=1 AND setup_hash=? AND setup_expires>? AND (last_interaction IS NULL OR last_interaction<>?) AND ((setup_scope='owner' AND EXISTS(SELECT 1 FROM owner_sessions WHERE id=discord_notification_config.setup_session AND expires>?)) OR (setup_scope='drive' AND EXISTS(SELECT 1 "+MONITOR_SESSION_FROM+" WHERE s.id=discord_notification_config.setup_session AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1 AND m.mode='full' AND m.updated=discord_notification_config.setup_role_updated)))")
-  .bind(p.guildId,p.channelId,p.interactionId,t,h,t,p.interactionId,t,...driveRosterBounds(clock()),t).run();
+ const pending=await db.prepare('SELECT setup_scope,setup_session FROM discord_notification_config WHERE id=1 AND setup_hash=? AND setup_expires>?').bind(h,t).first();if(!pending)return 'denied';
+ const live=pending.setup_scope==='drive'?await liveTechnicalSession(env,pending.setup_session):null;
+ if(pending.setup_scope==='drive'&&!live)return 'denied';
+ const result=await db.prepare("UPDATE discord_notification_config SET generation=generation+1,guild_id=?,channel_id=?,enabled=0,category_mask=0,details_enabled=0,setup_hash=NULL,setup_session=NULL,setup_expires=NULL,setup_role_updated=NULL,last_interaction=?,updated=? WHERE id=1 AND setup_hash=? AND setup_expires>? AND (last_interaction IS NULL OR last_interaction<>?) AND ((setup_scope='owner' AND EXISTS(SELECT 1 FROM owner_sessions WHERE id=discord_notification_config.setup_session AND expires>?)) OR (setup_scope='drive' AND EXISTS(SELECT 1 "+MONITOR_SESSION_FROM+" WHERE s.id=discord_notification_config.setup_session AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1 AND m.mode='full' AND m.updated=discord_notification_config.setup_role_updated)))"+(live?' AND '+guard(live):''))
+  .bind(p.guildId,p.channelId,p.interactionId,t,h,t,p.interactionId,t,...driveRosterBounds(clock()),t,...(live?args(live,clock()):[])).run();
  return changed(result)?'bound':'denied';
 }
 export async function ownerNoticeConfig(db,actor,ms=Date.now(),clock=Date.now){

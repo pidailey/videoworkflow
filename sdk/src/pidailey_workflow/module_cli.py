@@ -61,7 +61,7 @@ for _view in sorted(VIEWS):
     UNIVERSAL[_view]=("pipeline-view", "RUN", "Read verified "+_view+" projection")
 ACCOUNT = {
     "workspace": ("workspace", "", "Show approved workspace and Video run summaries"),
-    "resources": ("resources", "", "Show shared safe resource usage (Full)"),
+    "resources": ("resources", "", "Show resource usage (Admin or Owner)"),
     "users": ("users", "[all] [CURSOR]", "List portal accounts (Workflow owner)"),
     "restore": ("restore-user", "ACCOUNT_ID REVISION ROLE", "Restore revoked account (Workflow owner; confirmed)"),
     "set-user-access": ("set-user-access", "ACCOUNT_ID REVISION ROLE", "Change account access (Workflow owner; confirmed)"),
@@ -120,6 +120,8 @@ def command_prefix(module):
 def top_help():
     return ("Pidailey Workflow\n\n" + category_list() +
             "\n\nGeneral: pidailey login | readiness | logout | account | help\n"
+            "Platform: pidailey services | jobs | triggers | files\n"
+            "Admin/Owner: pidailey byok-model | Owner: pidailey admins | local-model\n"
             "pidailey resources | version\n"
             "Operational commands require a registered email, verification code and current access.\n"
             "Help is local; it does not access runs or dispatch agents.\n"

@@ -7,7 +7,7 @@ does not constitute confirmation or grant access.
 import json
 import sys
 
-from . import module_cli, terminal_ui, pipeline_tools
+from . import module_cli, terminal_ui, pipeline_tools, platform_access
 from .account_tools import SHORT_SCHEMA, VIDEO_SCHEMA, CLIP_SCHEMA
 
 
@@ -111,8 +111,16 @@ def _ask_text(label, *, required=True):
 class WorkspaceNavigation:
     """A selected workflow belongs only to this interactive CLI session."""
 
-    def __init__(self):
+    def __init__(self, workspace=None):
         self.module = None
+        self.technical = False
+        if workspace:
+            from .errors import WorkflowError
+            try:
+                platform_access.require_monitor(workspace)
+                self.technical=True
+            except WorkflowError:
+                pass
 
     def select(self):
         selected = _workflow_choice()
@@ -130,7 +138,9 @@ class WorkspaceNavigation:
             ("2", "Create run", "Start a new reviewed run (verified Full access required)."),
             ("3", "Agent assignments", "See who is assigned to each step."),
             ("4", "Explore workflows", "Choose a different workflow."),
-            ("5", "Resources", "View available resources if you have Full access."),
+            *([("5", "Resources", "View resource usage.")] if self.technical else []),
+            ("8", "Services", "Explore built-in services."),
+            ("9", "Files", "Browse your private files."),
             ("6", "Command help", "Browse commands for this workflow."),
             ("7", "Sign out", "End and forget your saved session."),
             ("0", "Exit", "Close the app without signing out."),
@@ -279,8 +289,10 @@ class WorkspaceNavigation:
             return self._create(client, approved_workspace)
         if key == "3":
             return self._runs(client, approved_workspace, assignment=True)
-        if key == "5":
+        if key == "5" and self.technical:
             return ["resources"]
+        if key == "8":return ["services"]
+        if key == "9":return ["files"]
         if key == "6":
             return [*module_cli.command_prefix(self.module), "help"]
         if key == "7":

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay} from '../worker/server-storage-provider.js';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay,serverStoragePlatformFile} from '../worker/server-storage-provider.js';
 import {createHash} from 'node:crypto';
 const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
 const scope={pipeline:'video',run:'run1',creation_instance:'a'.repeat(32)};
@@ -136,3 +136,29 @@ env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=otherR2;await assert.rejects(()=>relay('c
 assert.equal(mutations,beforeRelay);const rel=await relay('commit',ra);assert.equal(rel.state,'ready');assert.equal(rel.fileId,relayId);assert.equal(rel.viewLink,undefined);assert.equal(files.get(relayId).shared,false);assert.equal(mutations,beforeRelay+1);
 assert.deepEqual(await relay('inspect',ra),rel);assert.equal(mutations,beforeRelay+1);
 console.log('Default-off trusted relay exact scope/host, length and two streamed hashes, sealed stage receipt, one private commit and read-only reconciliation verified synthetically.');
+
+// The human Files adapter is disjoint from run/agent transport. These tests
+// use fixture objects and provider-shaped responses only, never real folders.
+const humanScope={accountId:'H'.repeat(22),ownerRef:hash('owner H','sha256')};
+const privateFiles=(verb,args,over={})=>serverStoragePlatformFile({...env,...over},humanScope,verb,args,fetcher);
+await assert.rejects(()=>privateFiles('probe',{}));
+env.PLATFORM_FILES_STORAGE_ENABLED='true';env.PLATFORM_FILES_STORAGE_IDENTITY=identity.identity;
+assert.deepEqual(await privateFiles('probe',{}),{identity:identity.identity,available:true});
+await assert.rejects(()=>privateFiles('probe',{}, {PLATFORM_FILES_STORAGE_IDENTITY:'0'.repeat(64)}));
+await assert.rejects(()=>privateFiles('probe',{}, {SERVER_DRIVE_COMPOSIO_STAGING_HOST:undefined}));
+const humanBytes=new Uint8Array([31,41,59,26]),humanIds=await privateFiles('reserve',{folderId:null,size:humanBytes.length});
+const humanObj={folderId:humanIds.folderId,fileId:humanIds.fileId,id:'b'.repeat(32),size:humanBytes.length,sha256:hash(humanBytes,'sha256')};
+const hbefore=mutations;
+await privateFiles('put',{...humanObj,bytes:humanBytes});assert.equal(mutations-hbefore,2);
+await privateFiles('put',{...humanObj,bytes:humanBytes});assert.equal(mutations-hbefore,2);
+assert.deepEqual((await privateFiles('get',humanObj)).bytes,humanBytes);
+assert.equal(files.get(humanIds.fileId).shared,false);assert.equal(files.get(humanIds.folderId).shared,false);
+await assert.rejects(()=>privateFiles('reserve',{folderId:null,size:1}));
+await assert.rejects(()=>privateFiles('get',{...humanObj,folderId:env.SERVER_DRIVE_USER_ASSETS_ROOT_ID}));
+await assert.rejects(()=>serverStoragePlatformFile(env,{...humanScope,accountId:'I'.repeat(22)},'get',humanObj,fetcher));
+await assert.rejects(()=>privateFiles('get',{...humanObj,sha256:'1'.repeat(64)}));
+await assert.rejects(()=>privateFiles('share',humanObj));
+await assert.rejects(()=>privateFiles('put',{...humanObj,bytes:humanBytes.slice(0,-1)}));
+signedHost='bucket.s3.amazonaws.com';await assert.rejects(()=>privateFiles('get',humanObj));signedHost=r2Host;
+extraACL=true;await assert.rejects(()=>privateFiles('get',humanObj));extraACL=false;
+console.log('Human Files: independent activation, credential/scope pin, opaque reservations, immutable verified bytes and private ACLs passed.');

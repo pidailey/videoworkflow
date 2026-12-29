@@ -1,5 +1,7 @@
 # Unified pipelines
 
+The shared native/generic workflow contracts are separate from deterministic [platform service jobs](platform.md). Full, Read-only and None below refer only to existing workflow operation grants; they are not the new platform role labels. User is the default; Admin and verified Owner have server-authorized technical permissions.
+
 Video retains its native controller and existing run/artifact paths. The other 15 active domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has seven domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
 
 ## Domains
