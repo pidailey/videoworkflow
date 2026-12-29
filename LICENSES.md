@@ -32,7 +32,7 @@ The ChatGPT, Gemini, Claude and Meta product favicons are provider-owned marks u
 
 ## API provider directory icons
 
-Provider-owned official site icons identify external dashboard links in the authenticated Console, not affiliation or integration status. The ten local PNGs were prepared on December 29, 2026, from the sources below; no external asset host is contacted at runtime. All marks remain their respective owners’ property, outside this repository’s software license. Oracle Cloud is a text link only, not a reproduced mark.
+Provider-owned official site icons identify external dashboard links in the authenticated Console, not affiliation or integration status. The eleven local PNGs were prepared on December 29, 2026, from the sources below; no external asset host is contacted at runtime. All marks remain their respective owners’ property, outside this repository’s software license. Oracle Cloud is a text link only, not a reproduced mark.
 
 - [Cloudflare](https://dash.cloudflare.com/favicon.ico) — 64×62 embedded PNG; source SHA-256 `5414bc6e4b3f6e10f99b5d37abf4420da4dcaece66f8f2c08e090e87267adbc5`, PNG SHA-256 `69b9c2942d7183475f509180e2bc20e134303c65de0fa1745368e9d769d73b9b`.
 - [GitHub](https://github.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `2ee43237d196100210f1786e7b73b57cd140f6013c072c70dbdffd9e9bc695f8`, PNG SHA-256 `99f4edb33272b70febb8d210ee7d5244cff4fcc40c179b0baee58f56c0f7bef8`.
@@ -44,6 +44,7 @@ Provider-owned official site icons identify external dashboard links in the auth
 - [PyPI](https://pypi.org/static/images/favicon.35549fe8.ico) — 32×30 embedded PNG; source SHA-256 `e1ac4fd303110a6002276947b833592cb9d390c3248cd87d9bcb9fe275b4a580`, PNG SHA-256 `b6f8750c8e45211d2567e8a693d0d5d9094c616399284ed2fc7149ee427c230e`.
 - [vidIQ](https://vidiq.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `49c3c1783d5063c0cf762c005d3bd5e421b15bfff882f709410fa8621c75b33a`, PNG SHA-256 `5bebd7b22fcba358473d28a11c47056f34068c34f07956b94ee94b80dfec526a`.
 - [UptimeRobot](https://uptimerobot.com/favicon.ico) — 48×48 embedded PNG; source SHA-256 `af10e266ea144e654575fe9feed8c40532390ae154da8c7c5bc0b93e5822445d`, PNG SHA-256 `5e341d07a368b4665648d21733d5d8ac2dace57ff5abd7f70624df0cbfc5d310`.
+- [Neon](https://neon.com/brand/neon-logomark-dark-color.svg) — official dark-background color logomark from the [brand guidelines](https://neon.com/brand), locally rasterized at its original 64×64 dimensions without recoloring/cropping; PNG SHA-256 `04cb959e68c9555ab3dd9ad60bffb6f3cb6948a8034c88ae03f4b4124b69c8ee`.
 
 ## HEIF avatar decoder
 
