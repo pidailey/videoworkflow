@@ -1,6 +1,7 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {sameConsoleActor} from './console-roles.js';
 import {projectCloudflare} from './monitor.js';
+import {sharedApiMonitor} from './shared-api-monitor.js';
 import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {projectRunCreative,workflowGraph,fixedStepAgent} from './creative-projection.js';
 import {runFreshness} from './native-sync.js';
@@ -107,6 +108,7 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   const recheck=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&['full','read_only'].includes(a.access)};
   return creatorRunAvatar(this.env,scope,recheck)
  }
+ async sharedApiMonitor(){try{return await sharedApiMonitor(this.env.DB)}catch{return null}}
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
 }
 // The shared master cannot prove an email identity. Only the live registered

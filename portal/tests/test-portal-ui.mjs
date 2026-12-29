@@ -182,7 +182,7 @@ assert.match(css,/\.search svg,\.home-search svg\{pointer-events:none;transition
 assert.match(css,/@media\(hover:hover\) and \(pointer:fine\)\{\.search:hover svg,\.home-search:hover svg\{color:var\(--text\)\}/);
 assert.match(css,/\.search:focus-within svg,\.home-search:focus-within svg\{color:var\(--accent\)\}/);
 assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{\.search svg,\.home-search svg\{transition:none\}/);
-for(const id of ['workflow-select-toggle','notifications-toggle','account-toggle','open-settings','logout-top','nav-assignments','nav-resources'])assert.match(login,new RegExp('id="'+id+'"'));
+for(const id of ['workflow-select-toggle','notifications-toggle','account-toggle','open-settings','logout-top','nav-assignments','nav-resources','nav-api-monitor'])assert.match(login,new RegExp('id="'+id+'"'));
 assert.match(login,/<span id="notification-badge"[^>]*hidden>/,'no fabricated notification count');
 assert.match(css,/width:min\(67vw,302px\)/,'reference mobile drawer width');
 assert.match(css,/body\.signed-in \.dashboard\{grid-template-columns:260px/);
@@ -228,7 +228,7 @@ function makeHarness(html,path,ready){
   if(attrs.id)nodes[attrs.id]=el;
   if(attrs['data-provider'])buttons.push(el);
  }
- const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-users','nav-account'].map(id=>nodes[id]);
+ const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-api-monitor','nav-users','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
  let currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
@@ -244,12 +244,13 @@ function makeHarness(html,path,ready){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},apiMonitorResult={status:200,json:{status:'ok',rows:[{source:'github',metric:'core_used',account:0,value:21,observedAt:'2026-12-29T19:00:00Z',state:'observed',period:'current_rate_limit_window'}]}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
   if(path==='/api/workspace')r=await result;
   else if(path==='/api/resources')r=await resourceResult;
+  else if(path==='/api/api-monitor')r=await apiMonitorResult;
   else if(path==='/api/pipelines'&&opts.method==='GET')r={status:200,json:{catalog:{pipelines:[]},runs:[]}};
   else if(path==='/api/profile'){if(opts.method==='POST'){profile={...profile,...JSON.parse(opts.body)};r={status:200,json:profile}}else r=profileResponse?await profileResponse:{status:200,json:profile}}
   else if(path==='/api/profile/avatar'){profile={...profile,hasAvatar:opts.method==='POST'};r={status:200,json:profile}}
@@ -377,6 +378,7 @@ search.value='sample';search.oninput();assert.match(n['workspace-content'].textC
 assert.match(n['workspace-content'].textContent,/Gemini/);
 assert.match(n['workspace-content'].textContent,/Read-only/);
 assert(!h.requests.some(([p])=>p==='/api/resources'),'read-only never fetches resource data');
+assert(n['nav-api-monitor'].hidden);await h.open('nav-api-monitor');assert(!h.requests.some(([p])=>p==='/api/api-monitor'));
 
 assert.equal(n['workspace-tools'].hidden,false);
 assert.equal(n['sidebar-email'].textContent,'fixture@example.test');
@@ -450,6 +452,10 @@ let roleText=n['workspace-content'].textContent;
 for(const s of ['Full access','Cloudflare resource usage','812','Unavailable','0 bytes','Step outcomes','Historical time-series is not available'])assert(roleText.includes(s),s);
 for(const s of ['PRIVATE_RESOURCE','PRIVATE_AGENT'])assert(!roleText.includes(s),s);
 assert(h.requests.some(([p])=>p==='/api/resources'));
+assert(!n['nav-api-monitor'].hidden);assert(!h.requests.some(([p])=>p==='/api/api-monitor'),'opening account home does not fetch API monitor');
+await h.open('nav-api-monitor');await h.pollResources();await flush();assert(h.requests.some(([p])=>p==='/api/api-monitor'));assert(n['workspace-content'].textContent.includes('Core used'));assert(n['workspace-content'].textContent.includes('21'));
+await h.open('nav-overview');await h.pollResources();await flush();
+
 // Verified dashboard cards: incomplete, zero and real aggregate data.
 const metric=(label)=>find(n['workspace-content'],el=>el.className==='stat'&&el.children[0]?.textContent===label);
 assert.equal(metric('Errors today (UTC)').dataset.tone,'unknown');
@@ -679,7 +685,7 @@ console.log('PASS: verified-owner-only Users visibility, automatic onboarding, e
  await poll.open('nav-account');n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  poll.setWorkspace({status:503,json:{error:'unavailable'}});await poll.open('nav-overview');await flush();await poll.workflowPoll(true);assert(area.textContent.includes('Workflow refresh unavailable'));assert(!area.textContent.includes('pending-manual-run'));assert(poll.workflowDue()>15000);
  poll.setWorkspace({status:200,json:fresh});await poll.workflowPoll(true);assert(area.textContent.includes('pending-manual-run'));
- poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.slice(n).filter(([p])=>p==='/api/workspace').length,1,'role change uses the already authorized response');assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
+ poll.setWorkspace({status:200,json:{...fresh,access:'none',runs:[]}});n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.slice(n).filter(([p])=>p==='/api/workspace').length,1,'role change uses the already authorized response');assert(poll.nodes['nav-resources'].hidden);assert(poll.nodes['nav-api-monitor'].hidden);assert(poll.nodes['nav-users'].hidden);assert(!area.textContent.includes('pending-manual-run'));assert(area.textContent.includes('No Workflow access'));n=poll.requests.length;await poll.workflowPoll(true);assert.equal(poll.requests.length,n);
  poll.setWorkspace({status:200,json:fresh});await poll.open('refresh');await flush();assert(area.textContent.includes('pending-manual-run'));
  let resolve;poll.setWorkspace(new Promise(r=>resolve=r));const pending=poll.workflowPoll(true);await flush();await poll.open('logout');resolve({status:200,json:fresh});await pending;assert(!area.textContent.includes('pending-manual-run'));assert(!poll.nodes.auth.hidden);
 }
