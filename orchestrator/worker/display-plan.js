@@ -2,7 +2,7 @@
 // receipts, queue jobs, authorize a provider, dispatch, or modify GitHub.
 import {QueueError,MODE,isDraftRun,retiredDraft} from './queue.js';
 import {safeRun,safeAccount,digest,hex40} from './auth.js';
-import {blueprintGraph} from './blueprint.js';
+import {blueprintGraph,shortAgent} from './blueprint.js';
 const MAX_AGE=70*60; // same saved canonical observation bound as Console
 const agents=['ChatGPT','Claude','Gemini','Muse'];
 const canonicalAgent=a=>a==='Muse/Subhajit'?'Muse':a;
@@ -16,15 +16,15 @@ const p=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const rows=r=>r?.results||[];
 function scope(actor,run,write){if(!safeRun(run)||isDraftRun(run)||retiredDraft(run)||!safeAccount(actor?.account_id)||actor.run_id!==run||!(write?['owner','planner']:['owner','planner','viewer']).includes(actor.role))throw denied()}
 async function normalize(v,run,t){
- if(!fields(v,['run_id','source_head','source_revision','generation','observed_at','steps','workflow_version'])||v.workflow_version!==6||v.run_id!==run||!hex40(v.source_head)||!int(v.source_revision)||v.source_revision<1||!int(v.generation)||v.generation<1||!int(v.observed_at)||v.observed_at>(t+5)*1000||!Array.isArray(v.steps)||v.steps.length<1||v.steps.length>12)throw bad();
+ if(!fields(v,['run_id','source_head','source_revision','generation','observed_at','steps','workflow_version'])||![6,7].includes(v.workflow_version)||v.run_id!==run||!hex40(v.source_head)||!int(v.source_revision)||v.source_revision<1||!int(v.generation)||v.generation<1||!int(v.observed_at)||v.observed_at>(t+5)*1000||!Array.isArray(v.steps)||v.steps.length<1||v.steps.length>12)throw bad();
  const map=new Map();
  for(const s of v.steps){
   if(!fields(s,['step_id','state','canonical_agent','effective_agent','deps'])||!stepId(s.step_id)||map.has(s.step_id)||!states.has(s.state)||!(s.canonical_agent===null||agents.includes(canonicalAgent(s.canonical_agent)))||!(s.effective_agent===null||s.effective_agent===s.canonical_agent)||!Array.isArray(s.deps)||s.deps.length>12||s.deps.some(x=>!stepId(x)||x===s.step_id)||new Set(s.deps).size!==s.deps.length)throw bad();
   map.set(s.step_id,{...s,deps:[...s.deps].sort()});
  }
  {
-  const graph=blueprintGraph(map.size===7?'clip':'short');
-  if(map.size!==graph.length||graph.some(x=>!map.has(x.step_id)||map.get(x.step_id).state==='skipped'||JSON.stringify(map.get(x.step_id).deps)!==JSON.stringify([...x.deps].sort())))throw bad();
+  const graph=blueprintGraph(v.workflow_version===7?'short':map.size===7?'clip':'short',v.workflow_version);
+  if(map.size!==graph.length||graph.some(x=>!map.has(x.step_id)||map.get(x.step_id).state==='skipped'||v.workflow_version===7&&map.get(x.step_id).canonical_agent!==null&&map.get(x.step_id).canonical_agent!==shortAgent(x.step_id)||JSON.stringify(map.get(x.step_id).deps)!==JSON.stringify([...x.deps].sort())))throw bad();
  }
  const depth=new Map(),visiting=new Set();
  function walk(id){if(depth.has(id))return depth.get(id);if(visiting.has(id)||!map.has(id))throw bad();visiting.add(id);const ds=map.get(id).deps;const n=ds.length?1+Math.max(...ds.map(walk)):0;visiting.delete(id);depth.set(id,n);return n}
@@ -51,10 +51,10 @@ function project(s,data,actor){
  for(const st of s.steps){
   const old=data.selections.get(st.step_id),editable=actor.role!=='viewer'&&s.fresh&&st.state==='pending';
   const state=!old?'unassigned':old.source_revision!==s.source_revision||old.source_digest!==s.source_digest?'needs_review':'planned';
-  const row={assignment_id:st.step_id,step_id:st.step_id,effective_agent:canonicalAgent(st.effective_agent),canonical_agent:canonicalAgent(st.canonical_agent),planned_agent:canonicalAgent(old?.planned_agent??null),state:st.state,shadow_state:null,deps:st.deps,selection_revision:old?.selection_revision??null,selection_state:state,requires_canonical_review:!!old,eligible_agents:agents.map(agent_id=>({agent_id,availability:'unknown',capability_status:'unknown',selectable:editable}))};
+  const row={assignment_id:st.step_id,step_id:st.step_id,effective_agent:canonicalAgent(st.effective_agent),canonical_agent:canonicalAgent(st.canonical_agent),planned_agent:s.workflow_version===7&&canonicalAgent(old?.planned_agent)!==shortAgent(st.step_id)?null:canonicalAgent(old?.planned_agent??null),state:st.state,shadow_state:null,deps:st.deps,selection_revision:old?.selection_revision??null,selection_state:state,requires_canonical_review:!!old,...(s.workflow_version===7?{required_agent:shortAgent(st.step_id)}:{}),eligible_agents:agents.filter(agent_id=>s.workflow_version!==7||agent_id===shortAgent(st.step_id)).map(agent_id=>({agent_id,availability:'unknown',capability_status:'unknown',selectable:editable&&(s.workflow_version!==7||agent_id===shortAgent(st.step_id))}))};
   if(!layers.has(st.layer_id))layers.set(st.layer_id,{layer_id:st.layer_id,assignments:[]});layers.get(st.layer_id).assignments.push(row)
  }
- return {ok:true,mode:MODE,run_id:s.run_id,plan_revision:data.revision,source_revision:s.source_revision,source_head:s.source_head,source_review:s.source_review,fresh:s.fresh,layers:[...layers.values()].sort((a,b)=>a.layer_id.localeCompare(b.layer_id))}
+ return {ok:true,mode:MODE,run_id:s.run_id,...(s.workflow_version===7?{workflow_version:7}:{}),plan_revision:data.revision,source_revision:s.source_revision,source_head:s.source_head,source_review:s.source_review,fresh:s.fresh,layers:[...layers.values()].sort((a,b)=>a.layer_id.localeCompare(b.layer_id))}
 }
 export async function displayPlan(db,actor,run,body,t){
  // Trusted service callers alone sign planner/viewer actors. Browser
@@ -67,7 +67,7 @@ export async function displayPlan(db,actor,run,body,t){
  const c=body.choice;
  if(!fields(c,['assignment_id','agent_id','expected_plan_revision','expected_source_revision','expected_source_review','confirmed'])||c.confirmed!==true||!stepId(c.assignment_id)||!(c.agent_id===null||agents.includes(canonicalAgent(c.agent_id)))||!int(c.expected_plan_revision)||!int(c.expected_source_revision)||typeof c.expected_source_review!=='string'||!/^[a-f0-9]{64}$/.test(c.expected_source_review))throw bad();
  const step=s.steps.find(x=>x.step_id===c.assignment_id);
- if(!s.fresh||!step||step.state!=='pending'||c.expected_source_revision!==s.source_revision||c.expected_source_review!==s.source_review||c.expected_plan_revision!==data.revision||data.revision>=Number.MAX_SAFE_INTEGER)throw stale();
+ if(!s.fresh||!step||step.state!=='pending'||s.workflow_version===7&&c.agent_id!==null&&canonicalAgent(c.agent_id)!==shortAgent(step.step_id)||c.expected_source_revision!==s.source_revision||c.expected_source_review!==s.source_review||c.expected_plan_revision!==data.revision||data.revision>=Number.MAX_SAFE_INTEGER)throw stale();
  const account=actor.account_id,next=data.revision+1,token=crypto.randomUUID(),args=[account,run,s.generation];
  const prior="COALESCE((SELECT revision FROM orch_display_plans WHERE account_id=? AND run_id=? AND generation=?),0)=?";
  const noLater="NOT EXISTS(SELECT 1 FROM orch_display_plans WHERE account_id=? AND run_id=? AND generation>?)";

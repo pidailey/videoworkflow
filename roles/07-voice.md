@@ -1,5 +1,7 @@
 # 07-voice Voice Producer (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
 Delivery: do not push audio to GitHub. Upload it to Google Drive and register the Drive link as the artifact `--location`; put the same link in your report.

@@ -32,18 +32,19 @@ console.log('Standalone current DAG only: valid explicit dependencies, old snaps
 // First-use draft UX does not manufacture run rows, and permits explicit Full create only.
 ctx.data.workspace.runs=[];
 exec("clearAssignmentPlan(); assignmentRunId='';");
-assert.equal(exec('assignmentModel().run.run'),'draft-current-short');
-assert.equal(exec('assignmentModel().run.version'),6);
-exec("clearAssignmentPlan(); assignmentRunId='draft-short';");assert.equal(exec('assignmentModel().run.run'),'draft-current-short');
-const draftFixture={...fixture,run_id:'draft-current-short',source_revision:0,layers:fixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,state:'pending',planned_agent:null,effective_agent:null}))}))};
+assert.equal(exec('assignmentModel().run.run'),'draft-current-short-v7');
+assert.equal(exec('assignmentModel().run.version'),7);
+exec("clearAssignmentPlan(); assignmentRunId='draft-short';");assert.equal(exec('assignmentModel().run.run'),'draft-current-short-v7');
+exec("clearAssignmentPlan();assignmentRunId='draft-current-video'");
+const draftFixture={...fixture,run_id:'draft-current-video',source_revision:0,layers:fixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,state:'pending',planned_agent:null,effective_agent:null}))}))};
 let creates=0,loads=0,mutations=0,hasDraft=false;
-ctx.fetch=async(path,opts)=>{if(path.includes('assignment-blueprint')){assert.equal(path,'/api/assignment-blueprint?format=current-short');assert.deepEqual(JSON.parse(opts.body),{confirmed:true});creates++;hasDraft=true;return {ok:true,json:async()=>draftFixture}}
+ctx.fetch=async(path,opts)=>{if(path.includes('assignment-blueprint')){assert.equal(path,'/api/assignment-blueprint?format=current-video');assert.deepEqual(JSON.parse(opts.body),{confirmed:true});creates++;hasDraft=true;return {ok:true,json:async()=>draftFixture}}
  if(opts?.method==='POST'){mutations++;return {ok:true,json:async()=>({...draftFixture,plan_revision:draftFixture.plan_revision+1,layers:draftFixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,planned_agent:a.assignment_id===JSON.parse(opts.body).assignment_id?JSON.parse(opts.body).agent_id:null}))}))})}}
- loads++;assert.equal(path,'/api/assignment-plan?run=draft-current-short');return hasDraft?{ok:true,json:async()=>draftFixture}:{ok:false,status:404}};
-assert(exec('assignments()').includes('Short draft'));assert(!exec('assignments()').includes('Legacy'));assert.deepEqual(Array.from(exec('draftFormats')),['short','video','clip']);assert.equal((exec('assignments()').match(/<option value="draft-current-/g)||[]).length,3);assert(!exec('assignments()').includes('Create private draft'));
+ loads++;assert.equal(path,'/api/assignment-plan?run=draft-current-video');return hasDraft?{ok:true,json:async()=>draftFixture}:{ok:false,status:404}};
+assert(exec('assignments()').includes('Short draft'));assert(exec('assignments()').includes('Legacy Short'));assert.deepEqual(Array.from(exec('draftFormats')),['short-v7','short','video','clip']);assert.equal((exec('assignments()').match(/<option value="draft-current-/g)||[]).length,4);assert(!exec('assignments()').includes('Create private draft'));
 await exec('refreshAssignmentPlan()');assert.equal(loads,1);assert(exec('assignments()').includes('Create private draft'));
 write=false;assert(!exec('assignments()').includes('Create private draft'));await exec('createDraftPlan()');assert.equal(creates,0);
-write=true;let question='';ctx.confirm=x=>(question=x,true);await exec('createDraftPlan()');ctx.confirm=()=>confirming;assert.equal(creates,1);assert.equal(question,'Create a private Short draft? No agents will be assigned and no run will start.');html=exec('assignments()');const definitions=JSON.parse(fs.readFileSync(new URL('../../workflow.json',import.meta.url),'utf8'));for(const step of definitions.steps)assert.equal(exec('draftStepNames['+JSON.stringify(step.id)+']'),step.role);assert(rowHTML(html,'01-reference').includes('<strong>Reference</strong>'));identity(html,'02-research','Unassigned');assert(!/>Layer \d+</.test(html));assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
+write=true;let question='';ctx.confirm=x=>(question=x,true);await exec('createDraftPlan()');ctx.confirm=()=>confirming;assert.equal(creates,1);assert.equal(question,'Create a private Video draft? No agents will be assigned and no run will start.');html=exec('assignments()');const definitions=JSON.parse(fs.readFileSync(new URL('../../workflow.json',import.meta.url),'utf8'));for(const step of definitions.steps)assert.equal(exec('draftStepNames['+JSON.stringify(step.id)+']'),step.role);assert(rowHTML(html,'01-reference').includes('<strong>Reference</strong>'));identity(html,'02-research','Unassigned');assert(!/>Layer \d+</.test(html));assert.equal((html.match(/>Unassigned<\/option>/g)||[]).length,4);assert(!html.includes('Existing run reassignment'));assert(!html.includes('Create private draft'));
 exec("changePlanChoice('02-research','Muse')");await exec("savePlanChoice('02-research')");assert.equal(mutations,1);
 read=false;assert(!exec('currentPlan(assignmentModel())'));write=false;await exec('createDraftPlan()');assert.equal(creates,1);
 console.log('Console draft UI: no implicit creation, explicit Full create, all Unassigned, no legacy reassign or mutation from Read only and None passed');
@@ -88,3 +89,29 @@ const options=['',...names].map(value=>({value,disabled:false})),select={options
 const editor={dataset:{manualEditor:'02-research'},querySelector:s=>s==='select'?select:s==='.assignment-review-note'?note:null,closest:()=>({querySelector:()=>null})};ctx.document={activeElement:select,querySelectorAll:s=>s==='#body [data-manual-editor]'?[editor]:[],querySelector:s=>s==='#refreshAssignmentPlan'?refreshButton:s==='#commitManualAssignments'?commitButton:s==='#manualBatchCount'?count:null};
 const rendersBefore=rendered;choose('02-research','Claude','');assert.equal(select.value,'Claude');assert.equal(commitButton.disabled,true);await commit();assert.equal(posts.length,4);release();await pending;assert.equal(rendered,rendersBefore);assert.equal(ctx.document.activeElement,select);assert.equal(select.value,'Claude');assert.equal(commitButton.disabled,false);assert.equal(exec('manualDraft.get("02-research")'),'Claude');delete ctx.document;
 console.log('Console batch: staged assign/reassign/clear, one read/POST, exact revision, no-op, conflict and uncertainty reconciliation, readonly, stable delayed native select passed');
+
+// New Short uses the explicit four-stage v7 graph and server-recorded assignment.
+// No inferred completion or role assignment, legacy v6 remains an independent view.
+const v7={run:'new-short',version:7,format:'short',revision:3,view:{done:0,total:4,steps:[
+ row('01-reference','Reference','Unassigned','pending',[]),
+ row('02-voiceover','Voiceover','Unassigned','pending',['01-reference']),
+ row('03-production','Production','Unassigned','pending',['02-voiceover']),
+ row('04-upload','Upload','Unassigned','pending',['03-production'])]}};
+ctx.data.workspace.runs=[v7,run];exec("clearAssignmentPlan();assignmentRunId='new-short'");
+assert.equal(exec('assignmentModel().valid'),true);
+assert.equal(exec('assignmentModel().layers.length'),4);
+assert(exec('assignments()').includes('Production & QA'));
+assert(exec('assignments()').includes('Unassigned'));
+assert.equal(exec('liveManual(assignmentModel())'),true);
+assert.deepEqual(Array.from(exec("manualCandidates({step_id:'02-voiceover',eligible_agents:[{agent_id:'Claude'},{agent_id:'Gemini'}]})")),['Gemini']);
+assert.deepEqual(Array.from(exec("manualCandidates({step_id:'04-upload',eligible_agents:[{agent_id:'ChatGPT'},{agent_id:'Claude'}]})")),['Claude']);
+v7.view.steps[3].deps=['01-reference'];assert.equal(exec('assignmentModel().valid'),false);
+v7.view.steps[3].deps=['03-production'];exec("assignmentRunId='sample'");assert.equal(exec('assignmentModel().run.version'),6);
+console.log('PASS: v7 Short four real stage IDs, fixed eligible role and invalid graph fail closed; v6 still selectable');
+ctx.data.workspace.runs=[];exec("clearAssignmentPlan();assignmentRunId='draft-current-short-v7'");
+const newDraft={...draftFixture,run_id:'draft-current-short-v7',workflow_version:7,layers:v7.view.steps.map((x,i)=>({layer_id:'L'+i,assignments:[{...draftFixture.layers[0].assignments[0],assignment_id:x.id,step_id:x.id,deps:x.deps,required_agent:['ChatGPT','Gemini','ChatGPT','Claude'][i],eligible_agents:[{agent_id:['ChatGPT','Gemini','ChatGPT','Claude'][i],availability:'verified',capability_status:'verified',selectable:true}]}]}))};
+ctx.fetch=async()=>({ok:true,json:async()=>newDraft});
+await exec('refreshAssignmentPlan()');assert.equal(exec('assignmentModel().layers.length'),4);
+assert(exec('assignments()').includes('Short draft'));
+assert.deepEqual(Array.from(exec("selectablePlanAgents(planRow(assignmentModel(),{id:'02-voiceover'})).map(a=>a.agent_id)")),['Gemini']);
+console.log('PASS: distinct current Short v7 private draft, exact graph and only eligible fixed agent');

@@ -148,3 +148,19 @@ assert a.assignment_record(s,'02-research',roster)['agent']=='ChatGPT'
 
 console.log('PASS: exact manual canonical GitHub source+branch CAS+readback, Python journal float parity, no-op, source/role/credential/repo conflicts, no provider proof, actual Console/Portal gateway Full/Read-only/None');
 
+// V7 canonical manual assignment remains explicit and immutable; fixed roles only.
+const shortIds=['01-reference','02-voiceover','03-production','04-upload'];
+const shortState={run,topic:'',format:'short',version:7,intake:{version:2,topic_confirmed:false,direction_authorized:'Synthetic direction approved',source_kind:'reference'},creative:{mode:'reference'},short_review:{},revision:1,steps:Object.fromEntries(shortIds.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',render:'pending',final:'pending'},manual_assignments:Object.fromEntries(shortIds.map(id=>[id,null])),assignment_log:[]};
+const shortRaw=spawnSync('python3',['-c',`import sys,json,hashlib
+s=json.load(sys.stdin);a={'artifacts':[]}
+def d(v):return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
+s['revision_log']=[{'revision':1,'action':'init','at':'2026-01-01T00:00:00+00:00','state_sha256':d(s),'artifacts_sha256':d(a)}]
+print(json.dumps([json.dumps(s)+'\\n',json.dumps(a)+'\\n']))`],{input:JSON.stringify(shortState),encoding:'utf8'});
+assert.equal(shortRaw.status,0,shortRaw.stderr);[stateText,artsText]=JSON.parse(shortRaw.stdout);statusText=null;head='d'.repeat(40);newHead='e'.repeat(40);
+const ss=new Date().toISOString();for(const [id,value] of [['workflow',{runs:[{...JSON.parse(stateText),artifacts:[]}],eventEpochs:{[run]:2}}],['github_observation',{sha:head,observedAt:ss,source:'action',runs:[{run,revision:1}]}],['github_action_observation',{head,observedAt:ss,sequence:3}]])db.sql.prepare('UPDATE workspace SET payload=?,updated=? WHERE id=?').run(JSON.stringify(value),ss,id);
+db.sql.prepare('UPDATE run_lifecycle SET generation=2 WHERE run=?').run(run);
+const shortSource=await readLivePlanSource(db,run),shortReview=await manualSourceReview(shortSource);
+const sc={assignment_id:'02-voiceover',agent_id:'ChatGPT',expected_source_revision:1,expected_source_review:shortReview,confirmed:true};
+operations=[];r=await canonicalManualAssign(env,run,sc,auth,fake);assert.equal(r.status,409);assert.deepEqual(operations,[]);
+operations=[];r=await canonicalManualAssign(env,run,{...sc,agent_id:'Gemini'},auth,fake);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).execution_authorized,false);assert.equal(JSON.parse(written).manual_assignments['02-voiceover'].agent,'Gemini');assert.equal(JSON.parse(written).steps['02-voiceover'].state,'pending');assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+console.log('PASS exact V7 canonical manual CAS rejects wrong fixed agent, preserves pending state/no execution authority');

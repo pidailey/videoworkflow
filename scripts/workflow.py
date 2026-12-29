@@ -86,11 +86,24 @@ def jdump(p, d): write(p, json.dumps(d, indent=1, ensure_ascii=False) + "\n")
 # The standalone production graph uses a private integrity schema marker.
 # The marker is not a user-facing workflow version or alternate model.
 SCHEMA=manual_policy.VERSION
+SHORT_SCHEMA=7
+SHORT_ROLES={"01-reference":"ChatGPT","02-voiceover":"Gemini","03-production":"ChatGPT","04-upload":"Claude"}
+SHORT_DRAFT_FILES=("script.md","voice-direction.md","beat-sheet.json","gemini-prompt.md")
 
 def definition(root, version=None):
     wf=jload(Path(root)/"workflow.json")
-    if type(wf.get("version")) is not int or wf["version"] != SCHEMA or (version is not None and (type(version) is not int or version != SCHEMA)):
+    if type(wf.get("version")) is not int or wf["version"] != SCHEMA or (version is not None and (type(version) is not int or version not in (SCHEMA,SHORT_SCHEMA))):
         raise Err("unsupported workflow integrity schema")
+    if version==SHORT_SCHEMA:
+        v=wf.get("short_cycle",{})
+        if v.get("version")!=SHORT_SCHEMA or v.get("format")!="short" or [(s["id"],s["agent"]) for s in v.get("steps",[])]!=list(SHORT_ROLES.items()):
+            raise Err("invalid Short-only integrity graph")
+        for i,(s,gate,needs,produces) in enumerate(zip(v["steps"],(None,"storyline","render","final"),((),(),("narration",),("final_video",)),((),("narration",),("thumbnail","timestamps","final_video"),()))):
+            if (s.get("deps")!=([list(SHORT_ROLES)[i-1]] if i else []) or s.get("gate")!=gate or
+                tuple(s.get("needs",[]))!=needs or tuple(s.get("produces",[]))!=produces or s.get("report")!=s["id"]+".md"):
+                raise Err("invalid Short-only dependency/approval/artifact graph")
+        return {**wf,"version":SHORT_SCHEMA,"steps":v["steps"],"formats":{"short":{"note":v["note"]}},"creative_flow":{},
+                "intake_policy":{"version":2,"host":"ChatGPT","recommended_agents":{"short":SHORT_ROLES},"recommendation_only":True}}
     return wf
 
 class Run:
@@ -114,12 +127,18 @@ class Run:
             s["deps"]=[d for d in s["deps"] if d not in skip]
             s["inputs"]=[i for i in s["inputs"] if i.split(":")[0] not in skip]
             record=manual_policy.assignment_record(state,s["id"],roster) if state is not None else None
-            s["agent"]=manual_policy.canonical_agent(record["agent"]) if record else None
+            effective=manual_policy.canonical_agent(record["agent"]) if record else None
+            if self.short_cycle() and effective is not None and effective!=SHORT_ROLES[s["id"]]:
+                raise Err("Short stage assignment must match its fixed agent")
+            s["agent"]=effective
             self.steps[s["id"]]=s
         if state is not None and set(state["manual_assignments"])!=set(self.steps):
             raise Err("manual assignment map differs from workflow graph")
     # These caller helpers identify capabilities of this single graph, not
     # alternative graph versions. No legacy implementation or fallback exists.
+    def short_cycle(self): return self.wf.get("version")==SHORT_SCHEMA
+    def render_step(self): return self.steps["03-production" if self.short_cycle() else "09-render-qa"]
+    def upload_step(self): return self.steps["04-upload" if self.short_cycle() else "12-upload"]
     def manual(self): return True
     def modern(self): return True
     def intake(self): return self.state.get("intake",{}).get("version")==2
@@ -151,7 +170,9 @@ class Run:
         if not self.reference_intake(): return None
         c=self.state["creative"]
         report=self.dir / self.step("01-reference")["report"]
-        if self.st("01-reference")["state"] != "done" or not report.is_file() or file_sha256(report)!=self.st("01-reference").get("report_sha256"):
+        expected=(self.state.get("short_review",{}).get("reference",{}).get("report_sha256")
+                  if self.short_cycle() else self.st("01-reference").get("report_sha256") if self.st("01-reference")["state"]=="done" else None)
+        if not expected or not report.is_file() or file_sha256(report)!=expected:
             raise Err("Verify the current reference style before research or production")
         try:
             proof=style_manifest.verify(self.root,c.get("style_manifest"),c.get("presets"),file_sha256(report))
@@ -163,11 +184,15 @@ class Run:
         return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
-        if self.state.get("version") != SCHEMA: raise Err("unsupported run integrity schema")
+        if type(self.state.get("version")) is not int or self.state["version"] not in (SCHEMA,SHORT_SCHEMA):
+            raise Err("unsupported run integrity schema")
+        if self.state["version"]==SHORT_SCHEMA and self.state.get("format")!="short":
+            raise Err("Short-only integrity schema requires short format")
         self.wf = definition(self.root, self.state["version"])
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
         self.check_intake()
+        if self.short_cycle(): self.check_short_review()
         if self.state.get("render_backend") not in (*RECORDED_RENDER_BACKENDS,None): raise Err("unsupported render backend")
         logs=self.state.get("revision_log", [])
         entry=logs[-1] if logs else {}
@@ -193,7 +218,123 @@ class Run:
     def satisfied(self, sid):
         state = self.st(sid)["state"]
         return state == "done"
+    def check_short_review(self):
+        q=self.state.get("short_review")
+        if not isinstance(q,dict) or set(q)-{"reference","draft","voice","qa"}: raise Err("invalid Short review evidence")
+        for label,keys in (("reference",{"report_sha256","analysis_sha256"}),("qa",{"report_sha256","scope_sha256","quote_sha256","at","revision","reviewer"})):
+            if label in q:
+                v=q[label]
+                if not isinstance(v,dict) or set(v)!=keys or not manual_policy.hex_value(v["report_sha256"],64):
+                    raise Err("invalid Short checkpoint evidence")
+                if label=="reference" and (self.reference_intake() != manual_policy.hex_value(v["analysis_sha256"],64)
+                     or not self.reference_intake() and v["analysis_sha256"] is not None):
+                    raise Err("invalid private reference analysis evidence")
+                if label=="qa" and (not manual_policy.hex_value(v["scope_sha256"],64) or
+                    v["reviewer"] not in ("Owner","Claude") or not manual_policy.hex_value(v["quote_sha256"],64) or
+                    type(v["revision"]) is not int or not 1<=v["revision"]<self.state["revision"] or not v["at"]):
+                    raise Err("invalid independent Short QA evidence")
+        if "voice" in q:
+            v=q["voice"]
+            if (not isinstance(v,dict) or set(v)!={"audio_sha256","alignment_sha256","report_sha256","reviewer","revision","at"}
+                or any(not manual_policy.hex_value(v[k],64) for k in ("audio_sha256","alignment_sha256","report_sha256"))
+                or v["reviewer"]!="ChatGPT" or type(v["revision"]) is not int or not 1<=v["revision"]<self.state["revision"] or not v["at"]):
+                raise Err("invalid independently reviewed Short voice evidence")
+        if "draft" in q:
+            v=q["draft"]
+            keys={"schema","draft_sha256","files","language","word_count","target_duration_seconds","estimated_duration_seconds","beat_count","timing_status"}
+            if (not isinstance(v,dict) or set(v)!=keys or v["schema"]!=1 or not manual_policy.hex_value(v["draft_sha256"],64)
+                or not isinstance(v["files"],dict) or set(v["files"])!=set(SHORT_DRAFT_FILES)
+                or any(not manual_policy.hex_value(a,64) for a in v["files"].values()) or v["timing_status"]!="estimated"
+                or not isinstance(v["language"],str) or not v["language"] or len(v["language"])>64
+                or type(v["word_count"]) is not int or v["word_count"]<1 or type(v["beat_count"]) is not int or v["beat_count"]<1
+                or any(type(v[k]) not in (int,float) or not 30<=v[k]<=45 for k in ("target_duration_seconds","estimated_duration_seconds"))):
+                raise Err("invalid private Short draft proof")
+    def short_reference_current(self):
+        p=self.dir/"01-reference.md"
+        proof=self.state["short_review"].get("reference")
+        if not proof or not p.is_file() or p.is_symlink() or file_sha256(p)!=proof["report_sha256"]: return False
+        try:
+            if self.reference_intake(): self.pinned_style()
+            else: codevideo_pair(self)
+        except Err: return False
+        return True
+    def short_media_current(self,kind):
+        if not self.ready(kind): return False
+        q=self.state["short_review"].get("draft",{})
+        rows=[a for a in self.arts["artifacts"] if a["type"]==kind and a.get("verified")]
+        if len(rows)!=1: return False
+        a=rows[0];p=a.get("short_contract",{})
+        if not isinstance(p,dict) or p.get("schema")!=1 or not q or p.get("draft_sha256")!=q["draft_sha256"] or p.get("script_sha256")!=q["files"]["script.md"] or not manual_policy.hex_value(p.get("alignment_sha256"),64):
+            return False
+        if kind=="narration":
+            duration=p.get("actual_duration_seconds")
+            return bool(p.get("audio_sha256")==a.get("sha256") and type(duration) in (int,float) and 30<=duration<=45 and
+                p.get("alignment_status")=="audio-derived" and p.get("listening_review")=="attested")
+        n=next((v for v in self.arts["artifacts"] if v["type"]=="narration" and v.get("verified")),None)
+        if not n or not self.short_media_current("narration"): return False
+        return bool(p.get("audio_sha256")==n.get("sha256") and p.get("alignment_sha256")==n["short_contract"]["alignment_sha256"] and
+            (p.get("video_sha256")==a.get("sha256") and type(p.get("actual_video_duration_seconds")) in (int,float) and 30<=p["actual_video_duration_seconds"]<=45 and p.get("width")==1080 and p.get("height")==1920 if kind=="final_video" else p.get("alignment_sha256")==a.get("sha256")))
+    def short_scope(self,gate,backend=None):
+        q=self.state["short_review"]
+        files=[]
+        for sid in self.approval_reports(gate if gate!="qa" else "final"):
+            p=self.dir/self.steps[sid]["report"]
+            files.append((sid,file_sha256(p) if p.is_file() and not p.is_symlink() else None))
+        review={"reference":q.get("reference")}
+        if gate!="topic": review["draft"]=q.get("draft")
+        if gate in ("qa","final"): review["voice"]=q.get("voice")
+        if gate=="final": review["qa"]=q.get("qa")
+        if gate in ("qa","final"):
+            for folder in ("art","motion"):
+                for p in sorted((self.dir/folder).rglob("*")):
+                    if p.is_file() and not p.is_symlink(): files.append((str(p.relative_to(self.dir)),file_sha256(p)))
+            if gate=="final":
+                p=self.dir/"03-quality-check.md"
+                files.append(("03-quality-check.md",file_sha256(p) if p.is_file() and not p.is_symlink() else None))
+        kinds={"topic":set(),"storyline":set(),"render":{"narration"},"qa":{"narration","thumbnail","timestamps","final_video"},
+               "final":{"narration","thumbnail","timestamps","final_video"}}[gate]
+        arts=sorted((a for a in self.arts["artifacts"] if a["type"] in kinds),key=lambda a:a["id"])
+        return digest({"version":SHORT_SCHEMA,"gate":gate,"run":self.name,"format":"short","topic":self.state["topic"],
+                       "brief":self.state.get("brief"),"creative":self.state.get("creative"),"reference":self.state.get("reference"),
+                       "review":review,"files":files,"artifacts":arts,"backend":backend if gate=="render" else self.state.get("render_backend") if gate in ("qa","final") else None,
+                       "publication":self.state.get("publication") if gate=="final" else None})
+    def short_voice_current(self):
+        proof=self.state["short_review"].get("voice")
+        if not proof or not self.short_media_current("narration"): return False
+        n=next(a for a in self.arts["artifacts"] if a["type"]=="narration" and a.get("verified"))
+        return proof["audio_sha256"]==n["sha256"] and proof["alignment_sha256"]==n["short_contract"]["alignment_sha256"]
+    def short_qa_current(self):
+        proof=self.state["short_review"].get("qa")
+        p=self.dir/"03-quality-check.md"
+        return bool(proof and self.short_voice_current() and p.is_file() and not p.is_symlink() and file_sha256(p)==proof["report_sha256"] and
+                    proof["scope_sha256"]==self.short_scope("qa") and all(self.ready(k) for k in ("thumbnail","timestamps","final_video")) and
+                    self.short_media_current("timestamps") and self.short_media_current("final_video"))
+    def recover_short(self,sid,stamp,quote,reason):
+        upload=self.st("04-upload")
+        if upload["state"] not in ("pending","blocked") or upload.get("claimed_at"):
+            raise Err("cannot recover after Short upload claim; reconcile actual channel result")
+        ids=list(self.steps);affected=ids[ids.index(sid):]
+        kinds={k for i in affected for k in self.steps[i].get("produces",[])}
+        for i in affected: self.state["steps"][i]={"state":"pending","updated":stamp}
+        self.state["steps"][sid]["note"]="Owner recovery: "+reason
+        if sid=="01-reference":
+            self.state["short_review"].clear()
+            if self.reference_intake():
+                self.state["creative"]={"mode":"reference"};self.state["topic"]=""
+                self.state["intake"]["topic_confirmed"]=False;self.state["intake"].pop("topic_quote",None)
+            for g in ("topic","storyline"): self.state["approvals"][g]="pending"
+        if sid!="04-upload":
+            self.state["short_review"].pop("qa",None);self.state["short_review"].pop("voice",None)
+            self.reset_render_choice()
+        self.state["approvals"]["final"]="pending";self.state.pop("publication",None)
+        self.arts["artifacts"]=[a for a in self.arts["artifacts"] if a["type"] not in kinds]
+        self.state.setdefault("recovery_log",[]).append({"step":sid,"from_revision":self.state["revision"],"reset":affected,
+            "quote":quote,"reason":reason,"at":stamp})
+        jdump(self.dir/"artifacts.json",self.arts);self.save()
     def approval_reports(self, gate):
+        if self.short_cycle():
+            return {"topic":["01-reference"],"storyline":["01-reference"],"render":["01-reference","02-voiceover"],
+                    "final":["01-reference","02-voiceover","03-production"]}[gate]
         reports = {
             "topic": ["02-research"],
             "storyline": ["04-script", "05-critic"],
@@ -207,6 +348,7 @@ class Run:
     def approval_scope(self, gate, backend=None):
         """Hash the precise review inputs; unrelated parallel progress does not
         invalidate a gate. Record both the review revision and content digest."""
+        if self.short_cycle(): return self.short_scope(gate,backend)
         files = []
         for sid in self.approval_reports(gate):
             p = self.dir / self.steps[sid]["report"]
@@ -245,7 +387,7 @@ class Run:
             str(e.get("quote", "")).strip() and e.get("at") and delegated_log_valid(e, "approval")
             for e in self.state.get("approval_log", []))
     def reset_render_choice(self):
-        if self.steps["09-render-qa"]["gate"] == "render":
+        if self.render_step()["gate"] == "render":
             self.state["approvals"]["render"] = "pending"
             self.state.pop("render_backend", None)
     def reset_render(self, stamp, reason):
@@ -265,7 +407,7 @@ class Run:
         record=self.state["manual_assignments"][s["id"]]
         if not s.get("agent") or record is None:
             out.insert(0,"manual agent assignment required")
-        elif self.st(s["id"])["state"] in ("pending","blocked") and not manual_policy.assignment_current(record):
+        elif self.st(s["id"])["state"] in ("pending","blocked") and not (self.short_cycle() and s["id"]=="04-upload" and self.st(s["id"]).get("claimed_at")) and not manual_policy.assignment_current(record):
             out.insert(0,"fresh verified agent capability required")
         if s["id"] != "01-reference":
             first="01-reference"
@@ -292,6 +434,16 @@ class Run:
             except Err as exc: out.append(str(exc))
         if not self.gate_approved(s): out.append(f"owner approval '{s['gate']}' pending" + (" (choose internal or colab)" if s["gate"] == "render" else ""))
         out += [f"verified artifact '{k}' missing" for k in s.get("needs", []) if not self.ready(k)]
+        if self.short_cycle() and s["id"]!="01-reference":
+            if not self.short_reference_current(): out.append("reference checkpoint missing or changed")
+            for gate in ("topic","storyline"):
+                if not self.gate_approved({"gate":gate}): out.append(f"owner approval '{gate}' pending or stale")
+            if not self.state["short_review"].get("draft"): out.append("approved private draft proof missing")
+            if s["id"] in ("03-production","04-upload") and not self.short_media_current("narration"):
+                out.append("measured narration proof missing or changed")
+            if s["id"]=="04-upload":
+                if not self.gate_approved({"gate":"render"}): out.append("owner render approval pending or stale")
+                if not self.short_qa_current(): out.append("independent QA proof missing or changed")
         return out
     def inspect(self):
         rows=[]
@@ -306,8 +458,8 @@ class Run:
                 except (KeyError,ValueError,TypeError): pass
             rows.append({"step":sid,"agent":s["agent"],"state":st["state"],"dependencies":s["deps"],
                          "gate":s["gate"],"blockers":self.blockers(s) if st["state"] in ("pending","blocked") else [],
-                         "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({'recommended_agent': self.wf.get('intake_policy', {}).get('recommended_agents', {}).get(self.state['format'], {}).get(sid)})})
-        return {"run":self.name,"revision":self.state["revision"],"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
+                         "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({"required_agent":SHORT_ROLES[sid]} if self.short_cycle() else {}),**({'recommended_agent': self.wf.get('intake_policy', {}).get('recommended_agents', {}).get(self.state['format'], {}).get(sid)})})
+        return {"run":self.name,"revision":self.state["revision"],**({"version":SHORT_SCHEMA} if self.short_cycle() else {}),"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
                 "revision_log":self.state.get("revision_log",[]),"needs_recovery_review":any(s["stale"] or s["state"]=="blocked" for s in rows)}
     def restore_checkpoint(self, old, old_arts, stamp, quote, reason):
         """Restore a verified earlier checkpoint of this existing run only.
@@ -316,6 +468,7 @@ class Run:
         completed reports still matching bytes and artifacts still verified in
         the CURRENT run; current assignments and owner log stay authoritative.
         """
+        if self.short_cycle(): raise Err("Short checkpoint restore unavailable; use exact owner stage recovery before upload claim")
         upload=self.st("12-upload")
         if upload["state"] not in ("pending","blocked") or upload.get("claimed_at"):
             raise Err("cannot restore after upload claim; first verify actual channel result")
@@ -384,6 +537,8 @@ class Run:
     def recover(self, sid, stamp, quote, reason):
         # Never roll back an uploaded or in-progress upload. Recovery resets only
         # a chosen step and dependants; artifacts remain in storage, unregistered.
+        if self.short_cycle():
+            self.recover_short(sid,stamp,quote,reason);return
         upload=self.st("12-upload")
         if upload["state"] not in ("pending","blocked") or upload.get("claimed_at"): raise Err("cannot recover after upload claim; first verify the actual channel result")
         affected={sid}
@@ -426,8 +581,8 @@ class Run:
         return "\n".join([f"# STATUS — {self.name}", "", "<!-- generated from state.json; do not edit -->", "",
             f"- Topic: {self.state.get('topic','')}", f"- {'Source lead' if self.state.get('format')=='clip' else 'Visual reference'}: {self.state.get('reference') or 'none (topic intake)'}", f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
             *(["- Direction: " + self.state["creative"]["mode"]] if self.state.get("creative") else []),
-            "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.steps["09-render-qa"]["gate"] == "render"),
-            f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.steps['09-render-qa']['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
+            "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.render_step()["gate"] == "render"),
+            f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.render_step()['gate'] else 'internal (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
 
 def agent_matches(assigned, actual):
     if not isinstance(assigned, str) or not isinstance(actual, str):
@@ -450,10 +605,10 @@ def qc_pass(report):
     matches = re.findall(r"^\s*(?:\*\*)?Verdict(?:\*\*)?\s*:\s*(PASS|FAIL)(?:\*\*)?\s*$", report, flags=re.M|re.I)
     return len(matches)==1 and matches[0].upper()=="PASS"
 
-def media_probe(path):
+def media_probe(path, *, local_only=False):
     if not shutil.which("ffprobe"): raise Err("install ffprobe for media validation")
     try:
-        r = subprocess.run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],
+        r = subprocess.run(["ffprobe",*(["-protocol_whitelist","file,pipe"] if local_only else []),"-v","error","-show_streams","-show_format","-of","json",str(path)],
                            capture_output=True,text=True,timeout=60)
         if r.returncode: raise Err("ffprobe could not parse the local asset")
         data=json.loads(r.stdout)
@@ -463,7 +618,7 @@ def media_probe(path):
     except (ValueError,TypeError,subprocess.TimeoutExpired):
         raise Err("cannot validate positive media duration") from None
 
-def thumbnail_quality(path):
+def thumbnail_quality(path, *, local_only=False):
     if path.suffix.lower()==".svg":
         if path.stat().st_size>5*1024*1024: raise Err("thumbnail SVG too large")
         try:
@@ -472,14 +627,14 @@ def thumbnail_quality(path):
         except (ET.ParseError,ValueError): raise Err("thumbnail is not valid SVG") from None
     else:
         if not shutil.which("ffprobe"): raise Err("install ffprobe for thumbnail check")
-        result=subprocess.run(["ffprobe","-v","error","-show_streams","-of","json",str(path)],capture_output=True,text=True,timeout=60)
+        result=subprocess.run(["ffprobe",*(["-protocol_whitelist","file,pipe"] if local_only else []),"-v","error","-show_streams","-of","json",str(path)],capture_output=True,text=True,timeout=60)
         try: streams=json.loads(result.stdout).get("streams",[])
         except ValueError: raise Err("thumbnail cannot be parsed") from None
         if result.returncode or len(streams)!=1 or streams[0].get("codec_name") not in ("png","mjpeg","webp") or min(streams[0].get("width",0),streams[0].get("height",0))<=0:
             raise Err("thumbnail is not a valid PNG, JPEG, WebP or SVG")
 
-def final_video_quality(path, fmt, narration_duration=None):
-    data,duration=media_probe(path)
+def final_video_quality(path, fmt, narration_duration=None, *, local_only=False):
+    data,duration=media_probe(path,local_only=True) if local_only else media_probe(path)
     vids=[v for v in data.get("streams",[]) if v.get("codec_type")=="video"]
     auds=[v for v in data.get("streams",[]) if v.get("codec_type")=="audio"]
     if not vids or not auds: raise Err("final video requires readable video and audio streams")
@@ -499,7 +654,7 @@ def final_video_quality(path, fmt, narration_duration=None):
     # Analyze the actual decoded audio, never infer loudness from the report.
     if not shutil.which("ffmpeg"): raise Err("install ffmpeg for measured loudness")
     try:
-        r=subprocess.run(["ffmpeg","-hide_banner","-nostats","-i",str(path),"-vn",
+        r=subprocess.run(["ffmpeg",*(["-nostdin","-protocol_whitelist","file,pipe"] if local_only else []),"-hide_banner","-nostats","-i",str(path),"-vn",
                           "-af","loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json","-f","null","-"],
                          capture_output=True,text=True,timeout=300)
         matches=re.findall(r'\{\s*"input_i"\s*:.*?\}', r.stderr, flags=re.S)
@@ -665,10 +820,10 @@ def creative_brief(r):
     return "\n".join(rows)
 
 
-def style_check(path, duration, c):
+def style_check(path, duration, c, *, local_only=False):
     """Measure decoded output, not the plan. Distances are diagnostic, not approval."""
     rate = min(4, 96 / max(duration, 0.1))
-    result = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-an", "-vf",
+    result = subprocess.run(["ffmpeg", *(["-nostdin","-protocol_whitelist","file,pipe"] if local_only else []), "-v", "error", "-i", str(path), "-an", "-vf",
                              f"fps={rate}:round=up,scale=24:24:flags=area", "-frames:v", "96",
                              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
                             capture_output=True, timeout=300)
@@ -744,7 +899,7 @@ def codevideo_pair(r, report=None, *, check_plan=False):
                       any(not isinstance(plan.get(k), str) or not plan[k].strip() or len(plan[k]) > 150
                           for k in ("character", "environment"))):
                 raise Err("Pin the brief's palette and captionPreset plus character and environment descriptions (1–150 characters) in art/plan.json")
-            if c and r.st("06-art")["state"] == "done":
+            if c and not r.short_cycle() and r.st("06-art")["state"] == "done":
                 approved = r.st("06-art").get("creative", {})
                 if any(plan[k.lower()] != approved.get(k) for k in ("Character", "Environment")):
                     raise Err("Character or environment changed after art handoff")
@@ -792,6 +947,13 @@ def context_files(r, sid):
             evidence.add(f"{run}/art/plan.json")
     evidence.update(f"{run}/{r.steps[d]['report']}" for d in deps
                     if d in r.steps)
+    if r.short_cycle():
+        files["private_evidence_required"]=True
+        if s["id"]=="04-upload": evidence.add(f"{run}/03-quality-check.md")
+        if s["id"]=="02-voiceover":
+            files["private_handoff_files"]=list(SHORT_DRAFT_FILES)
+            files["inputs"]={};inputs=files["inputs"];files.pop("presets",None)
+        elif s["id"] in ("01-reference","03-production"): files["instructions"].append("orchestrator/SHORT_MASTER.md")
     files["verify_only"] = sorted(evidence.difference(inputs))
     return files
 
@@ -808,6 +970,7 @@ def context_approval_evidence(r, s):
             relevant.add(spec["gate"])
         pending.extend(spec["deps"])
         pending.extend(i.split(":",1)[0] for i in spec["inputs"])
+    if r.short_cycle(): relevant.update(("topic","storyline"))
     seen, out = set(), []
     for entry in reversed(r.state.get("approval_log", [])):
         gate = entry.get("gate")
@@ -819,7 +982,7 @@ def context_approval_evidence(r, s):
 
 def context_artifacts(r, s):
     """Show only the selected role's media; keep full registry for checks."""
-    if s["id"] in ("11-quality-check","12-upload"):
+    if s["id"] in ("11-quality-check","12-upload","04-upload"):
         # QA and uploader need the complete registered production evidence.
         return r.arts["artifacts"]
     kinds=set(s.get("needs",[]))|set(s.get("produces",[]))
@@ -838,10 +1001,16 @@ def context(r, sid, known_policy=None):
                    if known_policy and known_policy == policy_sha
                    else raw_policy.decode("utf-8"))
     approval_evidence = context_approval_evidence(r,s)
+    if r.short_cycle() and s["id"]=="02-voiceover":
+        return "\n".join([f"# Task packet: {r.name} / {s['id']} ({s['agent']})",
+            f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
+            "Use only the exact four approved private handoff files. Do not access or re-analyze the original reference.",
+            "Approved private draft proof: "+json.dumps(r.state["short_review"].get("draft"),ensure_ascii=False),
+            policy_text,(R/s["role_file"]).read_text(encoding="utf-8")])+"\n"
     fmt = r.state.get("format","short")
     format_note = r.wf["formats"][fmt]["note"]
     out = [f"# Task packet: {r.name} / {s['id']} ({s['agent']})", f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
-           f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.steps['09-render-qa']['gate'] else 'internal (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
+           f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.render_step()['gate'] else 'internal (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
            policy_text, f"## Format\n{format_note} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
     if r.state.get("creative"):
         out.insert(3, creative_brief(r))
@@ -853,6 +1022,7 @@ def context(r, sid, known_policy=None):
     if (s['id'] in ('06-art', '08-motion', '09-render-qa') and '01-reference' in r.steps and (r.state.get('format') != 'clip') and r.satisfied('01-reference')):
         try: out.append("## Required Codevideo presets for art/plan.json\n" + json.dumps(plan_controls(r.state["creative"]) if r.state.get("creative", {}).get("presets") else {"presets": codevideo_pair(r)}))
         except Err as exc: out.append(f"Codevideo blocked. {exc}")
+    if r.short_cycle() and s["id"] in ("01-reference","03-production") and (R/"orchestrator/SHORT_MASTER.md").is_file(): out.append((R/"orchestrator/SHORT_MASTER.md").read_text(encoding="utf-8"))
     out.append((R / s["role_file"]).read_text(encoding="utf-8").strip())
     if r.st(s["id"]).get("note"): out.append("## Note\n" + r.st(s["id"])["note"])
     for spec in s["inputs"]:
@@ -928,6 +1098,18 @@ def manual_handoff_blockers(r):
 
 
 def handoff(r):
+    if r.short_cycle():
+        if r.st("04-upload")["state"]=="done":
+            return "Run complete." if r.gate_approved({"gate":"final"}) and r.short_qa_current() else "Publication recorded; evidence changed. Reconcile actual channel result; never post again."
+        if r.st("04-upload").get("claimed_at"):
+            return "Upload in progress or requires channel reconciliation. Never repeat uncertain publication."
+        if r.st("01-reference")["state"]=="claimed":
+            if not r.short_reference_current(): return "Reference stage in progress: verify actual reference or explicit original direction before topic review."
+            if not r.state["intake"]["topic_confirmed"]: return "Blocked / approval needed: confirm topic after reference review."
+            if not r.gate_approved({"gate":"topic"}): return "Blocked / approval needed: owner topic approval."
+            if not r.gate_approved({"gate":"storyline"}): return "Blocked / approval needed: approve exact private draft and storyline."
+        ready=[handoff_line(r,s) for s in r.available()]
+        return "\n".join(ready) if ready else manual_handoff_blockers(r) or "Blocked: review Short evidence."
     if r.direct_intake() and r.state["intake"]["source_kind"]=="topic" and not r.state["intake"]["topic_confirmed"]:
         return "Blocked / approval needed: confirm the new original/manual topic before completing intake."
     if r.intake() and r.satisfied("01-reference") and not r.state["intake"].get("topic_confirmed"):
@@ -953,6 +1135,14 @@ def handoff(r):
 def validate(root):
     root = Path(root); errors, warns = [], []
     wf = definition(root); ids = [s["id"] for s in wf["steps"]]; seen = set()
+    if "short_cycle" in wf:
+        try:
+            short=definition(root,SHORT_SCHEMA)
+            for spec in short["steps"]:
+                if not (root/spec["role_file"]).is_file(): errors.append(f"missing {spec['role_file']}")
+                for k in spec["skills"]:
+                    if not (root/"skills"/k/"SKILL.md").is_file(): errors.append(f"missing skill {k}")
+        except (Err,KeyError,TypeError,ValueError) as exc: errors.append(str(exc))
     try: manual_policy.configured(wf)
     except ValueError as exc: errors.append(str(exc))
     if len(ids)!=len(set(ids)):errors.append("duplicate workflow step ids")
@@ -989,6 +1179,10 @@ def validate(root):
                     except Err as exc: errors.append(f"{r.name}: {sid} {exc}")
                 g = r.steps[sid]["gate"]
                 if not r.gate_approved(r.steps[sid]): errors.append(f"{r.name}: {sid} done without {g} approval")
+                if r.short_cycle():
+                    if sid=="01-reference" and (not r.short_reference_current() or not all(r.gate_approved({"gate":g}) for g in ("topic","storyline"))): errors.append(f"{r.name}: Short draft approval missing or stale")
+                    if sid=="02-voiceover" and not r.short_media_current("narration"): errors.append(f"{r.name}: Short narration evidence missing or stale")
+                    if sid in ("03-production","04-upload") and not r.short_qa_current(): errors.append(f"{r.name}: Short independent QA missing or stale")
                 missing = [k for k in r.steps[sid].get("produces", []) if not r.ready(k)]
                 if missing: warns.append(f"{r.name}: {sid} done but unverified: {', '.join(missing)}")
         if not (r.dir / "STATUS.md").exists() or (r.dir / "STATUS.md").read_text(encoding="utf-8") != r.status():
@@ -1005,18 +1199,245 @@ def validate(root):
                 if not owner[sid] or not agent_matches(owner[sid],a) and (a or v["state"] != "blocked"): errors.append(f"{name}: {sid} held by '{a}', belongs to {owner[sid] or 'Unassigned'}")
     return errors, warns
 
+def private_short_path(r,value,*,directory=False,maximum=None):
+    if not value: raise Err("authorized private Short evidence path required outside checkout")
+    p=Path(value)
+    if p.is_symlink() or p.resolve().is_relative_to(r.root.resolve()) or (not p.is_dir() if directory else not p.is_file()):
+        raise Err("Short evidence must be private and outside the repository")
+    if not directory and (not p.stat().st_size or maximum and p.stat().st_size>maximum):
+        raise Err("invalid private Short evidence size")
+    return p.resolve()
+
+def private_short_json(p):
+    def unique(pairs):
+        out={}
+        for k,v in pairs:
+            if k in out: raise Err("duplicate field in private Short evidence")
+            out[k]=v
+        return out
+    def nonfinite(_): raise Err("invalid nonfinite private Short evidence")
+    raw=p.read_bytes()
+    return json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=nonfinite),hashlib.sha256(raw).hexdigest()
+
+def short_contract_module():
+    try:
+        if __package__: from . import short_contract
+        else: import short_contract
+        return short_contract
+    except ImportError: raise Err("Short private validation tools unavailable") from None
+
+def short_draft(r,path):
+    p=private_short_path(r,path,directory=True)
+    for name in SHORT_DRAFT_FILES:
+        private_short_path(r,p/name,maximum=2*1024*1024)
+    return p,short_contract_module().validate_draft(p)
+
+def record_short_reference(r,x,verifier):
+    if not r.short_cycle(): raise Err("Short reference checkpoint requires new Short schema")
+    check_agent(r.steps["01-reference"],x.agent)
+    if r.st("01-reference")["state"]!="claimed" or r.state["short_review"].get("reference"):
+        raise Err("claim reference first; recover to change a pinned checkpoint")
+    src=Path(x.report)
+    if src.is_symlink() or not src.is_file() or src.stat().st_size>128*1024: raise Err("bounded public-safe intake report required")
+    body=src.read_text(encoding="utf-8");intake_report(r,body)
+    record={"report_sha256":file_sha256(src),"analysis_sha256":None}
+    if r.reference_intake():
+        evidence=private_short_path(r,x.analysis_evidence,maximum=4*1024*1024)
+        data,analysis_sha=private_short_json(evidence)
+        if not isinstance(data,dict) or data.get("source_url")!=r.state["reference"] or data.get("source_access")!="verified" or data.get("actual_media_processed") is not True:
+            raise Err("Reference access/processing must be verified, not inferred")
+        taxonomy=short_contract_module().validate_findings(data.get("findings"))
+        if not (taxonomy["labels"]["MEASURED"] or taxonomy["labels"]["OBSERVED"]):
+            raise Err("actual measured or observed evidence required; unavailable-only is not verified analysis")
+        if not re.search(r"(?m)^- Rights: \S.+$",section(body) or ""):
+            raise Err("Public-safe reference report requires actual rights/limitations")
+        pair=codevideo_pair(r,src);selected=direction(r.root,"reference",learned=pair)
+        receipt=re.search(r"(?m)^- Codevideo ([0-9a-f]{40}) ",section(body) or "")
+        if not receipt: raise Err("Verified current Codevideo publication receipt required")
+        try: selected["style_manifest"]=style_manifest.build(r.root,pair,receipt[1],file_sha256(src),verifier=verifier)
+        except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError): raise Err("Cannot verify current reference publication and exact style records") from None
+        if file_sha256(evidence)!=analysis_sha: raise Err("private reference evidence changed during review")
+        r.state["creative"]=selected;record["analysis_sha256"]=analysis_sha
+    else:
+        if x.analysis_evidence: raise Err("original topic route must not fabricate reference findings")
+        codevideo_pair(r)
+    write(r.dir/"01-reference.md",body);r.state["short_review"]["reference"]=record
+    if not r.short_reference_current(): raise Err("reference checkpoint changed before save")
+    r.save();print(handoff(r))
+
+def record_short_voice_review(r,x,stamp,rev):
+    if not r.short_cycle(): raise Err("independent voice review applies only to Short schema")
+    check_agent(r.steps["03-production"],x.agent)
+    if r.st("03-production")["state"]!="claimed" or r.blockers(r.steps["03-production"]) or r.st("04-upload").get("claimed_at"):
+        raise Err("independent voice review requires current claimed production before upload")
+    d,proof=short_draft(r,x.draft_dir)
+    if proof!=r.state["short_review"].get("draft"): raise Err("approved private draft changed")
+    audio=private_short_path(r,x.audio_path)
+    alignment=private_short_path(r,x.alignment_path,maximum=4*1024*1024)
+    review=private_short_path(r,x.review,maximum=128*1024)
+    mod=short_contract_module()
+    receipt=mod.validate_observed_review(d,audio,alignment,review)
+    n=next(a for a in r.arts["artifacts"] if a["type"]=="narration" and a.get("verified"))
+    if {k:v for k,v in receipt.items() if k!="report_sha256"}!=n["short_contract"] or receipt["report_sha256"]!=file_sha256(review):
+        raise Err("independently reviewed audio differs from approved verified narration")
+    if r.state["short_review"].get("qa"): raise Err("QA already reviewed; owner recovery required before replacing voice review")
+    r.state["short_review"]["voice"]={"audio_sha256":receipt["audio_sha256"],"alignment_sha256":receipt["alignment_sha256"],
+        "report_sha256":receipt["report_sha256"],"reviewer":"ChatGPT","revision":rev,"at":stamp}
+    r.save();print(handoff(r))
+
+def record_short_qa(r,x,stamp,rev):
+    if not r.short_cycle(): raise Err("Short QA requires new Short schema")
+    if not x.owner_authorized or not x.quote.strip() or rev is None: raise Err("independent owner-reviewed QA and current revision required")
+    if r.st("03-production")["state"]!="claimed" or r.st("04-upload")["state"]!="pending" or r.st("04-upload").get("claimed_at"):
+        raise Err("independent QA must precede any upload claim")
+    if r.blockers(r.steps["03-production"]) or not r.short_voice_current() or not all(r.ready(k) for k in ("thumbnail","timestamps","final_video")) or not all(r.short_media_current(k) for k in ("timestamps","final_video")):
+        raise Err("verified current production media and measured narration evidence required")
+    pr=r.dir/"03-production.md"
+    if not pr.is_file() or pr.is_symlink() or not section(pr.read_text(encoding="utf-8")): raise Err("public-safe production report required before QA")
+    src=Path(x.report)
+    if not src.is_file() or src.is_symlink() or src.stat().st_size>128*1024: raise Err("bounded independent QA report required")
+    body=src.read_text(encoding="utf-8")
+    video=next(a for a in r.arts["artifacts"] if a["type"]=="final_video" and a.get("verified"))
+    for label,value in (("Verdict","PASS"),("Style review","PASS"),("Audio review","PASS"),("Caption sync","PASS"),("Independent reviewer",x.reviewer),("Final video SHA256",video["sha256"])):
+        if re.findall(r"(?m)^"+re.escape(label)+r": (.*)$",body)!=[value]: raise Err("independent QA report missing exact "+label)
+    if not re.search(r"(?m)^Style evidence: \S.+$",body): raise Err("actual audiovisual/style review evidence required")
+    write(r.dir/"03-quality-check.md",body)
+    r.state["short_review"]["qa"]={"report_sha256":file_sha256(r.dir/"03-quality-check.md"),"scope_sha256":r.short_scope("qa"),
+                                    "quote_sha256":manual_policy.hash_text(x.quote.strip()),"reviewer":x.reviewer,"at":stamp,"revision":rev}
+    r.save();print(handoff(r))
+
+def check_short_upload_report(r,body,evidence):
+    # The actual connector result is reviewed privately by the assigned
+    # uploader; public metadata binds its receipt without exposing private IDs.
+    def label(name):
+        v=re.findall(r"(?m)^"+re.escape(name)+r": (.+)$",body)
+        if len(v)!=1: raise Err("actual publication readback required: "+name)
+        return v[0].strip()
+    evidence=private_short_path(r,evidence,maximum=128*1024)
+    receipt,receipt_sha=private_short_json(evidence);video=next(a for a in r.arts["artifacts"] if a["type"]=="final_video" and a.get("verified"))
+    if not isinstance(receipt,dict) or receipt.get("connector_readback")!="verified" or not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(receipt.get("video_id",""))) or receipt.get("media_sha256")!=video["sha256"]:
+        raise Err("actual authorized connector readback and exact media digest required")
+    mode=r.state["publication"]["mode"];actual=label("Visibility")
+    if receipt.get("visibility")!=actual or mode=="private" and actual!="private" or mode=="now" and actual!="public" or mode=="schedule" and actual!="private":
+        raise Err("publication visibility differs from exact owner approval")
+    if mode=="schedule":
+        if receipt.get("scheduled_at")!=r.state["publication"]["at"] or label("Scheduled at")!=r.state["publication"]["at"]: raise Err("schedule differs from exact owner approval")
+        observed=receipt.get("scheduled_created_at")
+    else:
+        observed=label("Published at")
+        if receipt.get("published_at")!=observed: raise Err("publication time differs from verified connector readback")
+    try:
+        claimed=r.st("04-upload")["claimed_at"]
+        if not isinstance(observed,str) or not isinstance(claimed,str): raise ValueError()
+        when=dt.datetime.fromisoformat(observed.replace("Z","+00:00"))
+        claim=dt.datetime.fromisoformat(claimed.replace("Z","+00:00"))
+        if (when.tzinfo is None or when.utcoffset() is None or claim.tzinfo is None or claim.utcoffset() is None
+            or when>now()+dt.timedelta(minutes=5)): raise ValueError()
+    except (ValueError,TypeError,KeyError): raise Err("actual publication or schedule creation time and current claim with timezone required") from None
+    if when<claim: raise Err("publication receipt predates the current authorized upload claim")
+    if label("Connector receipt SHA256")!=receipt_sha or file_sha256(evidence)!=receipt_sha or label("Connector readback")!="VERIFIED":
+        raise Err("exact authorized connector receipt digest required")
+    if mode=="now":
+        url=label("YouTube URL")
+        if public_reference(url)!=url or url.rsplit("=",1)[-1]!=receipt["video_id"]: raise Err("public YouTube URL differs from verified connector readback")
+    elif receipt["video_id"] in body or re.search(r"https?://",body):
+        raise Err("private or scheduled video ID/URL must remain outside public report")
+
+def approve_short(r,x,stamp,rev):
+    if not x.owner_authorized or not x.quote.strip() or rev is None:
+        raise Err("owner exact approval words and current revision required")
+    gate=x.gate
+    if gate not in ("topic","storyline","render","final") or x.reference or x.backend is not None and gate!="render" or x.publish_at and gate!="final" or x.draft_dir and gate!="storyline":
+        raise Err("invalid Short approval inputs")
+    if x.delegated_full and gate!="render": raise Err("delegated Full Access approval limited to render choice")
+    if not r.short_reference_current() or not r.state["intake"]["topic_confirmed"]:
+        raise Err("verified current intake and explicit topic required")
+    if gate in ("topic","storyline"):
+        if r.st("01-reference")["state"]!="claimed": raise Err("review topic and storyline within claimed reference stage")
+        if gate=="storyline":
+            if not r.gate_approved({"gate":"topic"}): raise Err("owner topic approval pending")
+            _,proof=short_draft(r,x.draft_dir)
+            if r.state["short_review"].get("draft") and r.state["short_review"]["draft"]!=proof:
+                raise Err("approved draft changed; owner recovery required before replacing it")
+            r.state["short_review"]["draft"]=proof
+    else:
+        if not all(r.gate_approved({"gate":g}) for g in ("topic","storyline")):
+            raise Err("approved exact current topic and storyline required")
+        if gate=="render":
+            if x.backend not in RENDER_BACKENDS or r.st("02-voiceover")["state"]!="done" or r.st("03-production")["state"] not in ("pending","blocked") or r.st("03-production").get("claimed_at") or not r.short_media_current("narration"):
+                raise Err("verified voice and owner backend choice required before production claim/render")
+            voice=r.dir/"02-voiceover.md"
+            if not voice.is_file() or file_sha256(voice)!=r.st("02-voiceover").get("report_sha256"): raise Err("voice report changed")
+            r.state["render_backend"]=x.backend
+        else:
+            if r.st("03-production")["state"]!="done" or r.st("04-upload")["state"] not in ("pending","blocked") or r.st("04-upload").get("claimed_at") or not r.short_qa_current() or not r.gate_approved({"gate":"render"}):
+                raise Err("actual independent QA and exact render approval required before upload claim")
+            quote=x.quote.strip()
+            if x.publish_at:
+                try: scheduled=dt.datetime.fromisoformat(x.publish_at.replace("Z","+00:00"))
+                except ValueError: raise Err("schedule requires ISO date/time with timezone") from None
+                if scheduled.tzinfo is None or scheduled.utcoffset() is None or scheduled<=now() or x.publish_at not in quote or "schedule" not in quote.lower():
+                    raise Err("owner must confirm exact future scheduled date/time and timezone")
+                r.state["publication"]={"mode":"schedule","at":x.publish_at}
+            elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[.!]?",quote,re.I): r.state["publication"]={"mode":"now"}
+            elif re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?upload now[, ]+private[.!]?",quote,re.I): r.state["publication"]={"mode":"private"}
+            else: raise Err("final approval must explicitly say upload now, upload now, private, or authorize exact schedule")
+    entry={"gate":gate,"quote":x.quote.strip(),"at":stamp,"revision":rev,"scope_sha256":r.approval_scope(gate,x.backend),**delegated_evidence(x,"render_backend",x.backend,rev)}
+    if gate=="render": entry["backend"]=x.backend
+    r.state["approvals"][gate]="approved";r.state.setdefault("approval_log",[]).append(entry);r.save();print(handoff(r))
+
+def complete_short(r,x,s,v,stamp):
+    sid=s["id"];p=r.dir/s["report"];src=Path(x.report) if x.report else p
+    if not src.is_file() or src.is_symlink() or src.stat().st_size>128*1024: raise Err("bounded public-safe stage report required")
+    body=src.read_text(encoding="utf-8")
+    if not section(body): raise Err("stage requires meaningful Handoff report")
+    if sid=="01-reference":
+        if not r.short_reference_current() or file_sha256(src)!=r.state["short_review"]["reference"]["report_sha256"] or not all(r.gate_approved({"gate":g}) for g in ("topic","storyline")):
+            raise Err("pinned reference and approved private draft required")
+    elif sid=="02-voiceover":
+        if not r.short_media_current("narration"): raise Err("actual verified narration, draft and measured alignment required")
+    elif sid=="03-production":
+        if not r.short_qa_current() or not p.is_file() or file_sha256(p)!=file_sha256(src):
+            raise Err("production requires current independent QA bound to exact report/media")
+    elif sid=="04-upload":
+        if not r.short_qa_current() or not r.gate_approved({"gate":"final"}): raise Err("publication evidence no longer current; reconcile actual channel result")
+        check_short_upload_report(r,body,x.publication_evidence)
+    if x.report and src.resolve()!=p.resolve(): write(p,body)
+    v.update(state="done",updated=stamp,note=x.note,report_sha256=file_sha256(p))
+    r.save();print(handoff(r))
+
+def verify_short_artifact(r,x,kind,f):
+    d,proof=short_draft(r,x.draft_dir)
+    if proof!=r.state["short_review"].get("draft") or not r.gate_approved({"gate":"storyline"}):
+        raise Err("private draft changed since owner approval")
+    mod=short_contract_module()
+    private_short_path(r,f)
+    alignment=private_short_path(r,x.alignment_path or (f if kind=="timestamps" else None),maximum=4*1024*1024)
+    if kind=="narration":
+        return mod.validate_voice(d,f,alignment)
+    audio=private_short_path(r,x.audio_path)
+    n=next((a for a in r.arts["artifacts"] if a["type"]=="narration" and a.get("verified")),None)
+    if not n or file_sha256(audio)!=n["sha256"] or not r.short_media_current("narration"):
+        raise Err("private narration differs from the verified recording")
+    if file_sha256(alignment)!=n["short_contract"]["alignment_sha256"]:
+        raise Err("measured alignment differs from the verified recording")
+    if kind=="timestamps":
+        if file_sha256(f)!=file_sha256(alignment): raise Err("timestamps must be the exact verified private alignment")
+        return mod.validate_voice(d,audio,alignment)
+    return mod.validate_final(d,audio,f,alignment)
+
 def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     p = argparse.ArgumentParser(prog="workflow.py", description=__doc__)
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     sub = p.add_subparsers(dest="cmd", required=True)
     cmds = {}
-    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign assign assignment-intent inspect recover skip-reference restore-checkpoint select-topic".split():
+    for n in "init status next claim complete block approve validate context handoff release artifact finish reject reassign assign assignment-intent inspect recover skip-reference restore-checkpoint select-topic short-reference short-qa short-voice-review".split():
         c = cmds[n] = sub.add_parser(n)
         if n != "validate": c.add_argument("--run", required=True)
         if n in ("claim", "complete", "block", "context", "release", "reassign", "assign", "assignment-intent", "recover"): c.add_argument("--step", required=True)
-        if n in ("claim", "complete", "block", "reassign", "assign", "assignment-intent"): c.add_argument("--agent", required=True)
-        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish", "select-topic", "next", "handoff"): c.add_argument("--expect-revision", type=int)
-        if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint", "select-topic"): c.add_argument("--owner-authorized", action="store_true")
+        if n in ("claim", "complete", "block", "reassign", "assign", "assignment-intent", "short-reference","short-voice-review"): c.add_argument("--agent", required=True)
+        if n in ("claim", "complete", "block", "approve", "release", "reassign", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "restore-checkpoint", "finish", "select-topic", "next", "handoff","short-reference","short-qa","short-voice-review"): c.add_argument("--expect-revision", type=int)
+        if n in ("init", "approve", "release", "finish", "reject", "reassign", "assign", "assignment-intent", "recover", "skip-reference", "restore-checkpoint", "select-topic","short-qa"): c.add_argument("--owner-authorized", action="store_true")
     cmds["init"].add_argument("--format", default="short", choices=["short", "clip", "video"]); cmds["init"].add_argument("--minutes", type=float); cmds["init"].add_argument("--topic", default=""); cmds["init"].add_argument("--brief", default=""); cmds["init"].add_argument("--agent", default="")
     packet = cmds["context"].add_mutually_exclusive_group()
     packet.add_argument("--files-only", action="store_true", help="list packet paths as JSON before fetching inputs, without checking readiness")
@@ -1027,6 +1448,13 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
     cmds["select-topic"].add_argument("--quote",required=True)
     cmds["skip-reference"].add_argument("--direction",choices=["original","saved","default"])
     cmds["skip-reference"].add_argument("--selection",type=Path)
+    cmds["short-reference"].add_argument("--report",required=True)
+    cmds["short-reference"].add_argument("--analysis-evidence")
+    for flag in ("draft-dir","audio-path","alignment-path","review"): cmds["short-voice-review"].add_argument("--"+flag,required=True)
+    cmds["short-qa"].add_argument("--report",required=True)
+    cmds["short-qa"].add_argument("--reviewer",choices=("Owner","Claude"),required=True)
+    cmds["short-qa"].add_argument("--quote",required=True)
+    cmds["approve"].add_argument("--draft-dir")
     cmds["init"].add_argument("--reference", help="optional public YouTube visual reference")
     cmds["approve"].add_argument("--reference", help="optional public YouTube visual reference at topic selection")
     cmds["restore-checkpoint"].add_argument("--state",required=True,help="historical state.json from this run")
@@ -1041,6 +1469,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
         cmds[name].add_argument("--delegated-full", action="store_true", help="verified delegated Full Access Console confirmation; render/reassign only")
     cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; Internal Hardware or Google Colab")
     cmds["approve"].add_argument("--publish-at", help="exact owner-confirmed ISO date/time with timezone for scheduled final approval")
+    cmds["complete"].add_argument("--publication-evidence",help="private actual connector readback for new Short upload only")
     cmds["complete"].add_argument("--report", help="file to install as the step report")
     cmds["complete"].add_argument("--note", default="")
     cmds["block"].add_argument("--reason", required=True)
@@ -1054,9 +1483,11 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                                 default=manual_policy.CAPABILITY, help="manual_external never authorizes automatic dispatch; use --agent Unassigned only in this mode")
     cmds["assign"].add_argument("--receipt-file", required=True, help="private signed receipt for the selected mode, outside repository")
     cmds["reject"].add_argument("--reason", required=True)
+    cmds["reject"].add_argument("--quote",help="exact owner authorization required for Short rerender")
     a = cmds["artifact"]; a.add_argument("action", choices=["add", "verify"]); a.add_argument("--agent", required=True); a.add_argument("--id", required=True)
     a.add_argument("--type"); a.add_argument("--file"); a.add_argument("--location"); a.add_argument("--source", default=""); a.add_argument("--license", default="")
     a.add_argument("--duration", type=float); a.add_argument("--path", help="local copy to verify"); a.add_argument("--by", default=""); a.add_argument("--render-provenance", help="private signed Better Colab MCP output receipt outside checkout")
+    for flag in ("draft-dir","audio-path","alignment-path"): a.add_argument("--"+flag)
     x = p.parse_args(argv)
     try:
         if x.cmd == "validate":
@@ -1075,15 +1506,18 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",r.name) or r.name.startswith("draft-"): raise Err("new run name must be a safe non-draft ASCII slug")
             if x.minutes is not None and (x.format != "video" or not 0 < x.minutes <= 20): raise Err("--minutes is for video only, up to 20")
             ref=public_reference(x.reference)
+            if x.format=="short" and "short_cycle" in r.wf:
+                r.wf=definition(r.root,SHORT_SCHEMA)
             r.use(x.format)
             manual_policy.configured(r.wf)
             if not x.owner_authorized or not x.quote.strip() or x.agent:
                 raise Err("Run initialization requires exact owner authorization; omit --agent (all layers unassigned)")
-            r.state={"started_by":"Owner","format":x.format,"minutes":x.minutes,"version":SCHEMA,"run":r.name,"topic":x.topic.strip(),"brief":x.brief,"revision":0,
+            r.state={"started_by":"Owner","format":x.format,"minutes":x.minutes,"version":r.wf["version"],"run":r.name,"topic":x.topic.strip(),"brief":x.brief,"revision":0,
                      "approvals":{g:"pending" for g in r.wf["gates"] if g!="render" or x.format!="clip"},
                      "steps":{sid:{"state":"pending"} for sid in r.steps},
                      "manual_assignments":{sid:None for sid in r.steps},
                      "start_authorization":{"quote":x.quote.strip(),"at":now().isoformat()}}
+            if r.short_cycle(): r.state["short_review"]={}
             if x.format=="clip":
                 if x.direction or x.selection: raise Err("Clips use their own source intake")
                 source_kind="clip_source" if ref else "topic"
@@ -1121,7 +1555,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
         r.load()
         rev = getattr(x, "expect_revision", None)
         lock = r.dir / ".lock"
-        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "assign", "recover", "skip-reference", "restore-checkpoint", "select-topic")
+        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "reassign", "assign", "recover", "skip-reference", "restore-checkpoint", "select-topic","short-reference","short-qa","short-voice-review")
         r.action = x.cmd
         if mutating:
             try: os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
@@ -1132,7 +1566,11 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             if x.cmd in ('finish', 'reject', 'reassign', 'release') and rev is None: raise Err("Owner action needs --expect-revision from fresh state")
             if (x.cmd == 'claim' or x.cmd == 'complete') and rev is None: raise Err("Claim/completion requires --expect-revision from fresh state")
             stamp = now().isoformat()
-            if x.cmd == "status":
+            if r.short_cycle() and mutating and rev is None: raise Err("Short mutation requires exact current revision")
+            if x.cmd=="short-reference": record_short_reference(r,x,reference_verifier)
+            elif x.cmd=="short-qa": record_short_qa(r,x,stamp,rev)
+            elif x.cmd=="short-voice-review": record_short_voice_review(r,x,stamp,rev)
+            elif x.cmd == "status":
                 if x.write: write(r.dir / "STATUS.md", r.status())
                 print(r.status())
             elif x.cmd in ("next", "handoff"): print(handoff(r))
@@ -1140,7 +1578,8 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd=="select-topic":
                 if not r.intake() or not x.owner_authorized or rev is None or not x.quote.strip() or not x.topic.strip():
                     raise Err("new intake topic requires exact owner authorization, topic and current revision")
-                if r.state["intake"].get("topic_confirmed") or r.st("02-research")["state"]!="pending" or (not r.satisfied("01-reference") and not (r.direct_intake() and r.st("01-reference")["state"] in ("pending","claimed","blocked"))):
+                allowed=(r.st("01-reference")["state"] in ("pending","claimed","blocked") and (r.short_reference_current() if r.reference_intake() else True)) if r.short_cycle() else (r.st("02-research")["state"]=="pending" and (r.satisfied("01-reference") or r.direct_intake() and r.st("01-reference")["state"] in ("pending","claimed","blocked")))
+                if r.state["intake"].get("topic_confirmed") or not allowed:
                     raise Err("Confirm topic once, only after direction/reference review and before research")
                 if r.reference_intake(): r.pinned_style()
                 r.state["topic"]=x.topic.strip(); r.state["intake"].update(topic_confirmed=True,topic_quote=x.quote.strip())
@@ -1157,7 +1596,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     r.restore_checkpoint(jload(files[0]),jload(files[1]),stamp,x.quote.strip(),x.reason.strip())
                 else:
                     if not r.reference_intake(): raise Err("reference branch is not applicable")
-                    if r.st("06-art")["state"] != "pending" or r.st("01-reference")["state"] not in ("pending","claimed","blocked"):
+                    if (r.short_cycle() and r.state["short_review"].get("reference") or not r.short_cycle() and r.st("06-art")["state"]!="pending") or r.st("01-reference")["state"] not in ("pending","claimed","blocked"):
                         raise Err("cannot waive reference after art starts or reference finished")
                     if not x.direction: raise Err("Choose an explicit non-reference direction; no fallback on reference failure")
                     r.state["creative"]=direction(r.root,x.direction,jload(x.selection) if x.selection else None)
@@ -1174,13 +1613,21 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd == "claim":
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
                 if v["state"] not in ("pending", "blocked"): raise Err(f"{s['id']} is {v['state']}")
+                if r.short_cycle() and s["id"]=="04-upload":
+                    if v.get("claimed_at"): raise Err("uncertain upload claim; reconcile, never retry")
+                    pub=r.state.get("publication",{})
+                    if pub.get("mode")=="schedule" and dt.datetime.fromisoformat(pub["at"].replace("Z","+00:00"))<=now():
+                        raise Err("approved schedule passed; fresh owner approval required before upload")
                 if r.blockers(s): raise Err("; ".join(r.blockers(s)))
                 r.state["steps"][s["id"]] = {"state": "claimed", "agent": s["agent"], "claimed_at": stamp, "updated": stamp}; r.save(); print("claimed", s["id"])
             elif x.cmd == "complete":
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
-                if v["state"] != "claimed": raise Err("claim the step first")
+                reconciling=r.short_cycle() and s["id"]=="04-upload" and v["state"]=="blocked" and v.get("claimed_at") and x.publication_evidence
+                if v["state"] != "claimed" and not reconciling: raise Err("claim the step first; uncertain Short upload requires actual receipt reconciliation")
                 miss = r.blockers(s) + [f"verified artifact '{k}' missing" for k in s.get("produces", []) if not r.ready(k)]
                 if miss: raise Err("; ".join(miss))
+                if r.short_cycle(): complete_short(r,x,s,v,stamp);return 0
+                if x.publication_evidence: raise Err("Short publication proof applies only to new Short")
                 src = Path(x.report) if x.report else r.dir / s["report"]
                 if not src.exists() or "## Handoff" not in src.read_text(encoding="utf-8"): raise Err("report missing or lacks '## Handoff'")
                 if s['id'] == '11-quality-check' and (not qc_pass(src.read_text(encoding='utf-8'))):
@@ -1223,6 +1670,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
             elif x.cmd == "block":
                 s = r.step(x.step); check_agent(s, x.agent)
                 if r.st(s["id"])["state"]=="done": raise Err("step already done")
+                if r.short_cycle() and r.st(s["id"])["state"]!="claimed": raise Err("claim Short stage before reporting block")
                 if s["id"] == "05-critic" and not r.st("04-script").get("note", "").startswith("Critic fail"):  # one revision
                     if r.blockers(s): raise Err("; ".join(r.blockers(s)))
                     r.state["steps"]["04-script"] = {"state": "pending", "updated": stamp, "note": "Critic fail: " + x.reason}
@@ -1236,15 +1684,21 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     r.st(s["id"]).update(state="blocked", note=x.reason, updated=stamp); r.save()
             elif x.cmd == "reject":
                 if not x.owner_authorized: raise Err("reject needs --owner-authorized")
+                if r.short_cycle():
+                    if not x.quote or not x.quote.strip(): raise Err("Short rerender requires owner's exact --quote and current revision")
+                    r.recover_short("03-production",stamp,x.quote.strip(),x.reason);print(handoff(r));return 0
                 if r.st("11-quality-check")["state"] != "done": raise Err("11-quality-check not done")
                 if r.st("12-upload")["state"] not in ("pending", "blocked"): raise Err(f"12-upload is {r.st('12-upload')['state']}")
                 r.reset_render(stamp, "Owner requested rerender: " + x.reason); print(handoff(r))
             elif x.cmd == "finish":
                 if not x.owner_authorized: raise Err("finish needs --owner-authorized")
-                if not r.gate_approved(r.steps["12-upload"]): raise Err("final approval pending or stale")
-                if r.st("12-upload")["state"] != "done": raise Err("upload step not done")
+                if not r.gate_approved(r.upload_step()): raise Err("final approval pending or stale")
+                if r.st(r.upload_step()["id"])["state"] != "done": raise Err("upload step not done")
+                if r.short_cycle() and not r.short_qa_current(): raise Err("Short publication evidence stale; reconcile before finish")
                 shutil.rmtree(r.dir); print(f"Run {r.name} finished and cleared. Commit the deletion.")
             elif x.cmd == "approve":
+                if r.short_cycle(): approve_short(r,x,stamp,rev);return 0
+                if x.draft_dir: raise Err("private Short draft approval requires Short-only schema")
                 if not x.owner_authorized: raise Err("approval needs --owner-authorized (only on the owner's instruction)")
                 if x.gate not in r.wf["gates"]: raise Err("unknown gate")
                 if r.reference_intake(): r.pinned_style()
@@ -1310,6 +1764,9 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 s = r.step(x.step); v = r.st(s["id"])
                 if not x.owner_authorized: raise Err("release needs --owner-authorized")
                 if v["state"] not in ("claimed", "blocked"): raise Err("nothing to release")
+                if r.short_cycle() and s["id"]=="04-upload" and v.get("claimed_at"): raise Err("uncertain upload claim; reconcile actual channel result, never retry")
+                if r.short_cycle() and s["id"]=="03-production":
+                    r.state["short_review"].pop("qa",None);r.state["short_review"].pop("voice",None)
                 if v["state"] == "claimed" and not x.force:
                     age = now() - dt.datetime.fromisoformat(v["claimed_at"])
                     if age < dt.timedelta(hours=r.wf["stale_claim_hours"]): raise Err("claim is not stale (use --force)")
@@ -1323,10 +1780,18 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                 if not selected: raise Err("manual artifact producer/consumer assignment required")
                 if not any(agent_matches(s["agent"],x.agent) for s in selected): check_agent(selected[0],x.agent)
                 if kind in ("timestamps", "final_video"):
-                    render = r.steps["09-render-qa"]
+                    render = r.render_step()
                     if not r.gate_approved(render):
                         raise Err("owner must choose render backend before registering render outputs")
                 if x.action == "add" and makers and all(r.st(s["id"])["state"] == "done" for s in makers): raise Err(f"{makers[0]['id']} already done")
+                if r.short_cycle():
+                    if x.by and not agent_matches(x.agent,x.by): raise Err("Short verification identity cannot be overridden")
+                    if r.st("04-upload").get("claimed_at"): raise Err("media frozen after upload claim")
+                    if kind in ("thumbnail","timestamps","final_video") and not r.short_voice_current():
+                        raise Err("independent ChatGPT voice review required before render outputs")
+                    if not any(r.st(s["id"])["state"]=="claimed" and agent_matches(s["agent"],x.agent) and not r.blockers(s) for s in makers):
+                        raise Err("Short media mutation requires current claimed producer and exact approval")
+                elif x.draft_dir or x.audio_path or x.alignment_path: raise Err("private Short media proof options require Short-only schema")
                 style_digest=r.pinned_style() if r.reference_intake() else None
                 if style_digest and x.action=="verify" and hit and hit.get("style_manifest_sha256")!=style_digest:
                     raise Err("Artifact does not belong to the current pinned reference style")
@@ -1338,6 +1803,12 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",x.id): raise Err("invalid artifact id")
                     if x.duration is not None and (not math.isfinite(x.duration) or x.duration<=0): raise Err("artifact duration must be positive")
                     location=x.location
+                    if r.short_cycle():
+                        u=urlparse(location)
+                        if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or location.startswith("runs/"):
+                            raise Err("Short media requires an authorized private HTTPS location without credentials or query")
+                        if Path(x.file).name!=x.file or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}",x.file):
+                            raise Err("Short artifact filename must be a public-safe basename")
                     if location.startswith("runs/"):
                         local=(r.root/location).resolve()
                         if not local.is_relative_to(r.dir.resolve()) or not local.is_file():
@@ -1347,14 +1818,22 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                         if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password:
                             raise Err("artifact location must be a run-local repository path or authorized HTTPS link")
                     if x.type in ("narration","timestamps","final_video") and any(a["type"]==x.type for a in r.arts["artifacts"]): raise Err("gating artifact already registered; use owner recovery before replacing")
-                    r.arts["artifacts"].append(dict(id=x.id, type=x.type, file=x.file, location=x.location, size=None, sha256=None, duration=x.duration,
+                    if r.short_cycle():
+                        location="private:sha256:"+manual_policy.hash_text(location)
+                        if x.source or x.license: raise Err("private Short artifact source metadata remains outside public registry")
+                    r.arts["artifacts"].append(dict(id=x.id, type=x.type, file=x.file, location=location, size=None, sha256=None, duration=x.duration,
                         source=x.source, license=x.license, generated=True, stored=True, accessible=False, verified=False,**({"style_manifest_sha256":style_digest} if style_digest else {})))
                 else:
                     if not hit: raise Err("unknown artifact")
                     f = Path(x.path or "")
                     if not f.is_file() or not f.stat().st_size: raise Err("--path must be a non-empty local copy of the asset")
+                    if r.short_cycle(): private_short_path(r,f)
                     digest = file_sha256(f)
-                    dur = duration_of(f) if hit["type"] in ("narration","final_video") else None
+                    # New Short reads only verified private real media; no network protocols.
+                    short_proof=verify_short_artifact(r,x,hit["type"],f) if r.short_cycle() and hit["type"] in ("narration","timestamps","final_video") else None
+                    if short_proof is not None and hit["type"] in ("narration","final_video"):
+                        dur=round(short_proof["actual_video_duration_seconds" if hit["type"]=="final_video" else "actual_duration_seconds"],2)
+                    else:dur=duration_of(f) if hit["type"] in ("narration","final_video") else None
                     if dur is not None and (not math.isfinite(dur) or dur<=0): raise Err("invalid measured duration")
                     if hit.get("sha256") and hit["sha256"] != digest: raise Err("checksum mismatch")
                     if hit.get('location', '').startswith('runs/'):
@@ -1365,18 +1844,18 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     if hit.get("duration") and dur and abs(hit["duration"] - dur) > 0.1: raise Err(f"duration mismatch: file is {dur}s")
                     if hit["type"] in ("narration", "final_video") and dur is None: raise Err("cannot measure duration; install ffprobe")
                     quality=None
-                    if hit['type'] == 'thumbnail': thumbnail_quality(f)
+                    if hit['type'] == 'thumbnail': thumbnail_quality(f,local_only=True) if r.short_cycle() else thumbnail_quality(f)
                     if hit['type'] == 'narration':
-                        data,_=media_probe(f)
+                        data,_=media_probe(f,local_only=True) if r.short_cycle() else media_probe(f)
                         if not any(v.get("codec_type")=="audio" for v in data.get("streams",[])): raise Err("narration requires a readable audio stream")
                     if hit['type'] == 'final_video':
                         nar=next((i for i in r.arts["artifacts"] if i["type"]=="narration" and i.get("verified")),None)
                         if r.state.get("format")!="clip" and not nar: raise Err("verified narration required")
                         quality=hit.get("qa") if hit.get("verified") and hit.get("sha256")==digest else None
-                        if not quality: quality=final_video_quality(f,r.state.get("format","short"),nar.get("duration") if nar else None)
+                        if not quality: quality=final_video_quality(f,r.state.get("format","short"),nar.get("duration") if nar else None,**({"local_only":True} if r.short_cycle() else {}))
                         if r.state.get("creative") and not quality.get("style"):
-                            quality["style"] = style_check(f, quality["duration"], r.state["creative"])
-                    if hit["type"] == "timestamps":
+                            quality["style"] = style_check(f, quality["duration"], r.state["creative"],**({"local_only":True} if r.short_cycle() else {}))
+                    if hit["type"] == "timestamps" and not r.short_cycle():
                         data = json.loads(f.read_text(encoding="utf-8"))
                         words = data if isinstance(data, list) else data.get("words") or [w for g in data.get("segments", []) for w in g.get("words", [])]
                         nar = next((i for i in r.arts["artifacts"] if i["type"] == "narration" and i["verified"]), None)
@@ -1389,6 +1868,9 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                             prev=end
                         end = float(words[-1]["end"])
                         if not 0 <= nar["duration"] - end <= 3: raise Err(f"timestamps end {end}s, narration {nar['duration']}s")
+                    if short_proof is not None:
+                        if file_sha256(f)!=digest:raise Err("private asset changed during verification")
+                        hit["short_contract"]=short_proof
                     if hit["type"]=="final_video" and r.state.get("render_backend")=="better_colab_mcp":
                         hit.update(render_provenance.verify_file(r,x.render_provenance,digest,head_verifier=render_head_verifier))
                     elif x.render_provenance: raise Err("render provenance is only for Better Colab MCP final video")
@@ -1396,6 +1878,7 @@ def main(argv=None, *, reference_verifier=None, render_head_verifier=None):
                     if quality:
                         if style_digest: quality["style_manifest_sha256"]=style_digest
                         hit["qa"] = quality
+                if r.short_cycle(): r.state["short_review"].pop("qa",None)
                 jdump(r.dir / "artifacts.json", r.arts); r.save(); print("ok", x.id)
         finally:
             if mutating: lock.unlink(missing_ok=True)

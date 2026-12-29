@@ -1,3 +1,4 @@
+import {shortAgent} from './blueprint.js';
 import {MODE,MAX_SNAPSHOT_AGE,QueueError,isDraftRun,retiredDraft} from './queue.js';
 import {safeRun,safeAccount,safeAgent,signSelectionReceipt} from './auth.js';
 const bad=()=>new QueueError(400,'invalid_request'),forbidden=()=>new QueueError(403,'forbidden'),stale=()=>new QueueError(409,'stale_plan_or_source'),missing=()=>new QueueError(404,'not_found');
@@ -20,17 +21,17 @@ async function readPlan(db,account,run){
  return {r,revision:rows(results[1])[0]?.revision??0,steps:rows(results[2]),selections:new Map(rows(results[3]).map(x=>[x.step_id,x])),agents:JSON.parse(r.agents_json)}
 }
 function project(data,t,canEdit){
- const {r,revision,steps,selections,agents}=data,isFresh=fresh(r,t),layers=new Map();
+ const {r,revision,steps,selections,agents}=data,isFresh=fresh(r,t),layers=new Map(),short=r.run_id==='draft-current-short-v7';
  for(const s of steps){
   const saved=selections.get(s.step_id),candidate=saved&&agents.find(a=>a.agent_id===saved.planned_agent);
   const authorized=!!saved&&s.selection_authorized===1&&saved.planned_agent===s.agent&&saved.selection_revision===s.effective_selection_revision;
   const state=!saved?'unassigned':authorized?'authorized':saved.source_generation!==s.generation||!candidate||cap(candidate,s.step_id)==='incompatible'?'needs_review':'planned';
-  const eligible_agents=agents.map(a=>({agent_id:a.agent_id,availability:a.availability,capability_status:cap(a,s.step_id),selectable:canEdit&&isFresh&&!locked(s)&&cap(a,s.step_id)!=='incompatible'}));
-  const row={assignment_id:s.step_id,step_id:s.step_id,effective_agent:authorized?s.agent:null,canonical_agent:s.canonical_agent,planned_agent:saved?.planned_agent??null,state:s.state,shadow_state:s.shadow_state||null,deps:JSON.parse(s.deps_json),selection_revision:saved?.selection_revision??null,selection_state:state,requires_canonical_review:!!saved&&!authorized,eligible_agents};
+  const eligible_agents=agents.filter(a=>!short||a.agent_id===shortAgent(s.step_id)).map(a=>({agent_id:a.agent_id,availability:a.availability,capability_status:cap(a,s.step_id),selectable:canEdit&&isFresh&&!locked(s)&&cap(a,s.step_id)!=='incompatible'}));
+  const row={assignment_id:s.step_id,step_id:s.step_id,effective_agent:authorized?s.agent:null,canonical_agent:s.canonical_agent,planned_agent:saved?.planned_agent??null,state:s.state,shadow_state:s.shadow_state||null,deps:JSON.parse(s.deps_json),selection_revision:saved?.selection_revision??null,selection_state:state,requires_canonical_review:!!saved&&!authorized,...(short?{required_agent:shortAgent(s.step_id)}:{}),eligible_agents};
   if(!layers.has(s.layer_id))layers.set(s.layer_id,{layer_id:s.layer_id,assignments:[]});
   layers.get(s.layer_id).assignments.push(row)
  }
- return {ok:true,mode:MODE,run_id:r.run_id,plan_revision:revision,source_revision:r.revision,source_head:r.head,fresh:isFresh,layers:[...layers.values()]}
+ return {ok:true,mode:MODE,run_id:r.run_id,...(short?{workflow_version:7}:{}),plan_revision:revision,source_revision:r.revision,source_head:r.head,fresh:isFresh,layers:[...layers.values()]}
 }
 export async function getPlan(db,actor,run,t){
  planScope(actor,run,['owner','planner','viewer']);return project(await readPlan(db,actor.account_id,run),t,actor.role!=='viewer')
@@ -42,7 +43,7 @@ export async function savePlanChoice(db,actor,run,body,t){
  if(!fresh(r,t)||r.revision!==body.expected_source_revision||data.revision!==body.expected_plan_revision)throw stale();
  const step=data.steps.find(s=>s.step_id===body.assignment_id),agent=data.agents.find(a=>a.agent_id===body.agent_id);
  if(!step||locked(step))throw stale();
- if(body.agent_id!==null&&(!agent||cap(agent,step.step_id)==='incompatible'))throw bad();
+ if(body.agent_id!==null&&(!agent||cap(agent,step.step_id)==='incompatible'||run==='draft-current-short-v7'&&shortAgent(step.step_id)!==body.agent_id))throw bad();
  const token=crypto.randomUUID(),next=data.revision+1;
  const guard="EXISTS(SELECT 1 FROM orch_runs r JOIN orch_steps st ON st.account_id=r.account_id AND st.run_id=r.run_id AND st.snapshot_token=r.ingest_token WHERE r.account_id=? AND r.run_id=? AND r.revision=? AND r.ingest_token=? AND r.observed_at>=? AND r.observed_at<=? AND st.step_id=? AND st.generation=? AND st.state='pending' AND NOT EXISTS(SELECT 1 FROM orch_jobs j WHERE j.account_id=st.account_id AND j.run_id=st.run_id AND j.step_id=st.step_id AND j.generation=st.generation AND j.state IN ('leased','shadow_done')))";
  const ownPlan="EXISTS(SELECT 1 FROM orch_plans WHERE account_id=? AND run_id=? AND update_token=?)";

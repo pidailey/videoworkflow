@@ -32,6 +32,8 @@ class IntakeTests(unittest.TestCase):
         self.scratch=Path(tmp.name); self.root=self.scratch/"repo";self.root.mkdir()
         for name in ("AGENTS.md","workflow.json","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py"):
             dest=self.root/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest)
+        config=wf.jload(self.root/"workflow.json");config.pop("short_cycle",None)
+        wf.jdump(self.root/"workflow.json",config)  # create historical v6 fixture, no production bypass
         for rel in ("codevideo/presets","codevideo/styles/learned","codevideo/motion/learned","roles","agents","skills"):
             shutil.copytree(ROOT/rel,self.root/rel)
         self.git("init","-b","main");self.git("config","user.name","Synthetic")

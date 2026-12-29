@@ -54,3 +54,30 @@ for(const change of [r=>r.assignment_log[0].quote='mismatched',r=>r.creative.sty
  const r=structuredClone(capability);change(r);assert.throws(()=>projectRunCreative(r),/Invalid creative run projection/);
 }
 console.log('PASS standalone receipts preserve exact HMAC-bound semantics, expired capability vs durable manual independence, malformed and private fields rejected');
+
+// New Short only: four actual locks, no automatic agent selection or fabricated evidence.
+const v7Ids=['01-reference','02-voiceover','03-production','04-upload'];
+const v7={...v6Base(),version:7,topic:'Synthetic approved topic',steps:Object.fromEntries(v7Ids.map(id=>[id,{state:'pending'}])),manual_assignments:Object.fromEntries(v7Ids.map(id=>[id,null])),short_review:{}};
+assert.equal(projectRunCreative(v7).version,7);
+assert.deepEqual(Object.keys(projectRunCreative(v7).steps),v7Ids);
+assert.deepEqual(projectRunCreative(projectRunCreative(v7)),projectRunCreative(v7));
+for(const mutate of [r=>r.format='video',r=>delete r.short_review,r=>r.steps['02-research']={state:'pending'},r=>{r.manual_assignments['01-reference']={...rec,agent:'Gemini'}},r=>{r.steps['02-voiceover']={state:'done',agent:'Gemini'}},r=>{r.short_review={reference:{report_sha256:'a'.repeat(64),analysis_sha256:'b'.repeat(64)}}}]){
+ const bad=structuredClone(v7);mutate(bad);assert.throws(()=>projectRunCreative(bad),/Invalid creative run projection/);
+}
+console.log('PASS Short V7 exact four locks, legacy formats frozen, malformed evidence and wrong agent rejected');
+const v7done=structuredClone(v7);v7done.revision=5;v7done.assignment_log=[];
+const hashes={draft:'1'.repeat(64),script:'2'.repeat(64),voice:'3'.repeat(64),align:'4'.repeat(64),video:'5'.repeat(64)};
+v7done.short_review={voice:{audio_sha256:hashes.voice,alignment_sha256:hashes.align,report_sha256:'d'.repeat(64),reviewer:'ChatGPT',revision:3,at:stamp},reference:{report_sha256:report,analysis_sha256:null},draft:{schema:1,draft_sha256:hashes.draft,files:{'script.md':hashes.script,'voice-direction.md':'6'.repeat(64),'beat-sheet.json':'7'.repeat(64),'gemini-prompt.md':'8'.repeat(64)},language:'en',word_count:90,target_duration_seconds:40,estimated_duration_seconds:40,beat_count:4,timing_status:'estimated'},qa:{report_sha256:'9'.repeat(64),scope_sha256:'a'.repeat(64),reviewer:'Claude',at:stamp,revision:4,quote_sha256:sha('PRIVATE synthetic QA attestation')}};
+const voiceProof={schema:1,draft_sha256:hashes.draft,script_sha256:hashes.script,audio_sha256:hashes.voice,alignment_sha256:hashes.align,actual_duration_seconds:40,codec:"pcm_s16le",sample_rate_hz:48000,channels:1,word_count:90,beat_count:4,decoded_rms_dbfs:-20,decoded_peak_dbfs:-3,clipping_samples:0,silence_seconds:1,leading_silence_seconds:0,trailing_silence_seconds:0,alignment_status:"audio-derived",listening_review:"attested",timing_status:"measured"};
+v7done.artifacts=[{type:'narration',verified:true,short_contract:voiceProof},{type:'thumbnail',verified:true},{type:'timestamps',verified:true,short_contract:voiceProof},{type:'final_video',verified:true,short_contract:{...voiceProof,video_sha256:hashes.video,width:1080,height:1920,actual_video_duration_seconds:40,video_codec:"h264",video_audio_codec:"aac",technical_timing_status:"measured",visual_playback_review:"required"}}];
+v7done.approvals={topic:'approved',storyline:'approved',render:'approved',final:'pending'};
+for(const [id,agent] of v7Ids.slice(0,3).map((id,i)=>[id,['ChatGPT','Gemini','ChatGPT'][i]])){
+ const a={...rec,agent,owner_quote_sha256:sha(privateQuote)};v7done.manual_assignments[id]=a;v7done.assignment_log.push({step:id,policy:'manual-v5',to:agent,source_revision:1,receipt_sha256:a.receipt_sha256,at:stamp,quote:privateQuote});v7done.steps[id]={state:'done',agent,report_sha256:report};
+}
+const v7p=projectRunCreative(v7done);assert(!JSON.stringify(v7p).includes('PRIVATE'));assert.deepEqual(projectRunCreative(v7p),v7p);
+for(const mutate of [r=>delete r.short_review.qa,r=>delete r.short_review.voice,r=>r.artifacts[0].short_contract.actual_duration_seconds=29,r=>r.artifacts[2].short_contract.alignment_sha256='b'.repeat(64),r=>r.artifacts[3].short_contract.height=1080,r=>r.artifacts[0].short_contract.draft_sha256='c'.repeat(64)]){const bad=structuredClone(v7done);mutate(bad);assert.throws(()=>projectRunCreative(bad),/Invalid creative run projection/)}
+console.log('PASS V7 completed production requires bound narration/timestamps/final video and independent QA; private quote omitted');
+const {spawnSync}=await import('node:child_process');
+const py=spawnSync('python3',['-c',`import sys,json;sys.path.insert(0,sys.argv[1]);from exact_snapshot import project_creative_run;print(json.dumps(project_creative_run(json.load(sys.stdin))))`,new URL('.',import.meta.url).pathname],{input:JSON.stringify(v7done),encoding:'utf8'});
+assert.equal(py.status,0,py.stderr);assert.deepEqual(JSON.parse(py.stdout),v7p);
+console.log('PASS actual full V7 Python signed/native JS projection parity');

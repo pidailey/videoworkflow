@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {buildBlueprint,BLUEPRINT_GRAPH_BLOB,BLUEPRINT_GRAPH_VERSION,blueprintGraph} from '../worker/blueprint.js';
+import {buildBlueprint,BLUEPRINT_GRAPH_BLOB,BLUEPRINT_GRAPH_VERSION,SHORT_BLUEPRINT_GRAPH_BLOB,blueprintGraph,shortAgent} from '../worker/blueprint.js';
 import {normalizeSnapshot,ingestSnapshot,claimJob} from '../worker/queue.js';
 import {getPlan,savePlanChoice} from '../worker/planner.js';
 assert.equal(BLUEPRINT_GRAPH_VERSION,6);
@@ -43,7 +43,8 @@ await assert.rejects(claimJob(db,scope('account-b','agent','Gemini'),{run_id:sho
 assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);
 const cryptoNode=await import('node:crypto'),graphBytes=readFileSync(new URL('../../workflow.json',import.meta.url)),graphConfig=JSON.parse(graphBytes.toString());
 assert.equal(graphConfig.version,6);
-assert.equal(cryptoNode.createHash('sha1').update('blob '+graphBytes.length+'\0').update(graphBytes).digest('hex'),BLUEPRINT_GRAPH_BLOB);
+assert.equal(cryptoNode.createHash('sha1').update('blob '+graphBytes.length+'\0').update(graphBytes).digest('hex'),SHORT_BLUEPRINT_GRAPH_BLOB);
+assert.equal(BLUEPRINT_GRAPH_BLOB,'fed01adf7979c9cbed2a424da63cc12fe67fec3a');
 for(const format of ['short','video','clip']){
  const f=graphConfig.formats[format],skip=f.skip||[];
  const expected=graphConfig.steps.filter(s=>!skip.includes(s.id)).map(s=>{const row={...s,...f.steps?.[s.id],...(format==='clip'?{}:graphConfig.creative_flow?.[s.id])};return {step_id:s.id,deps:row.deps.filter(d=>!skip.includes(d)),gate:row.gate}});
@@ -55,4 +56,17 @@ for(const old of ['draft-short','draft-v6-short']){
  await assert.rejects(ingestSnapshot(db,{account_id:'account-a',run_id:old,role:'coordinator'},badDraft,t,{blueprint:true}));
  await assert.rejects(getPlan(db,{account_id:'account-a',run_id:old,role:'owner'},old,t));
 }
+const v7=await buildBlueprint('short-v7',BLUEPRINT_SOURCE_HEAD,t,options);
+assert.equal(v7.run_id,'draft-current-short-v7');assert.equal(v7.revision,0);
+assert.deepEqual(v7.steps.map(s=>s.step_id),['01-reference','02-voiceover','03-production','04-upload']);
+assert.deepEqual(blueprintGraph('short',7),graphConfig.short_cycle.steps.map(s=>({step_id:s.id,deps:s.deps,gate:s.gate})));
+const s7=role=>({account_id:'account-a',run_id:v7.run_id,role});
+await ingestSnapshot(db,s7('coordinator'),v7,t,{blueprint:true});
+const p7=await getPlan(db,s7('owner'),v7.run_id,t);assert.equal(p7.workflow_version,7);
+for(const row of p7.layers.flatMap(l=>l.assignments)){assert.equal(row.required_agent,shortAgent(row.step_id));assert.deepEqual(row.eligible_agents.map(x=>x.agent_id),[row.required_agent]);assert.equal(row.effective_agent,null)}
+await assert.rejects(savePlanChoice(db,s7('owner'),v7.run_id,selection,t));
+await savePlanChoice(db,s7('owner'),v7.run_id,{...selection,agent_id:'ChatGPT'},t);
+assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);
+assert.equal((await getPlan(db,scope('account-a','owner'),short.run_id,t)).plan_revision,1);
+console.log('PASS independent V7 draft namespace, fixed allowlist, legacy draft unchanged, no jobs');
 console.log('PASS single pinned canonical blueprint, exact graph blob, separate account private plans, stale IDs forbidden, no jobs');

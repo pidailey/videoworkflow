@@ -35,6 +35,8 @@ def build(source, run, narration, destination):
     Caller has already verified live gate/claim and exact source head. No
     connector fetches, arbitrary local paths, repository secrets, or URLs.
     """
+    if run.state.get("version")==7 and run.state.get("format")=="short":
+        raise ValueError("Better Colab MCP is not enabled for the new Short v7 production contract")
     if run.state["format"] not in ("short","video"):
         raise ValueError("Better Colab MCP is not a Clip backend")
     if not run.state.get("creative",{}).get("presets"):

@@ -1,6 +1,6 @@
 // Read-only exact saved canonical display source. Never requests a sync, probes
 // a provider, grants a native assignment, or exports private report content.
-import {projectRunCreative} from './creative-projection.js';
+import {projectRunCreative,supportedWorkflow} from './creative-projection.js';
 import {statusFor} from './studio.js';
 import {manualAssignment,manualReady} from './manual-assignment.js';
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
@@ -35,7 +35,7 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
    EXISTS(SELECT 1 FROM sync_inbox WHERE status='processing') AS processing`).bind(run,run,run,run).first();
  const raw=JSON.parse(row?.raw||'null');
  if(!raw)throw Error('Canonical run unavailable');
- if(raw.version!==6)throw Error('Unsupported canonical run');
+ if(!supportedWorkflow(raw))throw Error('Unsupported canonical run');
  const stamp=Date.parse(row.observedAt||''),runs=JSON.parse(row.workflowRuns||'null'),observed=JSON.parse(row.observedRuns||'null');
  // Exact full run/revision set, the signed action marker and active
  // lifecycle must agree. A concurrent sync cannot expose a mixed snapshot.

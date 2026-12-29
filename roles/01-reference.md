@@ -1,5 +1,7 @@
 # 01-reference · Reference / Intake
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 The owner selects an agent, then the agent asks **format first** (video, short, or clip). Ask **topic or authorized public YouTube reference/source**. Record the precise owner choice and initialize the matching run using the controller with explicit authorization. Never self-assign: wait until the real 01 assignment is recorded. Claim 01 on the reviewed revision.
 
 - Topic (short/video): confirm topic and explicitly choose original/default/saved creative direction. Write a concise intake report and handoff with the actual topic, selected direction, useful production constraints, and `- Look: ...` (clearly distinguish chosen controls from observed analysis). Complete 01; research cannot start before completion.

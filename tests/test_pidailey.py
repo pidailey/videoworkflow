@@ -47,7 +47,12 @@ class Sandbox(unittest.TestCase):
                 dest = self.root / p.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(p, dest)
+        # Existing live-runner tests exercise the exact legacy V6 graph. This
+        # synthetic fixture intentionally has no new Short policy; production
+        # initialization uses the canonical V7 variant by default.
         policy=wf.jload(ROOT/"workflow.json")
+        policy.pop("short_cycle",None)
+        wf.jdump(self.root/"workflow.json",policy)
         for name in cards.AGENTS:
             (self.root / "agents" / (name + ".md")).write_text(cards.card(policy, name), encoding="utf-8")
         self.local_git("init","-b","main")

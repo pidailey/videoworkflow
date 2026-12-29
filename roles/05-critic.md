@@ -1,5 +1,7 @@
 # 05-critic Critic (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 Actual capability and explicit assignment are required; never infer an agent is selected.
 
 Deliverable: your step's `done` in workflow.json (in the task packet).

@@ -79,6 +79,7 @@ def parser():
         if name == "complete":
             c.add_argument("--report", required=True, type=Path)
             c.add_argument("--artifacts", type=Path)
+            c.add_argument("--publication-evidence", type=Path, help="private verified delivery receipt for Short v7 upload")
         if name == "activate":
             c.add_argument("--owner-confirmed-digest", required=True)
         if name == "desk":

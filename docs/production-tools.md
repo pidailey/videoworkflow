@@ -14,7 +14,7 @@ With the configured runner, use one command per task from the project root.
 
 Brief status reads fresh state and the artifact registry. It cannot establish readiness or authorize work. For “check” or “continue”, follow your card and complete the ready step. Never act on stale data. After verifying completion, read the latest canonical state and use the verified post-publication live runner handoff or `workflow.py handoff --run R --expect-revision N` on that exact reviewed revision. If the fresh read fails, report the need to refresh rather than guessing the next agent. Reply with only useful results and essential links, then `Please go to [actual assigned agent] for [next task].` If unassigned, say owner assignment is required for that task. Keep any real blocker or required approval; never imply a provider was dispatched.
 
-Use the packet for your role, inputs and relevant skill sections. Reuse only unchanged instructions still in context. Keep full evidence for checks. Without the runner use [Composio step packets](mcp.md#step-packets).
+Use the packet for your schema-specific role, inputs and relevant skill sections. New Short v7 selects [the Short master](../orchestrator/SHORT_MASTER.md) and four designated human-supervised locks; old Short v6, Video and Clip retain the original graph. Do not work a legacy numbered role on a v7 run. Reuse only unchanged instructions still in context. Keep full evidence for checks. Without the runner use [Composio step packets](mcp.md#step-packets).
 
 ## Open as needed
 

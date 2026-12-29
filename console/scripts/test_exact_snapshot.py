@@ -262,5 +262,18 @@ class ExactSnapshotTests(unittest.TestCase):
         (d/"state.json").write_text(json.dumps(state))
         with self.assertRaises(SnapshotError): build(self.root,self.commit())
 
+class ShortV7ProjectionTest(unittest.TestCase):
+    def test_exact_fixed_graph_and_private_proofs(self):
+        from exact_snapshot import project_creative_run, SHORT_ORDER
+        import copy
+        state={"run":"synthetic-v7","topic":"","format":"short","version":7,"revision":2,"steps":{sid:{"state":"pending"} for sid in SHORT_ORDER},"manual_assignments":dict.fromkeys(SHORT_ORDER),"approvals":dict.fromkeys(("topic","storyline","render","final"),"pending"),"intake":{"version":2,"source_kind":"reference","topic_confirmed":False,"direction_authorized":"Synthetic private approval"},"creative":{"mode":"reference"},"artifacts":[],"short_review":{}}
+        projected=project_creative_run(state)
+        self.assertEqual(projected["version"],7)
+        self.assertEqual(list(projected["steps"]),list(SHORT_ORDER))
+        self.assertEqual(project_creative_run(projected),projected)
+        for change in (lambda r:r.update(format="video"),lambda r:r.pop("short_review"),lambda r:r["steps"].update({"02-research":{"state":"pending"}}),lambda r:r["steps"]["02-voiceover"].update(state="done",agent="Gemini"),lambda r:r["short_review"].update(qa={"quote":"private"})):
+            bad=copy.deepcopy(state);change(bad)
+            with self.assertRaises(SnapshotError): project_creative_run(bad)
+
 if __name__ == "__main__":
     unittest.main()

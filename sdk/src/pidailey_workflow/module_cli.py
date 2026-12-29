@@ -35,7 +35,7 @@ VIDEO = {
     "status": ("status", "RUN", "Show run status"),
     "assignments": ("assignments", "[RUN]", "Show Video assignments"),
     "plan": ("plan", "RUN", "Read reviewed assignment plan"),
-    "draft": ("draft", "FORMAT", "Create/refresh private draft (short, video, clip)"),
+    "draft": ("draft", "FORMAT [--legacy-short]", "Create/refresh private draft (Short v7, video, clip)"),
     "assign": ("assign", "RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review SOURCE_REVIEW]", "Save reviewed private choice"),
     "assign-live": ("assign-live", "RUN STEP AGENT SOURCE_REV SOURCE_REVIEW", "Record one confirmed canonical assignment; no dispatch"),
 }

@@ -1,5 +1,7 @@
 # 02-research Researcher (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 **New intake workflow:** accept only the explicitly confirmed topic after the selected intake agent completes 01 and, for a reference, the exact currently published style/motion manifest. Gemini is recommended, never assigned by default. Read the verified 01 Handoff and style manifest from your packet; do not reselect or substitute styles. The existing topic approval after research remains independent.
 
 Deliverable: your step's `done` in workflow.json (in the task packet).

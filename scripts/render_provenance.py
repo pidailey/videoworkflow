@@ -66,6 +66,8 @@ def sign(claim):
 
 
 def verify_file(run, path, file_sha256, *, head_verifier=None):
+    if run.state.get("version")==7 and run.state.get("format")=="short":
+        raise ValueError("Legacy Better Colab MCP provenance is not a Short v7 validation receipt")
     p=Path(path or "")
     if (not p.is_file() or p.is_symlink() or p.resolve().is_relative_to(run.root.resolve())
             or p.stat().st_size>4200):

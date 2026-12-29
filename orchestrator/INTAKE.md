@@ -1,5 +1,9 @@
 # Reference / intake first
 
+**New Short v7:** follow [the Short master instruction](SHORT_MASTER.md) and the exact current 01-reference packet. ChatGPT verifies authorized actual Rea Video evidence before selecting the new topic, or performs explicitly no-reference original topic research; it then prepares approved original script and self-contained Gemini voiceover package. No default assignment or automatic dispatch. The 30–45 second Short target, evidence classes, handoff and approvals are in the master.
+
+**Existing v6 Short, Video and Clip:** the following original graph remains unchanged; do not apply its role IDs to a v7 Short.
+
 Workflow starts with **01 Reference / Intake**, then 02 Research, 03 Hooks, 04 Script and 05 Critic. All active steps begin Unassigned. Owner chooses the actual intake agent.
 
 Ask **format first** (short, video, clip), then **topic or YouTube reference link**. Get exact owner authorization before initialization. The selected agent claims 01 after explicit canonical assignment and revision review.

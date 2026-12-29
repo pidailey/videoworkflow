@@ -21,11 +21,11 @@ const exactKeys=(v,names)=>plain(v)&&Object.keys(v).length===names.length&&names
 // the sole current graph, not a retired workflow edition.
 function validBlueprint(v){
  if(v===null)return true;
- const graph=workflowGraph('short'),ids=graph.map(x=>x.id),known=new Set(ids);
+ const version=plain(v)&&Object.hasOwn(v,'02-voiceover')?7:6,graph=workflowGraph('short',version),ids=graph.map(x=>x.id),known=new Set(ids);
  if(!exactKeys(v,ids)||ids.some(id=>!Array.isArray(v[id])||new Set(v[id]).size!==v[id].length||v[id].some(d=>!known.has(d)||d===id)))return false;
  const seen=new Map(),visiting=new Set();
  function walk(id){if(seen.has(id))return seen.get(id);if(visiting.has(id))throw Error('cycle');visiting.add(id);const all=new Set(v[id]);for(const d of v[id])for(const x of walk(d))all.add(x);visiting.delete(id);seen.set(id,all);return all}
- try{return ids.every(id=>{const all=walk(id),required=graph.find(x=>x.id===id).deps;return required.every(d=>all.has(d))})&&v['01-reference'].length===0&&v['02-research'].length===1&&v['02-research'][0]==='01-reference'}catch{return false}
+ try{return ids.every(id=>{const all=walk(id),required=graph.find(x=>x.id===id).deps;return required.every(d=>all.has(d))})&&v['01-reference'].length===0&&v[graph[1].id].length===1&&v[graph[1].id][0]==='01-reference'}catch{return false}
 }
 function validDrafts(v){
  if(!plain(v)||!Object.keys(v).every(k=>keys.has(k))||!validate(v))return false;

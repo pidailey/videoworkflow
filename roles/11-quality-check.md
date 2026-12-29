@@ -1,5 +1,7 @@
 # 11-quality-check Quality Check (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 Require genuine audiovisual review capability; never infer a model can watch/listen. Confirm the current reference style manifest digest and actual artifact provenance, evaluate measured style and actual output, and report genuine gaps.
 
 Watch the whole final video with sound, from the link in the render report. Mark anything you could not see or hear NOT CHECKED. Check:

@@ -1,5 +1,7 @@
 # Existing Colab MCP approval (retired for new selection)
 
+> This historical receipt path applies only to existing v6 runs with an actual previously verified approval. New Short v7 uses its owner-run [approved backend and private evidence procedure](colab.md); no automatic provider fallback.
+
 Only previously recorded approvals may use `better_colab_mcp`. Do not create any new approval for it; Clips remain internal. [Render gate](../roles/09-render-qa.md) applies before claim, execution and artifact registration. New `colab` approvals use the restored owner-run notebook documented in [Google Colab](colab.md).
 
 ## Private setup

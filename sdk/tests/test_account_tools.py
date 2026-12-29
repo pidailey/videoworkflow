@@ -72,7 +72,7 @@ class AccountToolsTests(unittest.TestCase):
         step.update(planned_agent="Gemini", selection_revision=1, selection_state="planned",
                     requires_canonical_review=True)
         client, opener = self.client(Response(FULL), Response(plan()), Response(FULL), Response(selected))
-        self.assertEqual(client.create_assignment_draft("short", confirmed=True)["run_id"], "draft-current-short")
+        self.assertEqual(client.create_assignment_draft("short", confirmed=True, legacy_short=True)["run_id"], "draft-current-short")
         created = client.assign_agent("draft-current-short", "01-reference", "Gemini", expected_plan_revision=0,
                                      expected_source_revision=0, confirmed=True)
         self.assertEqual(created["plan_revision"], 1)
@@ -97,7 +97,7 @@ class AccountToolsTests(unittest.TestCase):
                     planned_agent="Gemini", selection_revision=1, selection_state="planned",
                     requires_canonical_review=True)
                 client, opener = self.client(Response(FULL), Response(stub), Response(FULL), Response(selected))
-                self.assertEqual(client.create_assignment_draft(fmt, confirmed=True)["run_id"], draft_id)
+                self.assertEqual(client.create_assignment_draft(fmt, confirmed=True, legacy_short=(fmt == "short"))["run_id"], draft_id)
                 result = client.assign_agent(draft_id, "01-reference", "Gemini",
                                              expected_plan_revision=0, expected_source_revision=0, confirmed=True)
                 self.assertEqual(result["layers"][0]["assignments"][0]["planned_agent"], "Gemini")
