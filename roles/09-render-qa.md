@@ -1,5 +1,7 @@
 # 09-render-qa Render / QA (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 **New reference-derived intake:** retain the exact verified style manifest across the art plan, motion, chosen render backend, export and artifact provenance. The controller checks the manifest before rendering and records its digest on registered/verified artifacts. Missing or changed controls are blockers, not fallback. Verify the real output; synthetic tests do not establish an actual render.
 
 Deliverable: your step's `done` in workflow.json (in the task packet).

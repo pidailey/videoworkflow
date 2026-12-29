@@ -1,5 +1,7 @@
 # 03-hooks Hook Writer (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 Deliverable: your step's `done` in workflow.json (in the task packet).
 
 Follow AGENTS.md and your live packet. End with `## Handoff` (3–5 bullets).

@@ -188,3 +188,19 @@ const portalDraft=await portalHandler(req(portalOrigin,'POST',{confirmed:true},'
 assert.equal(get('orch_jobs'),0);
 for(const oldFormat of ['short','v6-short'])assert.equal((await cp('/api/assignment-blueprint?format='+oldFormat,{confirmed:true})).status,400);for(const oldRun of ['draft-short','draft-v6-short'])assert.equal((await cp('/api/assignment-plan?run='+oldRun,dc)).status,404);
 console.log('PASS current verified source + both real gateway paths, retired IDs/replayed skip rejected, private drafts with fail-closed deployment binding');
+// New Short live source and separate V7 draft with fixed roles and no authorization.
+const v7ids=['01-reference','02-voiceover','03-production','04-upload'];
+src={...src,topic:'',version:7,format:'short',revision:1,intake:{version:2,source_kind:'reference',topic_confirmed:false,direction_authorized:'Synthetic approval'},creative:{mode:'reference'},short_review:{},steps:Object.fromEntries(v7ids.map(id=>[id,{state:'pending'}])),manual_assignments:Object.fromEntries(v7ids.map(id=>[id,null])),assignment_log:[],artifacts:[]};
+update({generation:4,head:'a'.repeat(40),stamp:now+1000});
+const s7=await readLivePlanSource(canonical,run);assert.equal(s7.workflow_version,7);
+const c7=await c(),p7=await u();assert.equal(c7.status,200,JSON.stringify(c7));assert.equal(p7.status,200,JSON.stringify(p7));
+for(const plan of [c7.data,p7.data]){assert.equal(plan.workflow_version,7);const rows=plan.layers.flatMap(x=>x.assignments);assert.deepEqual(rows.map(x=>x.step_id),v7ids);assert.deepEqual(rows.map(x=>x.required_agent),['ChatGPT','Gemini','ChatGPT','Claude']);for(const r of rows){assert.equal(r.effective_agent,null);assert.deepEqual(r.eligible_agents.map(x=>x.agent_id),[r.required_agent])}}
+const v7choice={assignment_id:'01-reference',agent_id:'Gemini',expected_plan_revision:0,expected_source_revision:1,expected_source_review:c7.data.source_review,confirmed:true};
+assert.equal((await c('POST',v7choice)).status,409);
+assert.equal((await c('POST',{...v7choice,agent_id:'ChatGPT'})).status,200);
+assert.equal((await cp('/api/assignment-blueprint?format=current-short-v7',{confirmed:true})).status,503);
+wenv.SHORT_BLUEPRINT_SOURCE_HEAD='8'.repeat(40);
+const v7draft=await cp('/api/assignment-blueprint?format=current-short-v7',{confirmed:true});assert.equal(v7draft.status,200,JSON.stringify(v7draft));assert.equal(v7draft.data.run_id,'draft-current-short-v7');assert.equal(v7draft.data.workflow_version,7);
+const p7draft=await portalHandler(req(portalOrigin,'POST',{confirmed:true},'/api/assignment-blueprint?format=current-short-v7'),penv);assert.equal(p7draft.status,200);assert.equal((await p7draft.json()).workflow_version,7);
+assert.equal(get('orch_jobs'),0);
+console.log('PASS actual V7 Console/Portal live and new reserved draft, fixed agent choices, separate deployment pin, no jobs');

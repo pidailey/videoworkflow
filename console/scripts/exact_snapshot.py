@@ -24,8 +24,8 @@ MAX_BUNDLE = 500_000
 MAX_RUNS = 50
 MAX_FILES = 250
 STATE_FIELDS = ("run", "topic", "format", "version", "minutes", "revision", "steps",
-                "approvals", "render_backend",  "reference", "reference_url", "creative")
-ARTIFACT_FIELDS = ("type", "file", "location", "verified", "duration")
+                "approvals", "render_backend",  "reference", "reference_url", "creative", "short_review")
+ARTIFACT_FIELDS = ("type", "file", "location", "verified", "duration", "short_contract")
 REGULAR = {"100644", "100755"}
 
 
@@ -221,12 +221,67 @@ CLIP_ORDER = ("01-reference","02-research","04-script","09-render-qa","10-packag
 WORKFLOW_STEPS = set(STEP_ORDER)
 CLIP_STEPS = set(CLIP_ORDER)
 
-def workflow_graph(fmt):
+SHORT_ORDER=("01-reference","02-voiceover","03-production","04-upload")
+SHORT_AGENTS=dict(zip(SHORT_ORDER,("ChatGPT","Gemini","ChatGPT","Claude")))
+
+def supported_workflow(run):
+    return run.get("version")==6 and run.get("format") in ("short","video","clip") or run.get("version")==7 and run.get("format")=="short"
+
+def workflow_graph(fmt, version=6):
+    if version==7 and fmt=="short":
+        return [(sid,(SHORT_ORDER[i-1],) if i else (), (None,"storyline","render","final")[i]) for i,sid in enumerate(SHORT_ORDER)]
+    if version!=6: return []
     clip=fmt=="clip"
     ids=CLIP_ORDER if clip else STEP_ORDER
     gates={"04-script":"topic","10-package":"storyline","12-upload":"final"} if clip else {
         "03-hooks":"topic","06-art":"storyline","07-voice":"storyline","09-render-qa":"render","10-package":"storyline","12-upload":"final"}
     return [(sid,("05-critic","01-reference") if sid=="06-art" else (ids[i-1],) if i else (),gates.get(sid)) for i,sid in enumerate(ids)]
+
+def nz(v): return valid_hex(v,64) and v!="0"*64
+
+def short_artifact(a):
+    c=a.get("short_contract"); keys=["schema","draft_sha256","script_sha256","audio_sha256","alignment_sha256","actual_duration_seconds","codec","sample_rate_hz","channels","word_count","beat_count","decoded_rms_dbfs","decoded_peak_dbfs","clipping_samples","silence_seconds","leading_silence_seconds","trailing_silence_seconds","alignment_status","listening_review","timing_status"]
+    if not isinstance(c,dict) or c.get("schema")!=1 or not all(nz(c.get(k)) for k in keys[1:5]) or not bounded(c.get("actual_duration_seconds"),30,45) or not matching(c.get("codec"),r"[a-zA-Z0-9_+-]{1,64}") or not all(valid_int(c.get(k),1) for k in ("sample_rate_hz","channels","word_count","beat_count")) or not all(bounded(c.get(k),-120,0) for k in ("decoded_rms_dbfs","decoded_peak_dbfs")) or c.get("clipping_samples")!=0 or not bounded(c.get("silence_seconds"),0,c["actual_duration_seconds"]) or not bounded(c.get("leading_silence_seconds"),0,.5) or not bounded(c.get("trailing_silence_seconds"),0,.75) or c.get("alignment_status")!="audio-derived" or c.get("listening_review")!="attested" or c.get("timing_status")!="measured": creative_error()
+    if a["type"]=="final_video":
+        if not nz(c.get("video_sha256")) or c.get("width")!=1080 or c.get("height")!=1920 or not bounded(c.get("actual_video_duration_seconds"),30,45) or abs(c["actual_video_duration_seconds"]-c["actual_duration_seconds"])>.25: creative_error()
+        if not all(matching(c.get(k),r"[a-zA-Z0-9_+-]{1,64}") for k in ("video_codec","video_audio_codec")) or c.get("technical_timing_status")!="measured" or c.get("visual_playback_review")!="required": creative_error()
+        keys += ["video_sha256","width","height","actual_video_duration_seconds","video_codec","video_audio_codec","technical_timing_status","visual_playback_review"]
+    elif a["type"] not in ("narration","timestamps"): creative_error()
+    if not exact_keys(c,keys): creative_error()
+    return {k:c[k] for k in keys}
+
+def review_short(run,out):
+    q=run.get("short_review")
+    if not isinstance(q,dict) or set(q)-{"reference","draft","voice","qa"}: creative_error()
+    review={}
+    if "reference" in q:
+        r=q["reference"]
+        if not exact_keys(r,("report_sha256","analysis_sha256")) or not nz(r["report_sha256"]) or not (nz(r["analysis_sha256"]) if out["intake"]["source_kind"]=="reference" else r["analysis_sha256"] is None): creative_error()
+        review["reference"]={**r}
+    if "draft" in q:
+        d=q["draft"]; files=["script.md","voice-direction.md","beat-sheet.json","gemini-prompt.md"]
+        if (not exact_keys(d,("schema","draft_sha256","files","language","word_count","target_duration_seconds","estimated_duration_seconds","beat_count","timing_status")) or d["schema"]!=1 or not nz(d["draft_sha256"]) or not exact_keys(d["files"],files) or not all(nz(d["files"][k]) for k in files) or not isinstance(d["language"],str) or not d["language"].strip() or len(d["language"])>64 or not valid_int(d["word_count"],1) or not valid_int(d["beat_count"],1) or not bounded(d["target_duration_seconds"],30,45) or not bounded(d["estimated_duration_seconds"],30,45) or d["timing_status"]!="estimated"): creative_error()
+        review["draft"]={**d,"files":{k:d["files"][k] for k in files}}
+    if "voice" in q:
+        v=q["voice"]
+        if not exact_keys(v,("audio_sha256","alignment_sha256","report_sha256","reviewer","revision","at")) or not all(nz(v[k]) for k in ("audio_sha256","alignment_sha256","report_sha256")) or v["reviewer"]!="ChatGPT" or not valid_int(v["revision"],1) or v["revision"]>=run["revision"] or not valid_stamp(v["at"]): creative_error()
+        review["voice"]={**v}
+    if "qa" in q:
+        a=q["qa"]; fields=["report_sha256","scope_sha256","quote_sha256","reviewer","at","revision"]
+        if not exact_keys(a,fields) or not nz(a["report_sha256"]) or not nz(a["scope_sha256"]) or not nz(a["quote_sha256"]) or a["reviewer"] not in ("Owner","Claude") or not valid_stamp(a["at"]) or not valid_int(a["revision"],1) or a["revision"]>=run["revision"]: creative_error()
+        review["qa"]={k:a[k] for k in fields}
+    if out["steps"]["01-reference"]["state"]=="done" and review.get("reference",{}).get("report_sha256")!=out["steps"]["01-reference"].get("report_sha256"): creative_error()
+    started=lambda sid: out["steps"][sid]["state"] in ("claimed","done")
+    if started("02-voiceover") and not ("reference" in review and "draft" in review): creative_error()
+    verified=lambda kind: [a for a in out["artifacts"] if a["type"]==kind and a.get("verified") is True]
+    voice,video,times=map(verified,("narration","final_video","timestamps"))
+    if (out["steps"]["02-voiceover"]["state"]=="done" or started("03-production")) and (len(voice)!=1 or "short_contract" not in voice[0]): creative_error()
+    if out["steps"]["03-production"]["state"]=="done" or started("04-upload"):
+        if not ("qa" in review and "voice" in review and len(video)==len(times)==len(verified("thumbnail"))==len(voice)==1 and all("short_contract" in a for a in [*video,*times,*voice]) and review["voice"]["audio_sha256"]==voice[0]["short_contract"]["audio_sha256"] and review["voice"]["alignment_sha256"]==voice[0]["short_contract"]["alignment_sha256"] and all(a["short_contract"]["audio_sha256"]==voice[0]["short_contract"]["audio_sha256"] and a["short_contract"]["alignment_sha256"]==voice[0]["short_contract"]["alignment_sha256"] for a in [*video,*times])): creative_error()
+    for a in out["artifacts"]:
+        c=a.get("short_contract")
+        if c and ("draft" not in review or c["draft_sha256"]!=review["draft"]["draft_sha256"] or c["script_sha256"]!=review["draft"]["files"]["script.md"]): creative_error()
+    return review
 
 def project_current(run):
     steps=run.get("steps"); assignments=run.get("manual_assignments"); logs=run.get("assignment_log",[])
@@ -238,8 +293,8 @@ def project_current(run):
         or not isinstance(logs,list) or len(logs)>1000 or not all(isinstance(x,dict) for x in logs)):
         creative_error()
     ref_id="01-reference"
-    expected=CLIP_STEPS if run["format"]=="clip" else WORKFLOW_STEPS
-    if run.get("version")!=6 or set(steps)!=expected or any(not isinstance(row,dict) for row in steps.values()) or "intake" not in run:
+    expected={sid for sid,_,_ in workflow_graph(run["format"],run.get("version"))}
+    if not supported_workflow(run) or set(steps)!=expected or any(not isinstance(row,dict) for row in steps.values()) or "intake" not in run:
         creative_error()
     out={k:run[k] for k in ("run","topic","format","version")}
     if "minutes" in run:
@@ -259,7 +314,7 @@ def project_current(run):
             external = isinstance(a,dict) and a.get("mode") == "manual_external"
             fields = MANUAL_RECORD if external else CAPABILITY_RECORD
             digests = ("input_digest","receipt_sha256","owner_quote_sha256") + (() if external else ("capability_digest",))
-            if (not exact_keys(a,fields) or not isinstance(a["agent"],str) or a["agent"] not in AGENTS or not valid_hex(a["source_head"],40)
+            if (not exact_keys(a,fields) or not isinstance(a["agent"],str) or a["agent"] not in AGENTS or run["version"]==7 and SHORT_AGENTS.get(sid)!=a["agent"] or not valid_hex(a["source_head"],40)
                 or not all(valid_hex(a[k],64) for k in digests)
                 or not valid_int(a["source_revision"],1) or a["source_revision"]>run["revision"] or not valid_int(a["selection_revision"],1)
                 or not valid_int(a["iat"]) or not valid_int(a["exp"]) or not 0<a["exp"]-a["iat"]<=300 or not valid_stamp(a["at"])):
@@ -315,7 +370,7 @@ def project_current(run):
         creative_error()
     if reference["state"]=="done" and (not reference.get("report_sha256") or intake["source_kind"]=="topic" and not intake["topic_confirmed"]):
         creative_error()
-    for sid,deps,gate in workflow_graph(run["format"]):
+    for sid,deps,gate in workflow_graph(run["format"],run["version"]):
         if sid!=ref_id and out["steps"][sid]["state"] in ("claimed","done") and (
             not intake["topic_confirmed"] or any(out["steps"][dep]["state"]!="done" for dep in deps)
             or gate and out["approvals"].get(gate)!="approved"):
@@ -330,13 +385,15 @@ def project_current(run):
         if "duration" in a:
             if a["duration"] is not None and not bounded(a["duration"],0,2**53-1): creative_error()
             item["duration"]=a["duration"]
+        if run["version"]==7 and "short_contract" in a: item["short_contract"]=short_artifact(a)
         out["artifacts"].append(item)
+    if run["version"]==7: out["short_review"]=review_short(run,out)
     return out
 
 
 
 def project_creative_run(run):
-    if run.get("version")!=6:
+    if not supported_workflow(run):
         creative_error()
     return project_current(run)
 
@@ -354,7 +411,7 @@ def project_run(run, state, registry):
         raise SnapshotError("Run format is invalid")
     if not isinstance(state.get("topic"), str) or len(state["topic"]) > 10000:
         raise SnapshotError("Run topic is missing or invalid")
-    if type(state.get("version")) is not int or state["version"]!=6:
+    if type(state.get("version")) is not int or not supported_workflow(state):
         raise SnapshotError("Run schema version is unsupported")
     for key in ("approvals",):
         if key in state and not isinstance(state[key], dict):

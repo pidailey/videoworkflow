@@ -432,5 +432,101 @@
    "inputs": [],
    "gate": null
   }
+ },
+ "short_cycle": {
+  "version": 7,
+  "format": "short",
+  "note": "Short only: four stages; 1080x1920 9:16, natural 30–45 seconds (38–42 preferred). New reference-led original production with explicit owner choice; no invented evidence or copied protected content. Existing v6 runs and other formats unchanged.",
+  "steps": [
+   {
+    "id": "01-reference",
+    "role": "Reference & Production Brief",
+    "agent": "ChatGPT",
+    "deps": [],
+    "gate": null,
+    "inputs": [],
+    "skills": [
+     "yt_viral",
+     "yt_script",
+     "vyral_youtube_shorts",
+     "vyral_hooks",
+     "vyral_short_form",
+     "short"
+    ],
+    "report": "01-reference.md",
+    "done": "Review the actual authorized reference or explicitly chosen original direction; document accessible evidence and limitations. Pin authentic reference evidence before explicit topic choice. Prepare original 30–45-second script, voice direction, structured beat sheet and standalone Gemini prompt; owner approves exact topic and storyline before completion. No inaccessible or fabricated reference evidence.",
+    "role_file": "roles/short/01-reference.md"
+   },
+   {
+    "id": "02-voiceover",
+    "role": "Voiceover",
+    "agent": "Gemini",
+    "deps": [
+     "01-reference"
+    ],
+    "gate": "storyline",
+    "inputs": [
+     "01-reference:full"
+    ],
+    "skills": [],
+    "report": "02-voiceover.md",
+    "done": "Use the exact owner-approved script and standalone prompt. Produce genuine narration, never store audio in GitHub, and register and verify the private audio and measured word-alignment evidence. Report exact transcript and deviations; do not change the approved wording or invent alignment.",
+    "produces": [
+     "narration"
+    ],
+    "role_file": "roles/short/02-voiceover.md"
+   },
+   {
+    "id": "03-production",
+    "role": "Production",
+    "agent": "ChatGPT",
+    "deps": [
+     "02-voiceover"
+    ],
+    "gate": "render",
+    "inputs": [
+     "01-reference:full",
+     "02-voiceover:full"
+    ],
+    "skills": [
+     "short",
+     "ffmpeg_skill",
+     "yt_package",
+     "vyral_captions_and_ctas"
+    ],
+    "report": "03-production.md",
+    "done": "Obtain explicit owner render backend choice before claim/render. Create original art, motion, synchronized captions and final 1080x1920 Short (30–45s). Preserve the approved narration and beat sheet. Register and verify thumbnail, timestamps and final video, with actual independent audiovisual QA evidence and packaging. Do not publish in this stage.",
+    "needs": [
+     "narration"
+    ],
+    "produces": [
+     "thumbnail",
+     "timestamps",
+     "final_video"
+    ],
+    "role_file": "roles/short/03-production.md"
+   },
+   {
+    "id": "04-upload",
+    "role": "Upload",
+    "agent": "Claude",
+    "deps": [
+     "03-production"
+    ],
+    "gate": "final",
+    "inputs": [
+     "03-production:full",
+     "01-reference:full",
+     "02-voiceover:full"
+    ],
+    "skills": [],
+    "report": "04-upload.md",
+    "done": "Only after current independent QA, verified media and explicit final owner upload/private/schedule approval, manually upload through an authorized connector and report the actual verified channel result, canonical YouTube URL, visibility and time. Never retry uncertain publication or claim implicit provider authority.",
+    "needs": [
+     "final_video"
+    ],
+    "role_file": "roles/short/04-upload.md"
+   }
+  ]
  }
 }

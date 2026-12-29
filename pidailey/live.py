@@ -85,6 +85,7 @@ class Git:
             "roles",
             "skills",
             "workflow.json",
+            "orchestrator/SHORT_MASTER.md",
             "memory/retention-lessons.md",
             "scripts",
             "pidailey",
@@ -227,7 +228,7 @@ class Session:
                     registered_artifacts=len(registry["artifacts"]))
 
     @contextlib.contextmanager
-    def snapshot(self, name, step=None, *, all_reports=False, incoming=None, review_gate=None):
+    def snapshot(self, name, step=None, *, all_reports=False, incoming=None, review_gate=None, render_scope=False):
         prefix = "runs/" + safe(name) + "/"
         head = self.source.refresh()
         tree = self.source.tree(head, name)
@@ -293,6 +294,13 @@ class Session:
             run = wf.Run(root, name).load()
             if run.state.get("run") != name:
                 raise ValueError("run identity mismatch")
+            short_v7=run.state.get("version")==7 and run.state.get("format")=="short"
+            if render_scope:
+                if step is not None:raise ValueError("ambiguous render scope")
+                step="03-production" if short_v7 else "09"
+                all_reports=all_reports or short_v7
+            if short_v7:
+                sync(["scripts/short_contract.py","orchestrator/SHORT_MASTER.md"])
             if step:
                 plan = wf.context_files(run, step)
                 files = [
@@ -311,6 +319,8 @@ class Session:
                 # not materialize unrelated run notes, drafts or attachments.
                 required = {prefix + s["report"] for s in run.steps.values()}
                 required.add(prefix + "art/plan.json")
+                if run.state.get("version")==7 and run.state.get("format")=="short":
+                    required.add(prefix+"03-quality-check.md")
                 if review_gate in ("render","final") or any(run.state.get("approvals",{}).get(g) == "approved" for g in ("render","final")):
                     required.update(p for p in tree if p.startswith((prefix+"art/",prefix+"motion/")))
                 if all_reports:
@@ -355,6 +365,11 @@ class Session:
             repo_helper="scripts/canonical_repo.py"
             if repo_helper not in tree or wf.git_blob(Path(canonical_repo.__file__)) != tree[repo_helper]:
                 raise ValueError("local canonical repository identity policy differs from main")
+            if run.state.get("version")==7 and run.state.get("format")=="short":
+                short_policy="scripts/short_contract.py"
+                from scripts import short_contract
+                if short_policy not in tree or wf.git_blob(Path(short_contract.__file__))!=tree[short_policy]:
+                    raise ValueError("local Short validation policy differs from main")
             if run.state.get("render_backend")=="better_colab_mcp":
                 verifier="scripts/render_provenance.py"
                 if verifier not in tree or wf.git_blob(Path(wf.render_provenance.__file__))!=tree[verifier]:
@@ -405,7 +420,7 @@ class Session:
             return {"handoff":message,"handoff_verified":True,"handoff_head":run.head,
                     "handoff_revision":run.state["revision"]}
 
-    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=()):
+    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
         if not isinstance(self.source, Git):
             raise ValueError("atomic writes require a Git transport with expected-head support")
@@ -423,6 +438,8 @@ class Session:
                         raise ValueError("changed upstream evidence: " + sid)
             if artifacts and report is None:
                 raise ValueError("artifacts require completion")
+            if publication_evidence is not None and report is None:
+                raise ValueError("Publication evidence requires completion, not a claim")
             changed = [run.dir / "state.json"]
 
             def verify_reference(revision,paths):
@@ -471,6 +488,9 @@ class Session:
                     raise ValueError("controller rejected " + action)
 
             for item in artifacts:
+                if run.state.get("version")==7 and run.state.get("format")=="short":
+                    from .short_runtime import _private
+                    _private(item["path"],Path(self.source.repo))
                 if item["type"] not in s.get("produces", []):
                     raise ValueError("unexpected artifact")
                 apply(
@@ -490,13 +510,26 @@ class Session:
                     item.get("source", ""),
                 )
                 proof=["--render-provenance",item["render_provenance"]] if item.get("render_provenance") else []
+                if run.state.get("version")==7 and run.state.get("format")=="short":
+                    for field,flag in (("draft_dir","--draft-dir"),("alignment_path","--alignment-path"),("audio_path","--audio-path")):
+                        if item.get(field):
+                            from .short_runtime import _private
+                            actual=_private(item[field],Path(self.source.repo),directory=field=="draft_dir")
+                            proof.extend([flag,str(actual)])
                 apply("artifact", "verify", "--id", item["id"], "--path", item["path"], *proof)
             if artifacts:
                 changed.append(run.dir / "artifacts.json")
             if report is None:
                 apply("claim", "--step", step)
             else:
-                apply("complete", "--step", step, "--report", str(report))
+                if publication_evidence is not None and not (run.state.get("version")==7 and run.state.get("format")=="short" and s["id"]=="04-upload"):
+                    raise ValueError("Publication evidence is only valid for the current Short upload")
+                if publication_evidence is not None:
+                    from .short_runtime import _private
+                    evidence=_private(publication_evidence,Path(self.source.repo))
+                    extra=["--publication-evidence",str(evidence)]
+                else:extra=[]
+                apply("complete", "--step", step, "--report", str(report), *extra)
                 changed.append(run.dir / s["report"])
             files = {p.relative_to(run.root).as_posix(): p.read_bytes() for p in changed}
             completed = None

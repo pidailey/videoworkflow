@@ -29,6 +29,8 @@ class ManualAssignmentTests(unittest.TestCase):
         self.parent=Path(temp.name);self.root=self.parent/"repo";self.root.mkdir()
         for name in ("workflow.json","AGENTS.md","scripts/workflow.py","scripts/assignment_policy.py","scripts/style_manifest.py","scripts/canonical_repo.py"):
             dst=self.root/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dst)
+        config=wf.jload(self.root/"workflow.json");config.pop("short_cycle",None)
+        wf.jdump(self.root/"workflow.json",config)  # historical v6 fixture only
         self.receipt=self.parent/"private-receipt.txt"
 
     def invoke(self,command,*args):

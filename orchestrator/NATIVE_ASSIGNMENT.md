@@ -1,7 +1,7 @@
 # Native controller manual assignments
 
 New runs initialize **every active layer as Unassigned**. Agents are configured
-candidates, not defaults. 01 Intake is required before 02 Research; downstream gates and artifact registry remain intact. No automatic reassignment.
+candidates, not defaults. In existing v6 runs, 01 Intake is required before 02 Research. For new Short v7, the designated sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload; [the master](SHORT_MASTER.md) defines the handoffs and separate owner gates/independent QA. A designated chat is not an assignment or provider capability. The owner explicitly confirms each actual canonical pending selection; v7 allows only its designated agent or Unassigned. Downstream gates and artifact registry remain intact. No automatic reassignment.
 
 ## Owner-reviewed initialization
 
@@ -13,7 +13,7 @@ python scripts/workflow.py init --run RUN --format clip \
   --topic 'confirmed topic' --brief 'reviewed brief' --owner-authorized --quote '<exact owner authorization>'
 ```
 
-For new Short/Video runs use the reviewed direction flag (`--direction default`,
+For v7 Short use the format-specific [master](SHORT_MASTER.md) and exact controller intake; for existing v6 Short/Video use the reviewed direction flag (`--direction default`,
 `--direction original`, or saved style selection), or the validated public
 `--reference URL`. A supplied YouTube reference keeps the canonical
 `01-reference` intake before research but does **not** assign any agent. The workflow requires topic-only intake rather than skipping it; clips use rights-cleared source intake. Do not pass `--agent` during initialization. No automatic assignment.
@@ -60,8 +60,7 @@ python scripts/workflow.py assign --mode manual_external \
   --expect-head SHA --expect-revision N --receipt-file /private/manual-receipt
 ```
 
-Use exact configured candidate names. All configured agents may be explicitly
-selected, never automatically. To clear a pending assignment use
+Use exact configured candidate names. For v6, all configured agents may be explicitly selected, never automatically. For v7 Short, only the designated agent for that stage or Unassigned is eligible. To clear a pending assignment use
 `--agent Unassigned` and the matching confirmation, which binds a null target.
 It records a new revision and a clear event; no prior receipt is replayed.
 Claimed, done, blocked and skipped steps cannot be changed by the pending
@@ -155,4 +154,4 @@ authorization and capability/receipt integrity, stale input or revision
 rejection, explicit non-default assignment, unchanged legacy behavior, and
 no production writes or external provider calls.
 
-For new animation intake, see [Reference / intake](INTAKE.md): recommended host/agent choices do not assign any step. Reference → verified style publication → explicit topic confirmation → assigned research, preserving all gates.
+For v7 Short see [Short master](SHORT_MASTER.md); all four assignments remain real confirmed selections. For v6 animation intake, see [Reference / intake](INTAKE.md): recommended host/agent choices do not assign any step. Reference → verified style publication → explicit topic confirmation → assigned research, preserving all gates.

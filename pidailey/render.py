@@ -51,6 +51,7 @@ def render(scenes, folder, profile, fmt, check, output=None, audio=None):
                     profile.get("renderer_version"),
                     profile.get("creative"),
                     profile.get("art_plan_digest"),
+                    *([profile["short_voice_digest"]] if "short_voice_digest" in profile else []),
                     profile["channel"],
                     [wf.file_sha256(Path(p)) for p in inputs],
                 ]

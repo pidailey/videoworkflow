@@ -114,7 +114,7 @@ Only a valid HTTPS YouTube video link is accepted and normalized by the existing
 controller parser. Output describes the proposed unassigned intake for the
 canonical `01-reference` step, **not** analysis, a claim, or permission to reuse
 footage/music. It performs no download, external AI call, or workflow creation.
-Runs require 01 Intake before 02 Research, including topic-only and clip. The normal owner-reviewed controller
+V6 runs require 01 Intake before 02 Research, including topic-only and clip. New v7 Short uses [the master](SHORT_MASTER.md), its actual reference/script and owner gates before voiceover; no draft or bridge response grants an actual stage claim. The normal owner-reviewed controller
 intake/approval process remains authoritative.
 
 ## Synthetic checks

@@ -341,10 +341,11 @@ async function githubSnapshot(db,event,fetcher=fetch){
   const [state,art]=pair.map(x=>x.value);
   if(state.run!==run||!Number.isSafeInteger(state.revision)||state.revision<1||!state.steps||typeof state.steps!=='object'||Array.isArray(state.steps)||Object.keys(state.steps).length>12||!Array.isArray(art.artifacts)||art.artifacts.length>250)throw Error('Invalid GitHub run state');
   const previous=map.get(run);if(previous&&state.revision<previous.revision)throw Error('GitHub revision regressed');
-  const {topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration})=>({type,file,location,verified,duration}));
-  const next=projectRunCreative({run,topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),creative,artifacts});
+  const {topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake,short_review}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration,short_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{})}));
+  const next=projectRunCreative({run,topic,format,version,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),...(short_review!==undefined?{short_review}:{}),creative,artifacts});
   if(previous&&JSON.stringify(previous)===JSON.stringify(next))continue;
-  if(steps['09-render-qa']?.state!=='done'||previous?.steps?.['09-render-qa']?.state!=='done'||JSON.stringify(previous?.artifacts?.filter(a=>a.type==='final_video'))!==JSON.stringify(next.artifacts?.filter(a=>a.type==='final_video')))delete qa[run];
+  const renderId=version===7?'03-production':'09-render-qa';
+  if(steps[renderId]?.state!=='done'||previous?.steps?.[renderId]?.state!=='done'||JSON.stringify(previous?.artifacts?.filter(a=>a.type==='final_video'))!==JSON.stringify(next.artifacts?.filter(a=>a.type==='final_video')))delete qa[run];
   map.set(run,next);changed=true;
  }
  return {runs:[...map.values()],qa,syncNote:changed?'GitHub push verified; Drive and analytics are reconciled on scheduled sync.':'GitHub push verified; revision unchanged'};

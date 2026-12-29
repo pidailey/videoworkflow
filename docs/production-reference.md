@@ -16,7 +16,7 @@ python3 -m pidailey review --run RUN --gate storyline
 python3 -m pidailey desk --run RUN
 ```
 
-Replace RUN with a live run, STEP and AGENT with its verified current assignment. New runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
+Replace RUN with a live run, STEP and AGENT with its verified current assignment. New runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). If the current run is new Short v7, read [the master](../orchestrator/SHORT_MASTER.md) and use its four designated locks rather than assuming old numerical IDs. Existing v6 Short/Video/Clip remain on their original graph. Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
 is private and temporary. Open it on the same computer. It binds only to
 loopback and saves script reviews outside the repository. It is separate from
 the hosted console. Keep private output, links, exports and analytics off GitHub.
@@ -52,8 +52,7 @@ the hosted console. Keep private output, links, exports and analytics off GitHub
   an ambiguous push. Reconcile on main before retrying. Controller evidence-bound state; claims require an actual trusted assignment and reviewed revision. `pidailey render` requires explicit `--agent AGENT`.
 - Immediately before an authorized upload, the assigned human-supervised uploader
   can use `reserve-upload --run RUN --head HEAD --revision N --agent AGENT`
-  in the shared private channel journal. This requires a claimed upload and live
-  final evidence. A previous reservation for those bytes blocks another attempt.
+  in the shared private channel journal. This requires the actual schema-specific claimed upload (v6 12 or v7 Short 04) and live final evidence. A previous reservation for those bytes blocks another attempt.
   It never sends media. Always reconcile against the actual channel, especially
   across separate instances that do not share a journal.
 - `checkpoint` takes the claim flags plus `--input FILE` with
@@ -147,14 +146,14 @@ changes in an object's `intentional` list. Example input follows.
   mismatches, level comparisons and contrast are review cues. They cannot
   certify pronunciation, readability, natural motion or editorial quality.
 - `render --run RUN --head HEAD --revision N --agent AGENT --input FILE` requires the
-  verified, claimed 09 step and matching profile backend. Internal remains the local renderer. Google Colab uses the owner-run notebook and verified managed Drive outputs ([setup](colab.md)). For Internal Hardware supply
+  verified matching schema-specific claimed render step (v6 09; v7 Short 03 only when supported by the current runner) and matching profile backend. Internal remains the local renderer. Google Colab uses the owner-run notebook and verified managed Drive outputs ([setup](colab.md)). For Internal Hardware supply
   `{"scenes":[{"id":"intro","seconds":3,"source":"/path/scene.mp4","complexity":1}]}`.
   Omit source for an authorized scene adapter. Include every dependency in
   `assets` and the full visual specification in the scene. Supply both
   `audio` (finished authorized mix) and an unused `output` path to assemble
   a video. Current segment assembly uses 30 fps. Reuse the same private
   segment directory after interruption. Progress includes estimated remaining
-  time. Re-run full production QA and artifact registration afterwards.
+  time. Re-run full production QA and artifact registration afterwards. For v7 Short's live local render, `--input` JSON instead requires explicit private local `draft_dir`, `narration_path`, `alignment_path`, `scenes` (actual original private local source for every scene), authorized mix `audio` and unused `output`. Verify the private approved draft, actual narration/alignment and independent `short_voice_current` on the exact claimed 03-production; no scene provider dispatch. Colab uses the owner-run explicit private inputs in [its procedure](colab.md).
 - The desk's Workflow tab allows dragging prerequisites and exporting reviewed
   drafts. Run `blueprint --input FILE` before any activation. Only the owner
   should run `activate --input FILE --owner-confirmed-digest DIGEST` on a

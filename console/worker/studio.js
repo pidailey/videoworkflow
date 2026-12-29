@@ -6,10 +6,10 @@ import {client,lockClient} from './studio-client.js';
 import {page,manifest,sw} from './studio-page.js';
 import {currentWorkflow,manualAssignment,manualReady,displayAgent} from './manual-assignment.js';
 import {runFreshness} from './native-sync.js';
-import {projectRunCreative,workflowGraph} from './creative-projection.js';
+import {projectRunCreative,workflowGraph,fixedStepAgent} from './creative-projection.js';
 // MCP connection ID is the stable user key, never an email or a display alias.
 const validProfileId=id=>typeof id==="string"&&/^googledrive_[a-zA-Z0-9_-]{1,128}$/.test(id);
-const stepTitles={"01-reference":"Reference","02-research":"Research","03-hooks":"Hooks","04-script":"Script","05-critic":"Critic","06-art":"Art","07-voice":"Voice","08-motion":"Motion","09-render-qa":"Render / QA","10-package":"Packaging","11-quality-check":"Quality check","12-upload":"Upload"};
+const stepTitles={"01-reference":"Reference","02-research":"Research","03-hooks":"Hooks","04-script":"Script","05-critic":"Critic","06-art":"Art","07-voice":"Voice","08-motion":"Motion","09-render-qa":"Render / QA","10-package":"Packaging","11-quality-check":"Quality check","12-upload":"Upload","02-voiceover":"Voiceover","03-production":"Production","04-upload":"Upload"};
 const stepTitle=(_s,id)=>stepTitles[id]||id;
 const MAX=500000;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json;charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff"}});
@@ -57,10 +57,10 @@ async function applyRoster(db,{roster,drives=[]}){
  await db.batch(batch);return {ok:true,checkedAt:t,profiles:await profiles(db)};
 }
 function statusFor(s){
- const base=s?.version===6?workflowGraph(s.format):[],steps=base.flatMap(({id,deps,gate})=>{
+ const base=currentWorkflow(s)?workflowGraph(s.format,s.version):[],steps=base.flatMap(({id,deps,gate})=>{
   const v=s.steps?.[id];if(!v)return [];
   const unmet=deps.filter(d=>s.steps?.[d]?.state!=="done"),gateWaiting=!!gate&&s.approvals?.[gate]!=="approved",intakeWaiting=id!=='01-reference'&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['01-reference']?.state==='done'&&!s.creative?.style_manifest);
-  return [{id,label:stepTitle(s,id),agent:displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
+  return [{id,label:stepTitle(s,id),agent:displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",...(s.version===7?{required_agent:fixedStepAgent(7,id)}:{}),state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending"&&!x.unmet.length)||steps.find(x=>x.state==="pending");
  const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
@@ -85,7 +85,7 @@ function projectDashboardRun(s){
  const value=projectRunCreative(s),safe={};
  for(const k of ['run','topic','format','version','minutes','revision','render_backend','creative','artifacts','approvals','intake'])if(Object.hasOwn(value,k))safe[k]=value[k];
  const steps=Object.fromEntries(Object.entries(value.steps).map(([id,v])=>{
-  const row={state:v.state,agent:displayAgent(manualAssignment(value,id)?.agent)||null};
+  const row={state:v.state,agent:displayAgent(manualAssignment(value,id)?.agent)||null,...(value.version===7?{required_agent:fixedStepAgent(7,id)}:{})};
   for(const k of ['claimed_at','updated'])if(typeof v[k]==='string'&&v[k].length<=40&&Number.isFinite(Date.parse(v[k])))row[k]=v[k];
   if(typeof v.report_sha256==='string'&&/^[a-f0-9]{64}$/.test(v.report_sha256))row.report_sha256=v.report_sha256;
   return [id,row];
@@ -94,7 +94,7 @@ function projectDashboardRun(s){
 }
 function validateSnapshot(data){
  if(!data||!Array.isArray(data.runs)||data.runs.length>50||!data.runs.every(r=>r&&/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(r.run)&&Number.isInteger(r.revision)&&r.steps&&Object.keys(r.steps).length<=12))throw Error("Invalid run snapshot");
- for(const r of data.runs)if(r.version!==6)throw Error("Unsupported workflow snapshot");
+ for(const r of data.runs)if(!currentWorkflow(r))throw Error("Unsupported workflow snapshot");
  if(data.roster!==undefined)validateRoster(data.roster,data.drives||[]);else if(data.drives?.length)throw Error("Drive snapshots require authoritative MCP roster");
 }
 async function ingest(db,data,env={},actionMarker=null,observationMarker=null,generationChanges=[]){
@@ -104,7 +104,7 @@ async function ingest(db,data,env={},actionMarker=null,observationMarker=null,ge
  for(const s of data.runs){
    const o=prev.get(s.run);if(o&&s.revision<o.revision)throw Error("Stale revision: "+s.run);
    if(o&&s.revision>o.revision){
-     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:stepTitle(s,id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||"Run complete"),created:t});noticeCategories.set(eid,id==="12-upload"&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
+     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:stepTitle(s,id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||"Run complete"),created:t});noticeCategories.set(eid,id===(s.version===7?"04-upload":"12-upload")&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
      const n=statusFor(s).next,p=statusFor(o).next;
      if(n&&(n.id!==p?.id||n.state!==p?.state||s.approvals?.render!==o.approvals?.render)){const eid=eventID(s,"handoff"),waiting=statusFor(s).waiting;events.push({id:eid,run:s.run,revision:s.revision,title:n.label+" · "+n.state,detail:n.agent+(waiting?" · "+waiting:""),created:t});noticeCategories.set(eid,waiting?"approval_waiting":"handoff")}
    }else if(!o){const n=statusFor(s).next,eid=eventID(s,"first");events.push({id:eid,run:s.run,revision:s.revision,title:"Run connected",detail:n?n.agent+" · "+n.label:"No pending steps",created:t});noticeCategories.set(eid,"run_connected")}
@@ -150,6 +150,7 @@ async function enqueue(db,req,actor,cap=null){
  const target=delegated&&profile!=='workspace'?await db.prepare("SELECT k.email,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(profile).first():null;
  if(delegated&&profile!=='workspace'&&!target)return json({error:"Target account changed"},409);
  if(kind!=="refresh"&&(!currentWorkflow(s)||s.revision!==d.revision))return json({error:"State changed. Refresh and confirm again."},409);
+ if(s?.version===7&&kind!=="refresh")return json({error:"Short V7 review requires the canonical controller."},409);
  if(kind==="render_backend"){const state=s.steps["09-render-qa"]?.state;if(s.format==="clip"||state!=="pending"||s.approvals?.render==="approved")return json({error:"Render choice is not pending"},409)}
  const run=s?.run||"",revision=s?.revision||0,id=[actor,profile,run,revision,...((w?.eventEpochs?.[run]||1)>1?["g"+w.eventEpochs[run]]:[]),kind,value].join("|"),t=now();
  let head=null;

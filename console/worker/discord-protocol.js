@@ -14,7 +14,7 @@ export function validNotice(v){return !!v&&(['category,channelId,guildId,nonce',
 
 // This is a deliberately closed wire schema. Never pass a run object, topic,
 // report, raw actor identity, URL, or user-supplied embed/text to the bot.
-const steps=Object.freeze({'01-reference':'Reference','02-research':'Research','03-hooks':'Hooks','04-script':'Script','05-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render / QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload'});
+const steps=Object.freeze({'01-reference':'Reference','02-research':'Research','03-hooks':'Hooks','04-script':'Script','05-critic':'Critic','06-art':'Art','07-voice':'Voice','08-motion':'Motion','09-render-qa':'Render / QA','10-package':'Packaging','11-quality-check':'Quality check','12-upload':'Upload','02-voiceover':'Voiceover','03-production':'Production','04-upload':'Upload'});
 const agents=new Set(['Gemini','ChatGPT','Claude','Muse']);
 const states=new Set(['pending','claimed','blocked']);
 const waits=new Set(['Confirm topic after intake','Choose rendering backend','Final approval required','Topic approval required','Storyline approval required']);
@@ -25,9 +25,9 @@ const done=x=>exact(x,['step','agent'])&&step(x.step)&&agent(x.agent)&&x.agent!=
 const next=x=>x===null||exact(x,['step','agent','state','ready'])&&step(x.step)&&agent(x.agent)&&states.has(x.state)&&typeof x.ready==='boolean'&&(!x.ready||x.state==='pending'&&x.agent!==null);
 const owner=x=>x===null||exact(x,['username'])&&typeof x.username==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(x.username);
 export function validNoticeDetails(d,category){
- return exact(d,['schema','run','format','revision','total','completed','stage','next','waiting','owner'])&&d.schema===1&&typeof d.run==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(d.run)&&['short','video','clip'].includes(d.format)&&Number.isSafeInteger(d.revision)&&d.revision>=1&&[7,12].includes(d.total)&&Array.isArray(d.completed)&&d.completed.length<=d.total&&d.completed.every(done)&&new Set(d.completed.map(x=>x.step)).size===d.completed.length&&
+ return exact(d,['schema','run','format','revision','total','completed','stage','next','waiting','owner'])&&d.schema===1&&typeof d.run==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(d.run)&&['short','video','clip'].includes(d.format)&&Number.isSafeInteger(d.revision)&&d.revision>=1&&([7,12].includes(d.total)||d.format==='short'&&d.total===4)&&Array.isArray(d.completed)&&d.completed.length<=d.total&&d.completed.every(done)&&new Set(d.completed.map(x=>x.step)).size===d.completed.length&&
  (d.stage===null||step(d.stage)&&d.completed.some(x=>x.step===d.stage))&&next(d.next)&&(!d.next||!d.completed.some(x=>x.step===d.next.step))&&(d.waiting===null||waits.has(d.waiting))&&owner(d.owner)&&
- (category!=='stage_completed'&&category!=='workflow_complete'||d.stage!==null)&&(category!=='workflow_complete'||d.completed.length===d.total&&d.next===null)&&category!=='test';
+ (category!=='stage_completed'&&category!=='workflow_complete'||d.stage!==null)&&(category!=='workflow_complete'||d.completed.length===d.total&&d.next===null)&&category!=='test'&&(d.total!==4||[...d.completed,...(d.next?[d.next]:[])].every(x=>Object.hasOwn({'01-reference':'ChatGPT','02-voiceover':'Gemini','03-production':'ChatGPT','04-upload':'Claude'},x.step)&&(x.agent===null||x.agent===({'01-reference':'ChatGPT','02-voiceover':'Gemini','03-production':'ChatGPT','04-upload':'Claude'})[x.step])));
 }
 const stepName=id=>id.slice(0,2)+' · '+steps[id];
 const displayName=a=>a??'Unassigned';

@@ -10,6 +10,7 @@ except NameError:
 
 IMPORTANT={"04-script":"Script","05-critic":"Script review","08-motion":"Motion","09-render-qa":"Render and QA","11-quality-check":"Quality check","12-upload":"Upload"}
 STAGES={"01-reference":"Reference / Intake","02-research":"Topic research","03-hooks":"Hooks","04-script":"Script","05-critic":"Script review","06-art":"Art","07-voice":"Voice","08-motion":"Motion","09-render-qa":"Render and QA","10-package":"Packaging","11-quality-check":"Quality check","12-upload":"Upload"}
+SHORT_V7={"01-reference":"Reference intelligence and script","02-voiceover":"Voiceover","03-production":"Production and verified QA","04-upload":"Upload"}
 GATES={"Topic approval required":"topic","Storyline approval required":"storyline","Choose rendering backend":"render","Final approval required":"final"}
 def stamp(v):
     try:
@@ -39,8 +40,11 @@ def plan_updates(events,runs,stages,approved_at):
             if not isinstance(e.get("id"),str) or not e["id"].startswith(prefix):continue
             suffix=e["id"][len(prefix):]
             kind="run_update";status=None;stage=None
-            if suffix in IMPORTANT and e.get("title","").endswith(" completed") and stage_map.get((run,suffix))=="done":
-                status="Completed";stage=IMPORTANT[suffix]
+            short_v7=r.get("version")==7 and r.get("format")=="short"
+            important=SHORT_V7 if short_v7 else IMPORTANT
+            labels=SHORT_V7 if short_v7 else STAGES
+            if suffix in important and e.get("title","").endswith(" completed") and stage_map.get((run,suffix))=="done":
+                status="Completed";stage=important[suffix]
             elif suffix=="handoff" and revision==r["revision"]:
                 # The generated handoff title maps to known labels; never mail
                 # arbitrary notes or artifact references.
@@ -50,8 +54,8 @@ def plan_updates(events,runs,stages,approved_at):
                 if gate and r.get("approval_"+gate)!="approved":
                     kind="owner_review";status="Owner review pending";stage={"topic":"Topic","storyline":"Storyline","render":"Render backend","final":"Final review"}[gate]
                 elif title.endswith(" · blocked"):
-                    blocked=[s for (rid,s),v in stage_map.items() if rid==run and v=="blocked" and s in STAGES]
-                    if len(blocked)==1:status="Blocked";stage=STAGES[blocked[0]]
+                    blocked=[s for (rid,s),v in stage_map.items() if rid==run and v=="blocked" and s in labels]
+                    if len(blocked)==1:status="Blocked";stage=labels[blocked[0]]
             if status and stage:planned.append({"kind":kind,"event_id":e["id"],"context":{"run":run,"topic":topic,"stage":stage,"status":status},"when":e["created"]})
         except (KeyError,ValueError,TypeError):continue
     # Newest actionable owner-review/blocked notices before milestones.
@@ -76,7 +80,7 @@ def scheduled_notifications(*,roster,sender_email,sender_account,approved_at,own
     previously_welcomed={x["recipient"] for x in db("SELECT DISTINCT recipient FROM project_mail_events WHERE kind='welcome' AND status IN ('sent','sending','uncertain') AND recipient IN (SELECT value FROM json_each(?))",
         (json.dumps([x["email"].lower() for x in safe_targets]),))} if safe_targets else set()
     rotations=db("SELECT id,profile,email,updated FROM drive_key_rotations WHERE status='completed' AND updated>=? ORDER BY updated DESC LIMIT 30",(approved_at,)) if safe_targets else []
-    runs=db("""SELECT json_extract(r.value,'$.run') run,json_extract(r.value,'$.topic') topic,json_extract(r.value,'$.revision') revision,
+    runs=db("""SELECT json_extract(r.value,'$.run') run,json_extract(r.value,'$.topic') topic,json_extract(r.value,'$.revision') revision,json_extract(r.value,'$.version') version,json_extract(r.value,'$.format') format,
         json_extract(r.value,'$.approvals.topic') approval_topic,json_extract(r.value,'$.approvals.storyline') approval_storyline,
         json_extract(r.value,'$.approvals.render') approval_render,json_extract(r.value,'$.approvals.final') approval_final,
         l.generation,l.active FROM workspace w,json_each(json_extract(w.payload,'$.runs')) r

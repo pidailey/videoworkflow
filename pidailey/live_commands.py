@@ -2,14 +2,15 @@
 
 from pathlib import Path
 from scripts import workflow as wf
-from . import desk, operations, packets, render
+from . import desk, operations, packets, render, short_runtime
 
 
 def execute_live(a, session, j, cfg, data):
     t = a.task
     if t == "record":
         with session.snapshot(a.run) as run:
-            if run.st("12-upload")["state"] != "done" or not run.gate_approved(run.step("12")):
+            upload = "04-upload" if run.state.get("version") == 7 and run.state.get("format") == "short" else "12-upload"
+            if run.st(upload)["state"] != "done" or not run.gate_approved(run.step(upload)):
                 raise ValueError("Require a completed upload with current final approval")
             data["run"] = a.run
             if run.state.get("creative"):
@@ -62,14 +63,19 @@ def execute_live(a, session, j, cfg, data):
             a.head,
             report=getattr(a, "report", None),
             artifacts=wf.jload(a.artifacts) if getattr(a, "artifacts", None) else [],
+            publication_evidence=getattr(a,"publication_evidence",None),
         )
     if t == "dispatch":
         return operations.dispatch(session, j, cfg, a.run, a.execute)
     if t == "render":
+        verified_short = None
+        output_written = False
 
         def check():
-            with session.snapshot(a.run, "09") as run:
-                s = run.step("09")
+            nonlocal verified_short
+            with session.snapshot(a.run, render_scope=True) as run:
+                short_v7 = short_runtime.is_short_v7(run)
+                s = run.step("03-production" if short_v7 else "09")
                 wf.check_agent(s, getattr(a,"agent",None) if run.manual() else "Muse")
                 if (
                     run.head != a.head
@@ -80,6 +86,16 @@ def execute_live(a, session, j, cfg, data):
                     raise ValueError("requires a current, approved, claimed render")
                 if run.state.get("render_backend", "internal") != cfg.get("backend"):
                     raise ValueError("use the selected backend")
+                if short_v7:
+                    if cfg.get("backend") == "colab":
+                        raise ValueError("Use the owner-run Short v7 Colab notebook with private draft and verified narration/alignment paths.")
+                    if cfg.get("backend") != "internal":
+                        raise ValueError("Unsupported Short v7 renderer")
+                    proof = short_runtime.check_render_plan(run,data,measured=verified_short is None,output_written=output_written,checkout=getattr(session.source,"repo",None))
+                    if verified_short is not None and proof != verified_short:
+                        raise ValueError("Short narration changed during rendering")
+                    verified_short = proof
+                    cfg["short_voice_digest"] = proof["inputs_sha256"]
                 if run.state.get("creative"):
                     cfg["creative"] = run.state["creative"]
                     cfg["art_plan_digest"] = wf.file_sha256(run.dir / "art/plan.json")
@@ -94,7 +110,7 @@ def execute_live(a, session, j, cfg, data):
             with session.snapshot(a.run,"09",all_reports=True) as run:
                 if run.head!=a.head or run.state["revision"]!=a.revision: raise ValueError("stale render plan")
                 return better_colab_mcp.execute(session.source,run,j,cfg,data,check)
-        return render.render(
+        result = render.render(
             data["scenes"],
             j.dir / "renders" / a.run,
             cfg,
@@ -103,12 +119,18 @@ def execute_live(a, session, j, cfg, data):
             data.get("output"),
             data.get("audio"),
         )
+        if verified_short is not None and data.get("output"):
+            from scripts import short_contract
+            output_written=True
+            check()
+            result["short_contract"] = short_contract.validate_final(data["draft_dir"],data["narration_path"],data["output"],data["alignment_path"])
+        return result
     if t == "review":
         with session.snapshot(a.run,review_gate=a.gate) as run:
             return j.review(run,a.gate)
     with session.snapshot(a.run, a.step if t == "preflight" else None) as run:
         if t == "reserve-upload":
-            s = run.step("12")
+            s = run.step("04-upload" if run.state.get("version") == 7 and run.state.get("format") == "short" else "12")
             wf.check_agent(s, a.agent)
             if (not run.modern() or run.head != a.head or run.state["revision"] != a.revision
                     or run.st(s["id"])["state"] != "claimed" or run.blockers(s)

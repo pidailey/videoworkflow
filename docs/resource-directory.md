@@ -93,6 +93,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [orchestrator/BRIDGE.md](../orchestrator/BRIDGE.md)
 - [orchestrator/DRIVE_BROKER.md](../orchestrator/DRIVE_BROKER.md)
 - [orchestrator/INTAKE.md](../orchestrator/INTAKE.md)
+- [orchestrator/SHORT_MASTER.md](../orchestrator/SHORT_MASTER.md) — new Short v7 only
 - [orchestrator/ISSUER.md](../orchestrator/ISSUER.md)
 - [orchestrator/NATIVE_ASSIGNMENT.md](../orchestrator/NATIVE_ASSIGNMENT.md)
 - [orchestrator/README.md](../orchestrator/README.md)
@@ -112,6 +113,10 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [references/render-status-card.html](../references/render-status-card.html)
 
 ## roles
+- [roles/short/01-reference.md](../roles/short/01-reference.md)
+- [roles/short/02-voiceover.md](../roles/short/02-voiceover.md)
+- [roles/short/03-production.md](../roles/short/03-production.md)
+- [roles/short/04-upload.md](../roles/short/04-upload.md)
 - [roles/01-reference.md](../roles/01-reference.md)
 - [roles/02-researcher.md](../roles/02-researcher.md)
 - [roles/03-hook.md](../roles/03-hook.md)
@@ -143,6 +148,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [scripts/studio_tools.py](../scripts/studio_tools.py)
 - [scripts/style_manifest.py](../scripts/style_manifest.py)
 - [scripts/workflow.py](../scripts/workflow.py)
+- [scripts/short_contract.py](../scripts/short_contract.py) — v7 private draft/audio/video contract
 
 ## sdk
 - [sdk/README.md](../sdk/README.md)

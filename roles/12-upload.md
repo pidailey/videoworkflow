@@ -1,5 +1,7 @@
 # 12-upload Uploader (assigned agent)
 
+> Existing v6 native graph only. New Short v7 uses [its master and assigned role](../orchestrator/SHORT_MASTER.md).
+
 The video is the Google Drive link in the render report (09-render-qa); if it does not open, ask the recorded 09-render-qa agent to fix it. The quality check (11) passes it; it does not send a new file. Uploading needs a YouTube connector; downloading does not.
 
 ## Before final approval, show

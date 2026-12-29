@@ -2,7 +2,7 @@
 
 Use this kit for new original Shorts and Videos in the shared cartoon style. Carry forward the ink, face proportions, acting and camera language. Invent the cast, world, props, sound design and sequence for the current idea. A silent greenhouse and a diver finding a luminous shell are **practice scenes**. Neither belongs in a new run.
 
-Start with the live packet, your card and [agent policy](../AGENTS.md). Read your row below and the files it needs. Preserve already approved legacy art. Clips keep their separate workflow. This kit leaves run state and production approvals to the controller.
+Start with the live packet, your card and [agent policy](../AGENTS.md). For new v7 Short use the [master](../orchestrator/SHORT_MASTER.md) and assigned packet; assigned 01 analyzes/pins reference controls and prepares the original brief, 03 renders with verified voice/word timing. Existing v6 Short/Video use the row below and only the files it needs. Preserve already approved legacy art. Clips keep their separate workflow. This kit leaves run state and production approvals to the controller.
 
 ## Save or reuse a reference
 
@@ -10,7 +10,7 @@ Every video study follows [one procedure](presets/README.md) through verified st
 
 ## Handoffs
 
-Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, alignment, motion and QA. Use the existing reports and their final `## Handoff` sections. Do not create extra approval steps. The [workflow graph](../workflow.json) fixes roles and dependencies. Agent selection is owner-confirmed; below labels never confer assignments.
+For new Short v7, the four designated locks and independent QA in the master govern; the following table describes the **v6 graph only**. Keep one stable ID per beat, e.g. `rupture`. Preserve it through review, art, alignment, motion and QA. Use the existing reports and their final `## Handoff` sections. Do not create extra approval steps. The [workflow graph](../workflow.json) fixes roles and dependencies. Agent selection is owner-confirmed; below labels never confer assignments.
 
 | Step | Assignment | Produce for the next agent |
 |---|---|---|
@@ -50,11 +50,13 @@ node codevideo/examples/proof.mjs /tmp/ink-proof
 
 ## Visual research
 
-Use the [Rea Video installation](../references/rea-video.md) through [Codevideo learning](presets/README.md). The command disables VLM, transcription, stem separation, OCR, packaging, moments and survey. It returns a numerical summary and preset IDs. Keep the working media and raw outputs outside Git. Inspect the shortest and longest candidates, the opening, important reveals and the ending against the actual recording. Review lettering, audio and synchronization manually. Record unchecked items. The [reference notes](analysis/README.md) show why cut counts and inferred media labels need review.
+Use the [Rea Video installation](../references/rea-video.md) through [Codevideo learning](presets/README.md). The command disables VLM, transcription, stem separation, OCR, packaging, moments and survey. It returns a numerical summary and preset IDs. This command alone does not perform the full new Short v7 master study: use actual authorized supporting ASR/vocal/OCR/visual analysis and manual inspection where available, mark the actual evidence classes, and disclose unavailable dimensions. Keep the working media and raw outputs outside Git. Inspect the shortest and longest candidates, the opening, important reveals and the ending against the actual recording. Review lettering, audio and synchronization manually. Record unchecked items. The [reference notes](analysis/README.md) show why cut counts and inferred media labels need review.
 
 Put the [verified receipt](presets/README.md#production-handoff) under `## Handoff`. In the exact assigned reference intake report separate **observed at time**, **confidence or gap**, **adaptation for this topic**, and **original layers needed**. Use descriptions, never borrowed imagery, script, distinctive sound or characters. Follow the existing failure and waiver path if the source is unavailable. Remove temporary reference media per the reference policy.
 
 ## Building a new episode
+
+For new Short v7, the assigned 03-production stage owns applicable art, motion and export techniques below after verified narration and actual backend approval. The numerical role split is v6 only.
 
 **06** starts from the structure of [plan.json](examples/plan.json). Use the pair from the packet in `presets` for topic-only intake. Create fresh SVGs in `runs/<run>/art/`. Asset paths are relative to that folder. Use only trusted, self-contained art. Give each layer a normalized pivot, with [0,0] top left and [0.5,1] bottom center. Planes are far, subject, prop, near and fx. List all required layers per beat. Add the composition, action and reaction. Keep filenames simple. Export the thumbnail separately under existing rules. [Worlds](examples/worlds.mjs) shows how to draw new layers with [SVG helpers](assets/layers.mjs).
 
