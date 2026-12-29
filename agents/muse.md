@@ -12,12 +12,12 @@
 
 ## Your setup (only yours)
 Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.
-- For native Clip only, use the exact repository-approved Pidailey AutoClip skill and its private local project. Python 3.12, FFmpeg with libass/libx264, ffprobe and suitable font. Run the skill's `doctor` first; use its `setup` only if required, with approved free dependencies. Follow the selected packet and actual source/rights limits. Share authorized output files privately with intended recipients only.
+- GitHub connector and only the real approved dependencies for your assigned role. Verify actual tool/runtime/access and authorized source/rights locally; no paid fallback or guessed capability. Missing prerequisites: block and report.
 
 ## Assigned role
-The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:
+The current packet supplies exact role, schema/route, skills, inputs and report path. The following registry suggestions are recommendations only, not eligibility restrictions, actual assignments or verified capabilities:
 - Clip v9: `01-autoclip`
 
-- Clip v9 01 only: pin actual source/rights/approved skill evidence and current owner source approval before editing. Produce verified original/authorized 30–50 s vertical output, no generated narration, preserve independent quality/rights review and actual Claude upload gate. Do not publish or claim another chat's production stage.
+- Follow only the actual current assigned stage packet, its role-specific requirements and independent review rules. Agent labels in the registry/master are recommended choices, not locks or proof of capability.
 
 For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.

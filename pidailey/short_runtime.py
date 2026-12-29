@@ -32,7 +32,7 @@ def verify_inputs(run, draft_dir, audio_path, alignment_path, *, measured=True):
     if not is_short_v7(run):
         raise ValueError("The current Short v7 input verifier requires Short v7")
     if not run.short_voice_current():
-        raise ValueError("Independent ChatGPT listening and measured audio verification required before rendering")
+        raise ValueError("Independent assigned-agent listening and measured audio verification required before rendering")
     d = _private(draft_dir, run.root, directory=True)
     audio = _private(audio_path, run.root)
     alignment = _private(alignment_path, run.root)

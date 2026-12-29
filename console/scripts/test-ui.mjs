@@ -28,7 +28,7 @@ assert(html.includes('src="/logo.png"'));assert(html.includes('background:#000')
 assert(html.includes('data-tab="assignments"'));assert(!html.includes('data-tab="live"'));assert(!html.includes('data-tab="agents"'));
 assert(html.includes('data-tab="dashboard" class="active" aria-current="page"'));
 assert(css.includes('.assignment-row'));assert(app.includes('POLL_MS=30000,ERROR_POLL_MS=120000'));assert(!app.includes('createScopedPollScheduler'));assert(!app.includes('ASSIGNMENT_REVIEW_MS'));
-assert(app.includes('function assignmentLayers'));assert(app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
+assert(app.includes('function assignmentLayers'));assert(app.includes('function manualSelector'));assert(!app.includes('function plannedSelector'));assert(!app.includes('id="assignTask"'));assert(!app.includes('id="assignAgent"'));assert(!app.includes('id="reassignButton"'));console.log('PASS: actual-logo OLED gate and layered per-account assignment controls; detailed behavior covered by the production-source assignment suite.');
 
 const statsCode='const providerDirectory='+providerDirectory.toString()+';const createApiMonitorPresentation='+createApiMonitorPresentation.toString()+';'+app.slice(app.indexOf('let infra=null'),app.indexOf('function users(){'));
 const statsContext=vm.createContext({consolePanelVisible:()=>true,accessMode:'owner',data:{role:'full',access:'owner'},canPoll:()=>true,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:x=>String(x),fmt:x=>x,card:(name,body)=>'<h2>'+name+'</h2>'+body,stat:(v,t)=>String(v)+' '+t,pill:(x,t)=>t,fetch(){throw Error('Unexpected test request')}});
@@ -1017,7 +1017,7 @@ assert.equal(dotRules.length,4);assert(dotRules[0].includes('background:#facc15;
 assert.deepEqual(dotRules.slice(1),['.live-dot.good:before{background:#22c55e}','.live-dot.warm:before{background:#facc15}','.live-dot.bad:before{background:#ef4444}']);
 assert(!dotRules.join('').includes('box-shadow:0'));assert(!dotRules.join('').includes('filter:'));
 const semanticColors=new Set(['8db5fa','e4b24f','ef9aaf','ffdf43','f2cc35','a2c5ff','5d7caa','252e3d','f0cb7a','977744','322d23','f2aabc','a66776','34272c','7898c6','b69455','ffe66b','a58843','64cf93','35694a','f08a8a','834949','e8c66a','786338','e96060','14281d','302818','301a1a']);
-const charcoalCSS=dotRules.reduce((remaining,rule)=>remaining.replace(rule,''),css);
+const charcoalCSS=dotRules.reduce((remaining,rule)=>remaining.replace(rule,''),css).replace(/\.run-lifecycle-dialog \.run-reference-mark\{[^}]+\}/g,'');
 for(const [color] of charcoalCSS.matchAll(/#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{4}\b|#[0-9a-f]{3}\b/gi)){
  const h=color.slice(1),n=h.length<=4?1:2;assert(h.slice(0,n)===h.slice(n,n*2)&&h.slice(0,n)===h.slice(n*2,n*3)||semanticColors.has(h),color);
 }

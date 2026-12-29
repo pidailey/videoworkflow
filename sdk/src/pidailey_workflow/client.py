@@ -375,15 +375,15 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                 item = {"id": sid, "state": state}
                 agent = canonical_agent(step.get("agent"))
                 required = fixed[sid]
-                if step.get("required_agent") != required or agent not in (None, "Unassigned", required):
-                    raise ProtocolError("Invalid fixed native assignment.")
+                if step.get("required_agent") != required or agent not in (None, "Unassigned", required) and not (agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external"):
+                    raise ProtocolError("Invalid native assignment.")
                 if not isinstance(step.get("deps"), list) or step["deps"] != list(expected[sid]):
                     raise ProtocolError("Invalid native lock dependencies.")
                 item["required_agent"] = required
                 # Required role is not a recorded assignment.
-                item["agent"] = agent if agent == required else None
+                item["agent"] = agent if agent in MANUAL_AGENTS else None
                 item["deps"] = list(expected[sid])
-                if agent == required and step.get("assignment_mode") == "manual_external":
+                if agent in MANUAL_AGENTS and step.get("assignment_mode") == "manual_external":
                     item["assignment_mode"] = "manual_external"
                 projected.append(item)
             # Only current native graphs are accepted. Include exact version
@@ -481,8 +481,8 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         if assignment_id not in graph(fmt, schema, route):
             raise ValueError("Assignment is not in this run graph")
         fixed = fixed_agents(fmt, schema, route)
-        if agent_id != fixed[assignment_id]:
-            raise ValueError("This native lock has a fixed agent: " + fixed[assignment_id])
+        if agent_id not in ((fixed[assignment_id],) if draft else MANUAL_AGENTS):
+            raise ValueError("Invalid agent choice for this assignment.")
         body = {"assignment_id": assignment_id, "agent_id": agent_id,
                 "expected_plan_revision": expected_plan_revision,
                 "expected_source_revision": expected_source_revision, "confirmed": True}
@@ -512,9 +512,6 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         fmt, route = item["format"], item.get("route")
         if assignment_id not in graph(fmt, schema, route):
             raise ValueError("Assignment is not in this run graph")
-        fixed = fixed_agents(fmt, schema, route)
-        if agent_id not in (None, fixed[assignment_id]):
-            raise ValueError("This native lock has a fixed agent: " + fixed[assignment_id])
         if item.get("revision", 0) > expected_source_revision:
             raise HTTPStatusError(409)
         body = {"assignment_id": assignment_id, "agent_id": agent_id, "confirmed": True,

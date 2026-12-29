@@ -108,3 +108,26 @@ for(const raw of [v7done,f8]){
  assert.notEqual(checked.status,0);
 }
 console.log('PASS approved render gate requires recorded Internal backend in both native projections');
+
+// Actual explicit manual choices unlock role order, not proof or capability gates.
+function alternative(r,id,agent) {
+ const q='Full Access confirmed manual handoff of '+id+' to '+agent+' at revision 1';
+ r.manual_assignments[id]={...rest,agent,mode:'manual_external',owner_quote_sha256:sha(q)};
+ (r.assignment_log ||= []).push({step:id,policy:'manual-external-v5',to:agent,source_revision:1,receipt_sha256:rest.receipt_sha256,at:stamp,quote:q});
+ if(r.steps[id].state==='done') r.steps[id].agent=agent;
+}
+const pendingAlternate=structuredClone(v7);alternative(pendingAlternate,'01-reference','Claude');
+assert.equal(projectRunCreative(pendingAlternate).steps['01-reference'].agent,'Claude');assert.equal(manualAssignment(pendingAlternate,'01-reference').mode,'manual_external');
+const unboundAlternate=structuredClone(pendingAlternate);unboundAlternate.manual_assignments['01-reference']={...rec,agent:'Claude'};assert.throws(()=>projectRunCreative(unboundAlternate),/Invalid creative run projection/);assert.equal(manualAssignment(unboundAlternate,'01-reference'),null);
+const shortAlternate=structuredClone(v7done);alternative(shortAlternate,'03-production','Claude');shortAlternate.short_review.voice.reviewer='Claude';shortAlternate.short_review.qa.reviewer='Owner';
+assert.equal(projectRunCreative(shortAlternate).steps['03-production'].agent,'Claude');
+const duplicateVoice=structuredClone(shortAlternate);alternative(duplicateVoice,'02-voiceover','Claude');assert.throws(()=>projectRunCreative(duplicateVoice),/Invalid creative run projection/);
+const selfQA=structuredClone(shortAlternate);selfQA.short_review.qa.reviewer='Claude';assert.throws(()=>projectRunCreative(selfQA),/Invalid creative run projection/);
+const differentReviewer=structuredClone(shortAlternate);differentReviewer.short_review.voice.reviewer='ChatGPT';assert.throws(()=>projectRunCreative(differentReviewer),/Invalid creative run projection/);
+const longAlternate=structuredClone(f8);alternative(longAlternate,'04-assembly','Muse');longAlternate.format_review.voice.reviewer='Muse';alternative(longAlternate,'05-render','Claude');longAlternate.format_review.qa.reviewer='Owner';
+assert.equal(projectRunCreative(longAlternate).steps['04-assembly'].agent,'Muse');
+const longSelfReview=structuredClone(longAlternate);longSelfReview.format_review.qa.reviewer='Claude';assert.throws(()=>projectRunCreative(longSelfReview),/Invalid creative run projection/);
+const longVoiceDuplicate=structuredClone(longAlternate);alternative(longVoiceDuplicate,'03-voiceover','Muse');assert.throws(()=>projectRunCreative(longVoiceDuplicate),/Invalid creative run projection/);
+const clipAlternate=structuredClone(c9);alternative(clipAlternate,'01-autoclip','Claude');clipAlternate.format_review.qa.reviewer='Owner';
+assert.equal(projectRunCreative(clipAlternate).steps['01-autoclip'].agent,'Claude');const clipSelfQA=structuredClone(clipAlternate);clipSelfQA.format_review.qa.reviewer='Claude';assert.throws(()=>projectRunCreative(clipSelfQA),/Invalid creative run projection/);
+console.log('PASS alternative manual assignments only, actual voice reviewers, independent media QA preserved for current native formats');

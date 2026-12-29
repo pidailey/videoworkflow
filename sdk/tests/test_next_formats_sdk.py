@@ -216,9 +216,10 @@ class FormatsSDK(unittest.TestCase):
             name,fmt,version,route,locks,draft_id=entry
             for sid,agent in locks:
                 wrong=next(x for x in ("ChatGPT","Gemini","Claude","Muse") if x!=agent)
-                client,opener=self.client(Response(workspace()))
-                with self.assertRaises(ValueError):client.assign_live_agent(name,sid,wrong,expected_source_revision=4,expected_source_review="b"*64,confirmed=True)
-                self.assertEqual([r.get_method() for r,_ in opener.calls],["GET"])
+                alternate={"ok":True,"publication":"committed","assignment_id":sid,"canonical_agent":wrong,"source_head":"c"*40,"source_revision":5,"execution_authorized":False}
+                client,opener=self.client(Response(workspace()),Response(alternate))
+                self.assertEqual(client.assign_live_agent(name,sid,wrong,expected_source_revision=4,expected_source_review="b"*64,confirmed=True)["canonical_agent"],wrong)
+                self.assertEqual([r.get_method() for r,_ in opener.calls],["GET","POST"])
                 client,opener=self.client(Response(workspace()))
                 with self.assertRaises(ValueError):client.assign_agent(draft_id,sid,wrong,expected_plan_revision=0,expected_source_revision=0,confirmed=True)
                 self.assertEqual([r.get_method() for r,_ in opener.calls],["GET"])

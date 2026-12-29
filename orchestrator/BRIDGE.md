@@ -42,7 +42,7 @@ an assignment in the shadow queue. Every unassigned layer starts with `agent: nu
 A user must manually select an available agent in their authenticated account,
 and the coordinator must validate that account's persisted selection and
 canonical authorization before execution. Without the trusted signed receipt path described below, this bridge cannot
-supply or infer that selection. In particular, canonical designated agents and assignment-log
+supply or infer that selection. In particular, canonical recommended agents and assignment-log
 receipts are not user choices in a different account. Existing live runs and
 assignments remain untouched. Availability remains `unknown` and capabilities
 unverified; no provider is substituted or automatically leased. A canonical

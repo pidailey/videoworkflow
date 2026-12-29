@@ -119,7 +119,7 @@ try{
  ]}]);
  assert(!/PRIVATE_NATIVE|DO_NOT_COPY|fake/.test(JSON.stringify(currentView)));
  runV9.steps[0].state='skipped';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'required current intake cannot be skipped');
- runV9.steps[0].state='pending';runV9.steps[0].agent='Gemini';assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'wrong fixed role fails closed');
+ runV9.steps[0].state='pending';runV9.steps[0].agent='Gemini';const alternate=await call('/api/workspace','GET',undefined,session);assert.equal(alternate.status,200);assert.equal((await alternate.json()).runs[0].steps[0].agent,'Gemini');delete runV9.steps[0].assignment_mode;assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'nondefault without manual external receipt mode fails closed');runV9.steps[0].assignment_mode='manual_external';
  runV9.steps[0].agent='Muse';runV9.steps[1].deps=[];assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'wrong current dependency fails closed');
  runV9.steps[1].deps=['01-autoclip'];runV9.steps.pop();assert.equal((await call('/api/workspace','GET',undefined,session)).status,503,'missing current stage fails closed');
  env.CONSOLE_SHARED=shared;

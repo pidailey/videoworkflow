@@ -109,7 +109,7 @@ async function prepare(env,source,body,account,repository){
  const pending=choices(body).map(({assignment_id:sid,agent_id:rawAgent})=>{
   const agent=canonicalAgent(rawAgent);
   const step=source.steps.find(x=>x.step_id===sid);
-  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!wfSteps.some(x=>x.id===sid)||s.version>=7&&agent!==null&&fixedStepAgent(s.version,sid,s.route)!==agent)fail(409);
+  if(!step||step.state!=='pending'||s.steps?.[sid]?.state!=='pending'||!Object.hasOwn(s.manual_assignments||{},sid)||!wfSteps.some(x=>x.id===sid))fail(409);
   const old=s.manual_assignments[sid],before=old?.agent??null;
   return {sid,agent,before,unchanged:canonicalAgent(before)===agent&&(agent===null||old?.mode==='manual_external')}
  }).filter(x=>!x.unchanged);
@@ -150,7 +150,7 @@ export async function canonicalManualAssign(env,run,body,auth,fetcher=fetch){
   if(typeof auth?.accountId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(auth.accountId)||typeof auth.recheck!=='function'||!await auth.recheck())fail(403);
   if(!manualAssignmentAvailable(env))fail(503);
   const source=await readLivePlanSource(env.DB,run);
-  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!choices(body).every(c=>source.steps.some(x=>x.step_id===c.assignment_id&&x.state==='pending')&&(source.workflow_version===6||c.agent_id===null||canonicalAgent(c.agent_id)===fixedStepAgent(source.workflow_version,c.assignment_id,source.workflow_route))))fail(409);
+  if(!source||source.source_revision!==body.expected_source_revision||await manualSourceReview(source)!==body.expected_source_review||!choices(body).every(c=>source.steps.some(x=>x.step_id===c.assignment_id&&x.state==='pending')))fail(409);
   const head=source.source_head,prefix='runs/'+run+'/',vars={head,state:head+':'+prefix+'state.json',arts:head+':'+prefix+'artifacts.json',workflow:head+':workflow.json',status:head+':'+prefix+'STATUS.md',runTree:head+':runs/'+run};
   const sourceData=await graph(env,fetcher,'ManualAssignmentSource',SRC_QUERY,vars);
   const prepared=await prepare(env,source,body,auth.accountId,sourceData.repository);

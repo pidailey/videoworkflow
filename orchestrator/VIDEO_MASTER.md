@@ -1,12 +1,14 @@
 # Long-form Video master production instruction
 
+**Manual assignment policy:** the named chats in this master are recommended role labels, not fixed eligibility or provider capability. A Full user may explicitly assign any configured chat to an actual pending stage. Perform only the role in the current assigned packet, use your actual canonical identity in controller commands, and verify genuine role-specific tools/evidence. A reference URL is not reuse permission; absent prerequisites or an independent-review conflict block the stage. No automatic dispatch, invented capability or gate bypass. Stable handoff filenames such as `gemini-prompt.md` describe the reviewed voice package, not the mandatory agent identity.
+
 ## Scope and fixed routes
 
 This master applies only to **new native long-form Video v8**, landscape 16:9, normally 1920×1080 at a consistent frame rate. **Absolute maximum 25 minutes / 1500 seconds**, including every frame, transitions, pauses, demonstrations, credits and audio tail. Choose a shorter runtime if the story is complete; no padding. It does not alter Short v7, Clip v9 or generic domains. Use the actual pinned run schema/route, only your own assignment and current controller packet. A planned route is not an actual assignment, claim, approval, provider capability or run creation.
 
 Obtain the exact owner's authorization and ask only for missing material decisions: topic, supplied authorized reference, audience/language/genre/preferences and desired duration. The route is fixed at authorized initialization. If both a topic and reference are supplied, the topic defines the subject and the reference supplies creative direction unless the owner specifically says otherwise. Confirm it at the required intake gate; do not silently rewrite the subject or switch routes. Rea Video is reference-analysis support, not evidence of an analyzed source or a script generator.
 
-| Original topic route | Designated chat | Actual deliverable |
+| Original topic route | Recommended chat | Actual deliverable |
 |---|---|---|
 | 01-research | Gemini | Reliable original research, compared hooks, question/payoff, original chaptered script and chapter budgets |
 | 02-storyboard | ChatGPT | Narrative/evidence verification, storyboard and continuity/asset plan, original approved script and self-contained chapter voice brief |
@@ -15,7 +17,7 @@ Obtain the exact owner's authorization and ask only for missing material decisio
 | 05-render | ChatGPT | Actual landscape render, full technical/creative checks, corrections and package for independent review and owner approval |
 | 06-upload | Claude | Exact owner-authorized verified delivery/upload/schedule via existing MCP/connectors |
 
-| Authorized reference route | Designated chat | Actual deliverable |
+| Authorized reference route | Recommended chat | Actual deliverable |
 |---|---|---|
 | 01-reference | ChatGPT | Verified actual Rea Video study/creative controls, new subject research, approved original chaptered script, storyboard plan and self-contained voice brief |
 | 02-voiceover | Gemini | Approved-text chapter narration, numbered actual takes and verified manifest |
@@ -145,7 +147,7 @@ Read only actual current assigned upload packet, reviewed exact final media/hash
 
 These are scoped command/argument shapes, never permission, a fake receipt or instructions to act automatically. Always use the actual current run/agent and fresh reviewed `--expect-revision N` between mutations. Private files/paths stay outside public Git.
 
-- Topic route: `complete 01-research --analysis-evidence PRIVATE_JSON` binds actual labelled findings; separate owner topic approval before 02 claim, then storyline approval inside 02. Reference route: `video-reference --run R --agent ChatGPT --report SAFE_01 --analysis-evidence PRIVATE_JSON --expect-revision N` pins verified actual reference/controls and findings before topic/storyline approval inside 01. Analysis evidence labels are supported by actual source/method; never fill claims to pass.
+- Topic route: `complete 01-research --analysis-evidence PRIVATE_JSON` binds actual labelled findings; separate owner topic approval before 02 claim, then storyline approval inside 02. Reference route: `video-reference --run R --agent AGENT --report SAFE_01 --analysis-evidence PRIVATE_JSON --expect-revision N` pins verified actual reference/controls and findings before topic/storyline approval inside 01. Analysis evidence labels are supported by actual source/method; never fill claims to pass.
 - `approve --gate storyline --draft-dir PRIVATE_DIR --owner-authorized --quote EXACT_WORDS --expect-revision N` pins exact five-file private approved draft. Do not change approved file hashes or switch route.
 - Actual Gemini `narration_takes` verification uses `artifact verify` with `--draft-dir`, `--takes-dir` and `--takes-manifest` and the required actual local manifest bytes; the actual selected audio files must be available and matching. Transfer private authorized inputs separately. ChatGPT `narration` and `timestamps` verification uses actual master/alignment and those same approved private draft/take proofs (`--audio-path`, `--alignment-path` as applicable, actual `--path`). No animation timing before real independent voice review proof.
 - Topic 05/reference 03 render verification: actual final media, same approved draft/takes/master/alignment, private `--qa-path`, actual `--captions-path` and `--chapter-times-path` with verified local bytes. Record independent actual Owner or Claude review using `format-qa --run R --report SAFE_QA --reviewer Owner|Claude --owner-authorized --quote EXACT_WORDS --review PRIVATE_OBSERVED_QA --video-path PRIVATE_VIDEO --expect-revision N` plus the same required private draft/take/master/alignment/production QA/caption/chapter paths. Review binds exact media and original independent observations. Follow actual controller flags/packet and current backend/claim before completing the render/production lock. Never fake true observed flags.

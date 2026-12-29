@@ -30,18 +30,13 @@ assert.equal(exec("isDraftRun('draft-short')"),true);assert.equal(exec("isDraftR
 for(const wrong of [0,-1,1.5,'42','draft',undefined]){run.revision=wrong;assert.equal(exec("planMatches(assignmentModel(),{source_revision:42,source_head:'a'.repeat(40),source_review:'c'.repeat(64)})"),false)}
 run.revision=42;
 console.log('Standalone current DAG only: valid explicit dependencies, old snapshots not offered, reserved retired drafts, and non-integer source revisions locked');
-// Current private draft choices only; fail closed on retired names.
-ctx.data.workspace.runs=[];exec("clearAssignmentPlan();assignmentRunId='draft-current-short'");
-assert.equal(exec('assignmentModel().run.run'),'draft-current-short-v7');
-assert.deepEqual(Array.from(exec('draftFormats')),['short-v7','video-v8-topic','video-v8-reference','clip-v9']);
-assert(!exec('assignments()').includes('Legacy'));
-const draftFixture={...fixture,run_id:'draft-current-short-v7',source_revision:0,layers:fixture.layers.map(l=>({...l,assignments:l.assignments.map(a=>({...a,state:'pending',canonical_agent:null,planned_agent:null,effective_agent:null}))}))};
-let creates=0;ctx.fetch=async(path,opts)=>{if(opts?.method==='POST'){creates++;return{ok:true,json:async()=>draftFixture}}return{ok:false,status:404}};
-await exec('refreshAssignmentPlan()');write=false;await exec('createDraftPlan()');assert.equal(creates,0);write=true;await exec('createDraftPlan()');assert.equal(creates,1);
-assert.equal(exec('assignmentModel().layers.length'),4);identity(exec('assignments()'),'02-voiceover','Unassigned');
-read=false;assert(!exec('currentPlan(assignmentModel())'));read=true;
-console.log('Current draft only: explicit Full creation, retired draft removed, no inferred assignments');
-
+// No real runs means no plan requests or creation affordance.
+ctx.data.workspace.runs=[{...run,run:'draft-current-short-v7'}];exec("clearAssignmentPlan();assignmentRunId='draft-current-short-v7'");
+assert.equal(exec('assignmentModel().run'),null);assert.equal(exec('assignmentModel().runs.length'),0);
+assert.match(exec('assignments()'),/No runs available/);assert.doesNotMatch(exec('assignments()'),/draft|Refresh GitHub review/i);
+let reads=0;ctx.fetch=async()=>{reads++;throw Error('unexpected assignment request')};await exec('refreshAssignmentPlan()');assert.equal(reads,0);
+assert(!app.includes('/api/assignment-blueprint'));assert(!app.includes('createDraftPlan'));
+console.log('PASS: reserved draft identities excluded, empty real-run picker inert');
 // Live assignment picks are local, one fetched review and one POST for all changes.
 const token='c'.repeat(64),head='d'.repeat(40),names=['Gemini','ChatGPT','Claude','Muse'];
 let canonical={...structuredClone(fixture),run_id:'sample',plan_revision:10,source_revision:42,source_head:head,source_review:token,manual_available:true};
@@ -72,7 +67,7 @@ conflict=false;await exec('manualRefreshAssignmentPlan()');await commit();assert
 await open('02-voiceover');choose('02-voiceover','');badReply=true;await commit();assert.equal(posts.length,4);assert(exec('assignments()').includes('GitHub commit not confirmed'));badReply=false;await exec('manualRefreshAssignmentPlan()');assert.equal(exec('manualDraft.size'),0);
 write=false;await open('03-production');await commit();assert.equal(posts.length,4);write=true;
 exec("clearAssignmentPlan(); assignmentRunId='sample'");let release;oldRead=new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>structuredClone(canonical)})});const pending=open('03-production');
-choose('03-production','Claude','');assert.equal(exec('manualDraft.size'),0);choose('03-production','ChatGPT','');assert.equal(exec('manualDraft.size'),1);await commit();assert.equal(posts.length,4);release();await pending;assert.equal(exec('manualDraft.get("03-production")'),'ChatGPT');
+choose('03-production','Claude','');assert.equal(exec('manualDraft.size'),1);choose('03-production','ChatGPT','');assert.equal(exec('manualDraft.size'),1);await commit();assert.equal(posts.length,4);release();await pending;assert.equal(exec('manualDraft.get("03-production")'),'ChatGPT');
 console.log('Fixed-role live batch: exact revision, clear/assign, no-op, conflict and uncertainty, Read-only, delayed choice');
 
 // New Short uses the explicit four-stage v7 graph and server-recorded assignment.
@@ -88,32 +83,30 @@ assert.equal(exec('assignmentModel().layers.length'),4);
 assert(exec('assignments()').includes('Production & QA'));
 assert(exec('assignments()').includes('Unassigned'));
 assert.equal(exec('liveManual(assignmentModel())'),true);
-assert.deepEqual(Array.from(exec("manualCandidates({step_id:'02-voiceover',eligible_agents:[{agent_id:'Claude'},{agent_id:'Gemini'}]})")),['Gemini']);
-assert.deepEqual(Array.from(exec("manualCandidates({step_id:'04-upload',eligible_agents:[{agent_id:'ChatGPT'},{agent_id:'Claude'}]})")),['Claude']);
+assert.deepEqual(Array.from(exec("manualCandidates({step_id:'02-voiceover',eligible_agents:[{agent_id:'Claude',selectable:true},{agent_id:'Gemini',selectable:true},{agent_id:'Muse',selectable:true},{agent_id:'ChatGPT',selectable:true}]})")),['Claude','Gemini','Muse','ChatGPT']);
+assert.deepEqual(Array.from(exec("manualCandidates({step_id:'04-upload',eligible_agents:[{agent_id:'ChatGPT',selectable:false},{agent_id:'Claude',selectable:true}]})")),['Claude']);
 v7.view.steps[3].deps=['01-reference'];assert.equal(exec('assignmentModel().valid'),false);
 v7.view.steps[3].deps=['03-production'];exec("assignmentRunId='sample'");assert.equal(exec('assignmentModel().run.version'),7);
 console.log('PASS: v7 Short four real stage IDs, fixed eligible role and invalid graph fail closed; v6 not selectable');
-ctx.data.workspace.runs=[];exec("clearAssignmentPlan();assignmentRunId='draft-current-short-v7'");
-const newDraft={...draftFixture,run_id:'draft-current-short-v7',workflow_version:7,layers:v7.view.steps.map((x,i)=>({layer_id:'L'+i,assignments:[{...draftFixture.layers[0].assignments[0],assignment_id:x.id,step_id:x.id,deps:x.deps,required_agent:['ChatGPT','Gemini','ChatGPT','Claude'][i],eligible_agents:[{agent_id:['ChatGPT','Gemini','ChatGPT','Claude'][i],availability:'verified',capability_status:'verified',selectable:true}]}]}))};
-ctx.fetch=async()=>({ok:true,json:async()=>newDraft});
-await exec('refreshAssignmentPlan()');assert.equal(exec('assignmentModel().layers.length'),4);
-assert(exec('assignments()').includes('Short draft'));
-assert.deepEqual(Array.from(exec("selectablePlanAgents(planRow(assignmentModel(),{id:'02-voiceover'})).map(a=>a.agent_id)")),['Gemini']);
-console.log('PASS: distinct current Short v7 private draft, exact graph and only eligible fixed agent');
-
 for(const variant of [
  ['video-v8-topic',8,'video','topic',['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'],['Gemini','ChatGPT','Gemini','ChatGPT','ChatGPT','Claude']],
  ['video-v8-reference',8,'video','reference',['01-reference','02-voiceover','03-production','04-upload'],['ChatGPT','Gemini','ChatGPT','Claude']],
  ['clip-v9',9,'clip',null,['01-autoclip','02-upload'],['Muse','Claude']]
 ]){
- const [draft,version,format,route,ids,agents]=variant;
- ctx.data.workspace.runs=[];exec("clearAssignmentPlan();assignmentRunId='draft-current-"+draft+"'");
- const plan={...newDraft,run_id:'draft-current-'+draft,workflow_version:version,...(route?{workflow_route:route}:{}),layers:ids.map((id,i)=>({layer_id:'L'+i,assignments:[{...newDraft.layers[0].assignments[0],assignment_id:id,step_id:id,deps:i?[ids[i-1]]:[],required_agent:agents[i],eligible_agents:[{agent_id:agents[i],availability:'verified',capability_status:'verified',selectable:true}]}]}))};
- let createCalls=0;ctx.fetch=async(path,opts)=>{if(opts?.method==='POST'){assert.equal(path,'/api/assignment-blueprint?format=current-'+draft);createCalls++;return {ok:true,json:async()=>plan}}return {ok:false,status:404}};
- await exec('refreshAssignmentPlan()');await exec('createDraftPlan()');assert.equal(createCalls,1);
- assert.equal(exec('assignmentModel().layers.length'),ids.length);
- const model=exec('assignmentModel()');assert.equal(model.run.version,version);assert.equal(model.run.route??null,route);
- assert.deepEqual(Array.from(exec("selectablePlanAgents(planRow(assignmentModel(),{id:"+JSON.stringify(ids[0])+"})).map(a=>a.agent_id)")),[agents[0]]);
- if(route){ctx.wrong={...plan,workflow_route:route==='topic'?'reference':'topic'};assert.equal(exec('planMatches(assignmentModel(),wrong)'),false)}
+ const [formatId,version,format,route,ids,agents]=variant;
+ const named={run:'real-'+formatId,version,format,route,revision:6,view:{done:0,total:ids.length,steps:ids.map((id,i)=>row(id,id,'Unassigned','pending',i?[ids[i-1]]:[]))}};
+ ctx.data.workspace.runs=[named,{...named,run:'draft-current-'+formatId}];exec("clearAssignmentPlan();assignmentRunId='draft-current-"+formatId+"'");
+ const model=exec('assignmentModel()');assert.equal(model.run.run,named.run);assert.equal(model.layers.length,ids.length);assert.equal(model.run.version,version);assert.equal(model.run.route??null,route);assert.equal(model.runs.length,1);
 }
-console.log('PASS: Long topic/reference and Clip v9 exact draft identities, graph, fixed eligible roles and route mismatch');
+console.log('PASS: Long topic/reference and Clip v9 actual-run picker, graph, no draft options');
+
+// Canonical choices may differ from recommendations, and the independence warning is advisory.
+ctx.data.workspace.runs=[run];exec("clearAssignmentPlan();assignmentRunId='sample'");
+const selectable=names.map(agent_id=>({agent_id,availability:'verified',capability_status:'verified',selectable:true}));
+canonical.layers.forEach(l=>l.assignments.forEach(a=>{a.eligible_agents=structuredClone(selectable)}));ctx.fetch=fetchLive;
+await open('02-voiceover');assert.deepEqual(Array.from(exec("manualCandidates(manualReviewRow(assignmentModel(),{id:'02-voiceover'}))")),names);
+choose('02-voiceover','Muse');await open('03-production');choose('03-production','Muse');
+assert.match(exec('assignments()'),/Recommended: Gemini/);assert.match(exec('independentVoiceWarning(assignmentModel())'),/different reviewer/);
+assert.equal(exec('batchChanges(assignmentModel()).length'),2);
+choose('03-production','Claude');assert.equal(exec('independentVoiceWarning(assignmentModel())'),'');
+console.log('PASS: four configurable native agents, separate recommendation, independent review warning without bypassing commit checks');

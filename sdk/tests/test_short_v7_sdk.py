@@ -76,6 +76,25 @@ class ShortV7SDK(unittest.TestCase):
         self.assertTrue(all(r["assignment_mode"] == "manual_external" for r in rows))
         self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET"] * 3)
 
+    def test_live_manual_alternative_and_plan_preserve_recommendation(self):
+        data = workspace(assigned=True)
+        data["runs"][0]["steps"][0]["agent"] = "Claude"
+        client, _ = self.client(Response(data))
+        first = client.workspace()["runs"][0]["steps"][0]
+        self.assertEqual(first["agent"], "Claude")
+        self.assertEqual(first["required_agent"], "ChatGPT")
+        self.assertEqual(first["assignment_mode"], "manual_external")
+        p = v7plan()
+        row = p["layers"][0]["assignments"][0]
+        row.update(effective_agent="Claude", canonical_agent="Claude")
+        row["eligible_agents"].extend({"agent_id": agent, "availability": "unknown",
+            "capability_status": "unknown", "selectable": True} for agent in ("Claude", "Gemini", "Muse"))
+        client, _ = self.client(Response(data), Response(p))
+        first = client.assignment_plan("short-v7")["layers"][0]["assignments"][0]
+        self.assertEqual(first["effective_agent"], "Claude")
+        self.assertEqual(first["required_agent"], "ChatGPT")
+        self.assertEqual(len(first["eligible_agents"]), 4)
+
     def test_corrupt_or_mislabeled_graph_rejected_instead_of_reinterpreted(self):
         mutations = [
             lambda r: r.update(version=6),
@@ -110,10 +129,10 @@ class ShortV7SDK(unittest.TestCase):
             lambda p: p["layers"].pop(),
             lambda p: p["layers"][1]["assignments"][0].update(deps=[]),
             lambda p: p["layers"][0]["assignments"][0].update(required_agent="Gemini"),
-            lambda p: p["layers"][0]["assignments"][0].update(canonical_agent="Gemini"),
-            lambda p: p["layers"][0]["assignments"][0].update(effective_agent="Gemini"),
-            lambda p: p["layers"][0]["assignments"][0].update(planned_agent="Gemini"),
-            lambda p: p["layers"][0]["assignments"][0]["eligible_agents"][0].update(agent_id="Claude"),
+            lambda p: p["layers"][0]["assignments"][0].update(canonical_agent="NotOwner"),
+            lambda p: p["layers"][0]["assignments"][0].update(effective_agent="NotOwner"),
+            lambda p: p["layers"][0]["assignments"][0].update(planned_agent="NotOwner"),
+            lambda p: p["layers"][0]["assignments"][0]["eligible_agents"][0].update(agent_id="NotOwner"),
             lambda p: p["layers"][0]["assignments"][0]["eligible_agents"][0].update(selectable=True),
         ):
             bad = v7plan(full=False)
@@ -127,12 +146,12 @@ class ShortV7SDK(unittest.TestCase):
             client.assignment_plan("short-v7")
 
     def test_assignment_mutations_never_contact_write_endpoint_for_wrong_lock(self):
-        for sid, agent in (("02-research", "Gemini"), ("01-reference", "Gemini"), ("04-upload", "ChatGPT")):
+        for sid, agent in (("02-research", "Gemini"), ("01-reference", "NotOwner"), ("04-upload", "NotOwner")):
             client, opener = self.client(Response(workspace()))
             with self.assertRaises(ValueError):
                 client.assign_live_agent("short-v7", sid, agent, expected_source_revision=4,
                                          expected_source_review="b" * 64, confirmed=True)
-            self.assertEqual([r.get_method() for r, _ in opener.calls], [] if sid=="02-research" else ["GET"])
+            self.assertEqual([r.get_method() for r, _ in opener.calls], [])
             client, opener = self.client(Response(workspace()))
             with self.assertRaises(ValueError):
                 client.assign_agent("short-v7", sid, agent, expected_plan_revision=0,

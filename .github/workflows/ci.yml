@@ -144,6 +144,11 @@ jobs:
       - name: Universal Portal workspace UI
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
         run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-universal-portal.mjs
+      - name: Compact run intake and Video supplemental UI
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        run: |
+          node console/scripts/test-run-lifecycle-intake-ui.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-video-supplement-layout.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal-ui.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","console_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-run-creators-read.mjs

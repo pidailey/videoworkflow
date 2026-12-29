@@ -300,11 +300,11 @@ def review_short(run,out):
         review["draft"]={**d,"files":{k:d["files"][k] for k in files}}
     if "voice" in q:
         v=q["voice"]
-        if not exact_keys(v,("audio_sha256","alignment_sha256","report_sha256","reviewer","revision","at")) or not all(nz(v[k]) for k in ("audio_sha256","alignment_sha256","report_sha256")) or v["reviewer"]!="ChatGPT" or not valid_int(v["revision"],1) or v["revision"]>=run["revision"] or not valid_stamp(v["at"]): creative_error()
+        if not exact_keys(v,("audio_sha256","alignment_sha256","report_sha256","reviewer","revision","at")) or not all(nz(v[k]) for k in ("audio_sha256","alignment_sha256","report_sha256")) or v["reviewer"] not in ("ChatGPT","Gemini","Claude","Muse") or v["reviewer"]!=out["steps"]["03-production"].get("agent") or v["reviewer"]==out["steps"]["02-voiceover"].get("agent") or not valid_int(v["revision"],1) or v["revision"]>=run["revision"] or not valid_stamp(v["at"]): creative_error()
         review["voice"]={**v}
     if "qa" in q:
         a=q["qa"]; fields=["report_sha256","scope_sha256","quote_sha256","reviewer","at","revision"]
-        if not exact_keys(a,fields) or not nz(a["report_sha256"]) or not nz(a["scope_sha256"]) or not nz(a["quote_sha256"]) or a["reviewer"] not in ("Owner","Claude") or not valid_stamp(a["at"]) or not valid_int(a["revision"],1) or a["revision"]>=run["revision"]: creative_error()
+        if not exact_keys(a,fields) or not nz(a["report_sha256"]) or not nz(a["scope_sha256"]) or not nz(a["quote_sha256"]) or a["reviewer"] not in ("Owner","Claude") or a["reviewer"]==out["steps"]["03-production"].get("agent") or not valid_stamp(a["at"]) or not valid_int(a["revision"],1) or a["revision"]>=run["revision"]: creative_error()
         review["qa"]={k:a[k] for k in fields}
     if out["steps"]["01-reference"]["state"]=="done" and review.get("reference",{}).get("report_sha256")!=out["steps"]["01-reference"].get("report_sha256"): creative_error()
     started=lambda sid: out["steps"][sid]["state"] in ("claimed","done")
@@ -340,11 +340,11 @@ def review_format(run,out):
         review["draft"]={**d,"files":{k:d["files"][k] for k in files}}
     if "voice" in q:
         a=q["voice"];fields=("audio_sha256","alignment_sha256","takes_manifest_sha256","draft_sha256","proof_sha256","reviewer","revision","at")
-        if not exact_keys(a,fields) or not all(nz(a[k]) for k in fields[:5]) or a["reviewer"]!="ChatGPT" or not valid_int(a["revision"],1) or a["revision"]>=run["revision"] or not valid_stamp(a["at"]): creative_error()
+        if not exact_keys(a,fields) or not all(nz(a[k]) for k in fields[:5]) or a["reviewer"] not in ("ChatGPT","Gemini","Claude","Muse") or a["reviewer"]!=out["steps"]["04-assembly" if run.get("route")=="topic" else "03-production"].get("agent") or a["reviewer"]==out["steps"]["03-voiceover" if run.get("route")=="topic" else "02-voiceover"].get("agent") or not valid_int(a["revision"],1) or a["revision"]>=run["revision"] or not valid_stamp(a["at"]): creative_error()
         review["voice"]={k:a[k] for k in fields}
     if "qa" in q:
         a=q["qa"];fields=("report_sha256","private_review_sha256","scope_sha256","quote_sha256","reviewer","revision","at")
-        if not exact_keys(a,fields) or not all(nz(a[k]) for k in fields[:4]) or a["reviewer"] not in ("Owner","Claude") or not valid_int(a["revision"],1) or a["revision"]>=run["revision"] or not valid_stamp(a["at"]): creative_error()
+        if not exact_keys(a,fields) or not all(nz(a[k]) for k in fields[:4]) or a["reviewer"] not in ("Owner","Claude") or a["reviewer"]==out["steps"]["01-autoclip" if run["version"]==9 else "05-render" if run.get("route")=="topic" else "03-production"].get("agent") or not valid_int(a["revision"],1) or a["revision"]>=run["revision"] or not valid_stamp(a["at"]): creative_error()
         review["qa"]={k:a[k] for k in fields}
     if run["version"]==9:
         if (done(first) or started("02-upload")) and ("source" not in review or out["approvals"].get("topic")!="approved" or not out["intake"]["topic_confirmed"]): creative_error()
@@ -405,7 +405,7 @@ def project_current(run):
             external = isinstance(a,dict) and a.get("mode") == "manual_external"
             fields = MANUAL_RECORD if external else CAPABILITY_RECORD
             digests = ("input_digest","receipt_sha256","owner_quote_sha256") + (() if external else ("capability_digest",))
-            if (not exact_keys(a,fields) or not isinstance(a["agent"],str) or a["agent"] not in AGENTS or run["version"]>=7 and fixed_agent(run["version"],sid,run.get("route"))!=a["agent"] or not valid_hex(a["source_head"],40)
+            if (not exact_keys(a,fields) or not isinstance(a["agent"],str) or a["agent"] not in AGENTS or run["version"]>=7 and not external and fixed_agent(run["version"],sid,run.get("route"))!=a["agent"] or external and a["agent"] not in ("ChatGPT","Gemini","Claude","Muse") or not valid_hex(a["source_head"],40)
                 or not all(valid_hex(a[k],64) for k in digests)
                 or not valid_int(a["source_revision"],1) or a["source_revision"]>run["revision"] or not valid_int(a["selection_revision"],1)
                 or not valid_int(a["iat"]) or not valid_int(a["exp"]) or not 0<a["exp"]-a["iat"]<=300 or not valid_stamp(a["at"])):

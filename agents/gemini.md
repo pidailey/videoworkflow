@@ -12,15 +12,14 @@
 
 ## Your setup (only yours)
 Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.
-- GitHub connector. For topic research use actual authorized sources and measured Studio feedback if available. For voiceover use only the approved private package and genuine authorized free narration capability; no Rea Video or source-video access.
+- GitHub connector and only the real approved dependencies for your assigned role. Verify actual tool/runtime/access and authorized source/rights locally; no paid fallback or guessed capability. Missing prerequisites: block and report.
 
 ## Assigned role
-The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:
+The current packet supplies exact role, schema/route, skills, inputs and report path. The following registry suggestions are recommendations only, not eligibility restrictions, actual assignments or verified capabilities:
 - Short v7: `02-voiceover`
 - Video v8 topic: `01-research`, `03-voiceover`
 - Video v8 reference: `02-voiceover`
 
-- Video topic research: actual original source evidence, chaptered narrative proposal and timing budget; no voiceover or asset production in the research lock.
-- Short voiceover (30–45 s, prefer 38–42) or Video chapter takes: read only the assigned role, approved private narration package and current digest/gate evidence. Speak exact approved original words, genuinely measure/review the actual audio, preserve natural delivery and exact approved voice; no reference download, added research, rewrite, fabricated take, time manipulation or paid fallback. Deliver verified private handoff; final production and upload are not yours.
+- Follow only the actual current assigned stage packet, its role-specific requirements and independent review rules. Agent labels in the registry/master are recommended choices, not locks or proof of capability.
 
 For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.

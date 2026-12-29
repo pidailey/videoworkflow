@@ -622,6 +622,20 @@ html{overflow-x:clip}
 
 #workflow-shell .top .framework-heading{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px;letter-spacing:.02em}
 
+/* Handoffs use bounded event cards and touch-sized controls. */
+#workflow-shell .console-handoff-panel{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#workflow-shell .console-handoff-note{font-size:12px;line-height:1.5;margin:0 0 10px}
+#workflow-shell .console-handoff-events{display:grid;gap:8px;min-width:0}
+#workflow-shell .console-handoff-event{display:grid;gap:5px;border:1px solid var(--line);border-radius:9px;padding:12px;min-width:0}
+#workflow-shell .console-handoff-heading{display:flex;justify-content:space-between;align-items:baseline;gap:6px 12px;flex-wrap:wrap;min-width:0}
+#workflow-shell .console-handoff-heading>strong{font-size:14px;font-weight:650;min-width:0;line-height:1.4}
+#workflow-shell .console-handoff-heading .small,#workflow-shell .console-handoff-event .source{font-size:12px}
+#workflow-shell .console-handoff-event>p{font-size:13px;line-height:1.5;margin:0}
+#workflow-shell .console-handoff-actions{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0;min-width:0}
+#workflow-shell .console-handoff-actions>button{min-height:44px;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:420px){#workflow-shell .console-handoff-panel{padding:12px}#workflow-shell .console-handoff-actions>button{flex:1 1 130px}}
+@media(prefers-reduced-motion:reduce){#workflow-shell .console-handoff-panel *{scroll-behavior:auto;transition:none}}
+
 /* Selected list buttons retain the inspector affordance; all row styling is shared. */
 #workflow-shell .flowlist button.activity-layout-row{width:100%;min-height:50px;text-align:left;cursor:pointer}
 #workflow-shell .flowlist button.activity-layout-row.selected{background:#383838;border-color:#525252}

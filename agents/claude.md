@@ -12,16 +12,15 @@
 
 ## Your setup (only yours)
 Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.
-- GitHub connector. For publication, verify actual authorized channel/upload capability; if unavailable, block and provide the exact verified package privately to the owner for manual action. For a separately requested independent review, use the actual approved media and required review evidence.
+- GitHub connector and only the real approved dependencies for your assigned role. Verify actual tool/runtime/access and authorized source/rights locally; no paid fallback or guessed capability. Missing prerequisites: block and report.
 
 ## Assigned role
-The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:
+The current packet supplies exact role, schema/route, skills, inputs and report path. The following registry suggestions are recommendations only, not eligibility restrictions, actual assignments or verified capabilities:
 - Short v7: `04-upload`
 - Video v8 topic: `06-upload`
 - Video v8 reference: `04-upload`
 - Clip v9: `02-upload`
 
-- Verify actual independent QA, current approved media bytes, channel and exact final owner upload/schedule authorization. Perform only the assigned publication once, verify real connector readback, keep private receipt/raw identifiers outside Git. Reconcile ambiguous outcomes before any retry. No editing, generation or another chat's production claim.
-- Independent audiovisual review only when separately selected by the owner; it is not an upload, another production claim or a fabricated QA pass.
+- Follow only the actual current assigned stage packet, its role-specific requirements and independent review rules. Agent labels in the registry/master are recommended choices, not locks or proof of capability.
 
 For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.

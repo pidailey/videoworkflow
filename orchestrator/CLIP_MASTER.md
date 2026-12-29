@@ -1,13 +1,15 @@
 # Clip master production instruction
 
+**Manual assignment policy:** the named chats in this master are recommended role labels, not fixed eligibility or provider capability. A Full user may explicitly assign any configured chat to an actual pending stage. Perform only the role in the current assigned packet, use your actual canonical identity in controller commands, and verify genuine role-specific tools/evidence. A reference URL is not reuse permission; absent prerequisites or an independent-review conflict block the stage. No automatic dispatch, invented capability or gate bypass. Stable handoff filenames such as `gemini-prompt.md` describe the reviewed voice package, not the mandatory agent identity.
+
 This master applies only to **new native Clip v9**. Short v7 and long-form Video v8 (both routes) are unchanged. A Clip uses authorized existing footage, not original animated Short production. Finished output is **Shorts format vertical 9:16, 1080×1920, actual 30–50 seconds**, normally H.264/AAC MP4 at 30 fps. No generated narration, reference-style imitation, automatic publishing or unexpected paid dependency.
 
-| Lock | Designated chat | Verified deliverable |
+| Lock | Recommended chat | Verified deliverable |
 |---|---|---|
 | 01-autoclip | Muse | Entire rights-authorized Pidailey AutoClip workflow: actual researched/selected footage, verified ranges/edit, relevant original context/credit, captions, actual reviewed vertical 30–50-second result and package |
 | 02-upload | Claude | Only actual owner-authorized verified delivery/upload/schedule after current independent review and explicit final approval |
 
-These are designated human-supervised locks, not defaults or automatic dispatch. Every actual assignment begins Unassigned; owner confirms each designated stage. Muse owns the complete Clip production result, Claude only final authorized delivery/publication. Retain exact owner authorization, schema/revision, source rights gate, actual evidence, independent QA and final gate. Do not alter an existing run or start one merely because this document exists.
+These are recommended assignments, not automatic dispatch. Every actual assignment begins Unassigned; a human explicitly confirms the selected agent for each pending stage. The assigned production agent owns the complete Clip result; the assigned delivery agent handles only final authorized delivery/publication. Retain exact owner authorization, schema/revision, source rights gate, actual evidence, independent QA and final gate. Do not alter an existing run or start one merely because this document exists.
 
 ## Muse — actual Pidailey AutoClip production
 
@@ -52,7 +54,7 @@ Execute actual intended owner-authorized delivery/upload/schedule once. Verify a
 
 Every mutation uses exact current assigned run/agent and `--expect-revision N`; these are scoped command shapes, not approval or proof. Private sources/rights/skill/QA/connector records remain outside the checkout.
 
-1. While assigned Muse 01 is claimed: `workflow.py clip-source --run R --agent Muse --source-receipt PRIVATE_RECEIPT --source-path PRIVATE_ACTUAL_SOURCE --expect-revision N`. Freeze exact verified source/selection/skill proof, then obtain fresh real owner `approve --gate topic --owner-authorized --quote EXACT_WORDS --expect-revision N` before actual edit. This rights proof is not final publication consent.
+1. While assigned Muse 01 is claimed: `workflow.py clip-source --run R --agent AGENT --source-receipt PRIVATE_RECEIPT --source-path PRIVATE_ACTUAL_SOURCE --expect-revision N`. Freeze exact verified source/selection/skill proof, then obtain fresh real owner `approve --gate topic --owner-authorized --quote EXACT_WORDS --expect-revision N` before actual edit. This rights proof is not final publication consent.
 2. Register actual private `final_video` using authorized transfer and actual local bytes, then `artifact verify` with `--source-receipt PRIVATE_RECEIPT --source-path PRIVATE_ACTUAL_SOURCE --qa-path PRIVATE_PRODUCER_QA --path PRIVATE_ACTUAL_CLIP` and exact current agent/id/revision. No result if actual edited bytes/rights/current span do not match.
 3. Actual separate Owner or Claude observed independent review: `format-qa --run R --report SAFE_QA --reviewer Owner|Claude --owner-authorized --quote EXACT_WORDS --source-receipt PRIVATE_RECEIPT --source-path PRIVATE_ACTUAL_SOURCE --qa-path PRIVATE_PRODUCER_QA --review PRIVATE_INDEPENDENT_QA --video-path PRIVATE_ACTUAL_CLIP --expect-revision N`. Review requires complete real playback/rights/context of exact approved media. Complete 01 only via the actual verified controller gate.
 4. Obtain actual exact final upload approval; assigned Claude completes 02-upload with actual `--publication-evidence PRIVATE_JSON` after genuine connector readback. Private/scheduled URLs/IDs remain private; no replay after uncertain publication.

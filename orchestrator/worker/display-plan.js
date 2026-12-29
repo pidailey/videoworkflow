@@ -24,7 +24,7 @@ async function normalize(v,run,t){
  }
  {
   const graph=blueprintGraph(v.workflow_version===7?'short':v.workflow_version===8?'video':'clip',v.workflow_version,v.workflow_route);
-  if(map.size!==graph.length||graph.some(x=>!map.has(x.step_id)||map.get(x.step_id).state==='skipped'||v.workflow_version>=7&&map.get(x.step_id).canonical_agent!==null&&map.get(x.step_id).canonical_agent!==requiredAgent(v.workflow_version,x.step_id,v.workflow_route)||JSON.stringify(map.get(x.step_id).deps)!==JSON.stringify([...x.deps].sort())))throw bad();
+  if(map.size!==graph.length||graph.some(x=>!map.has(x.step_id)||map.get(x.step_id).state==='skipped'||JSON.stringify(map.get(x.step_id).deps)!==JSON.stringify([...x.deps].sort())))throw bad();
  }
  const depth=new Map(),visiting=new Set();
  function walk(id){if(depth.has(id))return depth.get(id);if(visiting.has(id)||!map.has(id))throw bad();visiting.add(id);const ds=map.get(id).deps;const n=ds.length?1+Math.max(...ds.map(walk)):0;visiting.delete(id);depth.set(id,n);return n}
@@ -51,7 +51,7 @@ function project(s,data,actor){
  for(const st of s.steps){
   const old=data.selections.get(st.step_id),editable=actor.role!=='viewer'&&s.fresh&&st.state==='pending';
   const state=!old?'unassigned':old.source_revision!==s.source_revision||old.source_digest!==s.source_digest?'needs_review':'planned';
-  const row={assignment_id:st.step_id,step_id:st.step_id,effective_agent:canonicalAgent(st.effective_agent),canonical_agent:canonicalAgent(st.canonical_agent),planned_agent:s.workflow_version>=7&&canonicalAgent(old?.planned_agent)!==requiredAgent(s.workflow_version,st.step_id,s.workflow_route)?null:canonicalAgent(old?.planned_agent??null),state:st.state,shadow_state:null,deps:st.deps,selection_revision:old?.selection_revision??null,selection_state:state,requires_canonical_review:!!old,...(s.workflow_version>=7?{required_agent:requiredAgent(s.workflow_version,st.step_id,s.workflow_route)}:{}),eligible_agents:agents.filter(agent_id=>s.workflow_version===6||agent_id===requiredAgent(s.workflow_version,st.step_id,s.workflow_route)).map(agent_id=>({agent_id,availability:'unknown',capability_status:'unknown',selectable:editable&&(s.workflow_version===6||agent_id===requiredAgent(s.workflow_version,st.step_id,s.workflow_route))}))};
+  const row={assignment_id:st.step_id,step_id:st.step_id,effective_agent:canonicalAgent(st.effective_agent),canonical_agent:canonicalAgent(st.canonical_agent),planned_agent:agents.includes(canonicalAgent(old?.planned_agent))?canonicalAgent(old.planned_agent):null,state:st.state,shadow_state:null,deps:st.deps,selection_revision:old?.selection_revision??null,selection_state:state,requires_canonical_review:!!old,...(s.workflow_version>=7?{required_agent:requiredAgent(s.workflow_version,st.step_id,s.workflow_route)}:{}),eligible_agents:agents.map(agent_id=>({agent_id,availability:'unknown',capability_status:'unknown',selectable:editable}))};
   if(!layers.has(st.layer_id))layers.set(st.layer_id,{layer_id:st.layer_id,assignments:[]});layers.get(st.layer_id).assignments.push(row)
  }
  return {ok:true,mode:MODE,run_id:s.run_id,...(s.workflow_version>=7?{workflow_version:s.workflow_version,...(s.workflow_version===8?{workflow_route:s.workflow_route}:{})}:{}),plan_revision:data.revision,source_revision:s.source_revision,source_head:s.source_head,source_review:s.source_review,fresh:s.fresh,layers:[...layers.values()].sort((a,b)=>a.layer_id.localeCompare(b.layer_id))}
@@ -67,7 +67,7 @@ export async function displayPlan(db,actor,run,body,t){
  const c=body.choice;
  if(!fields(c,['assignment_id','agent_id','expected_plan_revision','expected_source_revision','expected_source_review','confirmed'])||c.confirmed!==true||!stepId(c.assignment_id)||!(c.agent_id===null||agents.includes(canonicalAgent(c.agent_id)))||!int(c.expected_plan_revision)||!int(c.expected_source_revision)||typeof c.expected_source_review!=='string'||!/^[a-f0-9]{64}$/.test(c.expected_source_review))throw bad();
  const step=s.steps.find(x=>x.step_id===c.assignment_id);
- if(!s.fresh||!step||step.state!=='pending'||s.workflow_version>=7&&c.agent_id!==null&&canonicalAgent(c.agent_id)!==requiredAgent(s.workflow_version,step.step_id,s.workflow_route)||c.expected_source_revision!==s.source_revision||c.expected_source_review!==s.source_review||c.expected_plan_revision!==data.revision||data.revision>=Number.MAX_SAFE_INTEGER)throw stale();
+ if(!s.fresh||!step||step.state!=='pending'||c.expected_source_revision!==s.source_revision||c.expected_source_review!==s.source_review||c.expected_plan_revision!==data.revision||data.revision>=Number.MAX_SAFE_INTEGER)throw stale();
  const account=actor.account_id,next=data.revision+1,token=crypto.randomUUID(),args=[account,run,s.generation];
  const prior="COALESCE((SELECT revision FROM orch_display_plans WHERE account_id=? AND run_id=? AND generation=?),0)=?";
  const noLater="NOT EXISTS(SELECT 1 FROM orch_display_plans WHERE account_id=? AND run_id=? AND generation>?)";

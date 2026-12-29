@@ -222,4 +222,4 @@ are illustrative schema examples, not approvals. Before rendering, re-check
 actual run state/revision, assignment, selected backend and free capacity.
 
 ## Current workflow review
-The planning desk displays the selected immutable [native format catalog](../workflow.json): Short v7, Video v8 topic/reference, or Clip v9. Dependencies, designated locks and gates are not editable through the desk. Review of a graph does not create a run, approve a stage, or grant any actual assignment. Account-scoped pre-run assignment plans remain separate revision-checked drafts through the authorized Console/Workflow controls.
+The planning desk displays the selected immutable [native format catalog](../workflow.json): Short v7, Video v8 topic/reference, or Clip v9. Dependencies and gates are not editable through the desk; named agents are recommendations. Review of a graph does not create a run, approve a stage, or grant any actual assignment. Assignments lists only real runs and permits confirmed selections from the four supported agents for pending stages. Existing private drafts remain separate compatibility records, not website controls.

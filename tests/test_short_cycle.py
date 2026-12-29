@@ -139,7 +139,7 @@ class ShortCycleTests(unittest.TestCase):
         self.begin()
         r=self.run_obj();head=self.commit()
         self.assertEqual(self.cmd("assignment-intent","--step","02-voiceover","--agent","ChatGPT","--owner-authorized","--quote",fixture.QUOTE,"--expect-head",head,"--expect-revision",self.rev()),2)
-        self.assertIn("fixed agent",self.error)
+        self.assertIn("verified role",self.error)
         self.assign("02-voiceover","Gemini")
         plan=W.context_files(self.run_obj(),"02-voiceover")
         self.assertEqual(plan["inputs"],{})

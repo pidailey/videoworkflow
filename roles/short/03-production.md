@@ -1,4 +1,4 @@
-# 03-production · Short production (ChatGPT, v7 only)
+# 03-production · Short production (recommended ChatGPT, v7 only)
 
 Use the [Short master production instruction](../../orchestrator/SHORT_MASTER.md) and current assigned packet. This one stage combines original art, animation, caption synchronization, render and package, while retaining independent final QA.
 

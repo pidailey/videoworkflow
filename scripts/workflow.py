@@ -135,7 +135,7 @@ class Run:
             s=dict(spec)
             record=manual_policy.assignment_record(state,s["id"],roster) if state is not None else None
             effective=manual_policy.canonical_agent(record["agent"]) if record else None
-            if effective is not None and effective!=fixed[s["id"]]:raise Err("Native stage assignment must match its fixed agent")
+            if effective is not None and not manual_policy.external(record) and effective!=fixed[s["id"]]:raise Err("Native capability assignment must match its verified role")
             s["agent"]=effective;self.steps[s["id"]]=s
         if state is not None and set(state["manual_assignments"])!=set(self.steps):raise Err("manual assignment map differs from workflow graph")
     def short_cycle(self): return self.wf.get("version")==SHORT_SCHEMA
@@ -242,14 +242,14 @@ class Run:
                      or not self.reference_intake() and v["analysis_sha256"] is not None):
                     raise Err("invalid private reference analysis evidence")
                 if label=="qa" and (not manual_policy.hex_value(v["scope_sha256"],64) or
-                    v["reviewer"] not in ("Owner","Claude") or not manual_policy.hex_value(v["quote_sha256"],64) or
+                    v["reviewer"] not in ("Owner","Claude") or v["reviewer"]==self.steps["03-production"]["agent"] or not manual_policy.hex_value(v["quote_sha256"],64) or
                     type(v["revision"]) is not int or not 1<=v["revision"]<self.state["revision"] or not v["at"]):
                     raise Err("invalid independent Short QA evidence")
         if "voice" in q:
             v=q["voice"]
             if (not isinstance(v,dict) or set(v)!={"audio_sha256","alignment_sha256","report_sha256","reviewer","revision","at"}
                 or any(not manual_policy.hex_value(v[k],64) for k in ("audio_sha256","alignment_sha256","report_sha256"))
-                or v["reviewer"]!="ChatGPT" or type(v["revision"]) is not int or not 1<=v["revision"]<self.state["revision"] or not v["at"]):
+                or v["reviewer"] not in manual_policy.configured(self.wf) or v["reviewer"]!=self.steps["03-production"]["agent"] or v["reviewer"]==self.steps["02-voiceover"]["agent"] or type(v["revision"]) is not int or not 1<=v["revision"]<self.state["revision"] or not v["at"]):
                 raise Err("invalid independently reviewed Short voice evidence")
         if "draft" in q:
             v=q["draft"]
@@ -374,6 +374,8 @@ class Run:
             out.insert(0,"manual agent assignment required")
         elif self.st(s["id"])["state"] in ("pending","blocked") and not (s["id"]=="04-upload" and self.st(s["id"]).get("claimed_at")) and not manual_policy.assignment_current(record):
             out.insert(0,"fresh verified agent capability required")
+        if s["id"]=="03-production" and s.get("agent") and s["agent"]==self.steps["02-voiceover"]["agent"]:
+            out.append("independent voice review requires a different assigned producer")
         if s["id"] != "01-reference":
             first="01-reference"
             report=self.dir/self.steps[first]["report"]
@@ -1215,6 +1217,7 @@ def record_short_voice_review(r,x,stamp,rev):
     check_agent(r.steps["03-production"],x.agent)
     if r.st("03-production")["state"]!="claimed" or r.blockers(r.steps["03-production"]) or r.st("04-upload").get("claimed_at"):
         raise Err("independent voice review requires current claimed production before upload")
+    if r.steps["03-production"]["agent"]==r.steps["02-voiceover"]["agent"]:raise Err("Independent voice review requires a different assigned producer; owner recovery and reassignment required")
     d,proof=short_draft(r,x.draft_dir)
     if proof!=r.state["short_review"].get("draft"): raise Err("approved private draft changed")
     audio=private_short_path(r,x.audio_path)
@@ -1227,12 +1230,12 @@ def record_short_voice_review(r,x,stamp,rev):
         raise Err("independently reviewed audio differs from approved verified narration")
     if r.state["short_review"].get("qa"): raise Err("QA already reviewed; owner recovery required before replacing voice review")
     r.state["short_review"]["voice"]={"audio_sha256":receipt["audio_sha256"],"alignment_sha256":receipt["alignment_sha256"],
-        "report_sha256":receipt["report_sha256"],"reviewer":"ChatGPT","revision":rev,"at":stamp}
+        "report_sha256":receipt["report_sha256"],"reviewer":r.steps["03-production"]["agent"],"revision":rev,"at":stamp}
     r.save();print(handoff(r))
 
 def record_short_qa(r,x,stamp,rev):
     if not r.short_cycle(): raise Err("Short QA requires new Short schema")
-    if not x.owner_authorized or not x.quote.strip() or rev is None: raise Err("independent owner-reviewed QA and current revision required")
+    if not x.owner_authorized or not x.quote.strip() or rev is None or x.reviewer==r.steps["03-production"]["agent"]: raise Err("independent owner-reviewed QA and current revision required; production agent cannot review their own media")
     if r.st("03-production")["state"]!="claimed" or r.st("04-upload")["state"]!="pending" or r.st("04-upload").get("claimed_at"):
         raise Err("independent QA must precede any upload claim")
     if r.blockers(r.steps["03-production"]) or not r.short_voice_current() or not all(r.ready(k) for k in ("thumbnail","timestamps","final_video")) or not all(r.short_media_current(k) for k in ("timestamps","final_video")):
@@ -1665,7 +1668,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 if r.st("04-upload").get("claimed_at"):raise Err("media frozen after upload claim")
                 if kind in ("thumbnail","timestamps","final_video"):
                     if not r.gate_approved(r.render_step()):raise Err("owner must choose render backend before registering render outputs")
-                    if not r.short_voice_current():raise Err("independent ChatGPT voice review required before render outputs")
+                    if not r.short_voice_current():raise Err("independent assigned-agent voice review required before render outputs")
                 if r.st(maker["id"])["state"]!="claimed" or r.blockers(maker):
                     raise Err("Short media mutation requires current claimed producer and exact approval")
                 style_digest=r.pinned_style() if r.reference_intake() else None

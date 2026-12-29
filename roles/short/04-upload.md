@@ -1,4 +1,4 @@
-# 04-upload · Short upload (Claude, v7 only)
+# 04-upload · Short upload (recommended Claude, v7 only)
 
 Use the [Short master production instruction](../../orchestrator/SHORT_MASTER.md) and current packet. This is a publication stage only.
 

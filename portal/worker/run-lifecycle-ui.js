@@ -3,23 +3,36 @@
 export const runLifecycleCss=`
 .run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
 .run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
-.run-lifecycle-dialog{width:min(520px,calc(100vw - 28px));max-height:min(88dvh,740px);overflow:auto;padding:20px;border:1px solid var(--line-hi,#525252);border-radius:10px;background:var(--surface,#080808);color:var(--text,#f0f0f0);box-shadow:0 12px 40px #000}
-.run-lifecycle-dialog::backdrop{background:#000b}
-.run-lifecycle-dialog h2{margin:0 0 10px}
-.run-lifecycle-dialog .run-lifecycle-fields{display:grid;gap:12px}
-.run-lifecycle-dialog label:not(.run-lifecycle-check){display:grid;gap:5px;font-size:13px}
-.run-lifecycle-dialog input:not([type=checkbox]),.run-lifecycle-dialog select,.run-lifecycle-dialog textarea{width:100%;min-width:0;min-height:44px;font:inherit;background:var(--surface-hi,#141414);color:var(--text);border:1px solid var(--line-hi,#525252);border-radius:6px;padding:8px}
-.run-lifecycle-dialog textarea{min-height:75px;resize:vertical}
-.run-lifecycle-dialog .run-lifecycle-check{display:flex;align-items:flex-start;gap:8px;font-size:13px}
-.run-lifecycle-dialog .run-lifecycle-check input{flex:none;width:18px;height:18px}
-.run-lifecycle-dialog .run-lifecycle-notice{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--muted);margin:8px 0}
-.run-lifecycle-dialog .run-lifecycle-notice[data-error=true]{color:var(--danger,#f08a8a)}
-.run-lifecycle-dialog .run-lifecycle-review{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
-.run-lifecycle-dialog .run-lifecycle-confirm{color:#ffdf43;overflow-wrap:anywhere}
-.run-lifecycle-dialog .run-lifecycle-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px}
-.run-lifecycle-dialog .run-lifecycle-actions button{min-height:44px;flex:1 1 auto}
+ .run-lifecycle-dialog{width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:min(84dvh,640px);min-height:0;box-sizing:border-box;overflow:hidden;padding:0;margin:auto;border:1px solid #333;border-radius:12px;background:#080808;color:#f4f4f4;box-shadow:0 16px 48px #0009}
+.run-lifecycle-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:lifecycle-in .18s cubic-bezier(.2,.8,.25,1) both}
+.run-lifecycle-dialog::backdrop{background:rgba(0,0,0,.7);animation:lifecycle-backdrop .18s ease-out both}
+@keyframes lifecycle-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes lifecycle-backdrop{from{opacity:0}to{opacity:1}}
+.run-lifecycle-dialog [hidden]{display:none!important}
+.run-lifecycle-dialog h2{margin:0;padding:15px 16px 10px;font-size:18px;font-weight:650;line-height:1.3;letter-spacing:-.025em;border-bottom:1px solid #222}
+.run-lifecycle-dialog .run-lifecycle-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:12px;padding:12px 16px}
+.run-lifecycle-dialog .run-lifecycle-fields{display:grid;gap:10px}
+.run-lifecycle-dialog label:not(.run-lifecycle-check){display:grid;gap:4px;font-size:12px;line-height:1.4;color:#dedede;min-width:0}
+.run-lifecycle-dialog input:not([type=checkbox]),.run-lifecycle-dialog select,.run-lifecycle-dialog textarea{width:100%;box-sizing:border-box;min-width:0;min-height:40px;font:inherit;font-size:16px;background:#111;color:#f4f4f4;border:1px solid #393939;border-radius:6px;padding:8px 10px;transition:border-color .15s ease}
+.run-lifecycle-dialog input:not([type=checkbox]):focus,.run-lifecycle-dialog select:focus,.run-lifecycle-dialog textarea:focus{outline:1px solid #ffdf43;outline-offset:1px;border-color:#ffdf43}
+.run-lifecycle-dialog input::placeholder,.run-lifecycle-dialog textarea::placeholder{color:#767676}
+.run-lifecycle-dialog textarea{min-height:56px;resize:vertical}
+.run-lifecycle-dialog .run-lifecycle-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:#bcbcbc;margin-top:2px;cursor:pointer}
+.run-lifecycle-dialog .run-lifecycle-check input{flex:none;width:18px;height:18px;margin:0;accent-color:#ffdf43}
+.run-lifecycle-dialog .run-lifecycle-check:focus-within{outline:1px solid #ffdf43;outline-offset:3px}
+.run-lifecycle-dialog .run-lifecycle-notice{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#aaa;margin:0 0 10px;line-height:1.45}
+.run-lifecycle-dialog .run-lifecycle-notice:empty{display:none}
+.run-lifecycle-dialog .run-lifecycle-notice[data-error=true]{color:#f08a8a}
+.run-lifecycle-dialog .run-lifecycle-review{overflow-wrap:anywhere;font-size:11px;color:#999;margin:0 0 8px;line-height:1.45}
+.run-lifecycle-dialog .run-lifecycle-confirm{display:block;color:#ffdf43;overflow-wrap:anywhere;font-size:12px;line-height:1.4;margin:0}
+.run-lifecycle-dialog .run-lifecycle-actions{display:flex;gap:8px;justify-content:flex-end;padding:10px 16px 12px;border-top:1px solid #222;background:#080808}
+.run-lifecycle-dialog .run-lifecycle-actions button{min-height:40px;padding:8px 14px;flex:1 1 auto;font-size:13px;border-radius:6px;white-space:normal}
 .run-lifecycle-dialog .run-delete-confirm{border-color:#f08a8a;color:#f08a8a}
-@media(max-width:480px){.run-lifecycle-dialog{padding:14px;margin:auto}.run-lifecycle-dialog .run-lifecycle-actions button{flex:1 1 45%}}
+.run-lifecycle-dialog .run-reference-caption{display:flex;align-items:center;gap:7px}
+.run-lifecycle-dialog .run-reference-mark{display:inline-block;position:relative;width:19px;height:13px;border-radius:4px;background:#f03;flex:none}
+.run-lifecycle-dialog .run-reference-mark::after{content:'';position:absolute;left:7px;top:3px;border-left:6px solid white;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
+@media(max-width:480px){.run-lifecycle-dialog{width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + env(safe-area-inset-bottom) + 16px))}.run-lifecycle-dialog input:not([type=checkbox]),.run-lifecycle-dialog select,.run-lifecycle-dialog textarea,.run-lifecycle-dialog .run-lifecycle-actions button{min-height:44px}.run-lifecycle-dialog .run-lifecycle-actions button{flex:1 1 0}}
+@media(prefers-reduced-motion:reduce){.run-lifecycle-dialog[open],.run-lifecycle-dialog::backdrop{animation:none}.run-lifecycle-dialog input,.run-lifecycle-dialog select,.run-lifecycle-dialog textarea{transition:none}}
 `;
 export function createRunLifecycleDialog(deps){
  const doc=deps.document||document,path='/api/run-lifecycle',headPattern=/^[a-f0-9]{40}$/,pipelinePattern=/^[a-z0-9][a-z0-9-]{0,63}$/,validRun=(pipeline,run)=>typeof run==='string'&&(pipeline==='video'?/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/:/^[a-z0-9][a-z0-9-]{0,63}$/).test(run)&&(pipeline!=='video'||!run.startsWith('draft-'))&&!['__proto__','constructor','prototype'].includes(run);
@@ -83,10 +96,10 @@ export function createRunLifecycleDialog(deps){
   const heading=el('h2',verb);heading.id='run-lifecycle-heading';d.setAttribute('aria-labelledby',heading.id);
   const notice=el('p','Checking current run access…','run-lifecycle-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
   const review=el('p',undefined,'run-lifecycle-review'),fields=el('div',undefined,'run-lifecycle-fields'),actions=el('div',undefined,'run-lifecycle-actions'),cancel=el('button','Cancel'),submit=el('button',verb,action==='delete'?'run-delete-confirm':'primary');
-  cancel.type=submit.type='button';submit.disabled=true;actions.append(cancel,submit);d.append(heading,review,notice,fields,actions);doc.body.append(d);
+  cancel.type=submit.type='button';submit.disabled=true;actions.append(cancel,submit);const scroll=el('div',undefined,'run-lifecycle-scroll');scroll.append(review,notice,fields);d.append(heading,scroll,actions);doc.body.append(d);
   let pending=false,ready=false,done=false,plan=null,getValues=()=>null;
   const live=()=>dialog===d&&owns();
-  const tell=(s,err=false)=>{notice.textContent=s;notice.dataset.error=String(err)};
+  const tell=(s,err=false)=>{notice.textContent=s;notice.dataset.error=String(err);if(err)notice.scrollIntoView?.({block:'nearest',behavior:'instant'})};
   const close=()=>{if(dialog===d)dismiss();if(opener?.isConnected)opener.focus?.({preventScroll:true})};
   const closeIfIdle=()=>{if(!pending)close()};
   cancel.onclick=closeIfIdle;d.addEventListener('cancel',e=>{e.preventDefault();closeIfIdle()});
@@ -94,7 +107,7 @@ export function createRunLifecycleDialog(deps){
   function field(label,{type='text',max=4000,value='',choices=null,required=false}={}){
    const wrap=el('label'),caption=el('span',label),input=el(choices?'select':type==='textarea'?'textarea':'input');if(!choices&&type!=='textarea')input.type=type;
    if(choices)for(const [id,title] of choices){const o=el('option',title);o.value=id;input.append(o)}else input.maxLength=max;
-   input.value=value;input.required=required;wrap.append(caption,input);fields.append(wrap);return {wrap,input};
+   input.value=value;input.required=required;wrap.append(caption,input);fields.append(wrap);return {wrap,input,caption};
   }
   function render(p){
    if(!live())return close();
@@ -111,10 +124,11 @@ export function createRunLifecycleDialog(deps){
    if(action==='create'){
     id=field('Run ID',{max:pipeline==='video'?100:64,required:true});id.input.placeholder='my-run';
     if(pipeline==='video'){
-     const format=field('Format',{choices:[['short','Short'],['video','Video'],['clip','Clip']],value:'short'}),route=field('Video route',{choices:[['topic','Topic'],['reference','Reference']],value:'topic'}),topic=field('Topic',{required:true}),brief=field('Brief',{type:'textarea',required:true}),reference=field('Public YouTube reference (optional)',{type:'url'}),minutes=field('Target minutes (1–25)',{type:'number',value:'10'}),direction=field('Direction',{choices:[['original','Original'],['default','Default']],value:'original'});minutes.input.min='1';minutes.input.max='25';minutes.input.step='1';
-     native={format,route,topic,brief,reference,minutes,direction};
-     function nativeFields(){const f=format.input.value,isVideo=f==='video',isShort=f==='short';route.wrap.hidden=!isVideo;minutes.wrap.hidden=!isVideo;reference.wrap.hidden=isVideo&&route.input.value==='topic';if(reference.wrap.hidden)reference.input.value='';const ref=reference.input.value.trim();topic.wrap.hidden=isShort&&!!ref;direction.wrap.hidden=f==='clip'||!!ref||isVideo&&route.input.value==='reference';topic.input.required=!topic.wrap.hidden;reference.input.required=isVideo&&route.input.value==='reference';}
-     format.input.addEventListener('change',nativeFields);route.input.addEventListener('change',nativeFields);reference.input.addEventListener('input',nativeFields);nativeFields();
+     const format=field('Format',{choices:[['short','Short'],['video','Long video'],['clip','Clip']],value:'short'}),type=field('Run Type',{choices:[['original','Original'],['reference','Reference']],value:'original'}),topic=field('Topic',{required:true}),reference=field('YouTube URL',{type:'url'});
+     reference.caption.className='run-reference-caption';const mark=el('span',undefined,'run-reference-mark');mark.setAttribute('aria-hidden','true');reference.caption.textContent='';reference.caption.append(mark,el('span','YouTube URL'));reference.input.placeholder='https://youtu.be/…';reference.input.inputMode='url';reference.input.autocomplete='off';topic.input.placeholder='Video topic';
+     native={format,type,topic,reference};
+     function nativeFields(){const isReference=type.input.value==='reference';topic.wrap.hidden=isReference;reference.wrap.hidden=!isReference;topic.input.required=!isReference;reference.input.required=isReference;}
+     format.input.addEventListener('change',nativeFields);type.input.addEventListener('change',nativeFields);nativeFields();
     }else{
      if(!definition||!Array.isArray(definition.inputFields)){tell('The verified workflow definition is unavailable. Close and refresh.',true);return}
      objective=field(definition.objectiveLabel||'Objective',{type:'textarea',required:true});
@@ -125,8 +139,8 @@ export function createRunLifecycleDialog(deps){
      }
     }
    }
-   const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm this publishes public-safe inputs and completes only this run’s storage setup. No credentials, personal data, private metrics or restricted material.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder, including any verified remaining setup phases.'));fields.append(safe);
-   const phrase=el('p',undefined,'run-lifecycle-confirm'),confirm=field('Type the exact confirmation',{max:180,required:true});fields.insertBefore(phrase,confirm.wrap);confirm.input.autocomplete='off';
+   const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm these inputs can be published publicly. No credentials, personal data, private metrics or restricted material. Storage setup is limited to this run.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder, including any verified remaining setup phases.'));fields.append(safe);
+   const phrase=el('span',undefined,'run-lifecycle-confirm'),confirm=field('Type the exact confirmation',{max:180,required:true});confirm.caption.append(phrase);confirm.input.setAttribute('aria-label','Type the exact confirmation');confirm.input.autocomplete='off';
    function values(){
     const name=id?id.input.value.trim():run;const expected=(action==='create'?'Create ':action==='delete'?'Delete ':'Repair Drive ')+pipeline+'/'+name;
     phrase.textContent=validRun(pipeline,name)?expected:'Enter a valid run ID first.';
@@ -136,11 +150,11 @@ export function createRunLifecycleDialog(deps){
     if(action==='delete')return payload;
     if(repair)return {...payload,creation_instance:repair.creation_instance};
     if(native){
-     const format=native.format.input.value,route=native.route.input.value,reference=native.reference.wrap.hidden?'':native.reference.input.value.trim(),topic=format==='short'&&reference?'':native.topic.input.value.trim(),brief=native.brief.input.value.trim();
-     if(!['short','video','clip'].includes(format)||!brief||!topic&&!reference||format==='video'&&(!['topic','reference'].includes(route)||route==='reference'&&!reference))return null;
+     const format=native.format.input.value,kind=native.type.input.value,route=kind==='reference'?'reference':'topic',reference=kind==='reference'?native.reference.input.value.trim():'',topic=kind==='reference'?'':native.topic.input.value.trim(),brief='';
+     if(!['short','video','clip'].includes(format)||!['original','reference'].includes(kind)||(kind==='reference'?!reference:!topic))return null;
      if(reference){try{const url=new URL(reference);if(url.protocol!=='https:'||url.username||url.password||url.port)return null;const videoId=url.hostname==='youtu.be'?url.pathname.replace(/^\/+|\/+$/g,''):['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname)?(url.pathname==='/watch'?url.searchParams.get('v'):/^\/(shorts|live)\/([^/]+)/.exec(url.pathname)?.[2]):null;if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))return null}catch{return null}}
-     Object.assign(payload,{format,topic,brief,...(reference?{reference}:{}),...(format==='clip'?{}:reference?{direction:'reference'}:{direction:native.direction.input.value})});
-     if(format==='video'){const mins=Number(native.minutes.input.value);if(!Number.isInteger(mins)||mins<1||mins>25)return null;Object.assign(payload,{route,minutes:mins})}return payload;
+     Object.assign(payload,{format,topic,brief,...(reference?{reference}:{}),...(format==='clip'?{}:reference?{direction:'reference'}:{direction:'original'})});
+     if(format==='video')payload.route=route;return payload;
     }
     payload.objective=objective.input.value.trim();if(!payload.objective)return null;
     if(custom?.input.value.trim()){
@@ -152,7 +166,7 @@ export function createRunLifecycleDialog(deps){
    ready=true;tell('Review the selected workflow and type the confirmation. No agent will be dispatched.');validate();(id?.input||confirm.input).focus?.();
   }
   submit.onclick=async()=>{
-   if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;tell('Submitting the reviewed operation…');
+   if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;submit.setAttribute('aria-busy','true');submit.textContent=action==='create'?'Creating…':action==='delete'?'Deleting…':'Repairing…';tell('Submitting the reviewed operation…');
    try{
     const j=await request(body);
     if(!live())return close();
@@ -190,7 +204,7 @@ export function createRunLifecycleDialog(deps){
     // the bounded healthy storage sequence. No agent selection or dispatch.
     close();deps.completed?.(body.action,body.pipeline,body.run,result);sync();
    }catch(e){if(live()){done=true;tell(e.message||'Request was not confirmed. Refresh before retrying.',true);cancel.disabled=false;cancel.textContent='Close';snapshot=null;scope=null;++seq}}
-   finally{pending=false;if(live())cancel.disabled=false}
+   finally{pending=false;if(live()){cancel.disabled=false;submit.removeAttribute?.('aria-busy');submit.textContent=verb}}
   };
   void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
   return true;

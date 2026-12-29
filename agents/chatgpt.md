@@ -12,15 +12,14 @@
 
 ## Your setup (only yours)
 Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.
-- GitHub connector and required local tools for the actual stage. Authorized reference analysis needs real Rea Video and Codevideo setup; explicitly no-reference research does not. For production, verify reviewed local renderer/FFmpeg dependencies and actual owner Internal Hardware approval; no remote or paid fallback.
+- GitHub connector and only the real approved dependencies for your assigned role. Verify actual tool/runtime/access and authorized source/rights locally; no paid fallback or guessed capability. Missing prerequisites: block and report.
 
 ## Assigned role
-The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:
+The current packet supplies exact role, schema/route, skills, inputs and report path. The following registry suggestions are recommendations only, not eligibility restrictions, actual assignments or verified capabilities:
 - Short v7: `01-reference`, `03-production`
 - Video v8 topic: `02-storyboard`, `04-assembly`, `05-render`
 - Video v8 reference: `01-reference`, `03-production`
 
-- Short 01 and Video reference 01: actual authorized reference analysis (or explicitly original topic as allowed), source/creative proof, original approved script and self-contained Gemini brief. Video topic 02: review actual research and obtain owner storyline approval before approved asset creation.
-- Short 03, Video topic 04/05 or reference 03: verify actual narration independently, preserve measured words/chapters and original assets, produce the assigned assembly/render/package under exact current gates. Short 30–45 s vertical; Video maximum 1500 s landscape. Obtain genuinely independent QA, never self-certify or upload in a creative lock.
+- Follow only the actual current assigned stage packet, its role-specific requirements and independent review rules. Agent labels in the registry/master are recommended choices, not locks or proof of capability.
 
 For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.

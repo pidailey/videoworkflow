@@ -6,41 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS = {"gemini": "Gemini", "chatgpt": "ChatGPT", "claude": "Claude", "muse": "Muse"}
 
-SETUP = {
-    "gemini": [
-        "GitHub connector. For topic research use actual authorized sources and measured Studio feedback if available. For voiceover use only the approved private package and genuine authorized free narration capability; no Rea Video or source-video access.",
-    ],
-    "chatgpt": [
-        "GitHub connector and required local tools for the actual stage. Authorized reference analysis needs real Rea Video and Codevideo setup; explicitly no-reference research does not. For production, verify reviewed local renderer/FFmpeg dependencies and actual owner Internal Hardware approval; no remote or paid fallback.",
-    ],
-    "claude": [
-        "GitHub connector. For publication, verify actual authorized channel/upload capability; if unavailable, block and provide the exact verified package privately to the owner for manual action. For a separately requested independent review, use the actual approved media and required review evidence.",
-    ],
-    "muse": [
-        "For native Clip only, use the exact repository-approved Pidailey AutoClip skill and its private local project. Python 3.12, FFmpeg with libass/libx264, ffprobe and suitable font. Run the skill's `doctor` first; use its `setup` only if required, with approved free dependencies. Follow the selected packet and actual source/rights limits. Share authorized output files privately with intended recipients only.",
-    ],
-}
-
-SCOPE = {
-    "gemini": [
-        "Video topic research: actual original source evidence, chaptered narrative proposal and timing budget; no voiceover or asset production in the research lock.",
-        "Short voiceover (30–45 s, prefer 38–42) or Video chapter takes: read only the assigned role, approved private narration package and current digest/gate evidence. Speak exact approved original words, genuinely measure/review the actual audio, preserve natural delivery and exact approved voice; no reference download, added research, rewrite, fabricated take, time manipulation or paid fallback. Deliver verified private handoff; final production and upload are not yours.",
-    ],
-    "chatgpt": [
-        "Short 01 and Video reference 01: actual authorized reference analysis (or explicitly original topic as allowed), source/creative proof, original approved script and self-contained Gemini brief. Video topic 02: review actual research and obtain owner storyline approval before approved asset creation.",
-        "Short 03, Video topic 04/05 or reference 03: verify actual narration independently, preserve measured words/chapters and original assets, produce the assigned assembly/render/package under exact current gates. Short 30–45 s vertical; Video maximum 1500 s landscape. Obtain genuinely independent QA, never self-certify or upload in a creative lock.",
-    ],
-    "claude": [
-        "Verify actual independent QA, current approved media bytes, channel and exact final owner upload/schedule authorization. Perform only the assigned publication once, verify real connector readback, keep private receipt/raw identifiers outside Git. Reconcile ambiguous outcomes before any retry. No editing, generation or another chat's production claim.",
-        "Independent audiovisual review only when separately selected by the owner; it is not an upload, another production claim or a fabricated QA pass.",
-    ],
-    "muse": [
-        "Clip v9 01 only: pin actual source/rights/approved skill evidence and current owner source approval before editing. Produce verified original/authorized 30–50 s vertical output, no generated narration, preserve independent quality/rights review and actual Claude upload gate. Do not publish or claim another chat's production stage.",
-    ],
-}
+# Capabilities are stage-specific, never inferred from a chat's brand.
+SETUP = ["GitHub connector and only the real approved dependencies for your assigned role. Verify actual tool/runtime/access and authorized source/rights locally; no paid fallback or guessed capability. Missing prerequisites: block and report."]
+SCOPE = ["Follow only the actual current assigned stage packet, its role-specific requirements and independent review rules. Agent labels in the registry/master are recommended choices, not locks or proof of capability."]
 
 def designated_locks(wf, agent):
-    """Read only the supported native variant registry; no default assignment."""
+    """Read only the supported native variant registry for recommendations."""
     if wf.get("schema") != "pidailey.native.formats.v1":
         raise ValueError("unsupported native format registry")
     variants = [
@@ -68,13 +39,13 @@ def card(wf, name):
         "",
         "## Your setup (only yours)",
         "Fresh install only: [README.md](../README.md#fresh-install). Install only actually needed authorized free dependencies for the assigned task, not other roles.",
-        *[f"- {line}" for line in SETUP[name]],
+        *[f"- {line}" for line in SETUP],
         "",
         "## Assigned role",
-        "The current packet supplies exact role, schema/route, skills, inputs and report path. The following designated locks are eligibility only, not actual assignments:",
+        "The current packet supplies exact role, schema/route, skills, inputs and report path. The following registry suggestions are recommendations only, not eligibility restrictions, actual assignments or verified capabilities:",
         *designated_locks(wf, agent),
         "",
-        *[f"- {line}" for line in SCOPE[name]],
+        *[f"- {line}" for line in SCOPE],
         "",
         "For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.",
     ]

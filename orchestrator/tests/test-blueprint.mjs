@@ -53,3 +53,20 @@ for(const [f,version,route,config] of [['video-v8-topic',8,'topic',graphConfig.v
  for(const a of plan.layers.flatMap(l=>l.assignments)){assert.equal(a.required_agent,config.steps.find(s=>s.id===a.step_id).agent);assert.deepEqual(a.eligible_agents.map(x=>x.agent_id),[a.required_agent]);assert.equal(a.effective_agent,null)}
  const first=config.steps[0];const choice={assignment_id:first.id,agent_id:'Claude',expected_plan_revision:0,expected_source_revision:0,confirmed:true};await assert.rejects(savePlanChoice(db,actor('owner'),b.run_id,choice,t));await savePlanChoice(db,actor('owner'),b.run_id,{...choice,agent_id:first.agent},t);
 }assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);console.log('PASS separate immutable Long topic/reference and Clip drafts, correct fixed graph + agent, zero jobs');
+
+// Actual live display plans let Full/planner select any canonical agent for
+// pending stages but never issue a capability receipt, lease, or queue job.
+const {displayPlan}=await import('../worker/display-plan.js');
+raw.exec(readFileSync(new URL('../migrations/0004_display_plans.sql',import.meta.url),'utf8'));
+const liveRun='live-short-fixture',liveActor={account_id:'account-a',run_id:liveRun,role:'planner'};
+const liveSource={run_id:liveRun,source_head:BLUEPRINT_SOURCE_HEAD,source_revision:2,generation:1,observed_at:t*1000,workflow_version:7,steps:blueprintGraph('short',7).map((s,i)=>({step_id:s.step_id,state:i===0?'done':i===1?'claimed':'pending',canonical_agent:i===0?'Claude':i===1?'Muse':null,effective_agent:i===0?'Claude':i===1?'Muse':null,deps:s.deps}))};
+const live=await displayPlan(db,liveActor,liveRun,{source:liveSource,choice:null},t);
+const actualRows=live.layers.flatMap(l=>l.assignments);assert.equal(actualRows[0].canonical_agent,'Claude');assert.equal(actualRows[0].required_agent,'ChatGPT');
+for(const row of actualRows){assert.equal(row.eligible_agents.length,4);assert(row.eligible_agents.every(a=>a.selectable===(row.state==='pending')&&a.capability_status==='unknown'&&a.availability==='unknown'))}
+const liveChoice={assignment_id:'03-production',agent_id:'Gemini',expected_plan_revision:0,expected_source_revision:2,expected_source_review:live.source_review,confirmed:true};
+const picked=await displayPlan(db,liveActor,liveRun,{source:liveSource,choice:liveChoice},t);const actual=picked.layers.flatMap(l=>l.assignments).find(a=>a.assignment_id==='03-production');
+assert.equal(actual.planned_agent,'Gemini');assert.equal(actual.required_agent,'ChatGPT');assert.equal(actual.canonical_agent,null);assert.equal(actual.effective_agent,null);assert.equal(picked.plan_revision,1);
+for(const invalid of [{...liveChoice,assignment_id:'01-reference',expected_plan_revision:1},{...liveChoice,assignment_id:'02-voiceover',expected_plan_revision:1},{...liveChoice,agent_id:'Unknown',expected_plan_revision:1},liveChoice])await assert.rejects(displayPlan(db,liveActor,liveRun,{source:liveSource,choice:invalid},t));
+await assert.rejects(displayPlan(db,{...liveActor,role:'viewer'},liveRun,{source:liveSource,choice:{...liveChoice,expected_plan_revision:1}},t));
+assert.equal(raw.prepare('SELECT count(*) n FROM orch_jobs').get().n,0);
+console.log('PASS actual native live shadow alternate choices, recommended default metadata, active/done locks, stale/viewer denial, zero jobs');

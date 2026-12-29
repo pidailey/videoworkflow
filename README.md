@@ -28,7 +28,9 @@ New [Clip v9](orchestrator/CLIP_MASTER.md): Muse handles the whole verified righ
 
 [Intake](orchestrator/INTAKE.md): select Short, Video (topic or reference route), or Clip, then the authorized topic/source. Reference analysis and source/rights checks require actual evidence before the relevant owner checkpoint. No automatic assignment. Only these native schemas are supported.
 
-**Assignments:** all steps start Unassigned. Approved Full can stage pending shared assignments locally, then press Commit once to publish all changes atomically against the reviewed GitHub main and revision; unchanged selections do not write. Selected agent works in its own chat, checks fresh state and claims only ready assigned work. Assignment persists until explicitly changed; it is not automated execution or a claim. Read-only cannot write; None is denied. Private drafts are separate. [Assignment policy](orchestrator/NATIVE_ASSIGNMENT.md).
+**Run creation:** in Runs, select Create run, enter a Run ID, choose Short/Video/Clip and Original (Topic) or Reference (YouTube URL). The exact reviewed intake and confirmation remain required.
+
+**Assignments:** all steps start Unassigned. Approved Full can stage pending shared assignments locally, then press Commit once to publish all changes atomically against the reviewed GitHub main and revision; unchanged selections do not write. Selected agent works in its own chat, checks fresh state and claims only ready assigned work. Assignment persists until explicitly changed; it is not automated execution or a claim. Read-only cannot write; None is denied. Assignments lists only real runs. The four supported agents can be selected for pending stages; recommended ordering is guidance, not a dispatch or capability grant. [Assignment policy](orchestrator/NATIVE_ASSIGNMENT.md).
 
 After verified completion: useful result + links, then `Please go to [actual assigned agent] for [next task].` Verify latest canonical handoff; if Unassigned, ask the owner. Keep required approvals, evidence gaps, errors and upload confirmation; full report stays in its file.
 

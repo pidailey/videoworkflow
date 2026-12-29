@@ -118,7 +118,7 @@ def check_review(r):
         if k in q:
             d=q[k];require(isinstance(d,dict) and set(d)==fields and all(valid_sha(d[x]) for x in fields if x.endswith("_sha256")) and
                            type(d["revision"]) is int and 1<=d["revision"]<r.state["revision"] and isinstance(d["at"],str) and d["at"] and
-                           d["reviewer"] in (("ChatGPT",) if k=="voice" else ("Owner","Claude")),"invalid native independent review proof")
+                           (d["reviewer"] in policy.configured(r.wf) and d["reviewer"]==r.steps[assembly_id(r)]["agent"] and d["reviewer"]!=r.steps[voice_id(r)]["agent"] if k=="voice" and video(r) else k=="qa" and d["reviewer"] in ("Owner","Claude") and d["reviewer"]!=r.steps[render_id(r)]["agent"]),"invalid native independent review proof")
     if video(r):
         require(r.state.get("render_backend") in (None,"internal") and set(r.state["approvals"])=={"topic","storyline","render","final"} and
                 (r.state.get("minutes") is None or _number(r.state["minutes"],.001,25)),"unsupported video approval/backend/duration")
@@ -197,6 +197,7 @@ def blockers(r,s):
     sid=s["id"];st=r.st(sid);out=[];record=r.state["manual_assignments"][sid]
     if not s.get("agent") or record is None:out.append("manual agent assignment required")
     elif st["state"] in ("pending","blocked") and not(sid==upload_id(r) and st.get("claimed_at")) and not policy.assignment_current(record):out.append("fresh verified agent capability required")
+    if video(r) and sid==assembly_id(r) and s.get("agent") and s["agent"]==r.steps[voice_id(r)]["agent"]:out.append("independent voice review requires a different assigned producer")
     for dep in s["deps"]:
         if not r.satisfied(dep) or not report_current(r,dep):out.append("dependency "+dep+" unfinished or changed")
     if sid!=first_id(r):
@@ -434,13 +435,13 @@ def artifact_action(W,r,x,stamp,rev):
             hit["format_contract"]=proof
             if kind=="final_video":hit["qa"]={k:proof[k] for k in ("width","height","actual_video_duration_seconds","technical_timing_status")}
         if kind=="narration":
-            require(maker["agent"]=="ChatGPT","independent ChatGPT voice review required")
+            require(maker["agent"]!=r.steps[voice_id(r)]["agent"],"independent voice review requires a different assigned producer; owner recovery and reassignment required")
             review(r)["voice"]={k:proof[k] for k in ("audio_sha256","alignment_sha256","takes_manifest_sha256","draft_sha256")}
-            review(r)["voice"].update(proof_sha256=proof_digest(proof),reviewer="ChatGPT",revision=rev,at=stamp)
+            review(r)["voice"].update(proof_sha256=proof_digest(proof),reviewer=maker["agent"],revision=rev,at=stamp)
     review(r).pop("qa",None);W.jdump(r.dir/"artifacts.json",r.arts);r.save()
 
 def record_qa(W,r,x,stamp,rev):
-    require(x.owner_authorized and x.quote.strip() and x.reviewer in ("Owner","Claude") and r.st(render_id(r))["state"]=="claimed" and not r.st(upload_id(r)).get("claimed_at"),"independent owner-reviewed QA before upload required")
+    require(x.owner_authorized and x.quote.strip() and x.reviewer in ("Owner","Claude") and x.reviewer!=r.steps[render_id(r)]["agent"] and r.st(render_id(r))["state"]=="claimed" and not r.st(upload_id(r)).get("claimed_at"),"independent owner-reviewed QA before upload required")
     require(not blockers(r,r.steps[render_id(r)]) and current_art(r,"final_video") and (not video(r) or voice_current(r) and current_art(r,"thumbnail")),"actual current verified media required")
     require(bool(report_sha(r,render_id(r))),"safe production report required before independent QA")
     f=_private(W,r,x.video_path)
@@ -514,6 +515,8 @@ def handle(W,r,x,stamp,rev,verifier):
         s=r.step(x.step);sid=s["id"];v=r.st(sid);require(x.owner_authorized and v["state"] in ("claimed","blocked"),"owner release of claimed/blocked stage required")
         require(sid!=upload_id(r) or not v.get("claimed_at"),"uncertain upload; receipt-only reconciliation required")
         if v["state"]=="claimed" and not x.force:require(W.now()-dt.datetime.fromisoformat(v["claimed_at"])>=dt.timedelta(hours=r.wf["stale_claim_hours"]),"claim not stale")
+        if video(r) and sid==assembly_id(r) and review(r).get("voice"):
+            raise ValueError("verified voice proof already exists; use owner recovery before changing the assigned reviewer")
         if sid==render_id(r):review(r).pop("qa",None)
         r.state["steps"][sid]={"state":"pending","updated":stamp,"note":"released by owner"};r.save()
     elif action in ("recover","reject"):

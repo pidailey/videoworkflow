@@ -608,53 +608,19 @@ const assignmentPicker=(area,id='reference-analysis')=>find(assignmentRow(area,i
 const openAssignmentEditor=(area,id='reference-analysis')=>{const a=assignmentAction(area,id);assert(a&&!a.disabled);assert.equal(a.getAttribute('aria-expanded'),'false');a.onclick();assert.equal(a.getAttribute('aria-expanded'),'true');assert.equal(assignmentEditor(area,id).hidden,false);return assignmentPicker(area,id)};
 const assignmentAgent=(area,id='reference-analysis')=>find(assignmentRow(area,id),e=>e.classList.contains('assignment-agent')).textContent;
 const draftHarness=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
-draftHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
+draftHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[{name:'draft-current-short-v7',version:7,format:'short',revision:11,steps:[]}]}});
 await draftHarness.open('refresh');await draftHarness.open('nav-assignments');await flush();
 const draftArea=draftHarness.nodes['workspace-content'];
-assert.match(draftArea.textContent,/New plan/);assert(!draftHarness.requests.some(([p])=>p.startsWith('/api/assignment-')),'no automatic draft requests');
-const fmt=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='New plan format');
-const createDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Create draft');
-const formatOptions=fmt.children.map(e=>[e.value,e.textContent]);assert.deepEqual(formatOptions,[['','Select format'],['current-short-v7','Short (Topic)'],['current-short-v7-reference','Short (Reference)'],['current-video-v8-topic','Long (Topic)'],['current-video-v8-reference','Long (Reference)'],['current-clip-v9','Clip']]);
-const savedDraftPicker=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');assert.deepEqual(savedDraftPicker.children.map(e=>[e.value,e.textContent]),[['','Select a saved plan'],['draft-current-short-v7','Short (Topic)'],['draft-current-short-v7-reference','Short (Reference)'],['draft-current-video-v8-topic','Long (Topic)'],['draft-current-video-v8-reference','Long (Reference)'],['draft-current-clip-v9','Clip']]);
-for(const retired of ['short','v6-short','default-short']){
- const before=draftHarness.requests.length;fmt.value=retired;fmt.onchange();assert(createDraft.disabled);await createDraft.onclick();assert.equal(draftHarness.requests.length,before,'retired draft creation rejected by UI');
- savedDraftPicker.value='draft-'+retired;await savedDraftPicker.onchange();assert.equal(draftHarness.requests.length,before,'retired draft read rejected by UI');
+assert.doesNotMatch(draftArea.textContent,/New plan|Create draft|private draft/i);
+assert.match(draftArea.textContent,/No runs available/);
+const emptyPicker=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');
+assert.deepEqual(emptyPicker.children.map(e=>[e.value,e.textContent]),[['','Select a run']]);
+assert(emptyPicker.disabled);emptyPicker.value='draft-current-short-v7';await emptyPicker.onchange();await flush();
+assert(!draftHarness.requests.some(([p])=>p.startsWith('/api/assignment-')));
+for(const role of ['read_only','none']){
+ draftHarness.setWorkspace({status:200,json:{status:'approved',access:role,email:'fixture@example.test',runs:[]}});await draftHarness.open('refresh');await draftHarness.open('nav-assignments');await flush();
+ assert(!draftHarness.requests.some(([p])=>p.startsWith('/api/assignment-')));assert.doesNotMatch(draftArea.textContent,/Create draft|private draft/i);
 }
-assert.doesNotMatch(draftArea.textContent,/Legacy/);assert(!formatOptions.some(([id])=>id==='current-short'));
-
-assert(createDraft.disabled);fmt.value='current-video';fmt.onchange();await createDraft.onclick();assert(!draftHarness.requests.some(([p])=>p==='/api/assignment-blueprint?format=current-video'));
-draftHarness.setAssignment({status:200,json:planFixture('draft-current-short-v7')});savedDraftPicker.value='draft-current-short-v7';await savedDraftPicker.onchange();await flush();
-assert.equal(assignmentAgent(draftArea),'Unassigned');
-const sharedShortChoice=find(draftArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run'),shortRequests=draftHarness.requests.length;
-sharedShortChoice.value='draft-current-short-v7-reference';await sharedShortChoice.onchange();await flush();
-assert.equal(draftHarness.requests.length,shortRequests,'Short aliases share the loaded plan without extra requests');assert.equal(sharedShortChoice.value,'draft-current-short-v7-reference');
-const agentPicker=openAssignmentEditor(draftArea),applyDraft=find(draftArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment');
-assert(!agentPicker.children.some(o=>o.value==='Gemini'));agentPicker.value='ChatGPT';agentPicker.onchange();assert(!applyDraft.disabled);
-draftHarness.setAssignmentWrite({status:200,json:planFixture('draft-current-short-v7','ChatGPT',1)});await applyDraft.onclick();await flush();
-const assignReq=draftHarness.requests.find(([p,o])=>p==='/api/assignment-plan?run=draft-current-short-v7'&&o.method==='POST');assert.deepEqual(JSON.parse(assignReq[1].body),{assignment_id:'reference-analysis',agent_id:'ChatGPT',expected_plan_revision:0,expected_source_revision:11,confirmed:true});
-const conflictPicker=openAssignmentEditor(draftArea),conflictButton=find(draftArea,e=>e.textContent==='Apply assignment'&&e.tagName==='button');conflictPicker.value='';conflictPicker.onchange();
-draftHarness.setAssignmentWrite({status:409,json:{error:'stale'}});draftHarness.setAssignment({status:200,json:planFixture('draft-current-short-v7','ChatGPT',2)});await conflictButton.onclick();await flush();assert.match(draftArea.textContent,/Assignment plan changed/);
-const lockedRetry=planFixture('draft-current-short-v7','ChatGPT',3);lockedRetry.layers[0].assignments[0].shadow_state='retry_wait';
-draftHarness.setAssignment({status:200,json:lockedRetry});
-await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
-assert(assignmentAction(draftArea).disabled,'retry-wait assignment is locked');assert(!assignmentEditor(draftArea));
-const blockedDraft=planFixture('draft-current-short-v7',null,4);blockedDraft.layers[0].assignments[0].state='blocked';
-draftHarness.setAssignment({status:200,json:blockedDraft});
-await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
-assert(assignmentAction(draftArea).disabled,'non-pending assignment is locked');assert(!assignmentEditor(draftArea));
-
-const readHarness=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
-readHarness.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');await readHarness.open('nav-assignments');await flush();
-const readArea=readHarness.nodes['workspace-content'];assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Create draft'));
-readHarness.setAssignment({status:200,json:planFixture('draft-current-short-v7')});const readRun=find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');readRun.value='draft-current-short-v7';readRun.onchange();await flush();
-assert(!assignmentAction(readArea));assert(!assignmentEditor(readArea));assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Apply assignment'));
-assert(!readHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-')&&o.method==='POST'));
-readHarness.setWorkspace({status:200,json:{status:'approved',access:'none',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');const priorCount=readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length;await readHarness.open('nav-assignments');await flush();assert.equal(readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length,priorCount);
-assert(!readArea.textContent.includes('Layer 1'));
-const planRace=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();planRace.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await planRace.open('refresh');await planRace.open('nav-assignments');
-let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-current-short-v7';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-current-short-v7','ChatGPT',3)});await flush();
-assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-content'].textContent.includes('Gemini'),'late plan response cannot rehydrate signed-out view');
-
 console.log('PASS: single email-code entry point, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, email validation, bound-email OTP auto-submit, approval gate, nav, authorized rendering and logout via executed client.');
 
 const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'approved',access:'full',revision:1,awaiting_key:true};
@@ -876,37 +842,22 @@ console.log('PASS: delayed Assign and Switch retain row, no fake dropdown, first
 console.log('PASS: current Clip Muse fixed role and canonical no-op');
 
 
-const shortHarness=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
-shortHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
-await shortHarness.open('refresh');await shortHarness.open('nav-assignments');await flush();
-const shortArea=shortHarness.nodes['workspace-content'],shortPlan=basePlanFixture('draft-current-short-v7',null,0,0);
-shortPlan.workflow_version=7;const shortSteps=['01-reference','02-voiceover','03-production','04-upload'],shortAgents=['ChatGPT','Gemini','ChatGPT','Claude'];
-shortPlan.layers=shortSteps.map((id,i)=>({layer_id:'L'+i,assignments:[{...structuredClone(shortPlan.layers[0].assignments[0]),assignment_id:id,step_id:id,deps:i?[shortSteps[i-1]]:[],required_agent:shortAgents[i],eligible_agents:[{agent_id:shortAgents[i],availability:'verified',capability_status:'verified',selectable:true}]}]}));
-const newFormat=find(shortArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='New plan format');newFormat.value='current-short-v7';newFormat.onchange();
-shortHarness.setBlueprint({status:200,json:shortPlan});await find(shortArea,e=>e.tagName==='button'&&e.textContent==='Create draft').onclick();await flush();
-assert(shortHarness.requests.some(([p,o])=>p==='/api/assignment-blueprint?format=current-short-v7'&&o.method==='POST'));
-assert.equal(assignmentAgent(shortArea,'02-voiceover'),'Unassigned');assert.match(shortArea.textContent,/Production & QA/);
-const shortAgent=openAssignmentEditor(shortArea,'02-voiceover');
-assert(shortAgent.children.some(o=>o.value==='Gemini'&&!o.disabled));assert(!shortAgent.children.some(o=>o.value==='Claude'&&!o.disabled));
-console.log('PASS: explicit new Short v7 draft, four recorded fixed-role steps and no auto assignment');
-for(const [draft,version,route,ids,agents] of [
- ['current-video-v8-topic',8,'topic',['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'],['Gemini','ChatGPT','Gemini','ChatGPT','ChatGPT','Claude']],
- ['current-video-v8-reference',8,'reference',['01-reference','02-voiceover','03-production','04-upload'],['ChatGPT','Gemini','ChatGPT','Claude']],
- ['current-clip-v9',9,null,['01-autoclip','02-upload'],['Muse','Claude']]
+// Every supported native format stays selectable only as an actual run.
+for(const [formatId,version,format,route,ids] of [
+ ['short-v7',7,'short',null,['01-reference','02-voiceover','03-production','04-upload']],
+ ['video-v8-topic',8,'video','topic',['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload']],
+ ['video-v8-reference',8,'video','reference',['01-reference','02-voiceover','03-production','04-upload']],
+ ['clip-v9',9,'clip',null,['01-autoclip','02-upload']]
 ]){
  const harness=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
- harness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
+ const real={name:'real-'+formatId,version,format,route,revision:11,steps:ids.map(id=>({id,state:'pending',agent:'Unassigned'}))};
+ harness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[real,{...real,name:'draft-current-'+formatId}]}});
  await harness.open('refresh');await harness.open('nav-assignments');await flush();
- const area=harness.nodes['workspace-content'],plan={...shortPlan,run_id:'draft-'+draft,workflow_version:version,...(route?{workflow_route:route}:{}),layers:ids.map((id,i)=>({layer_id:'L'+i,assignments:[{...structuredClone(shortPlan.layers[0].assignments[0]),assignment_id:id,step_id:id,deps:i?[ids[i-1]]:[],required_agent:agents[i],eligible_agents:[{agent_id:agents[i],availability:'verified',capability_status:'verified',selectable:true}]}]}))};
- const format=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='New plan format');format.value=draft;format.onchange();
- harness.setBlueprint({status:200,json:plan});await find(area,e=>e.tagName==='button'&&e.textContent==='Create draft').onclick();await flush();
- assert(harness.requests.some(([p,o])=>p==='/api/assignment-blueprint?format='+draft&&o.method==='POST'));
- for(const id of ids)assert.equal(assignmentAgent(area,id),'Unassigned');
- const picker=openAssignmentEditor(area,ids[0]);assert(picker.children.some(o=>o.value===agents[0]&&!o.disabled));assert(!picker.children.some(o=>o.value==='Other'&&!o.disabled));
+ const area=harness.nodes['workspace-content'],picker=find(area,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');
+ assert.deepEqual(picker.children.map(o=>o.value),['',real.name]);assert.doesNotMatch(area.textContent,/Create draft|private draft/i);
+ const n=harness.requests.length;picker.value='draft-current-'+formatId;await picker.onchange();assert.equal(harness.requests.length,n);
 }
-console.log('PASS: independent long topic/reference and Clip v9 draft UI, explicit role lock, no auto assignment');
-
-
+console.log('PASS: all native workflow Assignments dropdowns contain real runs only');
 // Actual Portal Runs rendering: a verified current lifecycle projection can
 // fill the native header's missing creator, with no second creator row.
 {
@@ -935,3 +886,19 @@ console.log('PASS: independent long topic/reference and Clip v9 draft UI, explic
  ui.setWorkspace({status:200,json:{...workspace,access:'none'}});await ui.open('refresh');await flush();assert(!area.textContent.includes('Created by'));assert.equal(walk(area,n=>n.className==='creator-avatar-image').length,0);
  console.log('PASS actual native Portal run cards: one verified creator header, exact profile avatar, silhouette without photo, revision/role fencing and creator-only management retained.');
 }
+
+// Current real Short can use all supported agents while keeping its graph and independence warning.
+{
+ const custom=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
+ const real={name:'custom-agents',version:7,format:'short',revision:11,steps:['01-reference','02-voiceover','03-production','04-upload'].map(id=>({id,state:'pending',agent:'Unassigned'}))};
+ const plan={...planFixture(real.name,null,0,11),source_review:'b'.repeat(64),source_head:'a'.repeat(40),manual_available:true};
+ const names=['Gemini','ChatGPT','Claude','Muse'];for(const l of plan.layers)for(const a of l.assignments)a.eligible_agents=names.map(agent_id=>({agent_id,availability:'verified',capability_status:'verified',selectable:true}));
+ custom.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[real]}});custom.setAssignment({status:200,json:plan});await custom.open('refresh');await custom.open('nav-assignments');await flush();
+ const area=custom.nodes['workspace-content'],voice=openAssignmentEditor(area,'research');
+ assert.deepEqual(voice.children.filter(o=>o.value&&!o.disabled).map(o=>o.value),names);assert.match(area.textContent,/Recommended: Gemini/);
+ voice.value='Muse';voice.onchange();const review=openAssignmentEditor(area,'production');review.value='Muse';review.onchange();
+ assert.match(area.textContent,/Independent voice review requires a different reviewer/);assert(!find(area,e=>e.tagName==='button'&&e.textContent==='Commit').disabled);
+ review.value='Claude';review.onchange();assert.doesNotMatch(area.textContent,/Independent voice review requires a different reviewer/);
+ assert(!custom.requests.some(([p,o])=>o.method==='POST'&&p.startsWith('/api/assignment')));
+}
+console.log('PASS: Portal real run four-agent selection and advisory independence warning');

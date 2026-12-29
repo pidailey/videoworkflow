@@ -459,16 +459,17 @@ class ExactSnapshotTests(unittest.TestCase):
         self.assertEqual(project_creative_run(p),p)
         # Manual external is durable and distinctly projected without
         # exposing the structured confirmation or pretending capability.
-        ext_quote = "Full Access confirmed manual handoff of 01-reference to ChatGPT at revision 1"
+        ext_quote = "Full Access confirmed manual handoff of 01-reference to Gemini at revision 1"
         del rec["capability_digest"]
-        rec.update(mode="manual_external", agent="ChatGPT",
+        rec.update(mode="manual_external", agent="Gemini",
                    owner_quote_sha256=hashlib.sha256(ext_quote.encode()).hexdigest())
-        state["assignment_log"][0].update(policy="manual-external-v5", to="ChatGPT", quote=ext_quote)
+        state["assignment_log"][0].update(policy="manual-external-v5", to="Gemini", quote=ext_quote)
         (d/"state.json").write_text(json.dumps(state))
         out,encoded=build(self.root,self.commit());m=out["snapshot"]["runs"][0]
         self.assertEqual(m["manual_assignments"]["01-reference"]["mode"],"manual_external")
         self.assertNotIn("capability_digest",m["manual_assignments"]["01-reference"])
         self.assertEqual(m["steps"]["01-reference"]["state"],"pending")
+        self.assertEqual(m["steps"]["01-reference"]["agent"],"Gemini")
         self.assertNotIn(ext_quote.encode(),encoded)
         self.assertEqual(project_creative_run(m),m)
         state["assignment_log"][0]["policy"]="manual-v5"

@@ -183,8 +183,8 @@ def intent(run, sid, agent, head, quote, mode=CAPABILITY):
     if agent not in roster and not (mode == MANUAL_EXTERNAL and agent is None):
         raise ValueError("agent is not in configured manual roster")
     fixed=fixed_roles(run.state)
-    if fixed and (sid not in fixed or agent is not None and agent!=fixed[sid]):
-        raise ValueError("native stage assignment must match its fixed agent")
+    if sid not in fixed or (mode == CAPABILITY and agent != fixed[sid]):
+        raise ValueError("native capability assignment must match its verified role")
     if not isinstance(quote,str) or not quote.strip():
         raise ValueError("exact owner authorization words required")
     scope = {"run":run.name,"step":sid,"agent":agent,"head":head,

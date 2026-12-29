@@ -103,7 +103,7 @@ class ManualAssignmentTests(unittest.TestCase):
             self.assertIn("fresh verified agent capability required",r.blockers(r.steps[SID]))
             self.assertEqual(self.cmd("claim","--step",SID,"--agent","ChatGPT","--expect-revision",str(r.state["revision"])),2)
 
-    def test_manual_external_distinct_secret_fixed_role_durable_no_provider_autorun(self):
+    def test_manual_external_distinct_secret_flexible_role_durable_no_provider_autorun(self):
         self.init();head=self.commit()
         quote=wf.manual_policy.manual_confirmation(SID,"ChatGPT",1)
         want=self.intent(head,quote=quote,mode="manual_external")
@@ -125,14 +125,19 @@ class ManualAssignmentTests(unittest.TestCase):
         with patch("pidailey.operations.discover",side_effect=AssertionError("unexpected provider probe")),patch("pidailey.operations.adapter",side_effect=AssertionError("unexpected provider call")):
             self.assertEqual(operations.dispatch(Session(),SimpleNamespace(channel="synthetic"),{"channel":"synthetic"},r.name,True),[])
         head=self.commit();rev=r.state["revision"]
-        wrong=wf.manual_policy.manual_confirmation(SID,"Gemini",rev)
-        self.assertEqual(self.cmd("assignment-intent","--step",SID,"--agent","Gemini","--expect-head",head,"--expect-revision",str(rev),"--owner-authorized","--quote",wrong,"--mode","manual_external"),2)
+        alternate=wf.manual_policy.manual_confirmation(SID,"Gemini",rev)
+        want=self.intent(head,agent="Gemini",quote=alternate,mode="manual_external");self.sign(want,manual=True)
+        self.assertEqual(self.assign_receipt(head,agent="Gemini",quote=alternate,mode="manual_external"),0,self.error)
+        r=self.run_obj();self.assertEqual(r.steps[SID]["agent"],"Gemini")
+        self.assertFalse(wf.manual_policy.capability_current(r.state["manual_assignments"][SID]))
+        self.assertEqual(self.cmd("claim","--step",SID,"--agent","ChatGPT","--expect-revision",str(r.state["revision"])),2)
+        head=self.commit();rev=r.state["revision"]
         unassign=wf.manual_policy.manual_confirmation(SID,None,rev)
         want=self.intent(head,agent="Unassigned",quote=unassign,mode="manual_external");self.sign(want,manual=True)
         self.assertEqual(self.assign_receipt(head,agent="Unassigned",quote=unassign,mode="manual_external"),0,self.error)
         current=self.run_obj()
         self.assertIsNone(current.steps[SID]["agent"]);self.assertIsNone(current.state["manual_assignments"][SID])
-        self.assertEqual(len(current.state["assignment_log"]),2)
+        self.assertEqual(len(current.state["assignment_log"]),3)
 
     def test_dirty_source_checkout_cannot_issue_current_assignment(self):
         self.init();head=self.commit();self.sign(self.intent(head))

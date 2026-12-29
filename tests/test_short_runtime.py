@@ -35,7 +35,7 @@ class ShortRuntimeTests(unittest.TestCase):
                 self.assertNotEqual(runtime.check_render_plan(run,data,measured=False),receipt)
                 paths["mix.wav"].write_bytes(b"mix.wav")
                 run.short_voice_current=lambda:False
-                with self.assertRaisesRegex(ValueError,"Independent ChatGPT"):runtime.check_render_plan(run,data)
+                with self.assertRaisesRegex(ValueError,"Independent assigned-agent"):runtime.check_render_plan(run,data)
                 run.short_voice_current=lambda:True
                 with self.assertRaisesRegex(ValueError,"does not dispatch"):runtime.check_render_plan(run,{**data,"scenes":[{"id":"provider","seconds":40}]})
                 with self.assertRaisesRegex(ValueError,"actual approved narration"):runtime.check_render_plan(run,{**data,"scenes":[{"id":"scene1","source":paths["scene.mp4"],"seconds":32}]})

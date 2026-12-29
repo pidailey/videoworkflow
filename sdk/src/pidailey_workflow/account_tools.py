@@ -169,7 +169,7 @@ def plan_projection(payload, run, *, full, format, version, route=None):
                                                     candidate.get("capability_status"),
                                                     candidate.get("selectable"))
                 _check(matches(AGENT, name) and name not in seen_agents and
-                       name == fixed[step] and
+                       name in ((fixed[step],) if run in DRAFTS else MANUAL_AGENTS) and
                        available in _AVAILABILITY and capable in _CAPABILITY and type(selectable) is bool and
                        (not selectable or (full and payload["fresh"] and state == "pending" and
                                            shadow not in ("leased", "shadow_done") and capable != "incompatible")))
@@ -180,7 +180,7 @@ def plan_projection(payload, run, *, full, format, version, route=None):
                                                  ("effective_agent", "canonical_agent", "planned_agent"))
             required = fixed[step]
             _check(row.get("required_agent") == required and
-                   all(agent is None or agent == required for agent in (effective, canonical, planned)))
+                   all(agent is None or agent in ((required,) if run in DRAFTS else MANUAL_AGENTS) for agent in (effective, canonical, planned)))
             assignments.append({
                 "assignment_id": aid, "step_id": step, "effective_agent": effective,
                 "canonical_agent": canonical, "planned_agent": planned,

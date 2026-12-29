@@ -69,7 +69,7 @@ python scripts/pipelines.py release --pipeline software --run RUN --expect-revis
 python scripts/pipelines.py complete --pipeline software --run RUN --expect-revision N --confirmed --step STEP --agent AGENT --report FILE --public-safe
 ```
 
-A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":"ChatGPT"}` entries; use a JSON null agent only to clear a pending assignment. Valid identities are ChatGPT, Claude, Gemini and Muse. Always use the actual recorded identity, not its recommendation.
+A batch assignment payload is a JSON array of `{"step":"actual-step-id","agent":"ChatGPT"}` entries; use a JSON null agent only to clear a pending assignment. Valid identities are ChatGPT, Claude, Gemini and Muse. Always use the actual recorded identity, not its recommendation. Native Video uses the same explicit Full selection principle for pending stages; its registry `required_agent` field is a recommendation for compatibility. The actual graph, role-specific proofs, separate independent review and assigned-only claims remain mandatory. On the web Assignments view, only actual existing runs are listed; create runs from the Runs tab.
 
 ## Builder custom definitions
 

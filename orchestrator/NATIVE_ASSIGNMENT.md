@@ -1,7 +1,6 @@
 # Native controller manual assignments
 
-New runs initialize **every active layer as Unassigned**. Agents are configured
-designated per-stage selections, not defaults. For Short v7, the designated sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload; [the master](SHORT_MASTER.md) defines the handoffs and separate owner gates/independent QA. A designated chat is not an assignment or provider capability. The owner explicitly confirms each actual canonical pending selection; v7, v8 (immutable [topic/reference Video route](VIDEO_MASTER.md)) and v9 ([Clip](CLIP_MASTER.md)) allow only each route-specific designated agent or Unassigned. Downstream gates and artifact registry remain intact. No automatic reassignment.
+New runs initialize **every active layer as Unassigned**. The graph's agent sequence is a recommendation, not an actual assignment or provider capability. For Short v7 the recommended sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload. For immutable [Video v8 routes](VIDEO_MASTER.md) and [Clip v9](CLIP_MASTER.md), use the exact active stage graph. A verified Full user may explicitly choose any of the four configured named agents, or Unassigned, on each current pending role through the live-run control. No inferred default, automatic reassignment or topology change; the actual assigned agent must verify required tools, evidence, dependencies, approval and independent review before claim/complete. Automated capability assignment retains its independent trusted-receipt restrictions.
 
 ## Owner-reviewed initialization
 
@@ -51,7 +50,7 @@ python scripts/workflow.py assign --mode manual_external \
   --expect-head SHA --expect-revision N --receipt-file /private/manual-receipt
 ```
 
-Use exact configured candidate names. For v7 Short, v8 Video and v9 Clip, only the designated agent for the exact schema/immutable route stage or Unassigned is eligible. To clear a pending assignment use
+Use exact configured candidate names. For explicit manual external handoff of an actual pending v7 Short, v8 Video or v9 Clip stage, choose ChatGPT, Gemini, Muse or Claude. To clear a pending assignment use
 `--agent Unassigned` and the matching confirmation, which binds a null target.
 It records a new revision and a clear event; no prior receipt is replayed.
 Claimed, done, blocked and skipped steps cannot be changed by the pending
@@ -142,7 +141,7 @@ python -m unittest discover -s tests -p test_orchestration_bridge.py -v
 The tests use local temporary Git repositories, synthetic account IDs, keys and
 HMAC fixtures. They check no default agent or provider dispatch, owner
 authorization and capability/receipt integrity, stale input or revision
-rejection, explicit designated assignment, and
+rejection, explicit manual roster assignment, and
 no production writes or external provider calls.
 
 For v7 Short see [Short master](SHORT_MASTER.md), v8 Video [Video master](VIDEO_MASTER.md), v9 Clip [Clip master](CLIP_MASTER.md); all assignments remain real confirmed selections. See [Reference / intake](INTAKE.md) for current format checkpoints.
