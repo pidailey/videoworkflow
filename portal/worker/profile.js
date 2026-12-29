@@ -37,7 +37,7 @@ async function boundedBody(req,max){
 }
 const bodyError = status => reply({error:status===413?'The profile upload is too large.':'Invalid profile input.'},status);
 async function summary(db,id){
- const row=await db.prepare('SELECT username, avatar_mime IS NOT NULL AND avatar_bytes IS NOT NULL AS hasAvatar FROM portal_account_profiles WHERE account_id=?').bind(id).first();
+ const row=await db.prepare('SELECT username, avatar_mime IS NOT NULL AND avatar_bytes IS NOT NULL AS hasAvatar FROM portal_key_account_profiles WHERE account_id=?').bind(id).first();
  if(!row)return {username:null,hasAvatar:false};
  if(!validUsername(row.username))return null;
  return {username:row.username,hasAvatar:row.hasAvatar===1||row.hasAvatar===true};
@@ -69,7 +69,7 @@ export async function profile(req,env){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||!Object.hasOwn(value,'username')||!validUsername(value.username))return bodyError(400);
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
  const result=await env.WORKFLOW_DB.prepare(
-  "INSERT INTO portal_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
+  "INSERT INTO portal_key_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
  ).bind(value.username,now(),a.id,a.revision).run();
  if(result.meta?.changes!==1)return changed();
  return checkedSummary(req,env,a);
@@ -81,7 +81,7 @@ export async function avatar(req,env){
  const a=await currentAccount(req,env);if(!a)return reply({error:'Sign in required.'},401);
  const db=env.WORKFLOW_DB;
  if(m==='GET'){
-  const row=await db.prepare('SELECT avatar_mime,avatar_bytes FROM portal_account_profiles WHERE account_id=?').bind(a.id).first();
+  const row=await db.prepare('SELECT avatar_mime,avatar_bytes FROM portal_key_account_profiles WHERE account_id=?').bind(a.id).first();
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
   if(!row||!row.avatar_mime||!row.avatar_bytes)return reply({error:'No profile picture.'},404);
   const bytes=storedBytes(row.avatar_bytes);
@@ -94,7 +94,7 @@ export async function avatar(req,env){
   if(req.body)return bodyError(400);
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
   await db.prepare(
-   "UPDATE portal_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_accounts WHERE id=? AND revision=? AND status IN ('pending','approved'))"
+   "UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved'))"
   ).bind(now(),a.id,a.id,a.revision).run();
   return checkedSummary(req,env,a);
  }
@@ -105,7 +105,7 @@ export async function avatar(req,env){
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
  // Atomic quota and account revision guard; one private BLOB per account.
  const result=await db.prepare(
-  "INSERT INTO portal_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
+  "INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_key_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
  ).bind(mime,body.bytes,now(),a.id,a.revision,a.id,body.bytes.length,AVATAR_BUDGET).run();
  if(result.meta?.changes!==1){
   if(!sameAccount(a,await currentAccount(req,env)))return changed();

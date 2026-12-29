@@ -5,17 +5,9 @@ designated per-stage selections, not defaults. For Short v7, the designated sequ
 
 ## Owner-reviewed initialization
 
-Use the existing controller from the canonical reviewed repository checkout.
-Example (choose the actual format/direction/brief and exact owner words):
+Use the human website/SDK lifecycle control, not the native controller init command or a raw Git write. The creator must have a verified Full linked Drive identity and must explicitly review and confirm against exact current main. Only that same verified creator ID can later delete the run; if ownership is unknown, stop. Agents may work only the actual assigned ready stage of an existing run.
 
-```sh
-python scripts/workflow.py init --run RUN --format clip \
-  --topic 'confirmed topic' --brief 'reviewed brief' --owner-authorized --quote '<exact owner authorization>'
-```
-
-For v7 Short use the [master](SHORT_MASTER.md); for new v8 Video pin actual route and follow [Video master](VIDEO_MASTER.md); for v9 Clip use [Clip master](CLIP_MASTER.md) and source/rights approval. Use the reviewed current direction flag (`--direction default`,
-`--direction original`, or saved style selection), or the validated public
-`--reference URL` as specified by the format master. A supplied YouTube reference does **not** assign an agent or permit reuse. Do not pass `--agent` during initialization. No automatic assignment.
+For v7 Short use the [master](SHORT_MASTER.md); for new v8 Video pin actual route and follow [Video master](VIDEO_MASTER.md); for v9 Clip use [Clip master](CLIP_MASTER.md) and source/rights approval. Select the actual format/direction/brief and authorized reference as appropriate. A supplied YouTube reference does not assign an agent or permit reuse. Every active layer begins Unassigned.
 
 ## Explicit manual external handoff (Full Access live-run control)
 

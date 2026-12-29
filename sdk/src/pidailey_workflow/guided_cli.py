@@ -42,7 +42,7 @@ def launch():
     terminal_ui.startup_logo()
     terminal_ui.startup_attribution()
     entries = [
-        ("Open workspace", "Sign in once, then explore your runs.", ("login",)),
+        ("Sign in", "Use your auth token, then explore your runs.", ("login",)),
         ("Check service", "Check connection and sign-in availability.", ("readiness",)),
         ("Sign out", "Forget your saved session on this device.", ("logout",)),
     ]
@@ -66,6 +66,7 @@ def _run_choice(rows, module):
             continue
         title = terminal_ui.line(name)
         kind = terminal_ui.line(str(row.get("format") or module)).upper()
+        kind += " | Creator: " + terminal_ui.line(str(row.get("creator") or "Unknown"))
         steps = row.get("steps")
         if module == "video" and isinstance(steps, list):
             if row.get("format") == "short":
@@ -112,9 +113,7 @@ class WorkspaceNavigation:
             return
         terminal_ui.menu(module_cli.MODULES[self.module], [
             ("1", "Runs", "Browse and open runs in this workflow."),
-            ("2", "Create run" if self.module != "video" else "Create run (not available yet)",
-             "Start a new reviewed run (Full access required)." if self.module != "video" else
-             "Native creation is not enabled; private drafts are available."),
+            ("2", "Create run", "Start a new reviewed run (verified Full access required)."),
             ("3", "Agent assignments", "See who is assigned to each step."),
             ("4", "Explore workflows", "Choose a different workflow."),
             ("5", "Resources", "View available resources if you have Full access."),
@@ -124,26 +123,51 @@ class WorkspaceNavigation:
         ], hint="Type a number, a normal command, or Home to return to this menu.")
 
     def _rows(self, client, workspace):
+        head = None
         if self.module == "video":
-            return workspace.get("runs", [])
-        data = terminal_ui.spinner(client.pipelines, label="Loading workflow runs")
-        return [row for row in data["runs"] if row["pipeline"] == self.module]
+            rows = workspace.get("runs", [])
+        else:
+            data = terminal_ui.spinner(client.pipelines, label="Loading workflow runs")
+            head = data.get("source_head")
+            rows = [row for row in data["runs"] if row["pipeline"] == self.module]
+        return rows, head
 
     def _runs(self, client, approved_workspace, *, assignment=False):
         workspace = approved_workspace(client)
-        run = _run_choice(self._rows(client, workspace), self.module)
+        rows, head = self._rows(client, workspace)
+        reviewed = None
+        if not assignment and rows:
+            from .errors import WorkflowError
+            try:
+                reviewed = terminal_ui.spinner(client.run_lifecycle, label="Checking run ownership")
+            except WorkflowError:
+                # Identity unavailable: keep read actions, fail closed on delete.
+                pass
+        matches = {}
+        if isinstance(reviewed,dict):
+            matches = {r["run"]:r for r in reviewed["runs"] if r["pipeline"] == self.module}
+        annotated = []
+        for row in rows:
+            name = row.get("name" if self.module == "video" else "run")
+            current = matches.get(name)
+            # Never attribute a stale snapshot to a new incarnation of its run.
+            valid = current and (row.get("revision") == current["revision"]
+                                 if self.module == "video" else head == reviewed["source_head"])
+            annotated.append(dict(row, creator=current["creator"] if valid else row.get("creator","Unknown")))
+        run = _run_choice(annotated, self.module)
         if run is None:
             return []
         if assignment:
             return ["video", "assignments", run] if self.module == "video" else [self.module, "agents", run]
         if workspace.get("access") == "full":
-            action = _pick("Run: " + terminal_ui.line(run),
-                 [("Open run", "View current progress and details.", "open"),
-                  ("Delete run (not available yet)", "Protected run deletion is not enabled.", "delete")],
-                 hint="Back returns to your workflow.", default="open")
+            eligible = bool(isinstance(reviewed,dict) and reviewed["available"] and run in matches and matches[run]["can_delete"])
+            actions = [("Open run", "View current progress and details.", "open")]
+            if eligible:
+                actions.append(("Delete run", "Permanently delete your own verified run.", "delete"))
+            action = _pick("Run: " + terminal_ui.line(run), actions,
+                           hint="Back returns to your workflow.", default="open")
             if action == "delete":
-                terminal_ui.message("Run deletion requires a protected server operation that is not enabled. Nothing was deleted.", kind="warning")
-                return []
+                return [self.module, "delete", run]
             if action is None:
                 return []
         return [self.module, "run", run]
@@ -153,15 +177,48 @@ class WorkspaceNavigation:
         if workspace.get("access") != "full":
             terminal_ui.message("Full access is required to create a run.", kind="warning")
             return []
+        reviewed = terminal_ui.spinner(client.run_lifecycle, label="Checking run creation access")
+        if not reviewed["available"]:
+            terminal_ui.message("Run creation requires a verified creator account.", kind="warning")
+            return []
         if self.module == "video":
-            terminal_ui.message("Native Video run creation is not enabled in this terminal. A private draft is not a run.", kind="warning")
-            kind = _pick("Create a private video draft instead?", [
-                ("Short", "Four-lock Short v7; no canonical run or dispatch.", ["short"]),
-                ("Video (topic)", "Six-lock Video v8, original topic.", ["video", "--route", "topic"]),
-                ("Video (reference)", "Four-lock Video v8, authorized reference.", ["video", "--route", "reference"]),
-                ("Clip", "Two-lock Clip v9; no canonical run or dispatch.", ["clip"]),
+            kind = _pick("Choose native format", [
+                ("Short (topic)", "Four-lock Short v7.", ("short", None, False)),
+                ("Short (reference)", "Four-lock Short v7 with reference.", ("short", None, True)),
+                ("Video (topic)", "Six-lock Video v8.", ("video", "topic", False)),
+                ("Video (reference)", "Four-lock Video v8.", ("video", "reference", True)),
+                ("Clip (topic)", "Two-lock Clip v9.", ("clip", None, False)),
+                ("Clip (reference)", "Two-lock Clip v9 with reference.", ("clip", None, True)),
             ], hint="Back cancels.")
-            return ["video", "draft", *kind] if kind is not None else []
+            if kind is None:
+                return []
+            format, route, has_reference = kind
+            terminal_ui.message("Run details are committed to the PUBLIC repository. Use only public-safe data.", kind="warning")
+            try:
+                if input("Type PUBLIC to continue, or Enter to cancel: ").strip() != "PUBLIC":
+                    return []
+                name = _ask_text("Run ID")
+                from .run_lifecycle import valid_run
+                if not valid_run("video", name):
+                    terminal_ui.message("Invalid run ID.", kind="error")
+                    return []
+                topic = "" if format == "short" and has_reference else _ask_text("Topic", required=not has_reference)
+                brief = _ask_text("Brief")
+                parts = ["video","create",name,format,topic,brief,"--public-safe"]
+                if route is not None:
+                    parts += ["--route", route]
+                if has_reference:
+                    parts += ["--reference", _ask_text("Public YouTube reference URL")]
+                if format == "video":
+                    minutes = _ask_text("Duration in whole minutes (1–25)",required=False)
+                    if minutes:
+                        if not minutes.isascii() or not minutes.isdigit() or not 1 <= int(minutes) <= 25:
+                            terminal_ui.message("Invalid duration.",kind="error")
+                            return []
+                        parts += ["--minutes",minutes]
+                return parts
+            except EOFError:
+                return []
         definitions = terminal_ui.spinner(client.pipelines, label="Loading workflow definition")
         definition = next((item for item in definitions["catalog"]["pipelines"]
                            if item["id"] == self.module), None)
@@ -186,10 +243,8 @@ class WorkspaceNavigation:
             if not pipeline_tools._input(fields, inputs):
                 terminal_ui.message("Some inputs do not match the workflow requirements.", kind="error")
                 return []
-            quote = _ask_text("Your public-safe approval statement")
-            # The usual pipeline CLI command still shows its final typed CONFIRM
-            # before invoking the authenticated, revision-bound creation method.
-            return [self.module, "create", name, objective, json.dumps(inputs), quote, "--public-safe"]
+            # Exact confirmation is requested after a fresh server review.
+            return [self.module, "create", name, objective, json.dumps(inputs), "--public-safe"]
         except EOFError:
             return []
 

@@ -1,6 +1,5 @@
 // General pipeline state: independent canonical namespace, manual agent handoff only.
 import catalog from './pipeline-catalog.js';
-import {newCreationInstance,reserveRunCreator,finalizeRunCreator} from './run-creators-write.js';
 import {creatorCandidatePaths,projectRunCreator,readRunCreatorAvatar} from './run-creators-read.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -51,7 +50,7 @@ function validateDefinition(d,pipeline){
  const metrics=new Set();for(const m of d.metrics){if(!keyed(m,['key','label'])||!ids(m.key)||metrics.has(m.key)||!txt(m.label,2000))fail(503);metrics.add(m.key)}
 }
 function validateInputs(def,inputs){if(!obj(inputs))fail(400);const fields=new Map(def.inputFields.map(f=>[f.id,f]));for(const [k,v] of Object.entries(inputs)){const f=fields.get(k);if(!f||typeof v!=='string'||enc.encode(v).length>12000||v!==''&&!txt(v,12000)||f.required&&!v.trim())fail(400);if(f.type==='url'&&v.trim()){let u;try{u=new URL(v)}catch{fail(400)}if(!['https:','http:'].includes(u.protocol)||u.username||u.password)fail(400)}}for(const f of fields.values())if(f.required&&!txt(inputs[f.id],12000))fail(400)}
-async function checkState(s,pipeline,run){
+export async function checkState(s,pipeline,run){
  // Optional public incarnation is opaque and immutable; existing v1 states
  // without it remain valid. No creator identity is stored in canonical Git.
  const fields=['schema','pipeline','run','objective','inputs','revision','definition','definition_sha256','steps','approvals','events'];
@@ -101,7 +100,7 @@ async function detail(env,fetcher,h,pipeline,run){const prefix='pipeline-runs/'+
 }
 // A current, checked canonical state proves the run instance and its original
 // creation payload. Do not expose the private ledger digest or account id.
-async function creatorMember(state){
+export async function creatorMember(state){
  if(!state||!hex(state.creation_instance,32))return null;
  const genesis={...state,revision:1,steps:Object.fromEntries(state.definition.stages.map(s=>[s.id,{state:'pending',agent:null}])),approvals:{},events:[state.events[0]]};
  return {pipeline:state.pipeline,run:state.run,creation_instance:state.creation_instance,state_sha256:await hash(canonical(genesis)+'\n')}
@@ -115,7 +114,7 @@ export async function resolveCurrentCreatorMember(env,pipeline,run,fetcher=fetch
 export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
  return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(pipeline,run)=>resolveCurrentCreatorMember(env,pipeline,run,fetcher))
 }
-async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
+export async function verifyEvidence(env,fetcher,h,prefix,state,extraStep){
  const done=state?Object.entries(state.steps).filter(([,v])=>v.state==='done'):[],targets=done.map(([id,v])=>({id,digest:v.report_sha256}));
  if(extraStep&&!targets.some(x=>x.id===extraStep))targets.push({id:extraStep,digest:null});
  if(!targets.length)return new Map();
@@ -218,6 +217,7 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
  try{
   const write=method==='POST';if(!['GET','POST'].includes(method)||typeof auth?.recheck!=='function'||!await auth.recheck(write))fail(403);
   if(path==='/api/pipelines'&&method==='GET'){const v=await list(env,fetcher);if(!await auth.recheck(false))fail(403);return json(v)}
+  if(write&&['create','delete'].includes(body?.action))fail(403); // lifecycle requires a verified interactive Drive session
   const [pipeline,run,view,reportStep]=pathParts(path);if(write&&view)fail(404);
   const {oid:h,name}=await head(env,fetcher),{state,prefix}=await detail(env,fetcher,h,pipeline,run);
   if(!write){
@@ -235,26 +235,16 @@ export async function universalPipelines(env,path,method,body,auth,fetcher=fetch
    if(!await auth.recheck(false))fail(403);
    return json({state,source_head:h,...(creator!==undefined?{creator}:{})})
   }
-  const creationInstance=body?.action==='create'?newCreationInstance():null;
-  const q=await pipelineTransition(state,pipeline,run,body,creationInstance);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
+  const q=await pipelineTransition(state,pipeline,run,body);await verifyEvidence(env,fetcher,h,prefix,state,q.report?body.step:null);
   if(!await auth.recheck(true))fail(403);
   if(q.unchanged)return json({state,publication:'unchanged',source_head:h,execution_authorized:false});
   const stateText=canonical(q.state)+'\n';if(enc.encode(stateText).length>500000)fail(400);
-  let creatorReceipt=null;
-  if(creationInstance!==null){
-   if(q.state.creation_instance!==creationInstance)fail(503);
-   const principal=typeof auth.creation==='function'?await auth.creation():null;
-   if(!principal||!await auth.recheck(true))fail(403);
-   creatorReceipt={pipeline,run,instance:creationInstance,baseHead:h,stateDigest:await hash(stateText)};
-   if(!await reserveRunCreator(env.WORKFLOW_DB,creatorReceipt,principal)||!await auth.recheck(true))fail(403);
-  }
   const additions=[{path:prefix+'/state.json',contents:to64(stateText)}];
   if(q.report)additions.push({path:prefix+'/'+q.report.path,contents:to64(q.report.text)});
   const c=(await graph(env,fetcher,'PipelineCommit',COMMIT,{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:'Update manual pipeline '+pipeline},fileChanges:{additions}}},true)).createCommitOnBranch?.commit;
   if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0]?.oid!==h)fail(503);
   const verify=(await graph(env,fetcher,'PipelineVerify',VERIFY,{commit:c.oid,state:c.oid+':'+prefix+'/state.json',report:c.oid+':'+prefix+'/'+(q.report?.path||'state.json')})).repository;
   if(!repoOk(verify)||verify.commit?.oid!==c.oid||verify.commit.parents?.nodes?.length!==1||verify.commit.parents.nodes[0].oid!==h||await blob(verify.state)!==stateText||q.report&&await blob(verify.report,65536)!==q.report.text)fail(503);
-  if(creatorReceipt&&!await finalizeRunCreator(env.WORKFLOW_DB,creatorReceipt,c.oid))fail(503);
   if(!await auth.recheck(true))fail(403);return json({state:q.state,publication:'committed',source_head:c.oid,execution_authorized:false});
  }catch(e){const s=e instanceof Issue?e.status:503;return json({error:s===409?'Exact state changed or action unavailable; refresh.':s===403?'Access denied.':s===404?'Pipeline or run not found.':s===400?'Invalid pipeline action.':'Pipeline unavailable or write outcome unconfirmed; refresh before retry.'},s)}
 }

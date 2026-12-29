@@ -1,6 +1,7 @@
 import './test-workflow-drawer.mjs';
 import assert from 'node:assert/strict';
 import {Script,createContext} from 'node:vm';
+import {webcrypto,pbkdf2Sync} from 'node:crypto';
 import portal from '../worker/index.js';
 import {pipelineLabels} from '../worker/pipeline-navigation.js';
 import {logoPng} from '../../console/worker/studio-assets.js';
@@ -16,26 +17,25 @@ const text=async(path,type)=>{
  assert.match(r.headers.get('content-type'),type,path);return [r,await r.text()];
 };
 const [lr,login]=await text('/login',/text\/html/);
-const [,signup]=await text('/signup',/text\/html/);
-assert.match(login,/<h1[^>]*id="form-title"[^>]*>Sign in to Pidailey Workflow<\/h1>/);
-assert.match(login,/<title>Sign in · Pidailey Workflow<\/title>/);
-assert.match(signup,/<title>Sign up · Pidailey Workflow<\/title>/);
-for(const html of [login,signup])assert.doesNotMatch(html,/Subhajit Workflow/);
-assert.match(signup,/<h1[^>]*id="form-title"[^>]*>Create your Pidailey Workflow account<\/h1>/);
-assert.match(login,/<input [^>]*id="password"[^>]*autocomplete="current-password"/);
-assert.match(signup,/<input [^>]*id="password"[^>]*autocomplete="new-password"/);
-for(const html of [login,signup]){assert.doesNotMatch(html,/id="(?:header-switch|console-link|back)"/);assert.doesNotMatch(html,/Start again|Verify email/);assert.match(html,/>Verify<\/button>/);assert.match(html,/<span>workflow<\/span>/);assert.match(html,/<div class="sidebar-header"><div class="sidebar-avatar-slot" aria-hidden="true"><img id="sidebar-avatar" class="sidebar-avatar" alt="" hidden><svg[^>]*aria-hidden="true"/);assert.doesNotMatch(html,/class="sidebar-logo"|id="sidebar-avatar"[^>]*src=/);assert.doesNotMatch(html,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);assert.match(html,/Access requires approval by a Full access user/);}
-assert.match(login,/<a id="signup-tab"[^>]*href="\/signup"/);
-assert.match(signup,/<a id="login-tab"[^>]*href="\/login"/);
-assert.notEqual(login,signup);
-for(const html of [login,signup]){
- const field=html.match(/<input[^>]*id="code"[^>]*>/)?.[0];
- assert(field);assert.doesNotMatch(field,/\bplaceholder=/);
- assert.match(field,/autocomplete="one-time-code"/);
- assert.match(field,/maxlength="6"/);assert.match(field,/pattern="\[0-9\]\{6\}"/);
- assert.match(field,/\brequired\b/);
+const [,home]=await text('/',/text\/html/);
+assert.equal(home,login,'one authentication page, no signup mode');
+assert.equal((await worker('/signup')).status,404);
+assert.match(login,/<h1[^>]*id="form-title"[^>]*>Please provide your auth key<\/h1>/);
+assert.match(login,/<title>Authenticate · Pidailey Workflow<\/title>/);
+assert.doesNotMatch(login,/Subhajit Workflow|id="(?:email|password|password-toggle|auth-switches|signup-tab|login-tab|header-switch|console-link|back)"|>Verify<\/button>|href="\/signup"/);
+assert.match(login,/<input type="file" id="auth-key" accept="\.subhajitkey"[^>]*required>/);
+assert.match(login,/>Authenticate<\/button>/);
+assert.match(login,/<span>workflow<\/span>/);
+assert.match(login,/<div class="sidebar-header"><div class="sidebar-avatar-slot" aria-hidden="true"><img id="sidebar-avatar" class="sidebar-avatar" alt="" hidden><svg[^>]*aria-hidden="true"/);
+assert.doesNotMatch(login,/class="sidebar-logo"|id="sidebar-avatar"[^>]*src=/);
+assert.doesNotMatch(login,/<div class="sidebar-header"><span><img[^>]*> Pidailey Workflow<\/span>/);
+for(let i=0;i<6;i++){
+ const field=login.match(new RegExp('<input[^>]*id="otp-'+i+'"[^>]*>'))?.[0];
+ assert(field);assert.doesNotMatch(field,/\bplaceholder=/);assert.match(field,/inputmode="numeric"/);assert.match(field,/\brequired\b/);
+ assert.match(field,new RegExp('aria-label="Digit '+(i+1)+' of 6"'));
+ assert.match(field,i===0?/autocomplete="one-time-code"/:/maxlength="1"/);
 }
-assert.equal((await worker('/')).status,200);
+const otpForm=login.match(/<form id="verification" hidden>[\s\S]*?<\/form>/)?.[0];assert(otpForm);assert.doesNotMatch(otpForm,/<button\b/);
 assert.equal((await worker('/login?oauth=failed')).status,404);
 assert.equal((await worker('/signup?unexpected=1')).status,404);
 assert.equal((await worker('/api/readiness?unexpected=1')).status,404);
@@ -45,7 +45,7 @@ assert.equal(lr.headers.get('cache-control'),'no-store');
 assert.match(login,/<img[^>]*class="intro-p"[^>]*src="\/brand\.png"/);
 assert.match(login,/<a class="brand"[^>]*>\s*<img[^>]*src="\/brand\.png"/);
 assert.match(login,/<meta name="viewport"[^>]*width=device-width/);
-for(const html of [login,signup]){
+for(const html of [login,home]){
  const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);
  assert.equal(ids.length,new Set(ids).size,'unique DOM IDs');
  assert.doesNotMatch(html,/oauth-methods|data-provider=|Social sign-in|>OR<|>Google<|>Apple<|>GitHub</i);
@@ -143,8 +143,7 @@ assert.match(css,/body\.signed-in \.workspace-main\{padding:16px 15px 33px\}/);
 const readiness=await worker('/api/readiness');
 assert.equal(readiness.status,200);
 const payload=await readiness.json();
-assert.equal(payload.emailVerification,false);
-assert.deepEqual(payload.oauthProviders,[]);
+assert.deepEqual(payload,{authToken:false});
 for(const provider of ['google','apple','github','unknown']){
  assert.equal((await worker('/api/auth/oauth/'+provider+'/start?mode=signup')).status,404);
  assert.equal((await worker('/api/auth/oauth/'+provider+'/callback?code=fixture&state=fixture')).status,404);
@@ -222,14 +221,14 @@ function makeHarness(html,path,ready){
   body,documentElement:new Element('html'), title:'', visibilityState:'visible', createElementNS:(_,tag)=>new Element(tag),
   getElementById:id=>nodes[id]??null,createElement:tag=>new Element(tag),
   querySelectorAll:s=>{
-   if(s==='#auth button,#auth input')return ['password','email','password-toggle','submit','code'].map(id=>nodes[id]);
+   if(s==='#auth button,#auth input')return ['auth-key','submit',...Array.from({length:6},(_,i)=>'otp-'+i)].map(id=>nodes[id]);
    if(s==='.oauth[data-provider]')return buttons;
    if(s==='.nav-item[data-view]')return nav;
    throw Error('Unexpected selector: '+s);
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let readyData=ready,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let readyData=ready,authResolution=null,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
@@ -244,50 +243,53 @@ function makeHarness(html,path,ready){
   else if(path.startsWith('/api/users?status='))r=await userResult;
   else if(path==='/api/users'&&opts.method==='POST')r=await userWrite;
   else if(path==='/api/readiness')r={status:200,json:readyData};
-  else if(path==='/api/auth/signup'||path==='/api/auth/login')r={status:202,json:{challenge:'synthetic-fixture'}};
-  else if(path==='/api/auth/verify'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}
+  else if(path==='/api/auth/key/resolve')r=authResolution?await authResolution:{status:200,json:{ok:true,challenge:'R'.repeat(43),salt:'ab'.repeat(32)}};
+  else if(path==='/api/auth/key/start')r=authStartResult?await authStartResult:{status:202,json:{ok:true,challenge:'S'.repeat(43),email:'fixture@example.test',expiresIn:600}};
+  else if(path==='/api/auth/key/verify'){if(JSON.parse(opts.body).code==='123456'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}else r={status:400,json:{error:'The code is invalid or expired.'}}}
   else if(path==='/api/auth/logout'){result={status:401,json:{error:'Sign in required'}};r={status:200,json:{ok:true}}}
   else throw Error('Unexpected request '+path);
   return {ok:r.status>=200&&r.status<300,status:r.status,headers:{get:key=>key==='etag'?r.etag||null:null},json:async()=>r.json};
  }
- let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
+ let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthResolution:r=>authResolution=r,setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setResources:r=>resourceResult=r,setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
-const h=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:['google','github','not-valid']});
+const h=makeHarness(login,'/login',{authToken:true});
 await flush();
 const n=h.nodes;
-assert.equal(n['form-title'].textContent,'Create your Pidailey Workflow account');
-assert.equal(n.password.autocomplete,'new-password');
-assert.equal(n['submit'].disabled,false);
+assert.equal(n['form-title'].textContent,'Please provide your auth key');
+assert.equal(n.submit.disabled,true,'must select a verified-format file first');
 assert.equal(n['oauth-methods'],undefined);
 assert(!h.requests.some(([p])=>p==='/api/profile'),'no profile fetch before authenticated session');
 assert.equal(h.buttons.length,0);
-await h.open('login-tab');
-assert.equal(h.loc.pathname,'/login');
-assert.equal(n.password.autocomplete,'current-password');
-n.password.value='synthetic cleared value';
-await h.open('password-toggle');
-assert.equal(n.password.type,'text');
-h.back('/signup');
-assert.equal(n.password.value,'');
-assert.equal(n.password.type,'password');
-n.email.value='fixture@example.test';
-n.password.value='fixture-password-long';
+const f=(name,key,size=key.length)=>({name,size,text:async()=>key});
+const token='A'.repeat(43);
+const choose=async file=>{n['auth-key'].files=[file];n['auth-key'].value=file.name;await n['auth-key'].onchange()};
+for(const invalid of [f('auth.txt',token),f('auth.subhajitkey.txt',token),f('auth.subhajitkey',token,513),f('auth.subhajitkey','x'.repeat(42)),f('auth.subhajitkey','!'.repeat(43)),f('auth.subhajitkey',' '+token),f('auth.subhajitkey',token+' '),f('auth.subhajitkey',token+'\r'),f('auth.subhajitkey',token+'\n\n'),f('auth.subhajitkey',token+'\t'),f('auth.subhajitkey',token,44)]){
+ await choose(invalid);assert.equal(n.submit.disabled,true);assert.equal(n['auth-key'].getAttribute('aria-invalid'),'true');assert.equal(n['auth-key'].value,'');await h.submit('credentials');
+}
+assert(!h.requests.some(([p])=>p.startsWith('/api/auth/key/')),'invalid local files never reach the server');
+for(const valid of [token,token+'\r\n',token+'\n']){await choose(f('auth.subhajitkey',valid));assert.equal(n.submit.disabled,false)}
+assert(!h.requests.some(([p])=>p.startsWith('/api/auth/key/')),'selection does not send OTP');
 await h.submit('credentials');
-const req=h.requests.find(([p])=>p==='/api/auth/signup');
-assert(req,'signup route stays distinct');
-assert.deepEqual(JSON.parse(req[1].body),{email:'fixture@example.test',password:'fixture-password-long'});
-assert.equal(n.password.value,'');
-assert.equal(n.credentials.hidden,true);
-assert.equal(n.verification.hidden,false);
-assert.equal(n.status.textContent,'Check your mail inbox for a six digit code.');
-assert.equal(n['auth-switches'].hidden,true);
-n.code.value='123456';
-await h.submit('verification');
+const req=h.requests.find(([p])=>p==='/api/auth/key/start');assert(req);
+const resolving=h.requests.find(([p])=>p==='/api/auth/key/resolve');assert.deepEqual(JSON.parse(resolving[1].body),{key:token,filename:'auth.subhajitkey'});
+assert.deepEqual(JSON.parse(req[1].body),{challenge:'R'.repeat(43),proof:pbkdf2Sync(token,'Pidailey Studio key v1:'+'ab'.repeat(32),600000,32,'sha256').toString('base64url')});
+assert.equal(n['auth-key'].value,'');assert.equal(n.credentials.hidden,true);assert.equal(n.verification.hidden,false);
+assert.equal(n['verification-email'].textContent,'Verification code has been sent to fixture@example.test. Please check your inbox for the six digit code.');
+const paste=(i,value)=>n['otp-'+i].onpaste({preventDefault(){},clipboardData:{getData:()=>value}});
+await paste(0,'111111');assert(n['otp-boxes'].classList.contains('invalid'));
+assert(Array.from({length:6},(_,i)=>n['otp-'+i]).every(x=>x.value===''&&x.getAttribute('aria-invalid')==='true'));
+assert.equal(n.workspace.hidden,true,'incorrect OTP never enters workspace');
+await paste(0,'123');assert.equal(n['otp-0'].value,'1');assert.equal(n['otp-1'].value,'2');assert.equal(n['otp-2'].value,'3');
+assert(!n['otp-boxes'].classList.contains('invalid'),'new entry resets error style');
+assert.equal(h.requests.filter(([p])=>p==='/api/auth/key/verify').length,1,'partial code never submits');
+await paste(3,'456');
+assert.equal(h.requests.filter(([p])=>p==='/api/auth/key/verify').length,2,'six digits auto-submit once');
+assert.deepEqual(JSON.parse(h.requests.filter(([p])=>p==='/api/auth/key/verify').at(-1)[1].body),{challenge:'S'.repeat(43),code:'123456'});
 assert.equal(n.workspace.hidden,false);
 assert.equal(n.auth.hidden,true);
 assert.match(n['workspace-content'].textContent,/Full access user must approve/i);
@@ -427,12 +429,36 @@ assert(n['sidebar-avatar'].hidden);assert.equal(n['sidebar-avatar'].getAttribute
 assert.equal(n.auth.hidden,false);
 assert.equal(n.workspace.hidden,true);
 assert.equal(n['workspace-content'].textContent,'');
-const unconfigured=makeHarness(login,'/login',{emailVerification:false,oauthProviders:[]});
+const unconfigured=makeHarness(login,'/login',{authToken:false,oauthProviders:[]});
 await flush();
 assert.equal(unconfigured.nodes.submit.disabled,true);
 assert.equal(unconfigured.nodes['oauth-methods'],undefined);
 assert(unconfigured.buttons.every(x=>x.hidden&&!x.href));
-const staleProfile=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+unconfigured.nodes['auth-key'].files=[f('auth.subhajitkey',token)];await unconfigured.nodes['auth-key'].onchange();
+assert.equal(unconfigured.nodes.submit.disabled,true,'readiness fails closed with even a valid key file');
+await unconfigured.submit('credentials');assert(!unconfigured.requests.some(([p])=>p.startsWith('/api/auth/key/')));
+// Stale asynchronous file reads, malformed lookup and an unacknowledged send
+// cannot advance the key form or create a verification request.
+{
+ const invalid=makeHarness(login,'/login',{authToken:true});await flush();const e=invalid.nodes;
+ let staleResolve;e['auth-key'].files=[{name:'auth.subhajitkey',size:43,text:()=>new Promise(r=>staleResolve=r)}];const pending=e['auth-key'].onchange();
+ e['auth-key'].files=[f('auth.subhajitkey',token)];await e['auth-key'].onchange();staleResolve('!'.repeat(43));await pending;
+ assert.equal(e.submit.disabled,false,'late invalid file may not erase newer selection');
+ invalid.setAuthResolution({status:200,json:{ok:true,challenge:'R'.repeat(43),salt:'malformed'}});
+ await invalid.submit('credentials');assert.equal(e.verification.hidden,true);assert(!invalid.requests.some(([p])=>p==='/api/auth/key/start'));
+ e['auth-key'].files=[f('auth.subhajitkey',token)];await e['auth-key'].onchange();
+ invalid.setAuthResolution(null);invalid.setAuthStart({status:503,json:{error:'Unavailable'}});await invalid.submit('credentials');
+ assert.equal(e.verification.hidden,true);assert.equal(e['verification-email'].textContent,'');assert.equal(e.submit.disabled,true);
+ invalid.setAuthStart(null);e['auth-key'].files=[f('auth.subhajitkey',token)];await e['auth-key'].onchange();await invalid.submit('credentials');
+ e['otp-0'].value='12';await e['otp-0'].oninput();assert.equal(e['otp-0'].value,'1');assert.equal(e['otp-1'].value,'2');
+ assert(!invalid.requests.some(([p])=>p==='/api/auth/key/verify'));
+ await invalid.open('change-auth-key');assert.equal(e.verification.hidden,true);assert.equal(e['verification-email'].textContent,'');
+ assert(Array.from({length:6},(_,i)=>e['otp-'+i]).every(x=>!x.value));
+ e['auth-key'].files=[f('auth.subhajitkey',token)];await e['auth-key'].onchange();await invalid.submit('credentials');
+ e['otp-0'].value='123456';await e['otp-0'].oninput();assert.equal(e.workspace.hidden,false,'complete SMS autofill on the first input is distributed and verified');
+ assert.equal(invalid.requests.filter(([p])=>p==='/api/auth/key/verify').length,1);
+}
+const staleProfile=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 staleProfile.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test'}});
 let resolveProfile;staleProfile.setProfileResponse(new Promise(r=>resolveProfile=r));
 const pendingProfile=staleProfile.open('refresh');await flush();
@@ -451,7 +477,7 @@ assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'
 // Landing selection is real authorized navigation, not an automatic run or
 // a decorative placeholder. Test both Video and universal paths and stale rows.
 {
- const ui=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const ui=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const area=ui.nodes['workspace-content'],account='landing@example.test';
  ui.setWorkspace({status:200,json:{status:'pending',access:'none',email:account,runs:[]}});
  await ui.open('refresh');assert(!find(area,x=>x.classList.contains('workflow-start')));assert.equal(ui.nodes['workspace-heading'].hidden,false,'pending access heading remains visible');
@@ -471,7 +497,7 @@ assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'
  ui.setWorkspace({status:200,json:{status:'approved',access:'none',email:account,runs:[]}});
  await ui.open('nav-overview');await ui.open('refresh');const after=ui.requests.length;rows[0].onclick();await flush();
  assert.equal(ui.requests.length,after);assert(!find(area,x=>x.classList.contains('workflow-start')));assert.match(area.textContent,/No Workflow access/);assert.equal(ui.nodes['workspace-heading'].hidden,false,'denied access heading remains visible');
- const video=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const video=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  video.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:account,runs:[{name:'landing-video-run',format:'short',steps:[]}]}});
  await video.open('refresh');await flush();const videoArea=video.nodes['workspace-content'];
  const videoRow=find(videoArea,x=>x.classList.contains('workflow-start-row')&&x.dataset.workflow==='video');assert(videoRow);
@@ -489,7 +515,7 @@ const assignmentEditor=(area,id='reference-analysis')=>find(assignmentRow(area,i
 const assignmentPicker=(area,id='reference-analysis')=>find(assignmentRow(area,id),e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Select agent for '+id);
 const openAssignmentEditor=(area,id='reference-analysis')=>{const a=assignmentAction(area,id);assert(a&&!a.disabled);assert.equal(a.getAttribute('aria-expanded'),'false');a.onclick();assert.equal(a.getAttribute('aria-expanded'),'true');assert.equal(assignmentEditor(area,id).hidden,false);return assignmentPicker(area,id)};
 const assignmentAgent=(area,id='reference-analysis')=>find(assignmentRow(area,id),e=>e.classList.contains('assignment-agent')).textContent;
-const draftHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+const draftHarness=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 draftHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
 await draftHarness.open('refresh');await draftHarness.open('nav-assignments');await flush();
 const draftArea=draftHarness.nodes['workspace-content'];
@@ -522,7 +548,7 @@ draftHarness.setAssignment({status:200,json:blockedDraft});
 await find(draftArea,e=>e.tagName==='button'&&e.textContent==='Refresh plan').onclick();await flush();
 assert(assignmentAction(draftArea).disabled,'non-pending assignment is locked');assert(!assignmentEditor(draftArea));
 
-const readHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+const readHarness=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 readHarness.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');await readHarness.open('nav-assignments');await flush();
 const readArea=readHarness.nodes['workspace-content'];assert(!find(readArea,e=>e.tagName==='button'&&e.textContent==='Create draft'));
 readHarness.setAssignment({status:200,json:planFixture('draft-current-short-v7')});const readRun=find(readArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');readRun.value='draft-current-short-v7';readRun.onchange();await flush();
@@ -530,14 +556,14 @@ assert(!assignmentAction(readArea));assert(!assignmentEditor(readArea));assert(!
 assert(!readHarness.requests.some(([p,o])=>p.startsWith('/api/assignment-')&&o.method==='POST'));
 readHarness.setWorkspace({status:200,json:{status:'approved',access:'none',email:'reader@example.test',runs:[]}});await readHarness.open('refresh');const priorCount=readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length;await readHarness.open('nav-assignments');await flush();assert.equal(readHarness.requests.filter(([p])=>p.startsWith('/api/assignment-')).length,priorCount);
 assert(!readArea.textContent.includes('Layer 1'));
-const planRace=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();planRace.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await planRace.open('refresh');await planRace.open('nav-assignments');
+const planRace=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();planRace.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'reader@example.test',runs:[]}});await planRace.open('refresh');await planRace.open('nav-assignments');
 let resolvePlan;planRace.setAssignment(new Promise(resolve=>resolvePlan=resolve));const raceSelect=find(planRace.nodes['workspace-content'],e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Assignment run');raceSelect.value='draft-current-short-v7';raceSelect.onchange();await flush();await planRace.open('logout');resolvePlan({status:200,json:planFixture('draft-current-short-v7','ChatGPT',3)});await flush();
 assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-content'].textContent.includes('Gemini'),'late plan response cannot rehydrate signed-out view');
 
-console.log('PASS: distinct login/signup entry points, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, removed social login routes and controls, route/history, password clearing, OTP request, approval gate, nav, authorized rendering and logout via executed client.');
+console.log('PASS: single auth-token entry point, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, file validation, bound-email OTP auto-submit, approval gate, nav, authorized rendering and logout via executed client.');
 
 const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'pending',access:'none',revision:1};
-const fullUsers=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+const fullUsers=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 const adminArea=fullUsers.nodes['workspace-content'];
 assert(fullUsers.nodes['nav-users'].hidden);
 assert(!fullUsers.requests.some(([p])=>p.startsWith('/api/users')));
@@ -585,7 +611,7 @@ console.log('PASS: Full-only Users visibility, pending count, explicit grants an
 // Workflow-only polling uses the saved restricted workspace, not profile/resources,
 // stops on hidden/other views, and does not turn unverified empty data into zero.
 {
- const poll=makeHarness(signup,'/signup',{emailVerification:true,oauthProviders:[]});await flush();
+ const poll=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const base={status:'approved',email:'fixture@example.test',access:'full',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
  poll.setWorkspace({status:200,json:base});await poll.open('refresh');await poll.open('nav-overview');await flush();
  let area=poll.nodes['workspace-content'];assert(area.textContent.includes('Current shared run status is not verified'));assert(!area.textContent.includes('No shared runs are currently available.'));assert(area.textContent.includes('—'));
@@ -611,7 +637,7 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
 
 // Live manual publication uses one explicit master Commit for all staged changes.
 {
- const live=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const live=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const run={name:'verified-live-run',version:7,format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:'Unassigned'},{id:'02-voiceover',state:'pending',agent:'Unassigned'}]};
  const snapshot={status:'approved',access:'full',email:'owner@example.test',runs:[run]};
  live.setWorkspace({status:200,json:snapshot});
@@ -644,7 +670,7 @@ console.log('PASS: staged multiple roles with one POST, verified exact revision,
 // Avatar identity redraws do not repeat identical no-store image sources, and the
 // hidden account-menu image is loaded only upon actual menu use.
 {
- const ui=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const ui=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const fixture={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:null,source:null,pending:false,cooldownUntil:null,stale:true}};
  ui.setWorkspace({status:200,json:fixture});ui.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:true}});ui.setResources({status:200,json:{status:'pending'}});
  await ui.open('refresh');await ui.open('nav-overview');await flush();const top=ui.nodes['top-avatar'],sidebar=ui.nodes['sidebar-avatar'],menu=ui.nodes['menu-avatar'];
@@ -667,7 +693,7 @@ console.log('PASS: current visible resource cadence, idempotent avatar sources, 
 // one-second interval, no profile reload for same verified identity, and
 // Users pause completely offline/hidden then revalidate only scoped data.
 {
- const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const qa=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const snapshot={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});qa.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:false}});qa.setResources({status:200,json:{status:'pending'}});
  await qa.open('refresh');await qa.open('nav-overview');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
@@ -692,7 +718,7 @@ console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, 
 // current private cache. A missing/wrong marker clears displayed run data;
 // one unconditional next read recovers, but a malformed untagged 304 backs off.
 {
- const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const qa=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const run={name:'private-current-run',format:'short',revision:4,steps:[{id:'02-voiceover',state:'pending',agent:'Gemini'}]};
  const snapshot={status:'approved',access:'read_only',email:'fixture@example.test',runs:[run],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  const tag='"'+ 'a'.repeat(64)+'"';qa.setWorkspace({status:200,json:snapshot,etag:tag});await qa.open('refresh');await qa.open('nav-overview');await flush();
@@ -711,7 +737,7 @@ console.log('PASS: mismatched/missing 304 echo fails closed, exactly one fresh u
 // replace a picker between its first open and selection. Newer revisions and
 // role changes still invalidate the choice immediately.
 for(const initial of [null,'ChatGPT']){
- const qa=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const qa=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const run={name:'tap-stable-run',version:7,format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:initial||'Unassigned'},{id:'02-voiceover',state:'pending',agent:'Unassigned'}]};
  const snapshot={status:'approved',access:'full',email:'owner@example.test',runs:[run]};
  const plan=(agent,revision=11,available=true)=>{const p={...planFixture(run.name,null,0,revision),fresh:false,manual_available:available,source_review:'b'.repeat(64),source_head:'a'.repeat(40)};p.layers[0].assignments[0].canonical_agent=agent;return p};
@@ -746,7 +772,7 @@ console.log('PASS: delayed Assign and Switch retain row, no fake dropdown, first
 
 
 {
- const muse=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const muse=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  const run={name:'muse-recorded-run',version:9,format:'clip',revision:11,steps:[{id:'01-autoclip',state:'pending',agent:'Muse'},{id:'02-upload',state:'pending',agent:'Unassigned'}]};
  const p={...planFixture(run.name,null,0,11),workflow_version:9,source_review:'b'.repeat(64),source_head:'a'.repeat(40),manual_available:true};p.layers=p.layers.slice(0,2);for(const [i,id,agent] of [[0,'01-autoclip','Muse'],[1,'02-upload','Claude']])Object.assign(p.layers[i].assignments[0],{step_id:id,required_agent:agent,deps:i?['01-autoclip']:[],canonical_agent:i?null:'Muse',eligible_agents:[{agent_id:agent,availability:'verified',capability_status:'verified',selectable:true}]});
  muse.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[run]}});muse.setAssignment({status:200,json:p});await muse.open('refresh');await muse.open('nav-assignments');await flush();
@@ -756,7 +782,7 @@ console.log('PASS: delayed Assign and Switch retain row, no fake dropdown, first
 console.log('PASS: current Clip Muse fixed role and canonical no-op');
 
 
-const shortHarness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+const shortHarness=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 shortHarness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
 await shortHarness.open('refresh');await shortHarness.open('nav-assignments');await flush();
 const shortArea=shortHarness.nodes['workspace-content'],shortPlan=basePlanFixture('draft-current-short-v7',null,0,0);
@@ -774,7 +800,7 @@ for(const [draft,version,route,ids,agents] of [
  ['current-video-v8-reference',8,'reference',['01-reference','02-voiceover','03-production','04-upload'],['ChatGPT','Gemini','ChatGPT','Claude']],
  ['current-clip-v9',9,null,['01-autoclip','02-upload'],['Muse','Claude']]
 ]){
- const harness=makeHarness(login,'/login',{emailVerification:true,oauthProviders:[]});await flush();
+ const harness=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
  harness.setWorkspace({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});
  await harness.open('refresh');await harness.open('nav-assignments');await flush();
  const area=harness.nodes['workspace-content'],plan={...shortPlan,run_id:'draft-'+draft,workflow_version:version,...(route?{workflow_route:route}:{}),layers:ids.map((id,i)=>({layer_id:'L'+i,assignments:[{...structuredClone(shortPlan.layers[0].assignments[0]),assignment_id:id,step_id:id,deps:i?[ids[i-1]]:[],required_agent:agents[i],eligible_agents:[{agent_id:agents[i],availability:'verified',capability_status:'verified',selectable:true}]}]}))};

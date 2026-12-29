@@ -20,8 +20,8 @@ export async function portalUserAdmin(req,db,auth,body){
  if(req.method==='GET'){
   const after=u.searchParams.get('after'),filter=u.searchParams.get('status')??'all';
   if([...u.searchParams.keys()].some(k=>!['after','status'].includes(k))||u.searchParams.getAll('after').length>1||u.searchParams.getAll('status').length>1||after!==null&&!cleanId(after)||!['pending','all'].includes(filter))return response({error:'Invalid filter or cursor'},400);
-  const list=await db.prepare("SELECT id,email,status,CASE WHEN status='approved' THEN access ELSE 'none' END AS access,revision,created,updated FROM portal_accounts WHERE id>? AND (?='all' OR status='pending') ORDER BY id LIMIT 51").bind(after||'',filter).all();
-  const count=await db.prepare("SELECT COUNT(*) AS n FROM portal_accounts WHERE status='pending'").first();
+  const list=await db.prepare("SELECT id,email,status,CASE WHEN status='approved' THEN access ELSE 'none' END AS access,revision,created,updated FROM portal_key_accounts WHERE id>? AND (?='all' OR status='pending') ORDER BY id LIMIT 51").bind(after||'',filter).all();
+  const count=await db.prepare("SELECT COUNT(*) AS n FROM portal_key_accounts WHERE status='pending'").first();
   if(!await auth.current())return forbidden();
   if(!Array.isArray(list.results)||!Number.isSafeInteger(count?.n)||count.n<0)return unavailable();
   const rows=list.results.slice(0,50);return response({accounts:rows,next:list.results.length>50?rows.at(-1).id:null,pendingCount:count.n});
@@ -39,7 +39,7 @@ export async function portalUserAdmin(req,db,auth,body){
  const guard=auth.atomic??{sql:'1',params:[]};
  if(typeof guard.sql!=='string'||!Array.isArray(guard.params)||!await auth.current())return forbidden();
  const actionId=crypto.randomUUID();
- const q=await db.prepare("INSERT INTO portal_access_actions(id,actor_kind,actor_ref,target_id,action,from_status,from_access,from_revision,to_status,to_access,to_revision,created) SELECT ?,?,?,id,?,status,access,revision,?,?,revision+1,unixepoch() FROM portal_accounts WHERE id=? AND revision=? AND ("+predicate+") AND ("+guard.sql+") RETURNING id").bind(actionId,actor.kind,actor.ref,body.action,status,access,body.id,body.revision,...(body.action==='access'?[access]:[]),...guard.params).first();
+ const q=await db.prepare("INSERT INTO portal_key_access_actions(id,actor_kind,actor_ref,target_id,action,from_status,from_access,from_revision,to_status,to_access,to_revision,created) SELECT ?,?,?,id,?,status,access,revision,?,?,revision+1,unixepoch() FROM portal_key_accounts WHERE id=? AND revision=? AND ("+predicate+") AND ("+guard.sql+") RETURNING id").bind(actionId,actor.kind,actor.ref,body.action,status,access,body.id,body.revision,...(body.action==='access'?[access]:[]),...guard.params).first();
  if(q?.id!==actionId){if(!await auth.current())return forbidden();return changed()}
  // Self demotion/revocation is explicit, successful and correctly logged; a
  // separate actor role change after cross-D1 action yields no privileged data

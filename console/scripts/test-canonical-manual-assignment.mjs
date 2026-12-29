@@ -7,7 +7,7 @@ import {canonicalManualAssign,manualSourceReview,manualAssignmentReadiness} from
 import {readLivePlanSource} from '../worker/live-plan-source.js';
 import {consoleManualAssignment} from '../worker/assignment-plan-gateway.js';
 import {portalManualAssignment} from '../../portal/worker/assignment-plan.js';
-import {sessionHash} from '../../portal/worker/auth.js';
+import {keyPortalSchema,minimalDriveSchema,driveFixture,portalSessionFixture} from './key-auth-fixture.mjs';
 import {WorkflowSharedRuns} from '../worker/workflow-portal.js';
 function database(){
  const sql=new DatabaseSync(':memory:');
@@ -17,7 +17,7 @@ function database(){
 const db=database(),portal=database(),run='fixture-manual-run',ids=['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'];
 let head='a'.repeat(40),newHead='b'.repeat(40);
 db.sql.exec("CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE run_lifecycle(run TEXT PRIMARY KEY,generation INTEGER,active INTEGER,updated TEXT);CREATE TABLE sync_inbox(id TEXT,status TEXT,next_attempt TEXT,updated TEXT,failure_kind TEXT)");
-portal.sql.exec("CREATE TABLE portal_accounts(id TEXT,email TEXT,status TEXT,access TEXT,revision INTEGER);CREATE TABLE portal_sessions(id TEXT,account_id TEXT,expires INTEGER)");
+keyPortalSchema(portal.sql);minimalDriveSchema(db.sql);
 const initial={run,topic:'Synthetic fixture',format:'video',version:8,route:'topic',format_review:{},creative:{mode:'default',presets:{style:'style-1234567890abcdef',motion:'motion-1234567890abcdef'},captionPreset:'brand',palette:['#112233','#FFFFFF'],caption:null,beatSeconds:1,zoom:0,pan:[0,0],transitions:{},composition:{}},intake:{version:2,topic_confirmed:true,direction_authorized:'Synthetic topic confirmed',source_kind:'topic'},revision:1,steps:Object.fromEntries(ids.map(id=>[id,{state:'pending'}])),approvals:{topic:'pending',storyline:'pending',render:'pending',final:'pending'},manual_assignments:Object.fromEntries(ids.map(id=>[id,null])),assignment_log:[],minutes:0};
 const python=spawnSync('python3',['-c',`import json,sys,hashlib
 s=json.load(sys.stdin);s["minutes"]=0.0
@@ -112,16 +112,19 @@ try{
  r=await consoleManualAssignment(req('https://console.example.test','Gemini'),env,actor,choice('Gemini'),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).canonical_agent,'Gemini');
  const pEnv={WORKFLOW_ORIGIN:'https://portal.example.test',WORKFLOW_DB:portal,WORKFLOW_AUTH_SECRET:'b0'.repeat(32),CONSOLE_SHARED:new WorkflowSharedRuns({},env)};
  const id='a'.repeat(22),cookie='c'.repeat(43);
- portal.sql.prepare('INSERT INTO portal_accounts VALUES(?,?,?,?,?)').run(id,'fixture@example.test','approved','full',1);
- portal.sql.prepare('INSERT INTO portal_sessions VALUES(?,?,?)').run(sessionHash(pEnv,cookie),id,Math.floor(Date.now()/1000)+60);
+ const registration=driveFixture(db.sql,{profile:'googledrive_manual_fixture',email:'fixture@example.test'});
+ portalSessionFixture(portal.sql,pEnv,{id,cookie,...registration});
  const preq=()=>new Request(pEnv.WORKFLOW_ORIGIN+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin:pEnv.WORKFLOW_ORIGIN,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(choice('Gemini'))});
- operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
- portal.sql.exec("UPDATE portal_accounts SET access='none'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
- portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'Gemini');
+ operations=[];portal.sql.exec("UPDATE portal_key_accounts SET access='read_only'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
+ portal.sql.exec("UPDATE portal_key_accounts SET access='none'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.equal(operations.length,0);
+ portal.sql.exec("UPDATE portal_key_accounts SET access='full'");r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).canonical_agent,'Gemini');
  const batchReq=origin=>new Request(origin+'/api/manual-assignment?run='+run,{method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-pidailey_workflow='+cookie},body:JSON.stringify(batchChoice(batchRows))});
  operations=[];r=await consoleManualAssignment(batchReq('https://console.example.test'),env,actor,batchChoice(batchRows),async()=>true);assert.equal(r.status,200);assert.equal((await r.json()).changes.length,3);assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
- operations=[];portal.sql.exec("UPDATE portal_accounts SET access='read_only'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,403);assert.deepEqual(operations,[]);
- operations=[];portal.sql.exec("UPDATE portal_accounts SET access='full'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,200,await r.clone().text());assert.deepEqual((await r.json()).changes,batchRows.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id})));assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+ operations=[];portal.sql.exec("UPDATE portal_key_accounts SET access='read_only'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,403);assert.deepEqual(operations,[]);
+ operations=[];portal.sql.exec("UPDATE portal_key_accounts SET access='full'");r=await portalManualAssignment(batchReq(pEnv.WORKFLOW_ORIGIN),pEnv);assert.equal(r.status,200,await r.clone().text());assert.deepEqual((await r.json()).changes,batchRows.map(c=>({assignment_id:c.assignment_id,canonical_agent:c.agent_id})));assert.deepEqual(operations,['ManualAssignmentSource','ManualAssignmentCommit','ManualAssignmentVerify']);
+ operations=[];db.sql.prepare("UPDATE monitor_permissions SET mode='read_only' WHERE profile=?").run(registration.profile);r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,403);assert.deepEqual(operations,[]);
+ db.sql.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(registration.profile);
+ db.sql.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run('rotated-generation',registration.profile);r=await portalManualAssignment(preq(),pEnv);assert.equal(r.status,401);assert.deepEqual(operations,[]);
 
 }finally{globalThis.fetch=oldFetch}
 // A subsequent observed exact committed head can clear and switch two existing
@@ -144,7 +147,7 @@ s=json.load(sys.stdin)
 roster=['Gemini','ChatGPT','Claude','Muse/Subhajit']
 assert a.assignment_record(s,'01-research',roster) is None
 assert a.assignment_record(s,'02-storyboard',roster) is None
-`],{input:written,encoding:'utf8'});assert.equal(records.status,0,records.stderr);
+`],{input:written,encoding:'utf8',cwd:new URL('../',import.meta.url)});assert.equal(records.status,0,records.stderr);
 
 console.log('PASS: exact manual canonical GitHub source+branch CAS+readback, Python journal float parity, no-op, source/role/credential/repo conflicts, no provider proof, actual Console/Portal gateway Full/Read-only/None');
 

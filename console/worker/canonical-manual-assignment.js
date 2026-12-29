@@ -24,7 +24,7 @@ export function manualAssignmentAvailable(env){
 // Verify the original controller digest before any change; reject duplicates,
 // malformed/unbounded structures, and unsupported numeric forms fail closed.
 class Num{constructor(raw){this.raw=raw}}
-function parseNative(text){
+export function parseNative(text){
  if(typeof text!=='string'||enc.encode(text).length>500000)fail(503);
  let i=0,nodes=0;
  const ws=()=>{while(/\s/.test(text[i]||'')&&i<text.length)i++};
@@ -38,7 +38,7 @@ function parseNative(text){
  const v=value();ws();if(i!==text.length)fail(503);return v
 }
 const codepointOrder=(a,b)=>{const x=Array.from(a,c=>c.codePointAt(0)),y=Array.from(b,c=>c.codePointAt(0));for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];return x.length-y.length};
-function canonical(v){
+export function canonical(v){
  if(v instanceof Num)return v.raw;
  if(v===null||typeof v==='boolean'||typeof v==='string')return JSON.stringify(v);
  if(typeof v==='number'){if(!Number.isSafeInteger(v))fail(503);return String(v)}
@@ -46,7 +46,7 @@ function canonical(v){
  if(v&&typeof v==='object')return '{'+Object.keys(v).sort(codepointOrder).map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
  fail(503)
 }
-function normal(v){return JSON.parse(canonical(v))}
+export function normal(v){return JSON.parse(canonical(v))}
 const noLog=s=>Object.fromEntries(Object.entries(s).filter(([k])=>k!=='revision_log'));
 export async function manualSourceReview(s){
  const map=new Map(s.steps.map(x=>[x.step_id,{...x,deps:[...x.deps].sort()}])),depth=new Map(),visiting=new Set();
@@ -79,7 +79,7 @@ export async function manualAssignmentReadiness(env,fetcher=fetch){
  }catch{return response({configured:true,repository_verified:false,repository_write_role:false,write_verified:false},503)}
 }
 function blob(v){if(!v||!hex(v.oid,40)||v.isBinary!==false||v.isTruncated!==false||typeof v.text!=='string'||!Number.isSafeInteger(v.byteSize)||v.byteSize<0||v.byteSize>500000||enc.encode(v.text).length!==v.byteSize)fail(503);return v.text}
-async function verifiedBlob(v){const text=blob(v),bytes=enc.encode(text),prefix=enc.encode('blob '+bytes.length+'\0'),input=new Uint8Array(prefix.length+bytes.length);input.set(prefix);input.set(bytes,prefix.length);const got=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',input)),x=>x.toString(16).padStart(2,'0')).join('');if(got!==v.oid)fail(503);return text}
+export async function verifiedBlob(v){const text=blob(v),bytes=enc.encode(text),prefix=enc.encode('blob '+bytes.length+'\0'),input=new Uint8Array(prefix.length+bytes.length);input.set(prefix);input.set(bytes,prefix.length);const got=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1',input)),x=>x.toString(16).padStart(2,'0')).join('');if(got!==v.oid)fail(503);return text}
 function modeEntry(entries,name,oid,type='blob'){
  if(!Array.isArray(entries)||entries.length>1000)fail(503);const found=entries.filter(x=>x?.name===name);if(found.length!==1||found[0].type!==type||found[0].object?.oid!==oid||!(type==='blob'?[33188,33261]:[16384]).includes(found[0].mode))fail(503)
 }

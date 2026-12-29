@@ -1,0 +1,259 @@
+// Canonical run lifecycle. Only a server-verified interactive Drive principal
+// is admitted. Never use a request header, agent claim or client-supplied ID.
+import catalog from './pipeline-catalog.js';
+import {pipelineTransition,checkState,creatorMember,verifyEvidence} from './universal-pipelines.js';
+import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
+import {supportedWorkflow,workflowGraph} from './creative-projection.js';
+import {ensureCreatorRunFolder,trashCreatorRunFolder} from './creator-run-storage.js';
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
+const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','__proto__'].includes(s);
+const native=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(s)&&!s.startsWith('draft-')&&!['constructor','__proto__'].includes(s);
+const obj=v=>v&&typeof v==='object'&&!Array.isArray(v),safe=(v,max)=>typeof v==='string'&&!v.includes('\0')&&enc.encode(v).length<=max;
+const now=()=>Math.floor(Date.now()/1000),stamp=()=>new Date(now()*1000).toISOString().replace('.000Z','+00:00');
+const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,enc.encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
+const instance=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+const b64=s=>{let text='',b=enc.encode(s);for(let i=0;i<b.length;i+=8192)text+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(text)};
+class Reject extends Error{constructor(status){super('Run lifecycle unavailable');this.status=status}}
+const fail=s=>{throw new Reject(s)};
+const response=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+const valid=(p,r)=>p==='video'?native(r):domains.has(p)&&generic(r);
+const prefix=(p,r)=>p==='video'?'runs/'+r:'pipeline-runs/'+p+'/'+r;
+const repoOk=r=>['pidailey/workflow','pidailey/videoworkflow'].includes(r?.nameWithOwner)&&r.databaseId===1510420184&&r.owner?.databaseId===316597086;
+const wrap=s=>'repository:node(id:"R_kgDOWgcu2A"){... on Repository{nameWithOwner databaseId owner{... on User{databaseId}} '+s+'}}';
+const T='... on Tree{oid entries{name mode type object{oid}}}',B='... on Blob{oid text byteSize isBinary isTruncated}';
+async function graph(env,fetcher,op,q,vars={},write=false){
+ if(!/^github_pat_[A-Za-z0-9_]{20,250}$/.test(env.GITHUB_TOKEN||''))fail(503);
+ let r;try{r=await fetcher('https://api.github.com/graphql',{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(write?12000:8000),headers:{authorization:'Bearer '+env.GITHUB_TOKEN,'content-type':'application/json','user-agent':'Pidailey-Run-Lifecycle/1.0'},body:JSON.stringify({operationName:op,query:q,variables:vars})})}catch{fail(503)}
+ if(!r.ok)fail(r.status===409?409:503);
+ let d;try{const reader=r.body.getReader();let parts=[],n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>2000000){await reader.cancel();fail(503)}parts.push(value)}let a=new Uint8Array(n),at=0;for(const p of parts){a.set(p,at);at+=p.length}d=JSON.parse(dec.decode(a))}catch{fail(503)}
+ if(d.errors?.length)fail(write&&d.errors.some(e=>['STALE_DATA','EXPECTED_HEAD_OID_MISMATCH'].includes(e.type))?409:503);
+ if(!obj(d.data))fail(503);return d.data
+}
+async function read(env,fetcher,op,selection,vars={}){const keys=Object.keys(vars);const q='query '+op+(keys.length?'('+keys.map(k=>'$'+k+':String!').join(',')+')':'')+'{'+wrap(selection)+'}';const r=(await graph(env,fetcher,op,q,vars)).repository;if(!repoOk(r))fail(503);return r}
+async function head(env,f){const r=await read(env,f,'LifecycleHead','ref(qualifiedName:"refs/heads/main"){target{oid}}');if(!hex(r.ref?.target?.oid,40))fail(503);return {oid:r.ref.target.oid,name:r.nameWithOwner}}
+async function tree(env,f,h,path){const r=await read(env,f,'LifecycleTree','item:object(expression:$path){'+T+'}',{path:h+':'+path});if(r.item===null)return null;if(!hex(r.item?.oid,40)||!Array.isArray(r.item.entries)||r.item.entries.length>1000)fail(503);return r.item}
+async function file(env,f,h,path){const r=await read(env,f,'LifecycleFile','item:object(expression:$path){'+B+'}',{path:h+':'+path});return verifiedBlob(r.item)}
+async function details(env,f,h,p,r){
+ const base=prefix(p,r),fields={tree:base,state:base+'/state.json',...(p==='video'?{arts:base+'/artifacts.json'}:{})};
+ const x=await read(env,f,'LifecycleDetail',Object.keys(fields).map(k=>k+':object(expression:$'+k+'){'+(k==='tree'?T:B)+'}').join(' '),Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,h+':'+v])));
+ if(x.tree===null&&x.state===null&&(p!=='video'||x.arts===null))return null;
+ if(!Array.isArray(x.tree?.entries)||!x.tree.entries.some(e=>e.name==='state.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.state?.oid))fail(503);
+ let text=await verifiedBlob(x.state),s,raw;
+ try{if(p==='video'){raw=parseNative(text);s=normal(raw)}else{s=JSON.parse(text);await checkState(s,p,r)}}catch{fail(503)}
+ if(!Number.isSafeInteger(s.revision)||s.revision<1||!obj(s.steps))fail(503);
+ if(p==='video'){
+  if(s.run!==r||!supportedWorkflow(s)||!Array.isArray(s.revision_log)||!s.revision_log.length||!x.tree.entries.some(e=>e.name==='artifacts.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.arts?.oid))fail(503);
+  const arts=parseNative(await verifiedBlob(x.arts)),last=s.revision_log.at(-1),clean=Object.fromEntries(Object.entries(raw).filter(([k])=>k!=='revision_log'));
+  if(!Array.isArray(arts.artifacts)||last.revision!==s.revision||last.state_sha256!==await hash(canonical(clean))||last.artifacts_sha256!==await hash(canonical(arts)))fail(503);
+  const ids=workflowGraph(s.format,s.version,s.route).map(x=>x.id);
+  if(ids.length!==Object.keys(s.steps).length||ids.some(id=>!['pending','claimed','blocked','done'].includes(s.steps[id]?.state)))fail(503);
+ }
+ return {state:s,text,base,tree:x.tree}
+}
+async function principal(env,auth,write){
+ const a=await auth.actor(write);if(!a||!['full','read_only'].includes(a.access)||write&&a.access!=='full')fail(403);
+ if(!a.profile)return {access:a.access,owner:null};
+ const row=await env.DB.prepare("SELECT k.folder_id,k.email,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE p.id=? AND (SELECT COUNT(*) FROM drive_profiles d WHERE d.active=1 AND lower(d.email)=k.email)=1").bind(a.profile).first();
+ if(!row||!safe(row.folder_id,200)||!row.folder_id||!safe(row.email,320)||!row.email||!safe(row.created,100)||!row.created) {if(write)fail(403);return {access:a.access,owner:null}}
+ const id=await hash(JSON.stringify(['workflow-run-creator-v1',row.folder_id,row.email.toLowerCase()]));
+ return {access:a.access,owner:{id,profile:a.profile,generation:row.created}}
+}
+const sameOwner=(a,b)=>a?.id===b?.id&&a?.profile===b?.profile&&a?.generation===b?.generation&&!!a?.id&&!!a?.generation;
+async function receipt(env,p,r,s,f,currentText){
+ if(!hex(s.creation_instance,32))return null;
+ const row=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,status,creation_commit FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=?").bind(p,r,s.creation_instance).first();
+ if(!row||row.status!=='verified'||!hex(row.creator_id,64)||!hex(row.state_sha256,64)||!hex(row.creation_commit,40)||row.creation_commit===row.base_head)return null;
+ if(p==='video'){
+  // Native journal truncation prevents reconstruction; the original verified
+  // single-parent creation blob and current opaque instance bind ownership.
+  if(s.revision===1){if(await hash(currentText)!==row.state_sha256)return null}
+  else{const original=await details(env,f,row.creation_commit,p,r);if(!original||original.state.revision!==1||original.state.creation_instance!==s.creation_instance||await hash(original.text)!==row.state_sha256)return null}
+ }else if((await creatorMember(s))?.state_sha256!==row.state_sha256)return null;
+ return row
+}
+const inactive=s=>Object.values(s.steps).every(v=>v.state!=='claimed'&&!(v.state==='blocked'&&v.claimed_at));
+async function creator(env,row){
+ if(!row)return null;
+ let label='Drive creator '+row.creator_id.slice(0,8);
+ try{
+  const current=await env.DB.prepare("SELECT k.folder_id,k.email FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email WHERE k.profile=?").bind(row.drive_profile).first();
+  if(current&&await hash(JSON.stringify(['workflow-run-creator-v1',current.folder_id,current.email.toLowerCase()]))===row.creator_id){
+   const profile=await env.WORKFLOW_DB.prepare("SELECT p.username FROM portal_key_accounts a JOIN portal_key_account_profiles p ON p.account_id=a.id WHERE a.drive_profile=? AND a.status='approved' AND a.access IN ('full','read_only')").bind(row.drive_profile).first();
+   if(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(profile?.username||''))label=profile.username;
+  }
+ }catch{} // Identity remains bound to the verified immutable receipt.
+ return {id:row.creator_id,label}
+}
+async function storageStatus(env,p,r,ci,creator){
+ try{const row=await env.DB.prepare("SELECT status,creator_id FROM creator_run_drive WHERE pipeline=? AND run=? AND creation_instance=?").bind(p,r,ci).first();return row?.creator_id===creator?row.status:null}catch{return null}
+}
+async function repairable(env,actor,rows){
+ if(actor.access!=='full'||!actor.owner)return [];
+ // Only the exact creator's durable tombstones; never expose unrelated
+ // deletions or IDs, and don't repair a slug while a new instance exists.
+ const q=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance FROM run_ownership_deletions WHERE creator_id=? ORDER BY deleted DESC LIMIT 100").bind(actor.owner.id).all();
+ const own=rows.filter(r=>r.creation_instance&&r.drive_pending).map(r=>({pipeline:r.pipeline,run:r.run,creation_instance:r.creation_instance,revision:r.revision}));
+ for(const x of q.results||[]){
+  if(!valid(x.pipeline,x.run)||!hex(x.creation_instance,32)||rows.some(r=>r.pipeline===x.pipeline&&r.run===x.run))continue;
+  if(await storageStatus(env,x.pipeline,x.run,x.creation_instance,actor.owner.id)!=='trashed')own.push({pipeline:x.pipeline,run:x.run,creation_instance:x.creation_instance,revision:0})
+ }
+ return own
+}
+async function listing(env,f,h,actor){
+ // One pinned enumeration instead of one latency-bound read per pipeline.
+ // Return nested directory names only, not run texts or provider metadata.
+ const x=await read(env,f,'LifecycleList','nativeRoot:object(expression:$native){... on Tree{oid entries{name mode type}}} genericRoot:object(expression:$generic){... on Tree{oid entries{name mode type object{... on Tree{oid entries{name mode type}}}}}}',{native:h+':runs',generic:h+':pipeline-runs'});
+ const entries=t=>{if(t===null)return[];if(!hex(t?.oid,40)||!Array.isArray(t.entries)||t.entries.length>1000)fail(503);return t.entries};
+ const refs=[];
+ for(const e of entries(x.nativeRoot))if(e.type==='tree'&&e.mode===16384&&native(e.name))refs.push(['video',e.name]);
+ for(const e of entries(x.genericRoot))if(domains.has(e.name)){
+  if(e.type!=='tree'||e.mode!==16384)fail(503);
+  for(const v of entries(e.object))if(v.type==='tree'&&v.mode===16384&&generic(v.name))refs.push([e.name,v.name]);
+ }
+ if(new Set(refs.map(x=>x.join('/'))).size!==refs.length)fail(503);
+ if(refs.length>300)fail(503);
+ const runs=[],labels=new Map();
+ // Within a reviewed list only, reuse each verified creator label lookup.
+ // No cross-request identity or grant cache is kept.
+ const labelFor=row=>{if(!row)return null;const k=row.creator_id+'|'+row.drive_profile;if(!labels.has(k))labels.set(k,creator(env,row));return labels.get(k)};
+ // Bounded parallel source reads. A malformed run is not silently omitted.
+ for(let i=0;i<refs.length;i+=8)runs.push(...await Promise.all(refs.slice(i,i+8).map(async([p,r])=>{
+  const d=await details(env,f,h,p,r);if(!d)fail(503);
+  const s=d.state,row=await receipt(env,p,r,s,f,d.text),own=!!(row&&actor.access==='full'&&row.creator_id===actor.owner?.id);
+  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(own?{creation_instance:row.creation_instance,drive_pending:await storageStatus(env,p,r,row.creation_instance,row.creator_id)!=='active'}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
+ })));
+ return runs
+}
+function reference(value){
+ if(value==null||value==='')return null;
+ if(!safe(value,2048))fail(400);
+ let u;try{u=new URL(value.trim())}catch{fail(400)}
+ if(u.protocol!=='https:'||u.username||u.password||u.port)fail(400);
+ let id;if(u.hostname==='youtu.be')id=u.pathname.replace(/^\/+|\/+$/g,'');else if(['youtube.com','www.youtube.com','m.youtube.com'].includes(u.hostname))id=u.pathname==='/watch'?u.searchParams.get('v'):/^\/(shorts|live)\/([^/]+)/.exec(u.pathname)?.[2];
+ if(!/^[A-Za-z0-9_-]{11}$/.test(id||''))fail(400);
+ return 'https://www.youtube.com/watch?v='+id
+}
+async function creative(env,f,h,mode){
+ if(mode==='reference')return {mode};
+ const c=normal(parseNative(await file(env,f,h,'codevideo/presets/index.json')));
+ if(c.schema!=='pidailey.catalog.v1'||!obj(c.defaults)||Object.keys(c.defaults).sort().join(',')!=='motion,style')fail(503);
+ const cs={};for(const k of ['style','motion']){
+  const id=c.defaults[k],path=c.presets?.[id]?.path;
+  if(!new RegExp('^'+k+'-[a-f0-9]{16}$').test(id)||path!=='codevideo/'+(k==='style'?'styles':'motion')+'/learned/'+id+'.json'||c.archived?.includes(id))fail(503);
+  const text=await file(env,f,h,path),d=parseNative(text);if(d.schema!=='pidailey.'+k+'.v1'||!obj(d.controls)||!(await hash(text)).startsWith(id.slice(k.length+1)))fail(503);
+  cs[k]=d.controls
+ }
+ return {mode,presets:c.defaults,captionPreset:mode==='original'?'brand':c.defaults.style,palette:mode==='original'?['#172238','#195761','#E58560','#FFD677','#FFF9EA']:cs.style.palette,caption:mode==='original'?null:cs.style.captionEstimate,beatSeconds:cs.motion.beatSeconds,zoom:cs.motion.zoom,pan:cs.motion.pan,transitions:cs.motion.transitions,composition:mode==='original'?{}:cs.style.composition||{}}
+}
+export async function nativeGenesis(env,f,h,b,ci){
+ const {format,run,quote}=b,ref=reference(b.reference),topic=b.topic?.trim();
+ if(!['short','video','clip'].includes(format)||!safe(b.topic,12000)||!safe(b.brief,12000)||(!ref&&!topic)||format==='short'&&ref&&topic)fail(400);
+ const route=format==='video'?(ref?'reference':'topic'):null,version={short:7,video:8,clip:9}[format];
+ if(b.route!==undefined&&b.route!==route||b.minutes!==undefined&&b.minutes!==null&&(format!=='video'||!Number.isSafeInteger(b.minutes)||b.minutes<1||b.minutes>25))fail(400);
+ if(format==='clip'&&b.direction!==undefined||format!=='clip'&&b.direction!==undefined&&(!['original','default','reference'].includes(b.direction)||!!ref!==(b.direction==='reference')))fail(400);
+ const mode=ref?'reference':b.direction||'original',at=stamp();
+ const wf=normal(parseNative(await file(env,f,h,'workflow.json'))),g=workflowGraph(format,version,route);
+ const definition=format==='short'?wf.short_cycle:format==='clip'?wf.clip_cycle:route==='reference'?wf.video_cycle?.routes?.reference:wf.video_cycle?.routes?.topic;
+ // Validate the checked-in format and topology independently of submitted data.
+ const specs=definition?.steps||definition;if(!Array.isArray(specs)||specs.length!==g.length||specs.some((x,i)=>x.id!==g[i].id||x.gate!==g[i].gate||JSON.stringify(x.deps)!==JSON.stringify(g[i].deps)))fail(503);
+ const gates=format==='clip'?['topic','final']:['topic','storyline','render','final'];
+ const s={started_by:'Owner',format,minutes:b.minutes??null,version,run,topic,brief:b.brief,revision:1,creation_instance:ci,approvals:Object.fromEntries(gates.map(k=>[k,'pending'])),steps:Object.fromEntries(g.map(x=>[x.id,{state:'pending'}])),manual_assignments:Object.fromEntries(g.map(x=>[x.id,null])),start_authorization:{quote,at},...(format==='short'?{short_review:{}}:{format_review:{}}),...(route?{route}:{}),...(ref?{reference:ref}:{}),intake:{version:2,source_kind:format==='clip'&&ref?'clip_source':ref?'reference':'topic',topic_confirmed:!!topic,direction_authorized:quote,...(topic?{topic_quote:quote}:{})}};
+ if(format!=='clip')s.creative=await creative(env,f,h,mode);
+ const arts={artifacts:[]};
+ s.revision_log=[{revision:1,action:'init',at,state_sha256:await hash(canonical(s)),artifacts_sha256:await hash(canonical(arts))}];
+ const status=['# STATUS — '+run,'','<!-- generated from state.json; do not edit -->','', '- Topic: '+topic,'- '+(format==='clip'?'Source lead':'Visual reference')+': '+(ref||'none (topic intake)'),'- Format: '+format,'- Target minutes: '+(b.minutes||'suggest'),'- Brief: '+b.brief,...(format==='clip'?[]:['- Direction: '+mode]),'- Approvals: '+gates.map(k=>k+'=pending').join(' '),'- Render backend: '+(format==='clip'?'not applicable (clip)':'not recorded'),'- Revision: 1','','| Step | Agent | State | Updated | Note |','|---|---|---|---|---|',...g.map(x=>'| '+x.id+' | Unassigned | pending |  |  |'),''].join('\n');
+ return {state:normal(s),files:{'state.json':canonical(s)+'\n','artifacts.json':canonical(arts)+'\n','STATUS.md':status}}
+}
+async function enumerate(env,f,h,path,out,depth=0){
+ if(depth>10||out.length>500)fail(409);
+ const t=await tree(env,f,h,path);if(!t)fail(409);
+ for(const e of t.entries){
+  if(typeof e.name!=='string'||!e.name||e.name==='.'||e.name==='..'||/[\/\\\x00-\x1f]/.test(e.name))fail(409);
+  const p=path+'/'+e.name;
+  if(e.type==='tree'&&e.mode===16384)await enumerate(env,f,h,p,out,depth+1);
+  else if(e.type==='blob'&&[33188,33261].includes(e.mode))out.push({path:p});else fail(409);
+  if(out.length>500)fail(409)
+ }
+}
+async function reserve(env,p,r,ci,owner,h,text){const result=await env.WORKFLOW_DB.prepare("INSERT INTO run_ownership(pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,created,status) VALUES(?,?,?,?,?,?,?,?,'pending')").bind(p,r,ci,owner.id,owner.profile,h,await hash(text),now()).run();if(result?.meta?.changes!==1)fail(503)}
+async function finalize(env,p,r,ci,commit){const result=await env.WORKFLOW_DB.prepare("UPDATE run_ownership SET status='verified',creation_commit=?,verified=? WHERE pipeline=? AND run=? AND creation_instance=? AND status='pending'").bind(commit,now(),p,r,ci).run();if(result?.meta?.changes!==1)fail(503)}
+function checkedBody(b){
+ if(!obj(b)||!['create','delete','repair-drive'].includes(b.action)||!valid(b.pipeline,b.run)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<0||b.confirmed!==true||b.public_safe!==true)fail(400);
+ const cap=b.action==='create'?'Create':b.action==='delete'?'Delete':'Repair Drive';
+ if(b.quote!==cap+' '+b.pipeline+'/'+b.run)fail(400);
+ const common=['action','pipeline','run','expected_head','expected_revision','confirmed','public_safe','quote'];
+ const fields=b.action==='create'?(b.pipeline==='video'?['format','topic','brief','reference','route','minutes','direction']:['objective','inputs',...(b.pipeline==='builder'?['definition']:[])]):b.action==='repair-drive'?['creation_instance']:[];
+ if(Object.keys(b).some(k=>!common.includes(k)&&!fields.includes(k))||b.creation_instance!==undefined&&!hex(b.creation_instance,32))fail(400);
+ return b
+}
+export async function runLifecycle(env,method,body,auth,fetcher=fetch){
+ try{
+  if(!['GET','POST'].includes(method)||typeof auth?.actor!=='function'||!env.WORKFLOW_DB||!env.DB)fail(403);
+  const actor=await principal(env,auth,method==='POST'),{oid:h,name}=await head(env,fetcher);
+  if(method==='GET'){
+   const rows=await listing(env,fetcher,h,actor),repairs=await repairable(env,actor,rows),fresh=await principal(env,auth,false);
+   if(fresh.access!==actor.access||actor.owner&&!sameOwner(actor.owner,fresh.owner)||(await head(env,fetcher)).oid!==h)fail(409);
+   return response({available:actor.access==='full'&&!!actor.owner,source_head:h,runs:rows,repairs})
+  }
+  if(!actor.owner)fail(403);
+  const b=checkedBody(body),p=b.pipeline,r=b.run,base=prefix(p,r);
+  if(h!==b.expected_head)fail(409);
+  const d=await details(env,fetcher,h,p,r);
+  // Repair a deleted folder only from an immutable verified tombstone and
+  // current absent canonical run. A replacement run cannot be trashed.
+  if(b.action==='repair-drive'&&!d){
+   if(b.expected_revision!==0||!hex(b.creation_instance,32))fail(409);
+   const row=await env.WORKFLOW_DB.prepare("SELECT creator_id,base_head,deletion_commit FROM run_ownership_deletions WHERE pipeline=? AND run=? AND creation_instance=?").bind(p,r,b.creation_instance).first();
+   if(row?.creator_id!==actor.owner.id||!hex(row.deletion_commit,40)||!hex(row.base_head,40)||row.deletion_commit===row.base_head)fail(403);
+   const proof=await read(env,fetcher,'LifecycleVerify','commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}}}}',{commit:row.deletion_commit});
+   if(proof.commit?.oid!==row.deletion_commit||proof.commit.parents?.nodes?.length!==1||proof.commit.parents.nodes[0].oid!==row.base_head||await tree(env,fetcher,row.deletion_commit,base)!==null)fail(503);
+   if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==h)fail(409);
+   let pending=false;try{const q=await trashCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:b.creation_instance,creator_id:actor.owner.id,source_head:row.deletion_commit},fetcher);if(q?.trashed!==true)pending=true}catch{pending=true}
+   return response({action:b.action,pipeline:p,run:r,creation_instance:b.creation_instance,source_head:h,revision:0,publication:'unchanged',execution_authorized:false,drive_pending:pending})
+  }
+  if(b.action==='create'?(d!==null||b.expected_revision!==0):(!d||d.state.revision!==b.expected_revision))fail(409);
+  let ci,state,files,changes,revision;
+  if(b.action==='create'){
+   ci=instance();
+   if(p==='video'){({state,files}=await nativeGenesis(env,fetcher,h,b,ci))}
+   else{const {expected_head,pipeline,run,...q}=b;({state}=await pipelineTransition(null,p,r,q,ci));files={'state.json':canonical(state)+'\n'}}
+   revision=1;changes={additions:Object.entries(files).map(([path,text])=>({path:base+'/'+path,contents:b64(text)}))};
+   if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))fail(403);
+   await reserve(env,p,r,ci,actor.owner,h,files['state.json'])
+  }else{
+   const row=await receipt(env,p,r,d.state,fetcher,d.text);if(!row||row.creator_id!==actor.owner.id)fail(403);
+   ci=row.creation_instance;revision=d.state.revision;
+   if(b.action==='repair-drive'){
+    if(b.creation_instance!==undefined&&b.creation_instance!==ci)fail(409);
+    if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==h)fail(409);
+    let pending=false;try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher);if(q?.ready!==true)pending=true}catch{pending=true}
+    return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending})
+   }
+   if(!inactive(d.state))fail(409);
+   if(p!=='video')await verifyEvidence(env,fetcher,h,base,d.state);
+   const deletions=[];await enumerate(env,fetcher,h,base,deletions);if(!deletions.length)fail(409);changes={deletions}
+  }
+  if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))fail(403);
+  const c=(await graph(env,fetcher,'LifecycleCommit','mutation LifecycleCommit($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid parents(first:2){nodes{oid}}}}}',{input:{branch:{repositoryNameWithOwner:name,branchName:'main'},expectedHeadOid:h,message:{headline:(b.action==='create'?'Create ':'Delete ')+p+'/'+r},fileChanges:changes}},true)).createCommitOnBranch?.commit;
+  if(!hex(c?.oid,40)||c.oid===h||c.parents?.nodes?.length!==1||c.parents.nodes[0].oid!==h)fail(503);
+  const proof=await read(env,fetcher,'LifecycleVerify','commit:object(expression:$commit){... on Commit{oid parents(first:2){nodes{oid}}}}',{commit:c.oid});
+  if(proof.commit?.oid!==c.oid||proof.commit.parents?.nodes?.length!==1||proof.commit.parents.nodes[0].oid!==h)fail(503);
+  if(b.action==='create'){
+   for(const [path,text] of Object.entries(files))if(await file(env,fetcher,c.oid,base+'/'+path)!==text)fail(503);
+   await finalize(env,p,r,ci,c.oid)
+  }else{
+   if(await tree(env,fetcher,c.oid,base)!==null)fail(503);
+   const receipt=await env.WORKFLOW_DB.prepare("INSERT INTO run_ownership_deletions(pipeline,run,creation_instance,creator_id,base_head,deletion_commit,revision,deleted) VALUES(?,?,?,?,?,?,?,?)").bind(p,r,ci,actor.owner.id,h,c.oid,revision,now()).run();
+   if(receipt?.meta?.changes!==1)fail(503)
+  }
+  // Repository commit is verified independently. Never claim Drive completion
+  // before its own readback; an interrupted provider operation is repairable.
+  let drive_pending=false;
+  try{if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))throw Error();
+   const q=await (b.action==='create'?ensureCreatorRunFolder:trashCreatorRunFolder)(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:c.oid},fetcher);
+   if(b.action==='create'?q?.ready!==true:q?.trashed!==true)drive_pending=true
+  }catch{drive_pending=true}
+  return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...(b.action==='create'&&p!=='video'?{state}:{})})
+ }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Exact state changed or run action unavailable; refresh.':s===403?'Verified creator access required.':s===400?'Invalid confirmed lifecycle action.':'Lifecycle unavailable or outcome unconfirmed; refresh before retry.'},s)}
+}

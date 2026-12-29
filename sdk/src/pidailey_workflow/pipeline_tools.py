@@ -140,7 +140,9 @@ def _state(s, pipeline, run):
     for i, e in enumerate(events):
         _check(isinstance(e, dict) and type(e.get("revision")) is int and e["revision"] == i + 1 and e.get("action") in ("create", "assign", "claim", "complete", "approve", "release") and (i > 0 or e["action"] == "create"))
         safe_events.append({"revision": e["revision"], "action": e["action"]})
+    from .run_lifecycle import creator_label
     return {"schema": 1, "pipeline": pipeline, "run": run, "objective": s["objective"], "inputs": s["inputs"],
+            **({"creator": creator_label(s)} if "creator" in s else {}),
             "revision": s["revision"], "definition": definition, "definition_sha256": digest,
             "steps": safe_steps, "approvals": safe_approvals, "events": safe_events}
 
@@ -169,7 +171,11 @@ class PipelineOperations:
             pair = (r["pipeline"], r["run"])
             _check(pair not in seen)
             seen.add(pair)
-            runs.append(dict(zip(("pipeline", "run"), pair)))
+            item=dict(zip(("pipeline", "run"), pair))
+            if "creator" in r:
+                from .run_lifecycle import creator_label
+                item["creator"]=creator_label(r)
+            runs.append(item)
         return {"catalog": {"schemaVersion": 1, "pipelines": defs}, "runs": runs, "source_head": _source(data)}
 
     def pipeline_run(self, pipeline, run):
@@ -180,7 +186,7 @@ class PipelineOperations:
 
     def _pipeline_write(self, pipeline, run, action, expected_revision, fields, confirmed):
         path = _path(pipeline, run)
-        if confirmed is not True or not integer(expected_revision, 0 if action == "create" else 1) or expected_revision > 1000:
+        if action == "create" or confirmed is not True or not integer(expected_revision, 1) or expected_revision > 1000:
             raise ValueError("Explicit confirmation and reviewed revision required")
         self._approved_workspace(full=True)
         body = dict(action=action, confirmed=True, expected_revision=expected_revision, **fields)
@@ -200,17 +206,13 @@ class PipelineOperations:
                 _check(step.get("report_sha256") == hashlib.sha256(fields["report"].encode("utf-8")).hexdigest())
         elif action == "approve":
             _check(fields["step"] in s["approvals"])
-        elif action == "create":
-            _check(s["objective"] == fields["objective"] and s["inputs"] == fields["inputs"])
-            if "definition" in fields:
-                _check(s["definition"] == fields["definition"])
         return {"state": s, "publication": publication, "source_head": _source(data), "execution_authorized": False}
 
-    def create_pipeline_run(self, pipeline, run, objective, inputs, quote, *, definition=None, public_safe=False, confirmed=False):
+    def create_pipeline_run(self, pipeline, run, objective, inputs, quote, *, expected_head=None, definition=None, public_safe=False, confirmed=False):
         """Create a manual run. Only explicitly confirmed public-safe data goes into Git."""
         if public_safe is not True or not _text(objective, MAX_TEXT) or not _text(quote, MAX_STAGE_TEXT) or not isinstance(inputs, dict) or any(not _id(SLUG,k) or not _text(v, MAX_TEXT, False) for k,v in inputs.items()):
             raise ValueError("Public-safe, sanitized objective, inputs and approval quote required")
-        fields = dict(objective=objective, inputs=inputs, quote=quote, public_safe=True)
+        fields = dict(objective=objective, inputs=inputs)
         if definition is not None:
             if pipeline != "builder" or not isinstance(definition, dict) or not matches(CUSTOM, definition.get("id")):
                 raise ValueError("Custom definitions are only available in Builder")
@@ -221,7 +223,8 @@ class PipelineOperations:
             if d != definition or not _input(d["inputFields"], inputs):
                 raise ValueError("Custom definition or inputs do not conform")
             fields["definition"] = d
-        return self._pipeline_write(pipeline, run, "create", 0, fields, confirmed)
+        return self._lifecycle_write("create", pipeline, run, quote, expected_head, 0, fields,
+                                     confirmed=confirmed, public_safe=public_safe)
 
     def assign_pipeline_agents(self, pipeline, run, changes, *, expected_revision, confirmed=False):
         """Atomically record a batch of manual assignments; agent=None clears."""

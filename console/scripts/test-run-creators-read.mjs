@@ -11,16 +11,20 @@ import catalog from '../worker/pipeline-catalog.js';
 import {WorkflowSharedRuns} from '../worker/workflow-portal.js';
 import consoleWorker from '../worker/index.js';
 import {applyRoster} from '../worker/studio.js';
+import {keyPortalSchema,driveFixture,portalSessionFixture} from './key-auth-fixture.mjs';
 
 const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');
-for(const migration of ['0001_portal.sql','0003_portal_access.sql','0004_portal_profiles.sql','0008_run_creators.sql','0009_profile_revisions.sql'])db.exec(readFileSync(new URL('../../portal/migrations/'+migration,import.meta.url),'utf8'));
+keyPortalSchema(db);
 let afterRead=null;
 const binding={prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>{const v=db.prepare(sql).get(...params)??null;if(afterRead)await afterRead(sql);return v},all:async()=>({results:db.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(db.prepare(sql).run(...params).changes)}})});return make()}};
-const origin='https://workflow.example.test',env={WORKFLOW_DB:binding,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),GITHUB_TOKEN:'github_pat_'+'x'.repeat(40)};
+const consoleRaw=new DatabaseSync(':memory:');
+for(const file of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())consoleRaw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+const DB={prepare(sql){const p=consoleRaw.prepare(sql),bind=(...args)=>({first:async()=>p.get(...args)??null,all:async()=>({results:p.all(...args)}),run:async()=>({meta:p.run(...args)})});return {bind,...bind()}},batch:async items=>{consoleRaw.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());consoleRaw.exec('COMMIT');return out}catch(e){consoleRaw.exec('ROLLBACK');throw e}}};
+const origin='https://workflow.example.test',env={DB,WORKFLOW_DB:binding,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),GITHUB_TOKEN:'github_pat_'+'x'.repeat(40)};
 const now=Math.floor(Date.now()/1000),creator='C'.repeat(22),reader='R'.repeat(22),none='N'.repeat(22),pending='P'.repeat(22),token=x=>x.repeat(43),cookie=x=>'__Host-pidailey_workflow='+token(x);
 function account(id,status,access){
- db.prepare('INSERT INTO portal_accounts(id,email,salt,password_hash,status,access,revision,created,updated) VALUES(?,?,?,?,?,?,1,?,?)').run(id,id[0]+'@private.example','fixture','fixture',status,access,now,now);
- db.prepare('INSERT INTO portal_sessions(id,account_id,expires,created) VALUES(?,?,?,?)').run(sessionHash(env,token(id[0])),id,now+3600,now)
+ const registration=driveFixture(consoleRaw,{profile:'googledrive_creator_'+id[0],email:id[0].toLowerCase()+'@private.example',access});
+ portalSessionFixture(db,env,{id,status,access,cookie:token(id[0]),...registration});
 }
 account(creator,'approved','full');account(reader,'approved','read_only');account(none,'approved','none');account(pending,'pending','none');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMUmhTAwMDAxMDAwMDAAAALXAD4Bv47zwAAAABJRU5ErkJggg==','base64');
@@ -28,17 +32,17 @@ const webp=Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAABwAQCdASoCAAIAAUAmJaACdAFAAAD+
 const testProfile=readFileSync(new URL('../../portal/tests/test-profile.mjs',import.meta.url),'utf8');
 const jpg=Buffer.from(/"JPEG":"([^"]+)"/.exec(testProfile)[1],'base64'),progressive=Buffer.from(/"PROGRESSIVE":"([^"]+)"/.exec(testProfile)[1],'base64');
 const mime='image/png';
-db.prepare('INSERT INTO portal_account_profiles(account_id,username,avatar_mime,avatar_bytes,updated) VALUES(?,?,?,?,?)').run(creator,'Initial',mime,png,now);
+db.prepare('INSERT INTO portal_key_account_profiles(account_id,username,avatar_mime,avatar_bytes,updated) VALUES(?,?,?,?,?)').run(creator,'Initial',mime,png,now);
 // Real SQL trigger: same second username only, no-op, replacement, removal.
-const versions=()=>db.prepare('SELECT profile_revision,avatar_revision FROM portal_account_profiles WHERE account_id=?').get(creator);
+const versions=()=>db.prepare('SELECT profile_revision,avatar_revision FROM portal_key_account_profiles WHERE account_id=?').get(creator);
 assert.deepEqual({...versions()},{profile_revision:1,avatar_revision:1});
-db.prepare('UPDATE portal_account_profiles SET username=?,updated=? WHERE account_id=?').run('Current',now,creator);
+db.prepare('UPDATE portal_key_account_profiles SET username=?,updated=? WHERE account_id=?').run('Current',now,creator);
 assert.deepEqual({...versions()},{profile_revision:2,avatar_revision:1});
-db.prepare('UPDATE portal_account_profiles SET username=?,updated=? WHERE account_id=?').run('Current',now,creator);
+db.prepare('UPDATE portal_key_account_profiles SET username=?,updated=? WHERE account_id=?').run('Current',now,creator);
 assert.deepEqual({...versions()},{profile_revision:2,avatar_revision:1});
-db.prepare('UPDATE portal_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run('image/webp',webp,now,creator);
+db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run('image/webp',webp,now,creator);
 assert.deepEqual({...versions()},{profile_revision:3,avatar_revision:2});
-db.prepare('UPDATE portal_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run(mime,png,now,creator);
+db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run(mime,png,now,creator);
 assert.deepEqual({...versions()},{profile_revision:4,avatar_revision:3});
 for(const [type,image] of [[mime,png],['image/jpeg',jpg],['image/jpeg',progressive],['image/webp',webp]]){
  assert(validAvatar(type,image));assert(validAvatar(type,sharedAvatarBytes(type,image)),'metadata stripping remains valid '+type)
@@ -115,11 +119,11 @@ assert.equal((await creatorRunAvatar(env,scope,async()=>false,responder)).status
 const image=creatorAvatarResponse(await creatorRunAvatar(env,scope,async()=>true,responder));
 assert.equal(image.status,200);assert.equal(image.headers.get('cache-control'),'private, no-store');assert.equal(image.headers.get('cross-origin-resource-policy'),'same-origin');assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
 let checks=0;assert.equal((await creatorRunAvatar(env,scope,async()=>++checks===1,responder)).status,403);
-afterRead=sql=>{if(sql.includes('p.avatar_bytes FROM')){afterRead=null;db.prepare('UPDATE portal_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=?').run(now,creator)}};
+afterRead=sql=>{if(sql.includes('p.avatar_bytes FROM')){afterRead=null;db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=?').run(now,creator)}};
 assert.equal((await creatorRunAvatar(env,scope,async()=>true,responder)).status,404);
 assert.deepEqual(await projectRunCreator(binding,member),{kind:'portal',username:'Current',avatar_url:null,profile_revision:5});
 assert.deepEqual({...versions()},{profile_revision:5,avatar_revision:4});
-db.prepare('UPDATE portal_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run(mime,png,now,creator);
+db.prepare('UPDATE portal_key_account_profiles SET avatar_mime=?,avatar_bytes=?,updated=? WHERE account_id=?').run(mime,png,now,creator);
 const newScope={...scope,version:5};
 assert.equal((await creatorRunAvatar(env,scope,async()=>true,responder)).status,404,'Stale photo version denied');
 state={...state,creation_instance:'2'.repeat(32)};
@@ -127,9 +131,9 @@ assert.equal((await creatorRunAvatar(env,newScope,async()=>true,responder)).stat
 state={...original,objective:'Changed genesis'};
 assert.equal((await creatorRunAvatar(env,newScope,async()=>true,responder)).status,404,'Marker reuse with different genesis denied');
 state=original;
-db.prepare("UPDATE portal_accounts SET status='revoked',revision=revision+1 WHERE id=?").run(creator);
+db.prepare("UPDATE portal_key_accounts SET status='revoked',revision=revision+1 WHERE id=?").run(creator);
 assert.equal(await projectRunCreator(binding,member),null);assert.equal((await creatorRunAvatar(env,newScope,async()=>true,responder)).status,404);
-db.prepare("UPDATE portal_accounts SET status='approved',access='full',revision=revision+1 WHERE id=?").run(creator);
+db.prepare("UPDATE portal_key_accounts SET status='approved',access='full',revision=revision+1 WHERE id=?").run(creator);
 // Portal actual entry point and actual named Console service-binding class.
 // Canonical provider fetch only mocked; no public access to bytes.
 const oldFetch=globalThis.fetch;globalThis.fetch=responder;
@@ -144,19 +148,16 @@ assert.equal((await call(cookie('R'),path+'?v=5')).status,200);
 // Account profile is independent of run Git state and its revision alone
 // invalidates creator metadata; photo URL remains stable on name-only change.
 const renameBefore=await projectRunCreator(binding,member);
-const update=db.prepare('UPDATE portal_account_profiles SET username=?,updated=? WHERE account_id=?').run('Newest',now,creator);
+const update=db.prepare('UPDATE portal_key_account_profiles SET username=?,updated=? WHERE account_id=?').run('Newest',now,creator);
 assert.equal(Number(update.changes),1);
 const renameAfter=await projectRunCreator(binding,member);
 assert.equal(renameAfter.username,'Newest');assert.equal(renameAfter.avatar_url,renameBefore.avatar_url);assert.equal(renameAfter.profile_revision,renameBefore.profile_revision+1);
 
 const rpc=service.creatorAvatar.bind(service);
-env.CONSOLE_SHARED.creatorAvatar=async(...args)=>{const r=await rpc(...args);db.prepare("UPDATE portal_accounts SET access='none',revision=revision+1 WHERE id=?").run(reader);return r};
+env.CONSOLE_SHARED.creatorAvatar=async(...args)=>{const r=await rpc(...args);db.prepare("UPDATE portal_key_accounts SET access='none',revision=revision+1 WHERE id=?").run(reader);return r};
 assert.equal((await call(cookie('R'),path+'?v=5')).status,403,'Late role change no image bytes');
 // Actual Console public entry point: same owner and verified Drive role
 // authorization path as its existing canonical workflow reads.
-const consoleRaw=new DatabaseSync(':memory:');
-for(const file of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())consoleRaw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
-const DB={prepare(sql){const p=consoleRaw.prepare(sql),bind=(...args)=>({first:async()=>p.get(...args)??null,all:async()=>({results:p.all(...args)}),run:async()=>({meta:p.run(...args)})});return {bind,...bind()}},batch:async items=>{consoleRaw.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());consoleRaw.exec('COMMIT');return out}catch(e){consoleRaw.exec('ROLLBACK');throw e}}};
 const ownerToken=Buffer.alloc(32,51).toString('base64url'),ownerId=hash(ownerToken),ownerCookie='__Host-pidailey_key='+ownerToken,consoleOrigin='https://console.pidailey.workers.dev';
 consoleRaw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,now+86400);
 const completeEnv={...env,DB};

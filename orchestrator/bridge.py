@@ -127,7 +127,7 @@ def public_reference_intake(value):
     """Validate and canonicalize public YouTube reference; never fetch media.
 
     This describes intake only, not a claim or evidence of the video's contents.
-    The controller must initialize the run before queueing the reference stage.
+    The user must create the run in the authenticated website or Python SDK before queueing the reference stage.
     """
     try:
         reference = wf.public_reference(value)

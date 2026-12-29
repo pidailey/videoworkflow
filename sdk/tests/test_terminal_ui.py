@@ -167,12 +167,13 @@ class TerminalUITests(unittest.TestCase):
     def test_authenticated_entrypoint_mock_has_pretty_read_only_run(self):
         stream, err = TTY(), io.StringIO()
         fake = Mock()
-        fake.begin_login.return_value = "A"*43
+        fake.begin_login.return_value = {"challenge":"A"*43,"email":"private@example.test","expiresIn":600}
         fake.workspace.return_value = {"status":"approved","access":"read_only","runs":[RUN],
                                        "email":"private@example.test"}
         with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(err), \
                 patch.object(cli,"WorkflowClient",return_value=fake), \
-                patch("builtins.input",side_effect=["private@example.test","secret","012345"]):
+                patch.object(cli,"read_auth_file",return_value="K"*43), \
+                patch("builtins.input",side_effect=["/private/auth.subhajitkey","012345"]):
             self.assertEqual(cli.main(["status","example-run"]), 0)
         self.assertEqual(err.getvalue(), "")
         clean = ANSI.sub("", stream.getvalue())

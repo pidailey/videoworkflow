@@ -33,15 +33,12 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.1 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.5.2 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
 Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Open the workspace and select one of the 21 workflows. Each workflow has a Runs menu,
-agent assignments, and its own command help. Full-access users can create
-reviewed non-Video runs using guided fields and explicit public-safe confirmation.
-Native Video creation and protected run deletion are not enabled in the SDK;
-a private Video draft is never a canonical run. Explicit commands still work unchanged, including all reviewed
+agent assignments, and its own command help. Verified Full-access creators can create reviewed runs in all 21 workflows and delete only their own runs after an exact source/revision review. Run lists show the creator label, or Unknown for historical runs without verified ownership. A private Video assignment draft is never a canonical run. Existing assignment and operational commands retain their
 revision and approval gates. Interactive cards show real progress and agents;
 animations indicate actual waiting, never fake processing. Redirected output
 retains the original JSON/CLI compatibility and emits no terminal escapes.
@@ -73,14 +70,19 @@ pidailey education run RUN
 pidailey education view RUN VIEW
 pidailey education report RUN STEP
 pidailey education release RUN REVISION STEP AGENT
-pidailey education create RUN OBJECTIVE INPUTS_JSON QUOTE --public-safe
+pidailey education create RUN OBJECTIVE INPUTS_JSON --public-safe
+pidailey education delete RUN
+pidailey video create RUN short TOPIC BRIEF --public-safe
+pidailey video delete RUN
+pidailey video repair-list
+pidailey video repair-drive RUN [--creation-instance ID]
 pidailey education assign RUN REVISION CHANGES_JSON
 pidailey education claim RUN REVISION STEP AGENT
 pidailey education complete RUN REVISION STEP AGENT REPORT --public-safe
 pidailey education approve RUN REVISION STEP QUOTE --public-safe
 ```
 
-Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit CONFIRM; create/approve/complete additionally require separate public-safe acknowledgment. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,public_safe=True,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
+Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit confirmation. Create/deletion additionally require a verified linked Drive creator identity, current source head, reviewed revision and exact displayed phrase. Create/approve/complete require a public-safe acknowledgment. A committed change with pending Drive work must not be retried as a new Git change. Use the scoped repair-drive command with exact fresh review; if the run has already been deleted, provide the instance ID returned by deletion or listed by repair-list. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False), run_lifecycle(), delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
 
 ## Video and account commands
 
@@ -89,18 +91,16 @@ python -m pidailey_workflow help
 python -m pidailey_workflow login
 ```
 
-On first sign-in, enter your email, password and the emailed six-digit code.
-The owner or a Full administrator must approve the account before protected
-operations are available. Passwords and verification codes are visible while typing by default; use
-a private terminal because anyone looking at the screen can see them. Set
-`PIDAILEY_HIDE_PASSWORD=1` or `PIDAILEY_HIDE_CODE=1` to hide either on
-compatible terminals. Authentication shows animated status.
-Non-interactive input remains supported without animation for existing scripts.
-Strict package login returns `EMAIL_NOT_REGISTERED` for an unknown email or
-`INCORRECT_PASSWORD` for an incorrect password on an active account. Other
-rejections remain `INVALID_CREDENTIALS`. Login retains its bounded request and five-attempt OTP limits; browser
-login retains generic challenge behavior. Signup uses the website's separate ten-attempt policy. A verification challenge does
-not guarantee mail delivery. The CLI does not save your password or one-time code; visible terminal input may remain in your terminal scrollback. After approved login it
+On first sign-in, drag the registered `auth.subhajitkey` file onto the
+terminal prompt (or enter its path). The file name and token format are checked
+locally; the server verifies the token and sends a six-digit code to its
+registered address. Enter the code to complete authentication. Approval by a
+Full administrator remains required for protected operations. Use a private
+terminal; codes are visible by default. Set `PIDAILEY_HIDE_CODE=1` to hide them
+on compatible terminals. Authentication shows animated status, and redirected
+file-path/code input is supported without animation. Unrecognized tokens
+return `INVALID_CREDENTIALS` without identifying an account. The SDK never saves
+the token, proof or code. After approved sign-in it
 can remember only the current HTTPS session in Windows Credential Locker,
 macOS Keychain, the native Apple Keychain in compatible iOS/iPadOS Python hosts,
 or a supported Linux Secret Service. Every new command rechecks
@@ -211,8 +211,10 @@ These operations affect only the Workflow portal account system.
 from pidailey_workflow import WorkflowClient
 
 client = WorkflowClient()
-challenge = client.begin_login(input("Email: "), input("Password: "))
-client.verify(challenge, input("CODE: ").strip())
+from pidailey_workflow.auth_token import read_auth_file
+
+challenge = client.begin_login(read_auth_file(input("Auth token file: ")))
+client.verify(challenge["challenge"], input("CODE: ").strip())
 try:
     workspace = client.workspace()
     if workspace["status"] == "approved" and workspace["access"] != "none":
@@ -239,8 +241,7 @@ authoritative and independently validates roles, revision and account scope.
 For `assign_live_agent`, copy both review fields directly from the reviewed
 `assignment_plan(run)`; never guess or regenerate them.
 
-`begin_signup(email,password)` requests account registration; verification
-alone does not approve access. All operations use the existing approved portal,
+Auth token verification alone does not approve access. All operations use the approved portal,
 not the private Console. The SDK sends a descriptive versioned User-Agent,
 never pretending to be a browser or weakening protections. Assigned or
 claimed step status is recorded workflow state, not live model telemetry.

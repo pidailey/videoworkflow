@@ -4,7 +4,7 @@ One workspace, 21 pipeline domains. The existing Video pipeline retains its prod
 
 ## Agents: start here
 
-Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read only the relevant new graph master: [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) or [Clip v9](orchestrator/CLIP_MASTER.md). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop.
+Read [AGENTS.md](AGENTS.md), **only your own card and the current assigned role**. Choose the correct domain: [generic pipeline tasks](docs/pipelines.md#agent-work) or the native Video/Short/Clip [exact step packet](docs/mcp.md#step-packets). Read only the relevant new graph master: [Short v7](orchestrator/SHORT_MASTER.md), [Video v8](orchestrator/VIDEO_MASTER.md) or [Clip v9](orchestrator/CLIP_MASTER.md). Re-read canonical main + run state/registry on each state-dependent check; cache only verified unchanged immutable files by Git blob SHA. Do not scan the resource directory or other agents' tasks. No assignment means stop. Agents never create or delete runs; only a verified Full linked human uses the website or SDK to create, and only the exact creator may delete.
 
 [Gemini](agents/gemini.md) · [ChatGPT](agents/chatgpt.md) · [Claude](agents/claude.md) · [Muse](agents/muse.md)
 
@@ -51,7 +51,7 @@ New Clip v9: [01 Muse AutoClip](roles/clip/01-autoclip.md) · [02 Claude upload]
 
 ## Owner use
 
-- Initialize: `python3 scripts/workflow.py init --run R --format short|video|clip --topic "<confirmed topic>" --brief "..." --owner-authorized --quote "<exact words>"`. Short v7 chooses `--reference URL` without a topic; new Video v8 explicitly pins topic/reference route with `--route topic|reference` and may supply owner-designated topic alongside authorized reference, subject to fresh topic confirmation and at most 25 minutes. Choose `--direction original|default` or `--direction saved --selection FILE` as supported by the current schema; video may specify minutes. Do not pass --agent. New Short v7, Video v8, Clip v9 use their distinct masters/actual designated initial lock.
+- **Create/delete:** the human signs in to the [website](portal/README.md) or [Python SDK](sdk/README.md), chooses the framework and exact run, reviews main/revision and confirms. Creation requires a verified Full linked Drive identity, uses the selected template (Short v7, Video v8 topic/reference or Clip v9 for Video), and starts every layer Unassigned. Only the exact verified creator ID can delete; unknown legacy ownership fails closed. No agent controller lifecycle or direct Git write workaround.
 - Stage pending live assignments in Full Console/Workflow, then press Commit once. Unchanged selections do not write; conflicts require fresh review before retry.
 - Handoff: `python3 scripts/workflow.py handoff --run R --expect-revision N` after fetching exact current run. [Live runner](docs/production-tools.md#live-work).
 - Approve with exact owner quote and reviewed revision. For Short v7 03 and Video v8 topic 05/reference 03, record explicit owner approval of **Internal Hardware** (`--backend internal`) before claim/render. Verify actual authorized available local dependencies and inputs; no paid or remote fallback. Clip uses local AutoClip without a render-backend choice.
@@ -59,13 +59,13 @@ New Clip v9: [01 Muse AutoClip](roles/clip/01-autoclip.md) · [02 Claude upload]
 
 ## Studio toolkit and console
 
-[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. Source SDK 1.5.1 retains the canonical pipeline contract and adds guided terminal navigation and secure remembered sessions. Portal signup permits ten starts and ten OTP attempts within its documented abuse limits. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
+[Console](console/README.md) · [Workflow portal](portal/README.md) · [Native sync](docs/console-sync.md) · [Studio tools](docs/studio-tools.md) · [Python SDK](sdk/README.md). Use `pidailey help` or `pidailey <framework> help`. The SDK has guided terminal navigation and secure remembered sessions. Workflow sign-in uses the existing private Drive `auth.subhajitkey` token plus six-digit inbox verification; there is no password registration, signup or social login. The registered Drive identity and current Console grants are authoritative. Normal visible workflow refresh 30s; saved assignment refresh is action-based, hidden/offline pauses. Manual canonical write uses server-side GitHub credential and explicit revision-checked confirmation.
 
 [Private orchestration](orchestrator/README.md) is a planning/queue boundary, not proof of provider execution. Actual automated provider receipt issuer and [Drive broker](orchestrator/DRIVE_BROKER.md) need authorized integration. No paid or fake fallback. [Issuer](orchestrator/ISSUER.md).
 
 ### Google Drive organization
 
-Use exact private account's `subhajit-workflow/<run-id>/`. Never touch root authentication key; trash only a verified owner-deleted run's managed child. [Rules](docs/console-sync.md).
+Use the exact verified run creator's linked Drive `subhajit-workflow/<run-id>/`. Authorized individual artifacts can be anyone-with-link viewer; root and authentication key stay private. Only the creator can delete; coordinator trashes only the exact verified creator-owned child. [Rules](docs/console-sync.md).
 
 ## Resource directory
 

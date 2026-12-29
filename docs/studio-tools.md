@@ -25,7 +25,7 @@ asset paths, account metrics, credentials or private production data.
 ```
 
 Supported overrides: duration_s, width, height, fps, language, requires_audio.
-Native template target durations are Short 30–45 s (preferred/default 38–42 s), Video maximum 1500 s (25 minutes including all frames), and Clip 30–50 s. Overrides exceeding these bounds are rejected. Other local diagnostic media tools remain usable for excerpts and tests; a template is only a draft, not final encoded output verification. Use the current format master and exact owner-authorized topic/reference/source to initialize a real run.
+Native template target durations are Short 30–45 s (preferred/default 38–42 s), Video maximum 1500 s (25 minutes including all frames), and Clip 30–50 s. Overrides exceeding these bounds are rejected. Other local diagnostic media tools remain usable for excerpts and tests; a template is only a draft, not final encoded output verification. Use the human website or SDK run lifecycle control with the current format master and exact owner-authorized topic/reference/source; agents do not initialize a production run.
 
 ### Ranked ideas and competitor-intelligence intake
 

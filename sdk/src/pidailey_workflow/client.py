@@ -1,9 +1,11 @@
 """Standard-library HTTPS client for the existing Workflow account portal.
 
-Only owner-approved, role-scoped projections are available. This client
-does not start production runs, grant itself permissions, or expose artifacts.
+Only owner-approved, role-scoped projections and reviewed manual changes are
+available. The client never dispatches agents or grants itself permissions.
 """
 
+import base64
+import hashlib
 import json
 import math
 import re
@@ -14,7 +16,9 @@ from importlib.metadata import PackageNotFoundError, version
 from http.cookies import CookieError, SimpleCookie
 from urllib import error, request
 
+from .auth_token import FILENAME as AUTH_FILENAME, normalized_token
 from .pipeline_tools import PipelineOperations
+from .run_lifecycle import RunLifecycleOperations, creator_label
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
@@ -39,7 +43,7 @@ _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
 _STATES = frozenset(("pending", "claimed", "done", "blocked"))
 _FORMATS = frozenset(DRAFT_FORMATS)
-_PROVIDERS = frozenset(("google", "github", "apple"))
+_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9.-]{1,189}")
 _ACCESS = frozenset(("none", "read_only", "full"))
 _RESOURCE_BASIS = "Published Workers Free tier reference; billing plan not independently verified."
 _DEPLOYMENT_SOURCES = frozenset(("api", "dashboard", "wrangler", "upload", "rollback", "deploy", "version", "Deployment"))
@@ -170,7 +174,7 @@ def _resource_summary(payload):
     return result
 
 
-class WorkflowClient(PipelineOperations):
+class WorkflowClient(RunLifecycleOperations, PipelineOperations):
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
@@ -217,17 +221,15 @@ class WorkflowClient(PipelineOperations):
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if method == "POST":
             headers["Origin"] = self.origin
-        if method == "POST" and path == "/api/auth/login":
-            headers["X-Pidailey-Login-Mode"] = "strict"
         data = None
         if body is not None:
             try:
                 # Pipeline fields are bounded in UTF-8 bytes by the server.
                 # ASCII escaping can inflate valid non-ASCII reports past its body cap.
-                data = json.dumps(body, ensure_ascii=not path.startswith("/api/pipelines/"), separators=(",", ":")).encode("utf-8")
+                data = json.dumps(body, ensure_ascii=not (path.startswith("/api/pipelines/") or path == "/api/run-lifecycle"), separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("Invalid request fields") from None
-            if len(data) > (131072 if path.startswith("/api/pipelines/") else 4096):
+            if len(data) > (131072 if path.startswith("/api/pipelines/") or path == "/api/run-lifecycle" else 4096):
                 raise ValueError("Request exceeds the portal size limit")
             headers["Content-Type"] = "application/json"
         elif method == "POST":
@@ -251,26 +253,12 @@ class WorkflowClient(PipelineOperations):
         except error.HTTPError as exc:
             status = exc.code
             retry = exc.headers.get("Retry-After") if exc.headers else None
-            credential_code = None
-            try:
-                if method == "POST" and path == "/api/auth/login" and status == 401:
-                    if exc.headers is not None and exc.headers.get_content_type() == "application/json":
-                        raw_error = exc.read(513)
-                        if len(raw_error) <= 512:
-                            detail = json.loads(raw_error.decode("utf-8"))
-                            if isinstance(detail, dict):
-                                code = detail.get("error")
-                                if isinstance(code, str) and code in ("EMAIL_NOT_REGISTERED", "INCORRECT_PASSWORD"):
-                                    credential_code = code
-            except (ValueError, UnicodeError, OSError, HTTPException, RecursionError):
-                pass
-            finally:
-                exc.close()
+            exc.close()
             if 300 <= status < 400:
                 raise ProtocolError("Redirects are disabled.") from None
-            if method == "POST" and path == "/api/auth/login" and status == 401:
-                raise InvalidCredentialsError(status, credential_code) from None
-            if method == "POST" and path == "/api/auth/verify" and status == 400:
+            if method == "POST" and path in ("/api/auth/key/resolve", "/api/auth/key/start") and status == 401:
+                raise InvalidCredentialsError(status) from None
+            if method == "POST" and path == "/api/auth/key/verify" and status == 400:
                 raise InvalidVerificationCodeError(status) from None
             if authenticated and status in (401, 403):
                 self._discard_session()
@@ -296,37 +284,45 @@ class WorkflowClient(PipelineOperations):
         return result, response_headers
 
     def readiness(self):
-        """Return email-verification readiness and configured social providers."""
+        """Check supported auth-token and email verification availability."""
         payload, _ = self._request("GET", "/api/readiness", 200)
-        providers = payload.get("oauthProviders")
-        if not isinstance(payload.get("emailVerification"), bool) or not isinstance(providers, list):
+        if not isinstance(payload.get("authToken"), bool):
             raise ProtocolError("Invalid readiness response.")
-        return {"emailVerification": payload["emailVerification"],
-                "oauthProviders": [p for p in providers if isinstance(p, str) and p in _PROVIDERS]}
+        return {"authToken": payload["authToken"]}
 
-    def _begin(self, mode, email, password):
-        if not isinstance(email, str) or not isinstance(password, str):
-            raise ValueError("email and password must be strings")
+    def begin_login(self, key):
+        """Request a code for the identity bound to the given registered auth token.
+
+        The key is never retained on the client. The server returns the bound
+        email only after a matched key and acknowledged verification dispatch.
+        Authentication is incomplete until verify succeeds.
+        """
+        key = normalized_token(key)
         if self._session is not None:
             raise ValueError("Log out before starting another authentication.")
-        payload, _ = self._request(
-            "POST", f"/api/auth/{mode}", 202, body={"email": email, "password": password}
+        resolved, _ = self._request(
+            "POST", "/api/auth/key/resolve", 200, body={"key": key, "filename": AUTH_FILENAME}
         )
-        if payload.get("ok") is not True or not _token(payload.get("challenge")):
+        salt = resolved.get("salt")
+        if (resolved.get("ok") is not True or not _token(resolved.get("challenge"))
+                or not isinstance(salt, str) or not re.fullmatch(r"[a-f0-9]{64}", salt)
+                or type(resolved.get("expiresIn")) is not int or not 1 <= resolved["expiresIn"] <= 120):
+            raise ProtocolError("Invalid authentication key resolution.")
+        proof = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac(
+            "sha256", key.encode("ascii"), ("Pidailey Studio key v1:" + salt).encode("ascii"),
+            600000, 32)).decode("ascii").rstrip("=")
+        try:
+            payload, _ = self._request(
+                "POST", "/api/auth/key/start", 202, body={"challenge": resolved["challenge"], "proof": proof}
+            )
+        finally:
+            del proof, resolved, salt
+        email = payload.get("email")
+        if (payload.get("ok") is not True or not _token(payload.get("challenge"))
+                or not isinstance(email, str) or not _EMAIL.fullmatch(email)
+                or type(payload.get("expiresIn")) is not int or not 1 <= payload["expiresIn"] <= 600):
             raise ProtocolError("Invalid authentication challenge.")
-        return payload["challenge"]
-
-    def begin_login(self, email, password):
-        """Request an emailed code and return its opaque challenge.
-
-        A strict login rejects invalid credential pairs; a challenge still does
-        not guarantee email delivery. Older servers may return generic challenges.
-        """
-        return self._begin("login", email, password)
-
-    def begin_signup(self, email, password):
-        """Request signup verification; an account remains pending owner approval."""
-        return self._begin("signup", email, password)
+        return {"challenge": payload["challenge"], "email": email, "expiresIn": payload["expiresIn"]}
 
     def verify(self, challenge, code):
         """Verify the user-supplied six-digit code and store the session in memory."""
@@ -335,7 +331,7 @@ class WorkflowClient(PipelineOperations):
         if self._session is not None:
             raise ValueError("Log out before verifying another authentication.")
         payload, headers = self._request(
-            "POST", "/api/auth/verify", 200, body={"challenge": challenge, "code": code}
+            "POST", "/api/auth/key/verify", 200, body={"challenge": challenge, "code": code}
         )
         if payload.get("ok") is not True:
             raise ProtocolError("Invalid verification response.")
@@ -405,7 +401,8 @@ class WorkflowClient(PipelineOperations):
                 raise ProtocolError("Invalid run graph.")
             safe.append({"name": name, "format": fmt, "steps": projected, "revision": revision,
                          "version": version,
-                         **({"route": route} if version == VIDEO_SCHEMA else {})})
+                         **({"route": route} if version == VIDEO_SCHEMA else {}),
+                         **({"creator": creator_label(row)} if "creator" in row else {})})
         return {"status": status, "access": access, "email": email, "runs": safe}
 
     def _approved_workspace(self, *, full=False):

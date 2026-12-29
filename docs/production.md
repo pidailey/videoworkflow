@@ -29,7 +29,7 @@ Before new v7 Short stage 03, obtain and record the explicit owner approval of I
 429/quota: stop, report reset time. Reference unmatchable: propose closest version, owner decides. Slow render: preview 10 s first. Any paid step: ask.
 
 ## Cleanup
-Native run removal is a separate protected owner operation; `workflow.py finish` does not delete current native runs. No archival upload or resurrection of removed runs. Bounded evidence checkpoints support recovery of active runs only; exact owner authorization and current artifact integrity are required.
+Native run removal is a separate website/SDK-only operation for the exact verified creator; agents never initialize or delete runs, and `workflow.py finish` does not delete current native runs. No archival upload or resurrection of removed runs. Bounded evidence checkpoints support recovery of active runs only; exact owner authorization and current artifact integrity are required.
 
 ## Learning
 The owner reviews YouTube Studio. Research may use owner-authorized vidIQ or YouTube competitor/retention evidence if available; pass actual counts and provenance to the local Studio toolkit, otherwise state the gap. Optional: `python3 scripts/memory.py record ...` with real numbers.

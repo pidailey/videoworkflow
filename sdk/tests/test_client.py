@@ -1,6 +1,8 @@
 """Offline API contract, transport safety and projection regression tests."""
 
 import io
+import base64
+import hashlib
 import json
 import unittest
 from email.message import Message
@@ -24,6 +26,10 @@ def current_shared(name="abc", *, fmt="short", revision=4, steps=None, route=Non
                       "deps":list(deps),**supplied.get(sid,{})} for sid,deps in graph(fmt,version,route).items()]}
 
 CHALLENGE = "A" * 43
+KEY = "K" * 43
+RESOLUTION = "R" * 43
+SALT = "a" * 64
+AUTH_CHALLENGE = {"challenge": CHALLENGE, "email": "person@example.invalid", "expiresIn": 600}
 SESSION = "S" * 43
 COOKIE = "__Host-pidailey_workflow"
 SET_COOKIE = f"{COOKIE}={SESSION}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"
@@ -49,6 +55,11 @@ class Response(io.BytesIO):
 
     def geturl(self):
         return self.url
+
+
+def auth_responses():
+    return (Response({"ok": True, "challenge": RESOLUTION, "salt": SALT, "expiresIn": 120}),
+            Response({"ok": True, **AUTH_CHALLENGE}, 202))
 
 
 class MockOpener:
@@ -79,25 +90,27 @@ class ClientTests(unittest.TestCase):
     def test_login_verify_workspace_logout(self):
         pending = {"status": "pending", "access": "none", "email": "person@example.invalid", "runs": []}
         client, opener = self.client(
-            Response({"ok": True, "challenge": CHALLENGE}, 202),
+            *auth_responses(),
             Response({"ok": True}, cookie=SET_COOKIE),
             Response(pending), Response({"ok": True}),
         )
-        self.assertEqual(client.begin_login("person@example.invalid", "synthetic password"), CHALLENGE)
+        self.assertEqual(client.begin_login(KEY), AUTH_CHALLENGE)
         self.assertIsNone(client.verify(CHALLENGE, "012345"))
         self.assertEqual(client.workspace(), pending)
         client.logout()
         self.assertIsNone(client._session)
         self.assertEqual([r.full_url for r, t in opener.calls], [DEFAULT_ORIGIN+p for p in (
-            "/api/auth/login", "/api/auth/verify", "/api/workspace", "/api/auth/logout")])
-        login, verify, workspace, logout = [r for r, t in opener.calls]
-        self.assertEqual(json.loads(login.data), {"email": "person@example.invalid", "password": "synthetic password"})
+            "/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace", "/api/auth/logout")])
+        resolve, login, verify, workspace, logout = [r for r, t in opener.calls]
+        self.assertEqual(json.loads(resolve.data), {"key": KEY, "filename": "auth.subhajitkey"})
+        proof = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256", KEY.encode(), ("Pidailey Studio key v1:"+SALT).encode(), 600000, 32)).decode().rstrip("=")
+        self.assertEqual(json.loads(login.data), {"challenge": RESOLUTION, "proof": proof})
         self.assertEqual(json.loads(verify.data), {"challenge": CHALLENGE, "code": "012345"})
-        for req in (login, verify, logout):
+        for req in (resolve, login, verify, logout):
             self.assertEqual(req.get_header("Origin"), DEFAULT_ORIGIN)
             self.assertEqual(req.get_method(), "POST")
         self.assertEqual(workspace.get_header("Cookie"), f"{COOKIE}={SESSION}")
-        self.assertEqual(login.get_header("X-pidailey-login-mode"), "strict")
+        self.assertIsNone(login.get_header("X-pidailey-login-mode"))
         self.assertIsNone(verify.get_header("X-pidailey-login-mode"))
         self.assertIsNone(login.get_header("Cookie"))
         self.assertIsNone(verify.get_header("Cookie"))
@@ -105,34 +118,29 @@ class ClientTests(unittest.TestCase):
 
     def test_descriptive_user_agent_on_every_request(self):
         client, opener = self.client(
-            Response({"emailVerification": True, "oauthProviders": []}),
-            Response({"ok": True, "challenge": CHALLENGE}, 202),
+            Response({"authToken": True}),
+            *auth_responses(),
             Response({"ok": True}, cookie=SET_COOKIE),
             Response({"ok": True}),
         )
         client.readiness()
-        client.begin_login("person@example.invalid", "synthetic password")
+        client.begin_login(KEY)
         client.verify(CHALLENGE, "012345")
         client.logout()
         expected = USER_AGENT
         self.assertTrue(expected.startswith("pidailey/"))
         self.assertTrue(all(req.get_header("User-agent") == expected for req, _ in opener.calls))
 
-    def test_signup_and_readiness(self):
-        client, opener = self.client(
-            Response({"emailVerification": True, "oauthProviders": ["google", "alien"], "extra": "private"}),
-            Response({"ok": True, "challenge": CHALLENGE}, 202),
-        )
-        self.assertEqual(client.readiness(), {"emailVerification": True, "oauthProviders": ["google"]})
-        self.assertEqual(client.begin_signup("person@example.invalid", "synthetic password"), CHALLENGE)
-        self.assertTrue(opener.calls[1][0].full_url.endswith("/api/auth/signup"))
-        self.assertIsNone(opener.calls[1][0].get_header("X-pidailey-login-mode"))
+    def test_key_only_readiness(self):
+        client, opener = self.client(Response({"authToken": True, "extra": "private"}))
+        self.assertEqual(client.readiness(), {"authToken": True})
+        self.assertFalse(hasattr(client, "begin_signup"))
         self.assertIsNone(client._session)
 
     def test_strict_login_and_code_rejections_are_distinct(self):
         client, opener = self.client(failure(401), failure(400))
         with self.assertRaises(InvalidCredentialsError) as caught:
-            client.begin_login("person@example.invalid", "synthetic password")
+            client.begin_login(KEY)
         self.assertEqual(caught.exception.status, 401)
         self.assertEqual(caught.exception.code, "INVALID_CREDENTIALS")
         self.assertNotIn("sensitive", str(caught.exception))
@@ -145,8 +153,8 @@ class ClientTests(unittest.TestCase):
 
     def test_only_allowlisted_credential_codes_are_exposed(self):
         for payload, expected in (
-            ({"error": "EMAIL_NOT_REGISTERED"}, "EMAIL_NOT_REGISTERED"),
-            ({"error": "INCORRECT_PASSWORD"}, "INCORRECT_PASSWORD"),
+            ({"error": "EMAIL_NOT_REGISTERED"}, "INVALID_CREDENTIALS"),
+            ({"error": "INCORRECT_PASSWORD"}, "INVALID_CREDENTIALS"),
             ({"error": "private@example.invalid"}, "INVALID_CREDENTIALS"),
             ({"error": "INCORRECT_PASSWORD", "secret": "x" * 1000}, "INVALID_CREDENTIALS"),
         ):
@@ -155,7 +163,7 @@ class ClientTests(unittest.TestCase):
                                      io.BytesIO(json.dumps(payload).encode()))
                 client, _ = self.client(response)
                 with self.assertRaises(InvalidCredentialsError) as caught:
-                    client.begin_login("person@example.invalid", "synthetic password")
+                    client.begin_login(KEY)
                 self.assertEqual(caught.exception.code, expected)
                 self.assertNotIn("private@example.invalid", str(caught.exception))
 
@@ -301,7 +309,7 @@ class ClientTests(unittest.TestCase):
     def test_rate_limit_no_retry(self):
         client, opener = self.client(failure(429, retry="600"))
         with self.assertRaises(RateLimitError) as cm:
-            client.begin_login("person@example.invalid", "synthetic password")
+            client.begin_login(KEY)
         self.assertEqual(cm.exception.retry_after, 600)
         self.assertEqual(len(opener.calls), 1)
 
@@ -324,7 +332,7 @@ class ClientTests(unittest.TestCase):
     def test_redirect_rejected_and_not_followed(self):
         client, opener = self.client(failure(302))
         with self.assertRaises(ProtocolError):
-            client.begin_login("person@example.invalid", "synthetic password")
+            client.begin_login(KEY)
         self.assertEqual(len(opener.calls), 1)
         self.assertIsNone(_NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.invalid"))
         client, _ = self.client(Response({}, url="https://example.invalid"))
@@ -356,7 +364,7 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.verify(CHALLENGE, "123")
         with self.assertRaises(ValueError):
-            client.begin_login("person@example.invalid", "x" * 5000)
+            client.begin_login("x" * 5000)
         self.assertEqual(opener.calls, [])
 
 

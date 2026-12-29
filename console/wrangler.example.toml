@@ -44,3 +44,11 @@ crons = ["*/2 * * * *"]
 # binding = "WORKFLOW_DB"
 # database_name = "pidailey-workflow-portal"
 # database_id = "REPLACE-WITH-PORTAL-D1-ID"
+
+
+# Private named provider RPC uses existing Portal owner-scoped Composio secrets.
+# Stage the Portal entrypoint first; never call the default public fetch route.
+[[services]]
+binding = "WORKFLOW_DRIVE_PROVIDER"
+service = "workflow"
+entrypoint = "WorkflowDriveProvider"

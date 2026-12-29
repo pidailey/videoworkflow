@@ -7,8 +7,9 @@ export async function portalPipelines(req,env){
   if(!a||!cookie)return json({error:'Sign in required.'},401);
   if(a.status!=='approved'||!(write?a.access==='full':['full','read_only'].includes(a.access)))return json({error:'Access denied.'},403);
   let body=null;if(write){if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'Invalid request.'},400);const reader=req.body?.getReader();if(!reader)return json({error:'Invalid request.'},400);let n=0,parts=[];while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>131072){await reader.cancel();return json({error:'Request too large.'},413)}parts.push(value)}const all=new Uint8Array(n);let at=0;for(const p of parts){all.set(p,at);at+=p.length}try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(all))}catch{return json({error:'Invalid request.'},400)}}
-  if(typeof env.CONSOLE_SHARED?.pipelineRequest!=='function')return json({error:'Pipeline unavailable.'},503);
-  const r=await env.CONSOLE_SHARED.pipelineRequest(u.pathname,req.method,body,{id:a.id,revision:a.revision,sessionHash:sessionHash(env,cookie)});
+  const lifecycle=u.pathname==='/api/run-lifecycle',auth={id:a.id,revision:a.revision,sessionHash:sessionHash(env,cookie)};
+  if(typeof env.CONSOLE_SHARED?.[lifecycle?'lifecycleRequest':'pipelineRequest']!=='function')return json({error:'Pipeline unavailable.'},503);
+  const r=lifecycle?await env.CONSOLE_SHARED.lifecycleRequest(req.method,body,auth):await env.CONSOLE_SHARED.pipelineRequest(u.pathname,req.method,body,auth);
   const b=await currentAccount(req,env);if(!b||b.id!==a.id||b.revision!==a.revision||b.status!==a.status||b.access!==a.access)return json({error:'Access denied.'},403);
   if(!r||![200,400,403,404,409,503].includes(r.status)||!r.body||typeof r.body!=='object')return json({error:'Pipeline unavailable.'},503);
   return json(r.body,r.status)

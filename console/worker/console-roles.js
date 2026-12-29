@@ -82,7 +82,24 @@ export async function pruneExpiredSessions(db,time=Date.now()){
   db.prepare('DELETE FROM drive_access_sessions WHERE id IN (SELECT id FROM drive_access_sessions WHERE expires<=? ORDER BY expires LIMIT 100)').bind(cutoff)
  ]);
 }
-export async function pruneStepup(db){await db.prepare('DELETE FROM console_stepup WHERE id IN (SELECT id FROM console_stepup WHERE expires<=? LIMIT 1000)').bind(now()).run()}
+// Credential recovery journals are private temporary material. A verified
+// completion, not age, makes their duplicate checksums/verifiers redundant.
+// Pending/processing/blocked jobs may conceal a lost provider response: retain
+// them for exact reconciliation, never blindly expire a recovery journal.
+export async function pruneCredentialJournals(db,time=Date.now()){
+ const cutoff=Math.floor(time/1000);
+ if(!Number.isSafeInteger(cutoff)||cutoff<0)throw Error('Invalid credential cleanup time');
+ await db.batch([
+  db.prepare('UPDATE owner_key SET invite_hash=NULL,invite_expires=NULL WHERE id=1 AND invite_expires IS NOT NULL AND invite_expires<=?').bind(cutoff),
+  db.prepare("UPDATE drive_key_rotations SET old_md5=NULL,next_md5=NULL,next_size=NULL,next_verifier=NULL WHERE id IN (SELECT id FROM drive_key_rotations WHERE status='completed' AND next_created IS NOT NULL AND (old_md5 IS NOT NULL OR next_md5 IS NOT NULL OR next_size IS NOT NULL OR next_verifier IS NOT NULL) LIMIT 100)").bind(),
+  db.prepare("UPDATE drive_key_lifecycle SET next_md5=NULL,next_size=NULL,next_verifier=NULL,next_created=NULL,next_file_id=NULL WHERE email IN (SELECT email FROM drive_key_lifecycle WHERE status IN ('generated','revoked') AND (next_md5 IS NOT NULL OR next_size IS NOT NULL OR next_verifier IS NOT NULL OR next_created IS NOT NULL OR next_file_id IS NOT NULL) LIMIT 100)").bind(),
+  db.prepare("DELETE FROM drive_onboarding WHERE profile IN (SELECT o.profile FROM drive_onboarding o WHERE EXISTS(SELECT 1 FROM drive_access_keys k WHERE k.profile=o.profile AND k.email=o.email AND k.folder_id=o.folder_id AND k.created=o.created AND k.verifier=o.verifier) OR EXISTS(SELECT 1 FROM drive_key_rotations r WHERE r.profile=o.profile AND r.email=o.email AND r.folder_id=o.folder_id AND r.key_created=o.created AND r.status='completed' AND r.next_created IS NOT NULL) LIMIT 100)").bind()
+ ]);
+}
+export async function pruneStepup(db){
+ await db.prepare('DELETE FROM console_stepup WHERE id IN (SELECT id FROM console_stepup WHERE expires<=? LIMIT 1000)').bind(now()).run();
+ await pruneCredentialJournals(db);
+}
 // The coordinator must also apply this live validity predicate immediately
 // before claiming a delegated request; expiry can occur without a DB trigger.
 export const delegatedRequestGuard="(requests.actor_session IS NULL OR EXISTS(SELECT 1 FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email AND m.mode='full' JOIN workspace roster ON roster.id='drive_roster' AND julianday(roster.updated) BETWEEN julianday('now','-70 minutes') AND julianday('now','+5 seconds') WHERE s.id=requests.actor_session AND s.expires>unixepoch() AND s.key_created=requests.actor_key_created AND m.updated=requests.actor_role_updated AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1) AND (requests.profile='workspace' OR EXISTS(SELECT 1 FROM drive_access_keys tk JOIN drive_profiles tp ON tp.id=tk.profile AND tp.active=1 AND lower(tp.email)=tk.email WHERE tk.profile=requests.profile AND tk.email=requests.actor_target_email AND tk.created=requests.actor_target_key_created AND (SELECT COUNT(*) FROM drive_profiles tq WHERE tq.active=1 AND lower(tq.email)=tk.email)=1)) AND (requests.run='' OR EXISTS(SELECT 1 FROM workspace w,json_each(w.payload,'$.runs') r WHERE w.id='workflow' AND json_extract(r.value,'$.run')=requests.run AND json_extract(r.value,'$.revision')=requests.revision AND COALESCE((SELECT e.value FROM json_each(w.payload,'$.eventEpochs') e WHERE e.key=requests.run),1)=requests.actor_run_epoch) AND EXISTS(SELECT 1 FROM run_lifecycle l WHERE l.run=requests.run AND l.active=1 AND l.generation=requests.actor_run_epoch) AND EXISTS(SELECT 1 FROM workspace g,json_each(g.payload,'$.runs') r WHERE g.id='github_observation' AND json_extract(g.payload,'$.sha')=requests.actor_run_head AND julianday(json_extract(g.payload,'$.observedAt')) BETWEEN julianday('now','-70 minutes') AND julianday('now','+5 seconds') AND json_extract(r.value,'$.run')=requests.run AND json_extract(r.value,'$.revision')=requests.revision)))";

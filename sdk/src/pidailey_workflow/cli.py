@@ -8,8 +8,9 @@ import sys
 import warnings
 
 from .client import WorkflowClient
+from .auth_token import normalized_token, read_auth_file
 from .session_store import open_session_store, SessionStoreError
-from . import pipeline_cli, module_cli, terminal_ui, guided_cli
+from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -19,8 +20,8 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS
+                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
 _SIGN_OUT = 3
@@ -34,7 +35,8 @@ def _parser():
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("help", help="Show command descriptions and examples.")
     sub.add_parser("readiness", help="Check public portal readiness without signing in.")
-    sub.add_parser("login", help="Sign in or restore a saved session and open interactive commands.")
+    login = sub.add_parser("login", help="Sign in with an auth token or restore a saved session.")
+    login.add_argument("key_mode", nargs="?", choices=("written_key",), help=argparse.SUPPRESS)
     sub.add_parser("workspace", help="Sign in and show workspace status and shared runs.")
     sub.add_parser("list-runs", help="Sign in and list available shared run summaries.")
     status = sub.add_parser("status", aliases=["run"], help="Show one shared run (Read only or Full).")
@@ -74,6 +76,7 @@ def _parser():
         if name != "revoke-user":
             action.add_argument("access", choices=("full", "read_only", "none"))
     pipeline_cli.register(sub)
+    lifecycle_cli.register(sub)
     sub.add_parser("logout", help="Revoke and remove the saved CLI session.")
     return parser
 
@@ -108,7 +111,7 @@ def _secret(prompt):
 
 def _visible_credential(prompt, hide_flag):
     """Visible entry, without retaining the credential in CLI history."""
-    hide = os.environ.get(hide_flag, "").strip().lower() in (
+    hide = bool(hide_flag) and os.environ.get(hide_flag, "").strip().lower() in (
         "1", "true", "yes", "on")
     if hide:
         return _secret(prompt)
@@ -133,26 +136,40 @@ def _visible_credential(prompt, hide_flag):
                 pass
 
 
-def _password():
-    return _visible_credential("Password: ", "PIDAILEY_HIDE_PASSWORD")
-
-
 def _verification_code():
     return _visible_credential("CODE: ", "PIDAILEY_HIDE_CODE")
 
 
-def _authenticate(client):
-    email = input("Email: ").strip()
-    password = _password()
+def _authenticate(client, *, written=False):
+    if written:
+        # Do not fall back to an echoing terminal for the written secret.
+        if not _tty_input():
+            raise _SecureInputUnavailable()
+        key = normalized_token(_secret("Auth token: "))
+    else:
+        path = _visible_credential("Auth token (drag auth.subhajitkey here or enter its path): ", "")
+        try:
+            key = read_auth_file(path)
+        finally:
+            del path
     try:
-        challenge = _spinner(client.begin_login, email, password, label="Requesting verification code")
+        result = _spinner(client.begin_login, key, label="Requesting verification code")
     finally:
-        del password
-    code = _verification_code().strip()
+        del key
+    # Explicit display of the verified, bound address is restricted to a real
+    # human terminal; scripted output/JSON never exposes the address.
+    if terminal_ui.is_interactive(sys.stderr):
+        print("Verification code has been sent to " + result["email"] + ".", file=sys.stderr)
+    if terminal_ui.is_interactive(sys.stderr):
+        print("Please check your inbox for the six digit code.", file=sys.stderr)
     try:
-        _spinner(client.verify, challenge, code, label="Verifying sign-in")
+        code = _verification_code().strip()
+        try:
+            _spinner(client.verify, result["challenge"], code, label="Verifying sign-in")
+        finally:
+            del code
     finally:
-        del code, challenge
+        del result
 
 
 def _json(value):
@@ -163,9 +180,7 @@ def _report_error(exc):
     if isinstance(exc, _SecureInputUnavailable):
         message = "Hidden input unavailable. Use a private compatible terminal."
     elif isinstance(exc, InvalidCredentialsError):
-        message = ({"EMAIL_NOT_REGISTERED": "That email is not registered. Create your account first.",
-                    "INCORRECT_PASSWORD": "Incorrect password. Please try again.",
-                    "INVALID_CREDENTIALS": "Sign-in was not accepted. Check your details and account status."}.get(exc.code, "Sign-in was not accepted.")
+        message = ("Auth token was not accepted. Check the registered auth.subhajitkey file."
                    if terminal_ui.is_interactive(sys.stderr) else exc.code)
     elif isinstance(exc, InvalidVerificationCodeError):
         message = "The verification code is invalid or expired. Request a new code."
@@ -247,6 +262,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     if command in module_cli.INTERNAL_READS:
         _json(_spinner(module_cli.scoped_catalog, client, command, options.pipeline, label="Loading workflow"))
         return 0
+    if command in lifecycle_cli.COMMANDS:
+        return lifecycle_cli.execute(client, command, options, _json)
     if command in pipeline_cli.COMMANDS:
         return pipeline_cli.execute(client, command, options, _confirm, _json)
     if command == "workspace":
@@ -459,6 +476,7 @@ def _logout_saved():
 def _authenticated_command(client, args):
     # Scripts supplying credentials retain the existing temporary-session
     # contract. A terminal user can also redirect stdout and keep sign-in.
+    written = getattr(args, "key_mode", None) == "written_key"
     use_storage = _tty_input() and os.environ.get("PIDAILEY_NO_REMEMBER", "").strip().lower() not in ("1", "true", "yes", "on")
     store = saved = None
     try:
@@ -466,6 +484,12 @@ def _authenticated_command(client, args):
             store = _spinner(open_session_store, client.origin, label="Checking secure saved sign-in")
             if store is not None:
                 saved = _spinner(store.load, label="Opening secure stored session")
+                if written and saved is not None:
+                    # Explicit token sign-in must never silently reuse another
+                    # identity or overwrite its remembered session. Use this
+                    # invocation temporarily instead.
+                    store = saved = None
+                    use_storage = False
     except SessionStoreError:
         store = None
     except KeyboardInterrupt:
@@ -506,7 +530,7 @@ def _authenticated_command(client, args):
                     raise
                 saved = None
         if workspace is None:
-            _authenticate(client)
+            _authenticate(client, written=getattr(args, "key_mode", None) == "written_key")
             authenticated = True
             workspace = _spinner(_approved_workspace, client, label="Checking workspace access")
             if store is not None:

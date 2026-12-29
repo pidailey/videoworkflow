@@ -30,6 +30,10 @@ if set(MODULES) != set(ALIASES):
     raise RuntimeError("CLI modules and starter aliases differ")
 
 VIDEO = {
+    "create": ("native-create", "RUN FORMAT TOPIC BRIEF [--route topic|reference] [--reference URL] [--minutes N] [--direction original|default] --public-safe", "Create a verified native run"),
+    "delete": ("run-delete", "RUN", "Delete your own verified run"),
+    "repair-drive": ("run-repair-drive", "RUN [--creation-instance ID]", "Repair a previously committed managed Drive operation"),
+    "repair-list": ("run-repair-list", "", "List pending creator-owned Drive operations"),
     "list-runs": ("list-runs", "", "List native Video runs"),
     "run": ("run", "RUN", "Inspect native Video run"),
     "status": ("status", "RUN", "Show run status"),
@@ -46,7 +50,10 @@ UNIVERSAL = {
     "status": ("pipeline-run", "RUN", "Inspect a run"),
     "view": ("pipeline-view", "RUN VIEW", "Read verified scoped view"),
     "report": ("pipeline-report", "RUN STEP", "Read hash-verified completion report"),
-    "create": ("pipeline-create", "RUN OBJECTIVE INPUTS_JSON QUOTE --public-safe", "Create confirmed public-safe manual run"),
+    "create": ("pipeline-create", "RUN OBJECTIVE INPUTS_JSON --public-safe", "Create confirmed public-safe manual run"),
+    "delete": ("run-delete", "RUN", "Delete your own verified run"),
+    "repair-drive": ("run-repair-drive", "RUN [--creation-instance ID]", "Repair a previously committed managed Drive operation"),
+    "repair-list": ("run-repair-list", "", "List pending creator-owned Drive operations"),
     "assign": ("pipeline-assign", "RUN REVISION CHANGES_JSON", "Commit reviewed assignment batch"),
     "claim": ("pipeline-claim", "RUN REVISION STEP AGENT", "Record actual manual claim"),
     "complete": ("pipeline-complete", "RUN REVISION STEP AGENT REPORT --public-safe", "Record actual public-safe completion"),
@@ -109,7 +116,7 @@ def module_help(module):
         syntax="pidailey "+module+" "+name+(" "+args if args else "")
         out.append(f"  {syntax}")
     out.extend(("","Sign-in and owner approval or Full administrator approval are required for operations.",
-                "Changes require Full access, explicit confirmation and reviewed revisions. No automatic dispatch."))
+                "Changes require Full access, explicit confirmation and reviewed revisions. Create/delete require verified account; delete is creator-only. No automatic dispatch."))
     return "\n".join(out)
 
 def route(parts):
@@ -133,7 +140,7 @@ def route(parts):
             return "error",f"{module} {name} takes no arguments."
         return "namespace",argparse.Namespace(command=cmd,pipeline=module)
     if module in ("video","account"):
-        return "legacy",[cmd,*args]
+        return "legacy",[cmd,*([module] if cmd in ("run-delete","run-repair-drive","run-repair-list") else []),*args]
     if module!="builder" and any(a=="--definition-json" or a.startswith("--definition-json=") for a in args):
         return "error","Custom workflow definitions are only available in Builder."
     if name in VIEWS:

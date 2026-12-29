@@ -7,10 +7,11 @@ import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {universalPipelines} from './universal-pipelines.js';
-import {portalCreationPrincipal} from './run-creators-write.js';
+import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin} from './portal-user-admin.js';
+import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:displayAgent(a?.agent)||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -51,6 +52,10 @@ export function projectSharedResources(row){
  return out;
 }
 export class WorkflowSharedRuns extends WorkerEntrypoint {
+ async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
+ async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
+ async workflowKeyGrant(binding){return workflowKeyGrant(this.env,binding)}
+ async workflowKeyRebind(binding,oldProfile,ownerRef){return workflowKeyRebind(this.env,binding,oldProfile,ownerRef)}
  async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const p=await sharedRunProjection(row?.payload);if(!p)return null;return {...structuredClone(p.safe),runFreshness:await runFreshness(this.env.DB,p.revisions)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
  // Combined private read avoids a separate readiness round-trip; only
@@ -61,19 +66,24 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   // Private named service-binding RPC, independent of public browser routes.
   // Only the hashed session verifier is forwarded, never cookie/password.
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{ok:false,error:'Access denied.'}};
-  const recheck=async()=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id};
+  const recheck=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'};
   const r=await canonicalManualAssign(this.env,run,body,{accountId:'portal-'+auth.id,recheck});return {status:r.status,body:await r.json()}
+ }
+ async lifecycleRequest(method,body,auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
+  const actor=async write=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&(write?a.access==='full':['full','read_only'].includes(a.access))?{profile:a.drive_profile,access:a.access}:null};
+  const r=await runLifecycle(this.env,method,body,{actor});return {status:r.status,body:await r.json()}
  }
  async pipelineRequest(path,method,body,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{error:'Access denied.'}};
-  const recheck=async write=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id,a.access FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id&&(write?a.access==='full':['full','read_only'].includes(a.access))};
-  const r=await universalPipelines(this.env,path,method,body,{recheck,creation:()=>portalCreationPrincipal(auth)});return {status:r.status,body:await r.json()}
+  const recheck=async write=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&(write?a.access==='full':['full','read_only'].includes(a.access))};
+  const r=await universalPipelines(this.env,path,method,body,{recheck});return {status:r.status,body:await r.json()}
  }
  // Named private RPC, independent authentication and exact source checks.
  async creatorAvatar(path,search,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403};
   const scope=creatorAvatarScope(path,search);if(!scope)return {status:404};
-  const recheck=async()=>{const a=await this.env.WORKFLOW_DB.prepare("SELECT a.id FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status='approved' AND a.access IN ('full','read_only') AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();return a?.id===auth.id};
+  const recheck=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&['full','read_only'].includes(a.access)};
   return creatorRunAvatar(this.env,scope,recheck)
  }
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}

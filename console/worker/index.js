@@ -2,6 +2,7 @@ import {monitoredFetch} from './monitoring.js';
 // Independent hosting: one private owner access key, no third-party login.
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
+import {pruneRetiredWorkflowGenerations} from './retired-workflow-generations.js';
 import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot,pushRetryProbe} from './studio.js';
 import {driveKeyApi} from './drive-key.js';
 import {agentIcon} from './agent-icons.js';
@@ -15,7 +16,7 @@ export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
 import {portalAdminApi} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
-import {consoleCreationPrincipal} from './run-creators-write.js';
+import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
 import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run-creators-read.js';
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
@@ -1095,7 +1096,8 @@ async function handleRequest(req,env,ctx){
     if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
      if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,scoped))):json({error:'Not found'},404)}
-     if(pipelineRoute(path)){if(url.search||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);return universalPipelines(env,path,req.method,req.method==='POST'?await smallBody(req,131072):null,{creation:()=>consoleCreationPrincipal(scoped),recheck:async write=>canViewTechnical(scoped)&&(!write||canChange(scoped))&&await sameConsoleActor(env.DB,scoped)})}
+     if(path==='/api/run-lifecycle'){if(url.search||url.hash||req.method==='POST'&&!sameOrigin(req))return denied(403);return runLifecycle(env,req.method,req.method==='POST'?await smallBody(req,131072):null,{actor:async write=>canViewTechnical(scoped)&&(!write||canChange(scoped))&&await sameConsoleActor(env.DB,scoped)?{profile:scoped.profile,access:scoped.role}:null})}
+     if(pipelineRoute(path)){if(url.search||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);return universalPipelines(env,path,req.method,req.method==='POST'?await smallBody(req,131072):null,{recheck:async write=>canViewTechnical(scoped)&&(!write||canChange(scoped))&&await sameConsoleActor(env.DB,scoped)})}
      if(path==='/api/assignment-plan'||path==='/api/assignment-blueprint'){if(req.method==='POST'&&(!sameOrigin(req)||!canChange(scoped)))return denied(403);return assignmentPlanGateway(req,env,scoped,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,scoped))}
      if(path==='/api/manual-assignment/readiness'){if(!canonical||req.method!=='GET'||url.search||!canChange(scoped)||!await sameConsoleActor(env.DB,scoped))return denied(403);const result=await manualAssignmentReadiness(env);return await sameConsoleActor(env.DB,scoped)?result:denied(403)}
      if(path==='/api/manual-assignment'){if(!canonical||req.method!=='POST'||!sameOrigin(req)||!canChange(scoped))return denied(403);return consoleManualAssignment(req,env,scoped,await smallBody(req,2048),()=>sameConsoleActor(env.DB,scoped))}
@@ -1128,7 +1130,8 @@ async function handleRequest(req,env,ctx){
    const ownerActor={scope:'owner',id,role:'full',profile:null};
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
    if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.origin!==CONSOLE_BROWSER_ORIGIN||url.hash||!await sameConsoleActor(env.DB,ownerActor))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,ownerActor))):json({error:'Not found'},404)}
-   if(pipelineRoute(path)){if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.method==='POST'&&!sameOrigin(req))return denied(403);return universalPipelines(env,path,req.method,req.method==='POST'?await smallBody(req,131072):null,{creation:()=>consoleCreationPrincipal(ownerActor),recheck:async write=>canViewTechnical(ownerActor)&&(!write||canChange(ownerActor))&&await sameConsoleActor(env.DB,ownerActor)})}
+   if(path==='/api/run-lifecycle'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.method!=='GET')return denied(403);return runLifecycle(env,req.method,null,{actor:async write=>!write&&await sameConsoleActor(env.DB,ownerActor)?{profile:null,access:'full'}:null})}
+   if(pipelineRoute(path)){if(url.origin!==CONSOLE_BROWSER_ORIGIN||url.search||url.hash||req.method==='POST'&&!sameOrigin(req))return denied(403);return universalPipelines(env,path,req.method,req.method==='POST'?await smallBody(req,131072):null,{recheck:async write=>canViewTechnical(ownerActor)&&(!write||canChange(ownerActor))&&await sameConsoleActor(env.DB,ownerActor)})}
    if(path==='/api/assignment-plan'||path==='/api/assignment-blueprint'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method==='POST'&&!sameOrigin(req))return denied(403);return assignmentPlanGateway(req,env,ownerActor,req.method==='POST'?await smallBody(req,2048):null,()=>sameConsoleActor(env.DB,ownerActor))}
    if(path==='/api/manual-assignment/readiness'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method!=='GET'||url.search||!canChange(ownerActor)||!await sameConsoleActor(env.DB,ownerActor))return denied(403);const result=await manualAssignmentReadiness(env);return await sameConsoleActor(env.DB,ownerActor)?result:denied(403)}
    if(path==='/api/manual-assignment'){if(url.origin!==CONSOLE_BROWSER_ORIGIN||req.method!=='POST'||!sameOrigin(req)||!canChange(ownerActor))return denied(403);return consoleManualAssignment(req,env,ownerActor,await smallBody(req,2048),()=>sameConsoleActor(env.DB,ownerActor))}
@@ -1149,6 +1152,6 @@ async function handleRequest(req,env,ctx){
 
 export default {
  async fetch(req,env,ctx){return monitoredFetch(handleRequest,req,env,ctx)},
- async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){try{await pruneRetiredWorkflowGenerations(env.DB,env.WORKFLOW_DB)}catch{}const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};

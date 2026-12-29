@@ -2,6 +2,7 @@
 import {assignmentLayoutCss} from './assignment-layout.js';
 import {activityLayoutCss} from './activity-layout.js';
 import {creatorBadgeCss} from './creator-badge.js';
+import {runLifecycleCss} from './run-lifecycle-ui.js';
 const css=`
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#000;--panel:#101010;--panel2:#181818;--line:#383838;--text:#fff;--muted:#b8b8b8;--accent:#c1c1c1;--blue:#b7b7b7;--warn:#bcbcbc;--red:#acacac;--radius:7px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -629,6 +630,6 @@ body{background:var(--bg);color:var(--text)}
 #workflow-shell .flowlist button.activity-layout-row.selected{background:#383838;border-color:#525252}
 #workflow-shell .activity-list-legend .dot{background:#ffdf43}#workflow-shell .activity-list-legend .dot.done{background:#64cf93}#workflow-shell .activity-list-legend .dot.blocked{background:#f08a8a}
 #workflow-shell .activity-layout-actions{display:grid;gap:8px;min-width:0}
-`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss;
+`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss;
 
 export {css};

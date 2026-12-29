@@ -29,10 +29,10 @@ class AuthenticationError(HTTPStatusError):
 
 
 class InvalidCredentialsError(HTTPStatusError):
-    """The server rejected a strict login with a bounded, allowlisted code."""
+    """The server rejected an auth token without exposing its identity."""
 
-    def __init__(self, status, code=None):
-        self.code = code if code in ("EMAIL_NOT_REGISTERED", "INCORRECT_PASSWORD") else "INVALID_CREDENTIALS"
+    def __init__(self, status):
+        self.code = "INVALID_CREDENTIALS"
         super().__init__(status)
 
 

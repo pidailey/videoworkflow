@@ -28,28 +28,31 @@ class GuidedMenuTests(unittest.TestCase):
 
     def test_video_runs_picker_and_open_use_exact_id(self):
         client = Mock()
+        client.run_lifecycle.return_value = {"available":True,"runs":[],"source_head":"a"*40}
         authorize = Mock(return_value={"access":"full","runs":[{"name":"first-run","format":"short"},{"name":"second-run","format":"video"}]})
         nav = guided_cli.WorkspaceNavigation()
         nav.module = "video"
         with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", side_effect=["2","1"]):
             self.assertEqual(nav.choose("1", client, authorize), ["video","run","second-run"])
         authorize.assert_called_once_with(client)
-        self.assertEqual(client.mock_calls, [])
+        client.run_lifecycle.assert_called_once_with()
 
     def test_disabled_delete_cannot_mutate_and_read_only_has_no_delete(self):
         client = Mock()
+        client.run_lifecycle.return_value = {"available":True,"runs":[],"source_head":"a"*40}
         nav = guided_cli.WorkspaceNavigation()
         nav.module = "video"
         rows = [{"name":"first-run","format":"short"}]
-        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "message") as msg, patch("builtins.input", side_effect=["1","2"]):
+        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "message") as msg, patch("builtins.input", side_effect=["1","2","Back"]):
             self.assertEqual(nav.choose("1",client,Mock(return_value={"access":"full","runs":rows})),[])
-            self.assertIn("Nothing was deleted", msg.call_args.args[0])
+            client.delete_run.assert_not_called()
         with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",return_value="1"):
             self.assertEqual(nav.choose("1",client,Mock(return_value={"access":"read_only","runs":rows})),["video","run","first-run"])
-        self.assertEqual(client.mock_calls, [])
+        self.assertEqual(client.run_lifecycle.call_count,2)
 
     def test_generic_run_filter_and_agent_view(self):
         client = Mock()
+        client.run_lifecycle.return_value = {"available":True,"runs":[],"source_head":"a"*40}
         client.pipelines.return_value = {"runs":[{"pipeline":"education","run":"school"},{"pipeline":"research","run":"survey"}]}
         nav = guided_cli.WorkspaceNavigation()
         nav.module="education"
@@ -65,12 +68,13 @@ class GuidedMenuTests(unittest.TestCase):
         nav = guided_cli.WorkspaceNavigation()
         nav.module="education"
         client=Mock()
+        client.run_lifecycle.return_value = {"available":True,"runs":[],"source_head":"a"*40}
         client.pipelines.return_value={"catalog":{"pipelines":[{"id":"education","objectiveLabel":"Course goal","inputFields":[{"id":"audience","label":"Audience","type":"text","required":True},{"id":"link","label":"Reference","type":"url","required":False}]}]}}
         with patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["PUBLIC","course-example","Teach basic maths","Beginners","","I approve this public run"]):
             parts=nav.choose("2",client,Mock(return_value={"access":"full"}))
         self.assertEqual(parts[:4],["education","create","course-example","Teach basic maths"])
         self.assertEqual(json.loads(parts[4]),{"audience":"Beginners"})
-        self.assertEqual(parts[5:],["I approve this public run","--public-safe"])
+        self.assertEqual(parts[5:],["--public-safe"])
         client.create_pipeline_run.assert_not_called()
         with patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input") as prompts:
             self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"read_only"})),[])
@@ -79,14 +83,14 @@ class GuidedMenuTests(unittest.TestCase):
             self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),[])
         client.create_pipeline_run.assert_not_called()
 
-    def test_video_create_offers_draft_without_canonical_claim(self):
+    def test_video_create_uses_native_lifecycle(self):
         nav=guided_cli.WorkspaceNavigation()
         nav.module="video"
         client=Mock()
-        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message") as msg, patch("builtins.input",return_value="1"):
-            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),["video","draft","short"])
-            self.assertIn("private draft is not a run",msg.call_args.args[0])
-        self.assertEqual(client.mock_calls, [])
+        client.run_lifecycle.return_value={"available":True,"runs":[],"source_head":"a"*40}
+        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["1","PUBLIC","my-run","Topic","Brief"]):
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),["video","create","my-run","short","Topic","Brief","--public-safe"])
+        client.create_video_run.assert_not_called()
 
     def test_switch_workflow_and_existing_unscoped_commands(self):
         nav=guided_cli.WorkspaceNavigation()

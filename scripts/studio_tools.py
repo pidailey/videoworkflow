@@ -175,7 +175,7 @@ def templates(data, root):
     template["language"] = txt(template["language"], "language", 32)
     boolean(template["requires_audio"], "requires_audio")
     return {"template": template, "status": "draft", "creates_run": False,
-            "note": "Draft only. Use the current format master and exact owner-authorized topic/reference/source to initialize a run; actual encoded duration and QA are verified separately."}
+            "note": "Draft only. Create through the authenticated website or Python SDK with the exact reviewed topic/reference/source; actual encoded duration and QA are verified separately."}
 
 
 def ideas(data, root):

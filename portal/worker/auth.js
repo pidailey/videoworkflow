@@ -1,9 +1,9 @@
-import {randomToken,randomSalt,sixDigitCode,validToken,safeEqual,secretReady,mac,hashPassword,normalizeEmail,validPassword} from './crypto.js';
+import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
+import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
 const COOKIE='__Host-pidailey_workflow';
 export const TTL=7*86400;
-const CODE_TTL=600, SIGNUP_ATTEMPTS=10, LOGIN_ATTEMPTS=5;
-const codeAttempts=purpose=>purpose==='signup'?SIGNUP_ATTEMPTS:LOGIN_ATTEMPTS;
+const CODE_TTL=600, RESOLVE_TTL=120, AUTH_ATTEMPTS=10;
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 export const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...headers,...extra}});
 const invalid=()=>json({error:'The code is invalid or expired. Reload the page to request a new code.'},400);
@@ -21,85 +21,147 @@ async function body(req,keys){
 }
 export async function limit(db,bucket,seconds,max,t){
  const window=Math.floor(t/seconds)*seconds;
- const r=await db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,window,max).run();return r.meta?.changes===1;
+ const r=await db.prepare('INSERT INTO portal_key_limits(bucket,window,count) VALUES(?,?,1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,window,max).run();return r.meta?.changes===1;
 }
 // All well-formed challenge tokens, including synthetic and expired tokens,
 // share this opaque per-token guard. Anchor the window to its first attempt
 // so a live ten-minute OTP cannot gain a fresh quota at a clock boundary.
 async function limitChallenge(db,id,t){
  const bucket='verify-challenge:'+id;
- const r=await db.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,COALESCE((SELECT MAX(window) FROM portal_limits WHERE bucket=? AND window>?),?),1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,bucket,t-CODE_TTL,t,SIGNUP_ATTEMPTS).run();
+ const r=await db.prepare('INSERT INTO portal_key_limits(bucket,window,count) VALUES(?,COALESCE((SELECT MAX(window) FROM portal_key_limits WHERE bucket=? AND window>?),?),1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 WHERE count<?').bind(bucket,bucket,t-CODE_TTL,t,AUTH_ATTEMPTS).run();
  return r.meta?.changes===1;
 }
 export function addr(req){return (req.headers.get('CF-Connecting-IP')||'unknown').slice(0,80)}
-const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'challenge',id);
-const otpHash=(env,id,purpose,code)=>mac(env.WORKFLOW_AUTH_SECRET,'otp',id+':'+purpose+':'+code);
+const resolutionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'key-resolution',id);
+const challengeHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'key-challenge',id);
+const otpHash=(env,id,code)=>mac(env.WORKFLOW_AUTH_SECRET,'key-otp',id+':'+code);
 export const sessionHash=(env,id)=>mac(env.WORKFLOW_AUTH_SECRET,'session',id);
-const generic=challenge=>json({ok:true,challenge,message:'Check your mail inbox for a six digit code.'},202);
+const invalidKey=()=>json({error:'Invalid or expired auth token.'},401);
+const roles={none:0,read_only:1,full:2};
+const grantValid=g=>g&&typeof g.profile==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(g.profile)&&typeof g.email==='string'&&normalizeEmail(g.email)===g.email&&typeof g.keyCreated==='string'&&g.keyCreated.length>0&&g.keyCreated.length<=100&&Object.hasOwn(roles,g.access)&&typeof g.ownerRef==='string'&&/^[a-f0-9]{64}$/.test(g.ownerRef);
+const binding=x=>({profile:x.drive_profile,email:x.email,keyCreated:x.key_created});
+const sameBinding=(row,g)=>grantValid(g)&&row.drive_profile===g.profile&&row.email===g.email&&row.key_created===g.keyCreated&&row.owner_ref===g.ownerRef;
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
+export function authTokenReady(env){return portalReady(env)&&mailReady(env)&&env.WORKFLOW_EMAIL_AUTH_ENABLED==='true'&&typeof env.CONSOLE_SHARED?.resolveWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.verifyWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyGrant==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyRebind==='function'}
+async function currentKeyGrant(env,row){
+ try{
+  const g=await env.CONSOLE_SHARED?.workflowKeyGrant(binding(row));
+  return sameBinding(row,g)?g:null;
+ }catch{return null}
+}
 export async function currentAccount(req,env){
  if(!portalReady(env))return null;const t=readCookie(req);if(!t)return null;
- return env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.status,a.access,a.revision FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sessionHash(env,t),now()).first();
+ const a=await env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.drive_profile,a.owner_ref,a.status,a.access,a.revision,s.key_created FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sessionHash(env,t),now()).first();
+ if(!a)return null;
+ const grant=await currentKeyGrant(env,a);if(!grant)return null;
+ // A portal grant cannot outrank the live Drive role; no key generation or
+ // private source identity is projected into public workspace/UK responses.
+ return {...a,access:a.status==='approved'&&Object.hasOwn(roles,a.access)?(roles[a.access]<=roles[grant.access]?a.access:grant.access):'none'};
 }
-export async function begin(req,env,purpose,ctx,send=sendCode){
- if(!portalReady(env)||!mailReady(env)||env.WORKFLOW_EMAIL_AUTH_ENABLED!=='true')return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
- const b=await body(req,'email,password'),email=normalizeEmail(b?.email),password=b?.password;
- if(!email||!validPassword(password))return json({error:'Enter a valid email and a password of at least 12 characters.'},400);
- const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),mail=mac(env.WORKFLOW_AUTH_SECRET,'email',email);
- // Signup and login retain shared IP/email buckets. Legitimate signup gets
- // ten attempts; password login keeps its stricter existing thresholds.
- const signup=purpose==='signup';
- if(!await limit(db,'start-ip:'+ip,600,signup?SIGNUP_ATTEMPTS:8,t)||!await limit(db,'start-email:'+mail,900,signup?SIGNUP_ATTEMPTS:3,t))return limited();
- const strictLogin=purpose==='login'&&req.headers.get('x-pidailey-login-mode')==='strict';
- const challenge=randomToken(),id=challengeHash(env,challenge);
- const account=await db.prepare('SELECT id,salt,password_hash,status FROM portal_accounts WHERE email=?').bind(email).first();
- // The same expensive password operation occurs for invalid login and duplicate
- // signup. Legacy browser requests receive indistinguishable challenges. The
- // strict CLI response uses fixed credential error codes only after hashing.
- const salt=purpose==='login'?(account?.salt||'00000000000000000000000000000000'):randomSalt();
- const hashed=await hashPassword(password,salt,env.WORKFLOW_AUTH_SECRET);
- const matches=safeEqual(hashed,account?.password_hash||'0'.repeat(hashed.length));
- if(purpose==='login'&&(!account||!['pending','approved'].includes(account.status)||!matches)){
-  if(!strictLogin)return generic(challenge);
-  const error=!account?'EMAIL_NOT_REGISTERED':!['pending','approved'].includes(account.status)?'INVALID_CREDENTIALS':'INCORRECT_PASSWORD';
-  return json({error},401);
+// User-facing "Authenticate" performs this lookup and the following proof
+// internally. The existing key is random and registered; only the checksum
+// selector reaches the Console RPC, never the file contents or a key list.
+// Neither a checksum match nor a salt response authenticates the caller.
+export async function resolveKey(req,env){
+ if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
+ const b=await body(req,'filename,key'),key=typeof b?.key==='string'&&/^[A-Za-z0-9_-]{43}(?:\r?\n)?$/.test(b.key)?b.key.slice(0,43):null;
+ if(b?.filename!=='auth.subhajitkey'||!validToken(key))return invalidKey();
+ const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),keyBucket=mac(env.WORKFLOW_AUTH_SECRET,'key-selector',key);
+ if(!await limit(db,'key-resolve-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'key-resolve-token:'+keyBucket,600,AUTH_ATTEMPTS,t)||!await limit(db,'key-resolve-global',600,60,t))return limited();
+ // The download provider may append a single LF (44 bytes) or CRLF
+ // (45 bytes) to the 43-character file. Only canonical token material
+ // participates in the existing verifier; offer exact checksum variants
+ // for private registered metadata selection without forwarding the key.
+ const checksum=(algorithm,suffix='')=>createHash(algorithm).update(key+suffix).digest('hex');
+ const checks={sha:checksum('sha256'),md5:checksum('md5'),shaLF:checksum('sha256','\n'),md5LF:checksum('md5','\n'),shaCRLF:checksum('sha256','\r\n'),md5CRLF:checksum('md5','\r\n')};
+ let r;try{r=await env.CONSOLE_SHARED.resolveWorkflowKey(checks)}catch{return unavailable()}
+ if(r?.status==='unavailable')return unavailable();
+ if(r?.status!=='matched'||!grantValid(r)||typeof r.salt!=='string'||!/^[a-f0-9]{64}$/.test(r.salt))return invalidKey();
+ const challenge=randomToken(),id=resolutionHash(env,challenge);
+ await db.prepare('INSERT INTO portal_key_resolutions(id,drive_profile,email,owner_ref,key_created,expires,created) VALUES(?,?,?,?,?,?,?)').bind(id,r.profile,r.email,r.ownerRef,r.keyCreated,t+RESOLVE_TTL,t).run();
+ return json({ok:true,challenge,salt:r.salt,expiresIn:RESOLVE_TTL});
+}
+// No account or grant is resurrected merely because an address appears in
+// the new roster. A moved provider alias must have the same registered owner
+// root digest, and Console must independently prove the prior registration moved.
+async function accountForGrant(env,g){
+ const db=env.WORKFLOW_DB,account=await db.prepare('SELECT id,email,drive_profile,owner_ref,status FROM portal_key_accounts WHERE owner_ref=?').bind(g.ownerRef).first();
+ const conflict=await db.prepare('SELECT 1 AS found FROM portal_key_accounts WHERE owner_ref<>? AND (email=? OR drive_profile=?)').bind(g.ownerRef,g.email,g.profile).first();
+ if(conflict||account&&(account.email!==g.email||account.status==='revoked'))return {allowed:false};
+ if(account&&account.drive_profile!==g.profile){
+  try{if(await env.CONSOLE_SHARED.workflowKeyRebind({profile:g.profile,email:g.email,keyCreated:g.keyCreated},account.drive_profile,g.ownerRef)!==true)return {allowed:false}}catch{return {allowed:false}}
+  return {allowed:true,account,rebindFrom:account.drive_profile};
  }
- if(purpose==='signup'&&account)return generic(challenge);
- // Limit public email volume regardless of account/IP rotation: 30/day UTC.
- // This is a hard cap, not a target or a billing guarantee.
- if(!await limit(db,'global-mail',86400,30,t))return strictLogin?limited():generic(challenge);
- const accountId=purpose==='signup'?randomToken(16):account.id,code=sixDigitCode();
- await db.prepare("INSERT INTO portal_challenges(id,account_id,email,purpose,salt,password_hash,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sending',?,?)").bind(id,accountId,email,purpose,purpose==='signup'?salt:null,purpose==='signup'?hashed:null,otpHash(env,id,purpose,code),t+CODE_TTL,t).run();
- const deliver=async()=>{try{await send(env,email,code,purpose);await db.prepare("UPDATE portal_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(id,now()).run()}
- catch{await db.prepare("UPDATE portal_challenges SET status='failed',password_hash=NULL,salt=NULL WHERE id=? AND status='sending'").bind(id).run()}};
- // Do not expose the email-provider response or its network latency through
- // the public authentication response. Only acknowledged challenges can be used.
- if(typeof ctx?.waitUntil==='function')ctx.waitUntil(deliver().catch(()=>{}));else await deliver();
- return generic(challenge);
+ return {allowed:true,account,rebindFrom:null};
+}
+export async function begin(req,env,ctx,send=sendCode){
+ if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
+ const b=await body(req,'challenge,proof');if(!validToken(b?.challenge)||!validToken(b?.proof))return invalidKey();
+ const db=env.WORKFLOW_DB,t=now(),ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req)),id=resolutionHash(env,b.challenge);
+ if(!await limit(db,'key-proof-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'key-proof-resolution:'+id,600,5,t))return limited();
+ const row=await db.prepare('SELECT drive_profile,email,owner_ref,key_created,expires,consumed_nonce FROM portal_key_resolutions WHERE id=?').bind(id).first();
+ if(!row||row.consumed_nonce||row.expires<=t)return invalidKey();
+ let grant;try{grant=await env.CONSOLE_SHARED.verifyWorkflowKey(binding(row),b.proof)}catch{return unavailable()}
+ if(!sameBinding(row,grant))return invalidKey();
+ const found=await accountForGrant(env,grant);if(!found.allowed)return invalidKey();const account=found.account;
+ const emailBucket=mac(env.WORKFLOW_AUTH_SECRET,'email',grant.email);
+ if(!await limit(db,'start-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'start-email:'+emailBucket,900,AUTH_ATTEMPTS,t))return limited();
+ const challenge=randomToken(),otpId=challengeHash(env,challenge),nonce=randomToken(16),code=sixDigitCode(),accountId=account?.id||randomToken(16);
+ // One resolution admits at most one OTP. The resolution and OTP row are
+ // claimed atomically; competing proof requests never dispatch a second code.
+ // The consumed resolution is removed in the same transaction as OTP issue.
+ const issued=await db.batch([
+  db.prepare('UPDATE portal_key_resolutions SET consumed_nonce=? WHERE id=? AND consumed_nonce IS NULL AND expires>?').bind(nonce,id,t),
+  db.prepare("INSERT INTO portal_key_challenges(id,account_id,email,drive_profile,owner_ref,key_created,code_hash,status,expires,created) SELECT ?,?,email,drive_profile,owner_ref,key_created,?,'sending',?,? FROM portal_key_resolutions WHERE id=? AND consumed_nonce=?").bind(otpId,accountId,otpHash(env,otpId,code),t+CODE_TTL,t,id,nonce),
+  db.prepare('DELETE FROM portal_key_resolutions WHERE id=? AND consumed_nonce=?').bind(id,nonce)
+ ]);
+ if(issued[0]?.meta?.changes!==1||issued[1]?.meta?.changes!==1)return invalidKey();
+ // Only a verified key proof may spend email quota. Acknowledged delivery
+ // is required before the UI claims which exact account actually received it.
+ try{
+  if(!await limit(db,'global-mail',86400,30,t)){await db.prepare("DELETE FROM portal_key_challenges WHERE id=? AND status='sending'").bind(otpId).run();return limited()}
+  if(!await currentKeyGrant(env,row))throw Error('Key grant changed');
+  if(await send(env,grant.email,code,'login')!==true)throw Error('Delivery acknowledgement missing');
+  const sent=await db.prepare("UPDATE portal_key_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(otpId,now()).run();
+  if(sent.meta?.changes!==1)throw Error('OTP expired before delivery acknowledgement');
+ }catch{
+  await db.prepare("DELETE FROM portal_key_challenges WHERE id=? AND status='sending'").bind(otpId).run();
+  return unavailable();
+ }
+ return json({ok:true,challenge,email:grant.email,expiresIn:Math.max(1,t+CODE_TTL-now())},202);
 }
 export async function verify(req,env){
- if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
+ if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
  const b=await body(req,'challenge,code');if(!validToken(b?.challenge)||typeof b?.code!=='string'||!/^\d{6}$/.test(b.code))return invalid();
  const t=now(),db=env.WORKFLOW_DB,ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req));if(!await limit(db,'verify-ip:'+ip,600,30,t))return limited();
  const id=challengeHash(env,b.challenge);if(!await limitChallenge(db,id,t))return limited();
- const row=await db.prepare('SELECT purpose,code_hash,status,attempts,consumed_nonce,expires FROM portal_challenges WHERE id=?').bind(id).first(),maxAttempts=codeAttempts(row?.purpose);
- if(!row||row.status!=='sent'||row.attempts>=maxAttempts||row.consumed_nonce||row.expires<=t)return invalid();
- const supplied=otpHash(env,id,row.purpose,b.code);
- if(!safeEqual(supplied,row.code_hash)){await db.prepare("UPDATE portal_challenges SET attempts=attempts+1 WHERE id=? AND status='sent' AND consumed_nonce IS NULL AND attempts<? AND expires>?").bind(id,maxAttempts,t).run();return invalid()}
- const nonce=randomToken(16),session=randomToken();
- // A unique non-secret claim nonce and one DB transaction bind creation and
- // login to precisely one consumed, unexpired challenge. Another verifier
- // cannot create a session or replace an existing account by racing it.
+ const row=await db.prepare('SELECT account_id,email,drive_profile,owner_ref,key_created,code_hash,status,attempts,consumed_nonce,expires FROM portal_key_challenges WHERE id=?').bind(id).first();
+ if(!row||row.status!=='sent'||row.attempts>=AUTH_ATTEMPTS||row.consumed_nonce||row.expires<=t)return invalid();
+ const supplied=otpHash(env,id,b.code);
+ if(!safeEqual(supplied,row.code_hash)){await db.batch([db.prepare("UPDATE portal_key_challenges SET attempts=attempts+1 WHERE id=? AND status='sent' AND consumed_nonce IS NULL AND attempts<? AND expires>?").bind(id,AUTH_ATTEMPTS,t),db.prepare('DELETE FROM portal_key_challenges WHERE id=? AND attempts>=?').bind(id,AUTH_ATTEMPTS)]);return invalid()}
+ const g=await currentKeyGrant(env,row);if(!g)return invalid();
+ const found=await accountForGrant(env,g);if(!found.allowed)return invalid();
+ const nonce=randomToken(16),session=randomToken(),sid=sessionHash(env,session);
+ // Fresh identities originate exclusively here after the exact registered
+ // key and email OTP; no credential or legacy grant is migrated.
+ // Remove the consumed challenge once the one-use session transaction completes.
  const result=await db.batch([
-  db.prepare("UPDATE portal_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,maxAttempts),
-  db.prepare("INSERT INTO portal_accounts(id,email,salt,password_hash,status,revision,created,updated) SELECT account_id,email,salt,password_hash,'pending',1,?,? FROM portal_challenges WHERE id=? AND consumed_nonce=? AND purpose='signup' ON CONFLICT(email) DO NOTHING").bind(t,t,id,nonce),
-  db.prepare("INSERT INTO portal_sessions(id,account_id,expires,created) SELECT ?,a.id,?,? FROM portal_challenges c JOIN portal_accounts a ON a.id=c.account_id AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sessionHash(env,session),t+TTL,t,id,nonce),
-  db.prepare('UPDATE portal_challenges SET salt=NULL,password_hash=NULL WHERE id=? AND consumed_nonce=?').bind(id,nonce)
+  db.prepare("UPDATE portal_key_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,AUTH_ATTEMPTS),
+  db.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) SELECT account_id,email,drive_profile,owner_ref,'approved',?,1,?,? FROM portal_key_challenges WHERE id=? AND consumed_nonce=? ON CONFLICT DO NOTHING").bind(g.access,t,t,id,nonce),
+  // On verified root-preserving alias move, invalidate every previous
+  // alias session in the same transaction before rebinding stable identity.
+  db.prepare("DELETE FROM portal_key_sessions WHERE account_id IN (SELECT id FROM portal_key_accounts WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved')) AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.ownerRef,g.email,found.rebindFrom,id,nonce),
+  db.prepare("UPDATE portal_key_accounts SET drive_profile=?,revision=revision+1,updated=? WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved') AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.profile,t,g.ownerRef,g.email,found.rebindFrom,id,nonce),
+  db.prepare("INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) SELECT ?,a.id,c.key_created,?,? FROM portal_key_challenges c JOIN portal_key_accounts a ON a.drive_profile=c.drive_profile AND a.owner_ref=c.owner_ref AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sid,t+TTL,t,id,nonce),
+  db.prepare('DELETE FROM portal_key_challenges WHERE id=? AND consumed_nonce=?').bind(id,nonce)
  ]);
- if(result[0]?.meta?.changes!==1||result[2]?.meta?.changes!==1)return invalid();
+ if(result[0]?.meta?.changes!==1||result[4]?.meta?.changes!==1)return invalid();
+ // A rotation/revocation racing cross-D1 session issue is never allowed to
+ // return an authenticated cookie. Every later request repeats this guard.
+ if(!await currentKeyGrant(env,row)){await db.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sid).run();return invalid()}
  return json({ok:true},200,{'set-cookie':cookie(session)});
 }
-export async function logout(req,env){if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);const token=readCookie(req);if(token)await env.WORKFLOW_DB.prepare('DELETE FROM portal_sessions WHERE id=?').bind(sessionHash(env,token)).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
+export async function logout(req,env){if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);const token=readCookie(req);if(token)await env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sessionHash(env,token)).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
 const effectiveAccess=a=>a?.status==='approved'&&['read_only','full'].includes(a.access)?a.access:'none';
 const currentGrant=(a,b)=>!!b&&b.id===a.id&&b.status==='approved'&&b.revision===a.revision&&effectiveAccess(b)===effectiveAccess(a);
 // Memory-only validators scoped to exact authenticated session, grant revision,
@@ -161,4 +223,4 @@ export async function resources(req,env){
  if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
-export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_challenges WHERE id IN (SELECT id FROM portal_challenges WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_sessions WHERE id IN (SELECT id FROM portal_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_limits WHERE rowid IN (SELECT rowid FROM portal_limits WHERE window<? LIMIT 500)').bind(t-172800)])}
+export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_key_resolutions WHERE id IN (SELECT id FROM portal_key_resolutions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare("DELETE FROM portal_key_challenges WHERE id IN (SELECT id FROM portal_key_challenges WHERE expires<? OR status='failed' OR attempts>=10 LIMIT 500)").bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id IN (SELECT id FROM portal_key_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_limits WHERE rowid IN (SELECT rowid FROM portal_key_limits WHERE window<? LIMIT 500)').bind(t-172800)])}

@@ -21,11 +21,11 @@ _PALETTE = {
 }
 # Never treat projected server text as terminal markup.
 _EMAIL = re.compile(r"(?i)[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}")
-_SECRET = re.compile(r"(?i)\b(?:bearer\s+[a-z0-9._~-]+|(?:api[_ -]?key|password|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie|authorization)\s*[:=]\s*(?:bearer\s+)?\S+)")
+_SECRET = re.compile(r"(?i)\b(?:bearer\s+[a-z0-9._~-]+|(?:api[_ -]?key|auth[_ -]?(?:key|token)|proof|password|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie|authorization)\s*[:=]\s*(?:bearer\s+)?\S+)")
 _PRIVATE = frozenset(("email", "emailaddress", "password", "otp", "code", "verificationcode",
                       "auth", "authorization", "token", "accesstoken", "refreshtoken", "idtoken",
                       "cookie", "setcookie", "session", "sessioncookie", "challenge", "secret", "apikey",
-                      "clientsecret", "credentials", "credential", "privatekey", "authkey"))
+                      "clientsecret", "credentials", "credential", "privatekey", "authkey", "key", "authtoken", "proof", "salt"))
 _STATES = {
     "done": ("Completed", "success"),
     "claimed": ("Claimed", "active"),
@@ -391,6 +391,7 @@ def _run(out, value, *, details):
     for key in ("format", "pipeline", "revision"):
         if key in value:
             facts.append(f"{key.capitalize()} {value[key]}")
+    facts.append(f"Creator: {value.get('creator') or 'Unknown'}")
     if facts:
         out.put(("  " + out.glyph("│", "|") + "  ").join(facts), indent=2)
     rows = _run_steps(value)
@@ -411,7 +412,7 @@ def _run(out, value, *, details):
                 out.put(" · ".join(counts) if out.unicode else " | ".join(counts), indent=2)
     if details:
         for key, data in value.items():
-            if key not in ("name", "run", "format", "pipeline", "revision", "steps"):
+            if key not in ("name", "run", "format", "pipeline", "revision", "steps", "creator"):
                 _tree(out, key, data, 2)
     out.put()
 

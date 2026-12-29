@@ -3,7 +3,7 @@
 Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 
-The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile; an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. The additive Workflow migrations 0008 and 0009 must be verified before activating creator-aware Workers. After a marked state exists, only a marker-compatible release can be used for rollback.
+The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile; an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. The additive Workflow migrations 0010 and 0011 must be verified before activating key/ownership-aware Workers; see the [staged retirement boundary](../portal/README.md#deployment-prerequisites-private). After irreversible legacy retirement, use only a key-auth-compatible release.
 ## Task-local starting points
 Use the current Git blob hashes and open only the files for the requested change.
 - Canonical Console, legacy redirect and retired Pages fixtures: [pages-alias/README.md](pages-alias/README.md).
@@ -77,7 +77,7 @@ toolkit is not proof of live API health, remaining quota or provider cost.
 
 ## Console access policy
 
-Console master-key/Drive authentication and its three existing roles differ from the public Workflow email/password/OTP portal. The [portal access policy](../portal/README.md) and per-account draft planner are separate. Shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
+Console master-key/Drive authentication is unchanged; Workflow uses the exact registered Drive `auth.subhajitkey` and inbox OTP with separate [portal session policy](../portal/README.md). Current Console grants are authoritative; shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,
@@ -87,7 +87,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
   provider refresh, recovery, checkpoint export, notifications and session
-  management. Portal account approval, explicit role grants (including Full), and revocation are available to verified Full sessions (master-key or Drive); no separate owner authorization role. Existing workflow revision, provider quota, review and
+  management. Current Console Drive role grants (including Full) remain explicit and authoritative for Workflow; no legacy signup grant migration. The separate human-only create/delete controls require a linked Full Drive identity, and Delete requires the exact verified creator ID. Master access or another creator's Full role alone is insufficient. Existing workflow revision, provider quota, review and
   confirmation gates still apply; no service/MCP or raw credentials.
 - **Read-only**: all safe section views, existing workflow summary and own
   Drive inventory. No mutation or refresh. Numeric provider/Drive storage
@@ -104,8 +104,10 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
-| GET /api/workflow-portal/users | Pending/all portal accounts | No | No |
-| POST /api/workflow-portal/users | Explicit confirmed grant/approve/revoke; revision + Drive fresh proof | No | No |
+| GET /api/workflow-portal/users | Verified key-account list; local grants restricted by current Console role | No | No |
+| POST /api/workflow-portal/users | Revision-bound restrictions, approval/revocation and step-up; no elevation above Console grant | No | No |
+| GET /api/run-lifecycle | Verified current creator/ownership and readback | Authorized read only | No |
+| POST /api/run-lifecycle | Human confirmed create; exact linked Full creator for delete | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
 | POST /api/assignment-plan | Own private draft/plan only, confirmed | No | No |
 | POST /api/manual-assignment | Atomic staged pending live handoffs/clears, exact source review/revision | No | No |
@@ -420,8 +422,7 @@ setup was deferred by the owner; registration does not enable notices.
 
 Detailed notices are rendered as Discord cards with run ID, format, revision,
 progress, completed step and actual canonical assigned agent, next assignment,
-and approval/blocker status. The native video workflow does not persist a
-verified account creator, so it shows Creator not recorded rather than guessing.
+and approval/blocker status. Historical native runs without a verified creator receipt show Creator not recorded rather than guessing; notices do not infer ownership from a Git author or folder. See [creator lifecycle](../docs/pipelines.md#owner-run-lifecycle).
 For new Video v8, format and graph size distinguish topic (six locks) and
 reference (four locks); Clip v9 is the two-lock AutoClip workflow. Forward
 event titles and opt-in Discord details use exact route stage labels and

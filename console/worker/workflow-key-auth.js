@@ -1,0 +1,87 @@
+import {driveRosterBounds} from './monitor.js';
+import {readWorkflowKeyMetadata} from './native-sync.js';
+const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
+const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[0-9a-f]+$/.test(x);
+const validProfile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(x);
+const validEmail=x=>typeof x==='string'&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)&&x===x.toLowerCase();
+const created=x=>typeof x==='string'&&x.length<=100&&x.length>0;
+const sha=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
+const roles={none:0,read_only:1,full:2};
+const role=x=>Object.hasOwn(roles,x)?x:'none';
+const registrationFrom=" FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 JOIN workspace w ON w.id='drive_roster' AND julianday(w.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email";
+const uniqueEmail="(SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1";
+const safe=row=>row&&validProfile(row.profile)&&validEmail(row.email)&&created(row.keyCreated)&&typeof row.folder_id==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(row.folder_id)?{profile:row.profile,email:row.email,keyCreated:row.keyCreated,access:role(row.access)}:null;
+const stableOwner=async row=>sha(JSON.stringify(['workflow-run-creator-v1',row.folder_id,row.email]));
+const grant=async row=>safe(row)?{...safe(row),ownerRef:await stableOwner(row)}:null;
+async function currentRegistration(db,b,includeVerifier=false){
+ if(!b||!validProfile(b.profile)||!validEmail(b.email)||!created(b.keyCreated))return null;
+ const row=await db.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access"+(includeVerifier?",k.verifier":"")+registrationFrom+" WHERE k.profile=? AND k.email=? AND k.created=? AND "+uniqueEmail).bind(...driveRosterBounds(),b.profile,b.email,b.keyCreated).first();
+ return row&&safe(row)?row:null;
+}
+// Private named service binding: checksum selection returns no key/verifier
+// and never authenticates by checksum, even if SHA-256 is available. The
+// exact legacy per-email PBKDF2 remains on the client, avoiding Worker limits.
+export async function resolveWorkflowKey(env,checks,readMetadata=readWorkflowKeyMetadata){
+ if(!env.DB||!checks||Object.keys(checks).sort().join(',')!=='md5,md5CRLF,md5LF,sha,shaCRLF,shaLF'||!['sha','shaLF','shaCRLF'].every(k=>hex(checks[k],64))||!['md5','md5LF','md5CRLF'].every(k=>hex(checks[k],32)))return {status:'invalid'};
+ try{
+  const rows=(await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,k.key_file_id"+registrationFrom+" WHERE "+uniqueEmail+" ORDER BY k.profile LIMIT 13").bind(...driveRosterBounds()).all()).results;
+  if(!Array.isArray(rows)||rows.length>12||rows.some(r=>!safe(r)))return {status:'unavailable'};
+  if(!rows.length){
+   const fresh=await env.DB.prepare("SELECT 1 AS fresh FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)").bind(...driveRosterBounds()).first();
+   return {status:fresh?'invalid':'unavailable'};
+  }
+  const metadata=await readMetadata(env,rows);
+  if(!Array.isArray(metadata)||metadata.length!==rows.length||new Set(metadata.map(m=>m.profile)).size!==rows.length||metadata.some(m=>!rows.some(row=>row.profile===m.profile)||![43,44,45].includes(m.size)||!hex(m.sha,64)&&!hex(m.md5,32)))return {status:'unavailable'};
+  const matches=metadata.filter(m=>{
+   const suffix=m.size===44?'LF':m.size===45?'CRLF':'';
+   return hex(m.sha,64)?equal(m.sha,checks['sha'+suffix]):equal(m.md5,checks['md5'+suffix]);
+  });
+  if(matches.length!==1)return {status:'invalid'};
+  const r=rows.find(row=>row.profile===matches[0].profile);
+  const current=await currentRegistration(env.DB,r);
+  if(!current)return {status:'invalid'};
+  return {status:'matched',...await grant(current),salt:await sha('Pidailey Drive key v1:'+current.email)};
+ }catch{return {status:'unavailable'}}
+}
+export async function verifyWorkflowKey(env,b,proof){
+ if(!env.DB||!token(proof))return null;
+ try{
+  const row=await currentRegistration(env.DB,b,true),digest=await sha(proof);
+  if(!equal(digest,row?.verifier||'0'.repeat(64))||!row)return null;
+  return grant(row);
+ }catch{return null}
+}
+// Grant checks use both the current active Drive profile and the exact
+// token generation. Rotation, revocation, stale roster or disconnection
+// invalidates a prior resolution/challenge/session.
+export async function workflowKeyGrant(env,b){
+ if(!env.DB)return null;
+ try{return await grant(await currentRegistration(env.DB,b))}catch{return null}
+}
+// A provider reconnect can re-associate the registered key/root with a new
+// Composio profile. Only the same stable registered root+email digest and a
+// genuinely moved registration authorize this internal one-time rebinding.
+export async function workflowKeyRebind(env,b,oldProfile,ownerRef){
+ if(!env.DB||!validProfile(oldProfile)||oldProfile===b?.profile||!hex(ownerRef,64))return false;
+ try{
+  const row=await currentRegistration(env.DB,b);
+  if(!row||!equal(await stableOwner(row),ownerRef))return false;
+  const old=await env.DB.prepare('SELECT 1 AS found FROM drive_access_keys WHERE profile=? AND email=? AND folder_id=?').bind(oldProfile,row.email,row.folder_id).first();
+  return !old;
+ }catch{return false}
+}
+// Existing portal grants remain a separate explicit control, but they cannot
+// exceed the current authoritative Drive role. Source id is stable across
+// rotations and only available inside the owner-approved service boundary.
+export async function portalSessionGrant(env,auth){
+ if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!hex(auth.sessionHash,64)||!Number.isSafeInteger(auth.revision)||!env.WORKFLOW_DB)return null;
+ try{
+  const a=await env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.drive_profile,a.owner_ref,a.status,a.access,a.revision,s.key_created FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.status IN ('pending','approved') AND a.revision=?").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision).first();
+  if(!a)return null;
+  const g=await workflowKeyGrant(env,{profile:a.drive_profile,email:a.email,keyCreated:a.key_created});
+  if(!g||g.ownerRef!==a.owner_ref)return null;
+  const access=a.status==='approved'?(roles[role(a.access)]<=roles[g.access]?role(a.access):g.access):'none';
+  return {...a,access};
+ }catch{return null}
+}

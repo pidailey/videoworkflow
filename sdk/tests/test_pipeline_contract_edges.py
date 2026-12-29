@@ -46,17 +46,18 @@ class CanonicalContractTests(unittest.TestCase):
     def test_custom_dag_limits_and_inert_http_input(self):
         d = custom_definition()
         inputs = {"brief": "অ" * 4000, "reference": "http://example.invalid/brief"}
-        quote = "Q" * 4000
+        quote = "Create builder/example"
         payload = {"state": custom_state(d, inputs, quote),
-                   "publication": "committed", "execution_authorized": False, "source_head": HEAD}
+                   "publication": "committed", "execution_authorized": False, "source_head": "b"*40,
+                   "action":"create","pipeline":"builder","run":"example","revision":1,"drive_pending":False,"creation_instance":"d"*32}
         c, o = self.client(Response(FULL), Response(payload), Response(FULL), Response(payload))
         result = c.create_pipeline_run("builder", "example", "Public objective", inputs, quote,
-                                       definition=d, confirmed=True, public_safe=True)
+                                       definition=d, expected_head=HEAD, confirmed=True, public_safe=True)
         self.assertEqual(result["state"]["definition"], d)
         self.assertEqual(c.pipeline_run("builder", "example")["state"]["inputs"], inputs)
         self.assertNotIn("quote", result["state"]["events"][0])
         self.assertEqual([r.full_url for r, _ in o.calls],
-                         [DEFAULT_ORIGIN + "/api/workspace", DEFAULT_ORIGIN + "/api/pipelines/builder/example"] * 2)
+                         [DEFAULT_ORIGIN + p for p in ("/api/workspace","/api/run-lifecycle","/api/workspace","/api/pipelines/builder/example")])
         self.assertEqual(json.loads(o.calls[1][0].data)["inputs"], inputs)
 
     def test_reject_invalid_dag_and_input_before_request(self):
@@ -77,7 +78,7 @@ class CanonicalContractTests(unittest.TestCase):
             c, o = self.client()
             with self.assertRaises(ValueError):
                 c.create_pipeline_run("builder", "example", "O", inputs, "Q",
-                                      definition=d, confirmed=True, public_safe=True)
+                                      definition=d, expected_head=HEAD, confirmed=True, public_safe=True)
             self.assertFalse(o.calls)
 
     def test_max_unicode_report_uses_utf8_and_preserves_verified_digest(self):

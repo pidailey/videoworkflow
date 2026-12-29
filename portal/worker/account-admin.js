@@ -14,7 +14,7 @@ export async function accountAdmin(req,env){
  const t=readCookie(req);if(!t)return json({error:'Sign in required'},401);
  const current=async()=>{const b=await currentAccount(req,env);return !!b&&b.id===a.id&&b.status==='approved'&&b.access==='full'&&b.revision===a.revision};
  return portalUserAdmin(req,env.WORKFLOW_DB,{current,selfId:a.id,audit:await auditActor('portal',a.id),atomic:{
-  sql:"EXISTS(SELECT 1 FROM portal_sessions s JOIN portal_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>unixepoch() AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?)",
+  sql:"EXISTS(SELECT 1 FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>unixepoch() AND a.id=? AND a.status='approved' AND a.access='full' AND a.revision=?)",
   params:[sessionHash(env,t),a.id,a.revision]
  }},req.method==='POST'?await requestBody(req):null);
 }

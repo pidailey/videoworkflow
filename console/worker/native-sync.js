@@ -165,11 +165,42 @@ async function accounts(env,toolkit,fetcher){
  }
  throw Error('Account listing exceeded safe pagination limit');
 }
+// Narrow owner-scoped lookup, reused by the private key and creator-folder
+// services. No public account inventory or arbitrary provider-tool RPC.
+export async function privateDriveAccounts(env,fetcher=fetch){
+ const list=configured(env,'drive')?await accounts(env,'googledrive',fetcher):await env.WORKFLOW_DRIVE_PROVIDER?.listDriveAccounts();
+ if(!Array.isArray(list)||list.length>12||list.some(x=>!x||!PROFILE.test(x.word_id)||typeof x.id!=='string'||!x.id||x.id.length>200)||new Set(list.map(x=>x.word_id)).size!==list.length||new Set(list.map(x=>x.id)).size!==list.length)throw Error('Invalid Drive roster');
+ return list;
+}
 const ALLOWED=new Set(['GOOGLEDRIVE_GET_ABOUT','GOOGLEDRIVE_FIND_FILE','GOOGLEDRIVE_GET_FILE_METADATA','GOOGLEDRIVE_LIST_PERMISSIONS','CLOUDFLARE_QUERY_GRAPHQL_ANALYTICS','CLOUDFLARE_LIST_WORKERS','CLOUDFLARE_LIST_D1_DATABASES','CLOUDFLARE_GET_D1_DATABASE','CLOUDFLARE_LIST_WORKER_DEPLOYMENTS','CLOUDFLARE_MANAGE_WORKER_SCHEDULES','CLOUDFLARE_GET_ACCOUNT_BUILD_LIMITS']);
 async function call(env,account,slug,args,fetcher){
  if(!ALLOWED.has(slug)||!account?.id)throw Error('Unsupported read-only provider operation');
  const d=await readJson(ORIGIN+'/api/v3.1/tools/execute/'+slug,{method:'POST',headers:{'x-api-key':env.COMPOSIO_API_KEY,'content-type':'application/json'},body:JSON.stringify({connected_account_id:account.id,user_id:env.COMPOSIO_USER_ID,arguments:args})},fetcher);
  if(d.successful!==true||!d.data)throw Error('Provider read failed: '+slug);return d.data;
+}
+// Read metadata ONLY for the exact registered key-file IDs, never key bytes.
+// A checksum selects a salt; it is not an authentication verifier.
+export async function readWorkflowKeyMetadata(env,registrations,fetcher=fetch){
+ if(!Array.isArray(registrations)||registrations.length>12)throw Error('Registration bound exceeded');
+ // One private RPC for the bounded login lookup when provider secrets live
+ // on the Portal Worker. The existing direct native reconciliation is unchanged.
+ if(!configured(env,'drive')){
+  if(typeof env.WORKFLOW_DRIVE_PROVIDER?.keyMetadata!=='function')throw Error('Private Drive provider unavailable');
+  return env.WORKFLOW_DRIVE_PROVIDER.keyMetadata(registrations.map(({profile,email,folder_id,key_file_id})=>({profile,email,folder_id,key_file_id})));
+ }
+ const list=await privateDriveAccounts(env,fetcher);
+ return Promise.all(registrations.map(async row=>{
+  const ids=[row.key_file_id,row.folder_id];if(ids.some(v=>typeof v!=='string'||!/^[-_A-Za-z0-9]{1,180}$/.test(v)))throw Error('Invalid key registration');
+  const account=list.find(a=>a.word_id===row.profile);if(!account)throw Error('Registered connection unavailable');
+  const identity=await call(env,account,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher);
+  if(typeof identity.user?.emailAddress!=='string'||identity.user.emailAddress.trim().toLowerCase()!==row.email)throw Error('Registration identity changed');
+  const m=await call(env,account,'GOOGLEDRIVE_GET_FILE_METADATA',{fileId:row.key_file_id,fields:'id,name,mimeType,parents,ownedByMe,shared,trashed,size,sha256Checksum,md5Checksum'},fetcher);
+  if(m?.id!==row.key_file_id||!['auth.subhajitkey','key.subhajitkey'].includes(m.name)||!['application/octet-stream','text/plain'].includes(m.mimeType)||!Array.isArray(m.parents)||m.parents.length!==1||m.parents[0]!==row.folder_id||m.ownedByMe!==true||m.shared!==false||m.trashed!==false||!['43','44','45'].includes(String(m.size)))throw Error('Registered private key metadata changed');
+  const sha=typeof m.sha256Checksum==='string'&&/^[0-9a-f]{64}$/i.test(m.sha256Checksum)?m.sha256Checksum.toLowerCase():null;
+  const md5=typeof m.md5Checksum==='string'&&/^[0-9a-f]{32}$/i.test(m.md5Checksum)?m.md5Checksum.toLowerCase():null;
+  if(!sha&&!md5)throw Error('Registered key checksum unavailable');
+  return {profile:row.profile,size:Number(m.size),sha,md5};
+ }));
 }
 const FIELDS='nextPageToken,incompleteSearch,files(id,name,mimeType,webViewLink,modifiedTime,size,parents)';
 async function files(env,account,q,fetcher){

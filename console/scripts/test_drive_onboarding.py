@@ -70,6 +70,16 @@ class Test(unittest.TestCase):
         self.assertEqual([x["status"] for x in f.run()],["already-registered","already-registered"])
         self.assertEqual(f.count,4)
         self.assertEqual(f.db.execute("SELECT COUNT(*) FROM drive_onboarding").fetchone()[0],0)
+    def test_completed_registration_clears_exact_journal_only(self):
+        f=Fake();self.assertEqual([r["status"] for r in f.run()],["registered","registered"])
+        for key in f.db.execute("SELECT * FROM drive_access_keys ORDER BY profile").fetchall():
+            ver=key["verifier"] if key["profile"]=="drive-a" else "different-verifier"
+            f.db.execute("INSERT INTO drive_onboarding VALUES(?,?,?,?,?,?,?)",(key["profile"],key["email"],key["folder_id"],ver,"fixture-md5",43,key["created"]))
+        f.db.commit()
+        self.assertEqual([r["status"] for r in f.run()],["already-registered","already-registered"])
+        self.assertEqual(f.count,4)
+        self.assertEqual(f.db.execute("SELECT profile FROM drive_onboarding").fetchone()[0],"drive-b")
+        self.assertEqual(f.db.execute("SELECT COUNT(*) FROM drive_access_keys").fetchone()[0],2)
     def test_interrupted_create_recovers_without_replacing_key(self):
         f=Fake();f.roster=f.roster[:1];f.fail_after_create=True
         self.assertEqual(f.run()[0]["status"],"pending")

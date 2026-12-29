@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup} from '../worker/index.js';
 import {applyRoster,ingest} from '../worker/studio.js';
-import {DELEGATED_CLAIM_SQL,DELEGATED_PREAPPLY_SQL,DELEGATED_RESOLVE_SQL,delegatedRequestGuard,cancelInvalidDelegatedRequests,pruneExpiredSessions,pruneExpiredRateBuckets} from '../worker/console-roles.js';
+import {pruneRetiredWorkflowGenerations} from '../worker/retired-workflow-generations.js';
+import {DELEGATED_CLAIM_SQL,DELEGATED_PREAPPLY_SQL,DELEGATED_RESOLVE_SQL,delegatedRequestGuard,cancelInvalidDelegatedRequests,pruneExpiredSessions,pruneExpiredRateBuckets,pruneCredentialJournals} from '../worker/console-roles.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 let beforeRun,beforeRead;
@@ -181,7 +182,107 @@ assert.equal(raw.prepare("SELECT COUNT(*) n FROM auth_rate WHERE id='old-fixture
  await pruneExpiredSessions(bound,cutoff*1000);assert.equal(count('owner_sessions'),1);assert.equal(count('drive_access_sessions'),1);
  const before=expireDb.prepare('SELECT total_changes() n').get().n;
  await pruneExpiredSessions(bound,cutoff*1000);assert.equal(expireDb.prepare('SELECT total_changes() n').get().n,before);
+ // Verified credential completion is the only proof allowing journal scrubs.
+ expireDb.prepare('INSERT INTO owner_key(id,salt,verifier,invite_hash,invite_expires) VALUES(1,?,?,?,?)').run('master-salt','master-verifier','expired-invite',cutoff);
+ const rotation=expireDb.prepare("INSERT INTO drive_key_rotations(id,profile,email,folder_id,key_file_id,key_created,status,created,updated,old_md5,next_md5,next_size,next_verifier,next_created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+ for(const [id,status] of [['completed','completed'],['pending','processing'],['blocked','blocked']])rotation.run(id,profile,email,'fixture-folder','fixture-file',generation,status,stamp,stamp,'old-md5','new-md5',43,'next-verifier','new-generation');
+ expireDb.prepare("INSERT INTO drive_onboarding VALUES(?,?,?,?,?,?,?)").run(profile,email,'fixture-folder','fixture-verifier','active-md5',43,generation);
+ expireDb.prepare("INSERT INTO drive_onboarding VALUES(?,?,?,?,?,?,?)").run('unresolved','unresolved@example.test','pending-folder','pending-verifier','pending-md5',43,'pending-generation');
+ const lifecycle=expireDb.prepare("INSERT INTO drive_key_lifecycle(email,profile,folder_id,key_file_id,key_created,job,status,updated,next_md5,next_size,next_verifier,next_created,next_file_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+ lifecycle.run('retired@example.test','retired','folder','file',generation,'old-job','revoked',stamp,'md5',43,'verifier','new-generation','new-file');
+ lifecycle.run('pending@example.test','gen-pending','folder','file',generation,'pending-job','generate_pending',stamp,'md5',43,'verifier','new-generation','new-file');
+ await pruneCredentialJournals(bound,cutoff*1000);
+ assert.deepEqual({...expireDb.prepare("SELECT salt,verifier,invite_hash,invite_expires FROM owner_key").get()},{salt:'master-salt',verifier:'master-verifier',invite_hash:null,invite_expires:null});
+ const completed=expireDb.prepare("SELECT old_md5,next_md5,next_size,next_verifier,next_created FROM drive_key_rotations WHERE id='completed'").get();
+ assert.deepEqual({...completed},{old_md5:null,next_md5:null,next_size:null,next_verifier:null,next_created:'new-generation'});
+ for(const id of ['pending','blocked'])assert.equal(expireDb.prepare("SELECT next_verifier FROM drive_key_rotations WHERE id=?").get(id).next_verifier,'next-verifier');
+ assert.equal(expireDb.prepare("SELECT next_verifier FROM drive_key_lifecycle WHERE status='revoked'").get().next_verifier,null);
+ assert.equal(expireDb.prepare("SELECT next_verifier FROM drive_key_lifecycle WHERE status='generate_pending'").get().next_verifier,'verifier');
+ assert.equal(expireDb.prepare('SELECT profile FROM drive_onboarding').get().profile,'unresolved');
+ assert.equal(expireDb.prepare('SELECT verifier FROM drive_access_keys WHERE profile=?').get(profile).verifier,'fixture-verifier');
+ assert.equal(expireDb.prepare('SELECT COUNT(*) n FROM drive_access_sessions').get().n,1);
+ expireDb.prepare('UPDATE owner_key SET invite_hash=?,invite_expires=?').run('valid-invite',cutoff+1);
+ const untouched=expireDb.prepare('SELECT total_changes() n').get().n;
+ await pruneCredentialJournals(bound,cutoff*1000);
+ assert.equal(expireDb.prepare('SELECT total_changes() n').get().n,untouched);
+ assert.equal(expireDb.prepare('SELECT invite_hash FROM owner_key').get().invite_hash,'valid-invite');
  expireDb.close();
  console.log('PASS bounded expired-session cleanup, exact cutoff, valid-session/step-up preservation, scoped trigger and accepted-history retention.');
 }
 console.log('PASS unified roles: exact scoped dashboards, Full privilege proof binding/replay/expiry/downgrade, master CAS and session isolation, dual cookies, delegated request atomic claim/expiry/target fences, bounded rate retention; no live provider operations.');
+
+// Actual private dual-D1 schemas: only a terminal rotation/revocation creates
+// an exact retired-generation cleanup event, no active-key or account purge.
+{
+ const source=new DatabaseSync(':memory:'),portal=new DatabaseSync(':memory:');
+ source.exec('PRAGMA foreign_keys=ON');portal.exec('PRAGMA foreign_keys=ON');
+ const files=readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort();
+ for(const f of files.filter(x=>!x.startsWith('0019_')))source.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ portal.exec(readFileSync(new URL('../../portal/migrations/0010_key_auth.sql',import.meta.url),'utf8'));
+ const mk=(db,gate={})=>({
+  prepare(sql){const p=db.prepare(sql),bind=(...args)=>({first:async()=>{if(gate.failRead){gate.failRead=false;throw Error('transient fixture read failure')}return p.get(...args)},all:async()=>({results:p.all(...args)}),run:async()=>({success:true,meta:p.run(...args)})});return {bind,...bind()}},
+  batch:async items=>{if(gate.failBatch){gate.failBatch=false;throw Error('transient fixture write failure')}db.exec('BEGIN');try{const out=[];for(const i of items)out.push(await i.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}
+ });
+ const gate={},src=mk(source),port=mk(portal,gate),stamp='2026-12-01T00:00:00Z',old='2025-01-01T00:00:00Z',fresh='2025-01-02T00:00:00Z';
+ const users=['a','b','c','d'].map(x=>({profile:'googledrive_'+x,email:x+'@example.test',folder:'folder_'+x,file:'file_'+x,id:'account-'+x})),[a,b,c,d]=users;
+ const ref=async u=>hash(JSON.stringify(['workflow-run-creator-v1',u.folder,u.email]));
+ for(const u of users){
+  u.ref=await ref(u);
+  source.prepare('INSERT INTO drive_access_keys(profile,email,verifier,folder_id,key_file_id,created) VALUES(?,?,?,?,?,?)').run(u.profile,u.email,'fixture-verifier',u.folder,u.file,old);
+  portal.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,created,updated) VALUES(?,?,?,?,'approved','full',1,1)").run(u.id,u.email,u.profile,u.ref);
+ }
+ const issue=(u,gen,tag,{ownerRef=u.ref,profile=u.profile}={})=>{
+  portal.prepare('INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) VALUES(?,?,?,?,?)').run('s-'+tag,u.id,gen,9999999999,1);
+  portal.prepare('INSERT INTO portal_key_resolutions(id,drive_profile,email,owner_ref,key_created,expires,created) VALUES(?,?,?,?,?,?,?)').run('r-'+tag,profile,u.email,ownerRef,gen,9999999999,1);
+  portal.prepare("INSERT INTO portal_key_challenges(id,account_id,email,drive_profile,owner_ref,key_created,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sent',?,?)").run('c-'+tag,u.id,u.email,profile,ownerRef,gen,'fixture-digest',9999999999,1);
+ };
+ for(const u of users)issue(u,old,u.id);
+ issue(a,fresh,'current-a');issue(b,fresh,'current-b');
+ // A previously verified completion backfills only its exact old generation.
+ const reserve=(u,id)=>source.prepare("INSERT INTO drive_key_rotations(id,profile,email,folder_id,key_file_id,key_created,status,created,updated,next_created) VALUES(?,?,?,?,?,?,'processing',?,?,?)").run(id,u.profile,u.email,u.folder,u.file,old,stamp,stamp,fresh);
+ reserve(a,'rot-a');source.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run(fresh,a.profile);
+ source.prepare("UPDATE drive_key_rotations SET status='completed' WHERE id='rot-a'").run();
+ reserve(c,'rot-c'); // unresolved rotation: no cleanup even if age is old
+ source.exec(readFileSync(new URL('../migrations/0019_retired_workflow_generations.sql',import.meta.url),'utf8'));
+ assert.equal(source.prepare('SELECT count(*) n FROM workflow_retired_generations').get().n,1);
+ // Revocation trigger preserves exact event after lifecycle subsequently changes.
+ source.prepare("INSERT INTO drive_key_lifecycle(email,profile,folder_id,key_file_id,key_created,job,status,updated) VALUES(?,?,?,?,?,'revoke-b','revoke_pending',?)").run(b.email,b.profile,b.folder,b.file,old,stamp);
+ source.prepare("UPDATE drive_key_lifecycle SET status='revoked' WHERE email=?").run(b.email);
+ assert.equal(source.prepare('SELECT count(*) n FROM workflow_retired_generations').get().n,2);
+ source.prepare("UPDATE drive_key_lifecycle SET status='generate_pending',job='regen-b' WHERE email=?").run(b.email);
+ // Alias rebind is exact stable owner_ref, not cross-email; current alias does
+ // not cause the retired-generation records to survive. New generations remain.
+ portal.prepare("UPDATE portal_key_accounts SET drive_profile='googledrive_a_alias' WHERE id=?").run(a.id);
+ // Same email/generation with a different owner_ref for temporary challenges
+ // is NOT an eligible identity; same generation on another owner is untouched.
+ portal.prepare('INSERT INTO portal_key_resolutions(id,drive_profile,email,owner_ref,key_created,expires,created) VALUES(?,?,?,?,?,?,?)').run('other-root-resolution',a.profile,a.email,'e'.repeat(64),old,9999999999,1);
+ portal.prepare("INSERT INTO portal_key_challenges(id,account_id,email,drive_profile,owner_ref,key_created,code_hash,status,expires,created) VALUES(?,?,?,?,?,?,?,'sent',?,?)").run('other-root-challenge',a.id,a.email,a.profile,'e'.repeat(64),old,'other-digest',9999999999,1);
+ // Force old generation active: even a terminal receipt cannot delete current
+ // authorized state. Remaining eligible event is independently retried.
+ source.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run(old,a.profile);
+ gate.failBatch=true;assert.equal(await pruneRetiredWorkflowGenerations(src,port),0);
+ assert.equal(source.prepare('SELECT count(*) n FROM workflow_retired_generations').get().n,2);
+ assert(portal.prepare("SELECT 1 FROM portal_key_sessions WHERE id='s-account-b'").get());
+ assert.equal(await pruneRetiredWorkflowGenerations(src,port),1);
+ assert(!portal.prepare("SELECT 1 FROM portal_key_sessions WHERE id='s-account-b'").get());
+ assert(portal.prepare("SELECT 1 FROM portal_key_sessions WHERE id='s-account-a'").get());
+ source.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run(fresh,a.profile);
+ // Simulate successful delete then lost readback; event remains for safe retry.
+ gate.failRead=true;assert.equal(await pruneRetiredWorkflowGenerations(src,port),0);
+ assert(!portal.prepare("SELECT 1 FROM portal_key_sessions WHERE id='s-account-a'").get());
+ assert.equal(source.prepare('SELECT count(*) n FROM workflow_retired_generations').get().n,1);
+ assert.equal(await pruneRetiredWorkflowGenerations(src,port),1);
+ assert.equal(await pruneRetiredWorkflowGenerations(src,port),0);
+ assert.equal(source.prepare('SELECT count(*) n FROM workflow_retired_generations').get().n,0);
+ for(const t of ['portal_key_sessions','portal_key_resolutions','portal_key_challenges']){
+  for(const tag of ['current-a','current-b','account-c','account-d'])assert(portal.prepare('SELECT 1 FROM '+t+' WHERE id=?').get(t==='portal_key_sessions'?'s-'+tag:t==='portal_key_resolutions'?'r-'+tag:'c-'+tag));
+  assert.equal(portal.prepare('SELECT count(*) n FROM '+t+' WHERE id IN (?,?)').get(t==='portal_key_sessions'?'s-account-a':t==='portal_key_resolutions'?'r-account-a':'c-account-a',t==='portal_key_sessions'?'s-account-b':t==='portal_key_resolutions'?'r-account-b':'c-account-b').n,0);
+ }
+ assert(portal.prepare("SELECT 1 FROM portal_key_resolutions WHERE id='other-root-resolution'").get());
+ assert(portal.prepare("SELECT 1 FROM portal_key_challenges WHERE id='other-root-challenge'").get());
+ assert.equal(portal.prepare('SELECT count(*) n FROM portal_key_accounts').get().n,4);
+ assert.equal(source.prepare("SELECT status FROM drive_key_rotations WHERE id='rot-a'").get().status,'completed');
+ assert.equal(source.prepare("SELECT status FROM drive_key_rotations WHERE id='rot-c'").get().status,'processing');
+ source.close();portal.close();
+ console.log('PASS terminal exact generation cleanup across two SQLite DBs, transient write/read retry, alias owner binding, current generation and other identities preserved.');
+}

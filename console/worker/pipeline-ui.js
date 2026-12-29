@@ -94,11 +94,12 @@ export function createPipelineDesk(deps){
   out+=card(domainDef.label||def.label,'<p class="meta">'+esc(domainDef.description||def.description)+'</p><div class="row"><strong>Runs</strong><button data-universal-action="refresh" '+(loading?'disabled':'')+'>Refresh</button></div><div class="creator-run-list" role="group" aria-label="Runs"><button type="button" class="creator-run-button" data-universal-action="select-run" data-universal-run="" aria-pressed="'+(!run)+'" '+(loading?'disabled':'')+'>Select a run</button>'+items.map(r=>'<button type="button" class="creator-run-button" data-universal-action="select-run" data-universal-run="'+esc(r.run)+'" aria-pressed="'+(r.run===run)+'" '+(loading?'disabled':'')+'><span>'+esc(r.objective||r.run)+'</span>'+deps.creatorBadge(r,domain,r.run,'console-universal-list')+'</button>').join('')+'</div>','span12');
   if(!selected){
    if(view==='dashboard')out+=card('Workflow stages',def.stages.map(s=>'<p><strong>'+esc(s.label)+'</strong> · '+esc(s.role)+'<br><small>'+esc(s.deliverable)+'</small></p>').join(''),'span12');
-   if(writable()&&view==='dashboard')out+=card('Create run','<div class="universal-form"><label>Run ID<input id="universalId" pattern="[a-z0-9][a-z0-9-]{0,63}" maxlength="64" placeholder="my-run"></label><label>'+esc(def.objectiveLabel||'Objective')+'<textarea id="universalObjective" maxlength="4000"></textarea></label>'+def.inputFields.map(f=>'<label>'+esc(f.label)+(f.required?' *':'')+(f.type==='textarea'?'<textarea':'<input type="'+(f.type==='url'?'url':'text')+'"')+' data-universal-input="'+esc(f.id)+'" maxlength="4000"'+(f.required?' required':'')+'>'+ (f.type==='textarea'?'</textarea>':'')+'</label>').join('')+(domain==='builder'?'<label>Custom definition (optional JSON)<textarea id="universalDefinition" maxlength="30000" placeholder="Validated JSON definition"></textarea></label><label>Custom inputs (JSON matching inputFields; custom runs only)<textarea id="universalCustomInputs" maxlength="30000" placeholder="{}"></textarea></label>':'')+'<p class="meta">Public repository: no credentials, personal data, private files or private metrics.</p><label><input type="checkbox" id="universalCreateSafe"> I confirm inputs and approval quote are public-safe.</label><button class="primary" data-universal-action="create" '+(loading?'disabled':'')+'>Create</button></div>','span12');
-   else out+=card('Select a run','<p class="meta">Select a run'+(writable()?' or create one in Dashboard.':'.')+'</p>','span12');return out
+   if(view==='dashboard')out+=deps.lifecycleControls?.(domain,def,null,null)||'';
+   else out+=card('Select a run','<p class="meta">Select a run'+'.'+'</p>','span12');return out
   }
   const counts={done:0,claimed:0,pending:0};for(const s of stages())if(stateOf(s.id).state in counts)counts[stateOf(s.id).state]++;
   if(view==='dashboard'){
+   out+=deps.lifecycleControls?.(domain,def,selected.run,selected.revision)||'';
    out+=card(selected.objective||selected.run,'<p class="meta">Revision '+esc(selected.revision)+'</p>'+deps.creatorBadge(detailCreator,domain,selected.run,'console-universal-current')+'<div class="stat-grid">'+Object.entries(counts).map(([k,v])=>'<div class="stat"><strong>'+v+'</strong><span>'+esc(k)+'</span></div>').join('')+'</div><p class="meta">Domain metrics: '+(domainDef.metrics||[]).map(m=>esc(m.label)).join(' · ')+'. Values require recorded evidence.</p>','span12');
    const binding=String(++dashboardToken);dashboardBinding={token:binding,key:context(),revision:selected.revision};
    out+=card('Deliverables','<p class="meta">Verified revision '+esc(selected.revision)+' · Recorded state only. No agent dispatch.</p>'+stages().map((s,i)=>{const st=stateOf(s.id),id=esc(s.id),actions=writable()&&!loading&&!uncertain?((s.approvalRequired&&!approved(s.id)&&st.state==='pending'&&!!st.agent&&s.dependsOn.every(id=>stateOf(id).state==='done')?'<button data-universal-dashboard="'+binding+'" data-universal-action="approve" data-step="'+id+'">Approve</button>':'')+(ready(s)?'<button data-universal-dashboard="'+binding+'" data-universal-action="claim" data-step="'+id+'">Record claim</button>':'')+(st.state==='claimed'?'<label>Completion report<textarea data-universal-report="'+id+'" maxlength="30000"></textarea></label><p class="meta">Public repository: sanitized evidence only; no private data.</p><label><input type="checkbox" data-universal-complete-safe="'+id+'"> I confirm the report is public-safe.</label><button data-universal-dashboard="'+binding+'" data-universal-action="complete" data-step="'+id+'">Record completion</button>':'')):'';
@@ -126,27 +127,30 @@ export function createPipelineDesk(deps){
  }
  async function mutation(action,extra,explicitRun){
   if(!visible()||!writable()||loading||uncertain)return;
-  const target=explicitRun||run;if(!target)return;
-  const key=context(),revision=action==='create'?0:current?.revision;if(!Number.isInteger(revision))return;
+  const target=explicitRun||run;if(!target||action==='create'||action==='delete')return;
+  const key=context(),revision=current?.revision;if(!Number.isInteger(revision))return;
   loading=true;error='';paint();
   try{const x=await response('/api/pipelines/'+encodeURIComponent(domain)+'/'+encodeURIComponent(target),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,confirmed:true,expected_revision:revision,...extra})});
    if(!owns(key))return;
    if(!['committed','unchanged'].includes(x.publication)||x.state?.pipeline!==domain||x.state?.run!==target)throw Error('Mutation response was not verified');
-   current=x.state;detailHead=validCreatorHead(x.source_head)?x.source_head:'';creatorReadEpoch++;detailCreator=Object.hasOwn(x,'creator')?{creator:x.creator}:{};projection=report=null;run=target;draft.clear();uncertain=false;loading=false;toast('Revision '+current.revision+' verified');if(action==='create'){catalog=null;await load(true)}if(supplement.has(view))await loadProjection();paint();
+   current=x.state;detailHead=validCreatorHead(x.source_head)?x.source_head:'';creatorReadEpoch++;detailCreator=Object.hasOwn(x,'creator')?{creator:x.creator}:{};projection=report=null;run=target;draft.clear();uncertain=false;loading=false;toast('Revision '+current.revision+' verified');if(supplement.has(view))await loadProjection();paint();
   }catch(e){if(owns(key)){error=e.message;uncertain=true;toast(error)}}finally{if(owns(key)){loading=false;paint()}}
  }
  async function change(e){if(!visible())return false;const t=e.target;const step=t.dataset.universalAgent;if(step&&writable()&&!loading&&!uncertain&&stateOf(step).state==='pending'){const a=t.value||null;if(a===(stateOf(step).agent||null))draft.delete(step);else if(a===null||roster.includes(a))draft.set(step,a);paint();return true}return false}
  async function click(b){const action=b.dataset.universalAction;if(!action||!visible())return false;
   if(action==='select-run'){const id=b.dataset.universalRun;if(loading||typeof id!=='string'||(id!==''&&!runs.some(r=>r.pipeline===domain&&r.run===id)))return true;if(id===run&&current)return true;resetRun();run=id;await loadRun();paint();return true}
-  if(action==='refresh'){if(loading)return true;error='';await load(true,true);if(!run)uncertain=false;return true}
+  if(action==='refresh'){if(loading)return true;deps.refreshLifecycle?.();error='';await load(true,true);if(!run)uncertain=false;return true}
   if(action==='report'){await openReport(b.dataset.step);return true}
   if(!writable()||loading||uncertain)return true;
   if(['approve','claim','complete'].includes(action)&&(view==='dashboard'||b.dataset.universalDashboard!==undefined)){if(view!=='dashboard'||!dashboardBinding||b.dataset.universalDashboard!==dashboardBinding.token||dashboardBinding.key!==context()||dashboardBinding.revision!==current?.revision)return true}
   if(action==='discard'){draft.clear();paint();return true}
-  if(action==='create'){const id=el('universalId')?.value.trim(),objective=el('universalObjective')?.value.trim(),inputs={};
-   if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id||'')||!objective){toast('Valid run ID and objective required.');return true}
-   const definitionText=domain==='builder'?el('universalDefinition')?.value.trim():'';let customDef;if(definitionText){try{customDef=JSON.parse(definitionText);const values=JSON.parse(el('universalCustomInputs')?.value.trim()||'{}');if(!customDef||Array.isArray(customDef)||typeof customDef!=='object'||!values||Array.isArray(values)||typeof values!=='object'||!Array.isArray(customDef.inputFields))throw Error();for(const [k,v] of Object.entries(values)){if(typeof v!=='string')throw Error();inputs[k]=v}for(const f of customDef.inputFields)if(f.required&&!inputs[f.id]?.trim()){toast('Required custom input: '+f.label);return true}}catch{toast('Valid definition and input JSON objects required.');return true}}else for(const f of definition().inputFields){const x=[...document.querySelectorAll('[data-universal-input]')].find(v=>v.dataset.universalInput===f.id);inputs[f.id]=x?.value.trim()||'';if(f.required&&!inputs[f.id]){toast('Required: '+f.label);return true}}
-   if(!el('universalCreateSafe')?.checked){toast('Confirm inputs are safe for public release.');return true}const quote=prompt('Enter exact public-safe authorization for '+id+'.');if(quote?.trim()){await mutation('create',{objective,inputs,quote:quote.trim(),public_safe:true,...(customDef?{definition:customDef}:{})},id)}return true}
+  if(['lifecycle-create','lifecycle-delete','lifecycle-repair'].includes(action)){
+   if(view!=='dashboard'||!deps.openLifecycle)return true;
+   const captured=context(),selected=current&&current.pipeline===domain&&current.run===run?current:null;
+   if(action==='lifecycle-delete'&&(!selected||b.dataset.universalRun!==selected.run||b.dataset.universalRevision!==String(selected.revision)))return true;
+   const repair=action==='lifecycle-repair';
+   deps.openLifecycle({pipeline:domain,definition:definition(),action:repair?'repair-drive':action==='lifecycle-create'?'create':'delete',run:repair?b.dataset.universalRun:selected?.run,revision:repair?Number(b.dataset.universalRevision):selected?.revision,creationInstance:repair?b.dataset.creationInstance:undefined,owns:()=>owns(captured)&&writable()&&!loading&&!uncertain});return true;
+  }
   if(!current)return true;
   if(action==='assign'){if(draft.size&&confirm('Commit '+draft.size+' selected changes to GitHub?'))await mutation('assign',{changes:[...draft].map(([step,agent])=>({step,agent}))});return true}
   const step=b.dataset.step,stage=stages().find(s=>s.id===step),st=stateOf(step);if(!stage)return true;
@@ -156,5 +160,5 @@ export function createPipelineDesk(deps){
   if(action==='complete'&&st.state==='claimed'){const report=[...document.querySelectorAll('[data-universal-report]')].find(x=>x.dataset.universalReport===step)?.value.trim();if(!report){toast('Completion evidence required.');return true}const safe=[...document.querySelectorAll('[data-universal-complete-safe]')].find(x=>x.dataset.universalCompleteSafe===step);if(!safe?.checked){toast('Confirm report is safe for public release.');return true}if(confirm('Record completion and publish public-safe report to GitHub?'))await mutation('complete',{step,agent:st.agent,report,public_safe:true})}
   return true
  }
- return {clear,enter,render,click,change,isTab,creatorRefreshScope,applyCreatorRefresh,refresh:()=>load(true),busy:()=>loading}
+ return {clear,enter,render,click,change,isTab,creatorRefreshScope,applyCreatorRefresh,lifecycleScope:()=>visible()&&view==='dashboard'?JSON.stringify([domain,run,current?.revision,listHead,detailHead]):null,refresh:()=>load(true,true),busy:()=>loading}
 }

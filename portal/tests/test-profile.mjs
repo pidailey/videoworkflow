@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
@@ -5,20 +6,21 @@ import portal from '../worker/index.js';
 import {sessionHash} from '../worker/auth.js';
 import {validAvatar} from '../worker/profile.js';
 
+const fixtureOwner=p=>createHash('sha256').update('fixture-owner:'+p).digest('hex');
 const origin='https://workflow.example.test',raw=new DatabaseSync(':memory:');
 raw.exec('PRAGMA foreign_keys=ON');
-for(const file of ['0001_portal.sql','0003_portal_access.sql','0004_portal_profiles.sql'])raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+for(const file of ['0010_key_auth.sql'])raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
 let afterRead=null,beforeRun=null;
 function binding(raw){return {prepare(sql){const make=(params=[])=>({
  bind(...p){return make(p)},
  first:async()=>{const value=raw.prepare(sql).get(...params)??null;if(afterRead)afterRead(sql);return value},
  run:async()=>{if(beforeRun)beforeRun(sql);return {success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}}
  });return make()}}}
-const env={WORKFLOW_DB:binding(raw),WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32)};
+const env={WORKFLOW_DB:binding(raw),WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),CONSOLE_SHARED:{workflowKeyGrant:async b=>b.keyCreated==='fixture-generation'&&b.profile.startsWith('googledrive_')?{...b,ownerRef:fixtureOwner(b.profile),access:'full'}:null}};
 const now=()=>Math.floor(Date.now()/1000);
 function account(id,email,status,access,token,expires=now()+3600){
- raw.prepare('INSERT INTO portal_accounts(id,email,salt,password_hash,status,access,revision,created,updated) VALUES(?,?,?,?,?,?,1,?,?)').run(id,email,'fixture','fixture',status,access,now(),now());
- raw.prepare('INSERT INTO portal_sessions(id,account_id,expires,created) VALUES(?,?,?,?)').run(sessionHash(env,token),id,expires,now());
+ raw.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) VALUES(?,?,?,?,?,?,1,?,?)').run(id,email,'googledrive_'+id,fixtureOwner('googledrive_'+id),status,access,now(),now());
+ raw.prepare('INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) VALUES(?,?,?,?,?)').run(sessionHash(env,token),id,'fixture-generation',expires,now());
  return '__Host-pidailey_workflow='+token;
 }
 const a=account('A'.repeat(22),'a@example.test','pending','none','A'.repeat(43));
@@ -37,7 +39,7 @@ function call(path,{method='GET',session,body,type,originHeader=origin}={}){
 function setName(session,value,extra={}){return call('/api/profile',{method:'POST',session,type:'application/json',body:JSON.stringify(value),...extra})}
 function photo(session,mime,body,extra={}){return call('/api/profile/avatar',{method:'POST',session,type:mime,body,...extra})}
 async function checkProfile(session,expected){const r=await call('/api/profile',{session});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(await r.json(),expected)}
-function clearLimits(){raw.exec('DELETE FROM portal_limits')}
+function clearLimits(){raw.exec('DELETE FROM portal_key_limits')}
 
 assert.equal((await call('/api/profile')).status,401);
 assert.equal((await call('/api/profile/avatar')).status,401);
@@ -61,7 +63,7 @@ for(const value of [{username:'<script>'},{username:'ab'},{username:'-wrong'},{u
 assert.equal((await setName(a,{username:'Valid'},{type:'text/plain'})).status,400);
 assert.equal((await setName(a,{username:'Valid'},{body:'x'.repeat(1100)})).status,413);
 await checkProfile(a,{username:'Pidailey.Test',hasAvatar:false});
-assert.deepEqual(raw.prepare('SELECT status,access,revision FROM portal_accounts WHERE id=?').get('A'.repeat(22)),Object.assign(Object.create(null),{status:'pending',access:'none',revision:1}));
+assert.deepEqual(raw.prepare('SELECT status,access,revision FROM portal_key_accounts WHERE id=?').get('A'.repeat(22)),Object.assign(Object.create(null),{status:'pending',access:'none',revision:1}));
 let workspace=await(await call('/api/workspace',{session:a})).json();
 assert.equal(workspace.status,'pending');assert.equal(workspace.access,'none');assert.deepEqual(workspace.runs,[]);
 assert.equal((await call('/api/resources',{session:a})).status,403);
@@ -105,29 +107,29 @@ assert.equal((await setName(a,{username:null})).status,200);
 await checkProfile(a,{username:null,hasAvatar:false});
 
 // D1-wide bounded private avatar storage; fixture rows do not represent users.
-const stmt=raw.prepare('INSERT INTO portal_account_profiles(account_id,avatar_mime,avatar_bytes,updated) VALUES(?,\'image/png\',zeroblob(524288),?)');
-const acc=raw.prepare('INSERT INTO portal_accounts(id,email,salt,password_hash,status,access,revision,created,updated) VALUES(?,?,\'fixture\',\'fixture\',\'approved\',\'none\',1,?,?)');
-for(let i=0;i<64;i++){const id='quota-'+i;acc.run(id,id+'@example.test',now(),now());stmt.run(id,now())}
+const stmt=raw.prepare('INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) VALUES(?,\'image/png\',zeroblob(524288),?)');
+const acc=raw.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) VALUES(?,?,?,?,\'approved\',\'none\',1,?,?)');
+for(let i=0;i<64;i++){const id='quota-'+i;acc.run(id,id+'@example.test','googledrive_'+id,fixtureOwner('googledrive_'+id),now(),now());stmt.run(id,now())}
 assert.equal((await photo(c,'image/png',bytes.PNG)).status,409);
 assert.equal((await call('/api/profile/avatar',{session:c})).status,404);
-raw.exec("DELETE FROM portal_accounts WHERE id LIKE 'quota-%'");
-assert.equal(raw.prepare("SELECT count(*) n FROM portal_account_profiles WHERE account_id LIKE 'quota-%'").get().n,0);
+raw.exec("DELETE FROM portal_key_accounts WHERE id LIKE 'quota-%'");
+assert.equal(raw.prepare("SELECT count(*) n FROM portal_key_account_profiles WHERE account_id LIKE 'quota-%'").get().n,0);
 assert.equal((await photo(c,'image/png',bytes.PNG)).status,200);
 
 // Race: revision changes after authorization but before either write.
 // SQL CAS must prevent the stale request from mutating self-profile data.
 assert.equal((await setName(d,{username:'Original'})).status,200);
-beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_account_profiles(account_id,username')){beforeRun=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_key_account_profiles(account_id,username')){beforeRun=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
 assert.equal((await setName(d,{username:'StaleWrite'})).status,403);
 await checkProfile(d,{username:'Original',hasAvatar:false});
-beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_account_profiles(account_id,avatar_mime')){beforeRun=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_key_account_profiles(account_id,avatar_mime')){beforeRun=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('D'.repeat(22))}};
 assert.equal((await photo(d,'image/png',bytes.PNG)).status,403);
 await checkProfile(d,{username:'Original',hasAvatar:false});
 
 // Race: revision changes after private row read; do not send the stale profile.
-afterRead=sql=>{if(sql.includes('SELECT username, avatar_mime')){afterRead=null;raw.prepare('UPDATE portal_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
+afterRead=sql=>{if(sql.includes('SELECT username, avatar_mime')){afterRead=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
 assert.equal((await call('/api/profile',{session:c})).status,403);
-afterRead=sql=>{if(sql.includes('SELECT avatar_mime,avatar_bytes')){afterRead=null;raw.prepare("UPDATE portal_accounts SET status='revoked',revision=revision+1 WHERE id=?").run('C'.repeat(22))}};
+afterRead=sql=>{if(sql.includes('SELECT avatar_mime,avatar_bytes')){afterRead=null;raw.prepare("UPDATE portal_key_accounts SET status='revoked',revision=revision+1 WHERE id=?").run('C'.repeat(22))}};
 assert.equal((await call('/api/profile/avatar',{session:c})).status,403);
 assert.equal((await call('/api/profile/avatar',{session:c})).status,401);
 assert.equal((await setName(c,{username:'Revoked'})).status,401);
@@ -138,11 +140,11 @@ for(const [session,role] of [[b,'none'],[d,'full']]){
  assert.equal((await setName(session,{username:'Account_'+role})).status,200)
 }
 assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:d})).status,200);
-const before=raw.prepare('SELECT username FROM portal_account_profiles WHERE account_id=?').get('D'.repeat(22)).username;
+const before=raw.prepare('SELECT username FROM portal_key_account_profiles WHERE account_id=?').get('D'.repeat(22)).username;
 clearLimits();
-raw.prepare('INSERT INTO portal_limits(bucket,window,count) VALUES(?,?,?)').run('profile-username:'+'D'.repeat(22),Math.floor(now()/600)*600,12);
+raw.prepare('INSERT INTO portal_key_limits(bucket,window,count) VALUES(?,?,?)').run('profile-username:'+'D'.repeat(22),Math.floor(now()/600)*600,12);
 assert.equal((await setName(d,{username:'RateLimited'})).status,429);
-assert.equal(raw.prepare('SELECT username FROM portal_account_profiles WHERE account_id=?').get('D'.repeat(22)).username,before);
+assert.equal(raw.prepare('SELECT username FROM portal_key_account_profiles WHERE account_id=?').get('D'.repeat(22)).username,before);
 assert.equal((await call('/api/auth/logout',{method:'POST',session:d})).status,200);
 assert.equal((await call('/api/profile',{session:d})).status,401);
 assert.equal((await call('/api/profile/avatar',{session:d})).status,401);

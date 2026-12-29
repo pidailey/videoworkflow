@@ -2,6 +2,7 @@
 import argparse
 import json
 from .pipeline_resolver import resolve_pipeline
+from . import lifecycle_cli
 from .terminal_ui import spinner
 from .pipeline_tools import VIEWS
 from .account_tools import MANUAL_AGENTS, canonical_agent
@@ -33,7 +34,7 @@ def register(sub):
         if cmd == "pipeline-create":
             p.add_argument("objective", metavar="OBJECTIVE")
             p.add_argument("inputs", metavar="INPUTS_JSON", type=json_value)
-            p.add_argument("quote", metavar="QUOTE")
+            p.add_argument("quote", metavar="QUOTE", nargs="?", help=argparse.SUPPRESS)
             p.add_argument("--definition-json", type=json_value, metavar="JSON")
         else:
             p.add_argument("revision", type=int, metavar="REVISION")
@@ -66,18 +67,16 @@ def execute(client, command, opts, confirm, emit):
         emit(spinner(client.pipeline_view, *prefix,opts.view, label="Loading workflow view")); return 0
     if command == "pipeline-report":
         emit(spinner(client.pipeline_report, *prefix,opts.step, label="Loading verified report")); return 0
-    public = command in ("pipeline-create", "pipeline-complete", "pipeline-approve")
+    if command == "pipeline-create":
+        return lifecycle_cli.execute(client, command, opts, emit)
+    public = command in ("pipeline-complete", "pipeline-approve")
     if public and not opts.public_safe:
         raise ValueError("Public-safe acknowledgement is required")
     warning = (" This commits content to the PUBLIC repository; remove private information." if public else "")
     if not confirm(f"{command}: {opts.pipeline}/{opts.run} (revision {getattr(opts,'revision',0)})? No agent is dispatched." + warning):
         return 1
     kw = dict(expected_revision=getattr(opts,"revision",None), confirmed=True)
-    if command == "pipeline-create":
-        result = spinner(client.create_pipeline_run, *prefix, opts.objective, opts.inputs, opts.quote,
-                                            label="Creating confirmed workflow",
-                                            definition=opts.definition_json, public_safe=True, confirmed=True)
-    elif command == "pipeline-assign":
+    if command == "pipeline-assign":
         result = spinner(client.assign_pipeline_agents, *prefix, opts.changes, label="Saving confirmed assignments", **kw)
     elif command == "pipeline-claim":
         result = spinner(client.claim_pipeline_step, *prefix, opts.step, opts.agent, label="Recording confirmed claim", **kw)

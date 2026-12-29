@@ -15,6 +15,14 @@ except ImportError:
 
 class Err(Exception): pass
 
+def production_checkout(root):
+    """Only detached, remote-free synthetic fixture roots can initialize locally."""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, timeout=4)
+        return result.returncode == 0 and bool(result.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
 def public_reference(value):
     """Canonical public YouTube URL (discard signing, tracking and other query data)."""
     if not value: return None
@@ -1474,6 +1482,8 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
             if x.cmd=="init":raise Err("verified source snapshot cannot initialize a run")
             _bind_verified_source_snapshot(r,verified_source_snapshot)
         if x.cmd == "init":
+            if r.root.resolve()==Path(__file__).resolve().parents[1] or production_checkout(r.root):
+                raise Err("Production run creation is restricted to the authenticated Workflow website or Python SDK")
             if r.dir.exists(): raise Err("run exists")
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",r.name) or r.name.startswith("draft-"): raise Err("new run name must be a safe non-draft ASCII slug")
             ref=public_reference(x.reference)

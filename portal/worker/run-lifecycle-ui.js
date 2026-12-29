@@ -1,0 +1,165 @@
+// Same-origin manual lifecycle UI. The server authenticates the human and
+// resolves the creator; browser flags are presentation only, never authority.
+export const runLifecycleCss=`
+.run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
+.run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.run-creator-account{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere;margin:5px 0}
+.run-lifecycle-dialog{width:min(520px,calc(100vw - 28px));max-height:min(88dvh,740px);overflow:auto;padding:20px;border:1px solid var(--line-hi,#525252);border-radius:10px;background:var(--surface,#080808);color:var(--text,#f0f0f0);box-shadow:0 12px 40px #000}
+.run-lifecycle-dialog::backdrop{background:#000b}
+.run-lifecycle-dialog h2{margin:0 0 10px}
+.run-lifecycle-dialog .run-lifecycle-fields{display:grid;gap:12px}
+.run-lifecycle-dialog label:not(.run-lifecycle-check){display:grid;gap:5px;font-size:13px}
+.run-lifecycle-dialog input:not([type=checkbox]),.run-lifecycle-dialog select,.run-lifecycle-dialog textarea{width:100%;min-width:0;min-height:44px;font:inherit;background:var(--surface-hi,#141414);color:var(--text);border:1px solid var(--line-hi,#525252);border-radius:6px;padding:8px}
+.run-lifecycle-dialog textarea{min-height:75px;resize:vertical}
+.run-lifecycle-dialog .run-lifecycle-check{display:flex;align-items:flex-start;gap:8px;font-size:13px}
+.run-lifecycle-dialog .run-lifecycle-check input{flex:none;width:18px;height:18px}
+.run-lifecycle-dialog .run-lifecycle-notice{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--muted);margin:8px 0}
+.run-lifecycle-dialog .run-lifecycle-notice[data-error=true]{color:var(--danger,#f08a8a)}
+.run-lifecycle-dialog .run-lifecycle-review{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+.run-lifecycle-dialog .run-lifecycle-confirm{color:#ffdf43;overflow-wrap:anywhere}
+.run-lifecycle-dialog .run-lifecycle-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px}
+.run-lifecycle-dialog .run-lifecycle-actions button{min-height:44px;flex:1 1 auto}
+.run-lifecycle-dialog .run-delete-confirm{border-color:#f08a8a;color:#f08a8a}
+@media(max-width:480px){.run-lifecycle-dialog{padding:14px;margin:auto}.run-lifecycle-dialog .run-lifecycle-actions button{flex:1 1 45%}}
+`;
+export function createRunLifecycleDialog(deps){
+ const doc=deps.document||document,path='/api/run-lifecycle',headPattern=/^[a-f0-9]{40}$/,pipelinePattern=/^[a-z0-9][a-z0-9-]{0,63}$/,validRun=(pipeline,run)=>typeof run==='string'&&(pipeline==='video'?/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/:/^[a-z0-9][a-z0-9-]{0,63}$/).test(run)&&(pipeline!=='video'||!run.startsWith('draft-'))&&!['__proto__','constructor'].includes(run);
+ let scope=null,snapshot=null,seq=0,dialog=null;
+ const el=(tag,txt,cls)=>{const n=doc.createElement(tag);if(txt!==undefined)n.textContent=String(txt);if(cls)n.className=cls;return n};
+ function current(key=deps.scope()){return key!==null&&scope===key&&deps.canRead()?snapshot:null}
+ function row(pipeline,run,revision){const result=current()?.runs.find(r=>r.pipeline===pipeline&&r.run===run);return result&&(!Number.isSafeInteger(revision)||result.revision===revision)?result:null}
+ function mayCreate(){return deps.canWrite()&&current()?.available===true}
+ function mayDelete(pipeline,run,revision){return mayCreate()&&row(pipeline,run,revision)?.can_delete===true}
+ function repairs(pipeline){return mayCreate()?(current()?.repairs||[]).filter(r=>r.pipeline===pipeline).map(({run,revision,creation_instance})=>({run,revision,creationInstance:creation_instance})):[]}
+ function repairRow(plan,pipeline,run,revision,creationInstance){return plan?.available?plan.repairs.find(r=>r.pipeline===pipeline&&r.run===run&&r.revision===revision&&r.creation_instance===creationInstance):null}
+ function normalize(j){
+  if(!j||typeof j.available!=='boolean'||typeof j.source_head!=='string'||!headPattern.test(j.source_head)||!Array.isArray(j.runs)||j.runs.length>4000)throw Error('Run controls unavailable. Refresh before retrying.');
+  const seen=new Set(),runs=[];
+  for(const r of j.runs){
+   if(!r||!pipelinePattern.test(r.pipeline||'')||!validRun(r.pipeline,r.run)||!Number.isSafeInteger(r.revision)||r.revision<0||typeof r.can_delete!=='boolean')throw Error('Run listing could not be verified.');
+   const key=r.pipeline+'/'+r.run;if(seen.has(key))throw Error('Run listing could not be verified.');seen.add(key);
+   const c=r.creator;
+   // Stable opaque creator identity is retained only for stale-plan comparisons;
+   // it is never rendered. A server-projected false or absent creator is unknown.
+   const creator=c&&typeof c==='object'&&typeof c.id==='string'&&/^[a-f0-9]{64}$/.test(c.id)&&typeof c.label==='string'&&c.label.trim()&&c.label.length<=128?{id:c.id,label:c.label}:null;
+   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance:/^[a-f0-9]{32}$/.test(r.creation_instance||'')?r.creation_instance:null,drive_pending:r.drive_pending===true});
+  }
+  const repairs=[],repairKeys=new Set();
+  if(j.repairs!==undefined){if(!Array.isArray(j.repairs)||j.repairs.length>500)throw Error('Drive repair listing unavailable.');for(const r of j.repairs){
+   if(!j.available||!r||!pipelinePattern.test(r.pipeline||'')||!validRun(r.pipeline,r.run)||!Number.isSafeInteger(r.revision)||r.revision<0||!/^[a-f0-9]{32}$/.test(r.creation_instance||''))throw Error('Drive repair listing unavailable.');
+   const key=r.pipeline+'/'+r.run+'/'+r.creation_instance,existing=runs.find(x=>x.pipeline===r.pipeline&&x.run===r.run);if(repairKeys.has(key)||r.revision===0&&existing||r.revision>0&&(!existing||!existing.creator||existing.revision!==r.revision||existing.creation_instance!==r.creation_instance||!existing.drive_pending))throw Error('Drive repair listing unavailable.');
+   repairKeys.add(key);repairs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creation_instance:r.creation_instance});
+  }}
+  return {available:j.available,source_head:j.source_head,runs,repairs};
+ }
+ async function request(body){
+  const options={credentials:'same-origin',cache:'no-store',method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})};
+  const r=await deps.fetch(path,options);let j=null;try{j=await r.json()}catch{}
+  if(!r.ok){if(r.status===401)deps.authLost?.();throw Error(r.status===409?'The repository changed. Refresh and review again.':r.status===403?'This account is not authorized for that run.':r.status===429?'Too many requests. Please wait before retrying.':r.status===503?'Run management is temporarily unavailable.':'Request was not verified. Refresh before retrying.')}
+  return j;
+ }
+ function dismiss(){if(dialog){const d=dialog;dialog=null;try{if(d.open)d.close()}finally{d.remove()}}}
+ function reset(){seq++;scope=null;snapshot=null;dismiss()}
+ function sync(){
+  const key=deps.canRead()?deps.scope():null;
+  if(key===null){if(scope!==null||dialog)reset();return}
+  if(scope===key)return;
+  if(dialog)dismiss();scope=key;snapshot=null;const at=++seq;
+  void (async()=>{try{const plan=normalize(await request());if(at===seq&&scope===key&&deps.scope()===key&&deps.canRead()){snapshot=plan;deps.changed?.()}}catch{if(at===seq&&scope===key&&deps.scope()===key){snapshot=null;deps.changed?.()}}})();
+ }
+ function invalidate(){scope=null;snapshot=null;++seq;dismiss();sync()}
+ function creatorLabel(pipeline,run,revision){return row(pipeline,run,revision)?.creator?.label||'Unknown'}
+ function open(target){
+  const {pipeline,action,definition,run,revision,creationInstance}=target||{},key=deps.scope(),owns=()=>deps.canRead()&&deps.canWrite()&&deps.scope()===key&&scope===key&&(!target.owns||target.owns());
+  if(!owns()||!pipelinePattern.test(pipeline||'')||!['create','delete','repair-drive'].includes(action)||!mayCreate()||dialog||action==='delete'&&!mayDelete(pipeline,run,revision)||action==='repair-drive'&&!repairRow(current(),pipeline,run,revision,creationInstance))return false;
+  const prior=action==='delete'?row(pipeline,run,revision):action==='repair-drive'?repairRow(current(),pipeline,run,revision,creationInstance):null,verb=action==='create'?'Create run':action==='delete'?'Delete run':'Repair Drive',opener=doc.activeElement,d=el('dialog',undefined,'run-lifecycle-dialog');dialog=d;
+  const heading=el('h2',verb);heading.id='run-lifecycle-heading';d.setAttribute('aria-labelledby',heading.id);
+  const notice=el('p','Checking current run access…','run-lifecycle-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+  const review=el('p',undefined,'run-lifecycle-review'),fields=el('div',undefined,'run-lifecycle-fields'),actions=el('div',undefined,'run-lifecycle-actions'),cancel=el('button','Cancel'),submit=el('button',verb,action==='delete'?'run-delete-confirm':'primary');
+  cancel.type=submit.type='button';submit.disabled=true;actions.append(cancel,submit);d.append(heading,review,notice,fields,actions);doc.body.append(d);
+  let pending=false,ready=false,done=false,plan=null,getValues=()=>null;
+  const live=()=>dialog===d&&owns();
+  const tell=(s,err=false)=>{notice.textContent=s;notice.dataset.error=String(err)};
+  const close=()=>{if(dialog===d)dismiss();if(opener?.isConnected)opener.focus?.({preventScroll:true})};
+  const closeIfIdle=()=>{if(!pending)close()};
+  cancel.onclick=closeIfIdle;d.addEventListener('cancel',e=>{e.preventDefault();closeIfIdle()});
+  try{d.showModal()}catch{close();return false}
+  function field(label,{type='text',max=4000,value='',choices=null,required=false}={}){
+   const wrap=el('label'),caption=el('span',label),input=el(choices?'select':type==='textarea'?'textarea':'input');if(!choices&&type!=='textarea')input.type=type;
+   if(choices)for(const [id,title] of choices){const o=el('option',title);o.value=id;input.append(o)}else input.maxLength=max;
+   input.value=value;input.required=required;wrap.append(caption,input);fields.append(wrap);return {wrap,input};
+  }
+  function render(p){
+   if(!live())return close();
+   plan=p;
+   if(!p.available){tell('This account cannot manage runs.',true);return}
+   const selected=action==='delete'?p.runs.find(r=>r.pipeline===pipeline&&r.run===run):null;
+   if(action==='delete'&&(!selected||!selected.creator||selected.can_delete!==true||selected.revision!==prior?.revision||selected.creator.id!==prior?.creator?.id)){tell('The run or its ownership changed. Close and refresh the dashboard.',true);return}
+   const repair=action==='repair-drive'?repairRow(p,pipeline,run,revision,creationInstance):null;
+   if(action==='repair-drive'&&(!repair||repair.creation_instance!==prior?.creation_instance)){tell('The pending Drive operation changed. Close and refresh the dashboard.',true);return}
+   review.textContent=(definition?.label|| (pipeline==='video'?'Video':pipeline))+(selected?' · '+selected.run+' · Revision '+selected.revision+' · Creator: '+selected.creator.label:repair?' · '+repair.run+' · '+(repair.revision===0?'Deleted run':'Revision '+repair.revision):'')+' · Source '+p.source_head.slice(0,12);
+   if(action==='delete')fields.append(el('p','This permanently removes the selected run’s canonical records and its managed run-folder assets where supported. No other runs or accounts are selected.','run-lifecycle-review'));
+   if(repair)fields.append(el('p',repair.revision===0?'Retry cleanup of this deleted run’s exact managed Drive folder. No canonical run or repository commit will be created.':'Retry creation or permission verification of this exact run’s managed Drive folder. No new run or agent will be dispatched.','run-lifecycle-review'));
+   let id=null,objective=null,inputs=[],custom=null,customInputs=null,native=null;
+   if(action==='create'){
+    id=field('Run ID',{max:pipeline==='video'?100:64,required:true});id.input.placeholder='my-run';
+    if(pipeline==='video'){
+     const format=field('Format',{choices:[['short','Short'],['video','Video'],['clip','Clip']],value:'short'}),route=field('Video route',{choices:[['topic','Topic'],['reference','Reference']],value:'topic'}),topic=field('Topic',{required:true}),brief=field('Brief',{type:'textarea',required:true}),reference=field('Public YouTube reference (optional)',{type:'url'}),minutes=field('Target minutes (1–25)',{type:'number',value:'10'}),direction=field('Direction',{choices:[['original','Original'],['default','Default']],value:'original'});minutes.input.min='1';minutes.input.max='25';minutes.input.step='1';
+     native={format,route,topic,brief,reference,minutes,direction};
+     function nativeFields(){const f=format.input.value,isVideo=f==='video',isShort=f==='short';route.wrap.hidden=!isVideo;minutes.wrap.hidden=!isVideo;reference.wrap.hidden=isVideo&&route.input.value==='topic';if(reference.wrap.hidden)reference.input.value='';const ref=reference.input.value.trim();topic.wrap.hidden=isShort&&!!ref;direction.wrap.hidden=f==='clip'||!!ref||isVideo&&route.input.value==='reference';topic.input.required=!topic.wrap.hidden;reference.input.required=isVideo&&route.input.value==='reference';}
+     format.input.addEventListener('change',nativeFields);route.input.addEventListener('change',nativeFields);reference.input.addEventListener('input',nativeFields);nativeFields();
+    }else{
+     if(!definition||!Array.isArray(definition.inputFields)){tell('The verified workflow definition is unavailable. Close and refresh.',true);return}
+     objective=field(definition.objectiveLabel||'Objective',{type:'textarea',required:true});
+     for(const spec of definition.inputFields){const f=field(spec.label+(spec.required?' *':''),{type:spec.type==='textarea'?'textarea':spec.type==='url'?'url':'text',required:!!spec.required});inputs.push({spec,...f})}
+     if(pipeline==='builder'){
+      custom=field('Custom workflow (optional JSON)',{type:'textarea',max:30000});customInputs=field('Custom inputs (JSON object)',{type:'textarea',max:30000});customInputs.input.placeholder='{}';customInputs.wrap.hidden=true;
+      custom.input.addEventListener('input',()=>{const present=!!custom.input.value.trim();customInputs.wrap.hidden=!present;for(const f of inputs)f.wrap.hidden=present});
+     }
+    }
+   }
+   const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm this will publish public-safe inputs to GitHub. No credentials, personal data, private metrics or restricted material.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder.'));fields.append(safe);
+   const phrase=el('p',undefined,'run-lifecycle-confirm'),confirm=field('Type the exact confirmation',{max:180,required:true});fields.insertBefore(phrase,confirm.wrap);confirm.input.autocomplete='off';
+   function values(){
+    const name=id?id.input.value.trim():run;const expected=(action==='create'?'Create ':action==='delete'?'Delete ':'Repair Drive ')+pipeline+'/'+name;
+    phrase.textContent=validRun(pipeline,name)?expected:'Enter a valid run ID first.';
+    if(!validRun(pipeline,name)||!check.checked||confirm.input.value!==expected)return null;
+    if(action==='create'&&p.runs.some(r=>r.pipeline===pipeline&&r.run===name))return null;
+    const payload={action,pipeline,run:name,expected_head:p.source_head,expected_revision:selected?.revision??repair?.revision??0,confirmed:true,public_safe:true,quote:expected};
+    if(action==='delete')return payload;
+    if(repair)return {...payload,creation_instance:repair.creation_instance};
+    if(native){
+     const format=native.format.input.value,route=native.route.input.value,reference=native.reference.wrap.hidden?'':native.reference.input.value.trim(),topic=format==='short'&&reference?'':native.topic.input.value.trim(),brief=native.brief.input.value.trim();
+     if(!['short','video','clip'].includes(format)||!brief||!topic&&!reference||format==='video'&&(!['topic','reference'].includes(route)||route==='reference'&&!reference))return null;
+     if(reference){try{const url=new URL(reference);if(url.protocol!=='https:'||url.username||url.password||url.port)return null;const videoId=url.hostname==='youtu.be'?url.pathname.replace(/^\/+|\/+$/g,''):['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname)?(url.pathname==='/watch'?url.searchParams.get('v'):/^\/(shorts|live)\/([^/]+)/.exec(url.pathname)?.[2]):null;if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))return null}catch{return null}}
+     Object.assign(payload,{format,topic,brief,...(reference?{reference}:{}),...(format==='clip'?{}:reference?{direction:'reference'}:{direction:native.direction.input.value})});
+     if(format==='video'){const mins=Number(native.minutes.input.value);if(!Number.isInteger(mins)||mins<1||mins>25)return null;Object.assign(payload,{route,minutes:mins})}return payload;
+    }
+    payload.objective=objective.input.value.trim();if(!payload.objective)return null;
+    if(custom?.input.value.trim()){
+     try{const def=JSON.parse(custom.input.value),vals=JSON.parse(customInputs.input.value.trim()||'{}');if(!def||Array.isArray(def)||typeof def!=='object'||!Array.isArray(def.inputFields)||!vals||Array.isArray(vals)||typeof vals!=='object'||Object.entries(vals).some(([k,v])=>typeof v!=='string'||!def.inputFields.some(f=>f.id===k))||def.inputFields.some(f=>f.required&&!(typeof vals[f.id]==='string'&&vals[f.id].trim())))return null;payload.definition=def;payload.inputs=vals}catch{return null}
+    }else {if(inputs.some(f=>f.spec.required&&!f.input.value.trim()))return null;payload.inputs=Object.fromEntries(inputs.map(f=>[f.spec.id,f.input.value.trim()]))}
+    return payload;
+   }
+   getValues=values;const validate=()=>{submit.disabled=!ready||pending||done||!live()||!getValues()};fields.addEventListener('input',validate);fields.addEventListener('change',validate);
+   ready=true;tell('Review the selected workflow and type the confirmation. No agent will be dispatched.');validate();(id?.input||confirm.input).focus?.();
+  }
+  submit.onclick=async()=>{
+   if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;tell('Submitting the reviewed operation…');
+   try{
+    const j=await request(body);
+    if(!live())return close();
+    const repaired=body.action==='repair-drive';
+    if(!j||j.publication!==(repaired?'unchanged':'committed')||j.action!==body.action||j.pipeline!==body.pipeline||j.run!==body.run||j.execution_authorized!==false||!headPattern.test(j.source_head||'')||(repaired?(j.source_head!==body.expected_head||j.revision!==body.expected_revision||j.creation_instance!==body.creation_instance||typeof j.drive_pending!=='boolean'):j.source_head===body.expected_head)||body.action==='create'&&!Number.isSafeInteger(j.revision))throw Error('Publication could not be confirmed. Refresh before retrying.');
+    done=true;tell(body.action==='create'?'Run created. No agent was assigned.':repaired?(j.drive_pending?'Drive repair remains pending.':'Managed Drive operation verified.'):'Run deletion verified.');cancel.disabled=false;cancel.textContent='Done';snapshot=null;scope=null;++seq;
+    // Refresh only the human-requested view after verified publication. No
+    // retry, additional mutation, or selection of an agent is performed.
+    close();deps.completed?.(body.action,body.pipeline,body.run,j);sync();
+   }catch(e){if(live()){done=true;tell(e.message||'Request was not confirmed. Refresh before retrying.',true);cancel.disabled=false;cancel.textContent='Close';snapshot=null;scope=null;++seq}}
+   finally{pending=false;if(live())cancel.disabled=false}
+  };
+  void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
+  return true;
+ }
+ return {sync,reset,invalidate,creatorLabel,mayCreate,mayDelete,repairs,open};
+}

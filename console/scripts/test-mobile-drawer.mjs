@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {css as consoleCss} from '../worker/studio-style.js';
-import {page as portalHtml,signupPage,css as portalCss,client as portalClient} from '../../portal/worker/page.js';
+import {page as portalHtml,css as portalCss,client as portalClient} from '../../portal/worker/page.js';
 const source=readFileSync(new URL('../worker/studio-client.js',import.meta.url),'utf8');
 class Style{
  constructor(){this.map=new Map()}
@@ -52,7 +52,7 @@ assert.match(consoleCss,/#workflow-shell \.sidebar #section-nav[^{}]+\{[^}]*flex
 assert.match(consoleCss,/#workflow-shell \.sidebar>\.foot\{margin-top:0[^}]*position:relative[^}]*transform:none/);
 assert.match(portalCss,/\.sidebar #drawer-nav\{flex:1 1 0%[^}]*min-height:0[^}]*overflow-y:auto[^}]*overscroll-behavior-y:contain/);
 assert.match(portalCss,/\.sidebar>\.drawer-footer\{margin-top:0[^}]*position:relative[^}]*transform:none/);
-for(const html of [portalHtml,signupPage])assert.match(html,/<\/nav><div class="drawer-footer"><button id="logout"/);
+assert.match(portalHtml,/<\/nav><div class="drawer-footer"><button id="logout"/);
 assert.match(source,/if\(sectionMenuOpen\(\)\)\{e.preventDefault\(\);setSectionMenu\(false,'toggle'\)\}/);
 assert.match(portalClient,/if\(\$\('menu'\).getAttribute\('aria-expanded'\)==='true'\)\{closeNav\(\)/);
 assert(source.includes("window.addEventListener('pagehide',()=>setSectionMenu(false))"));

@@ -241,11 +241,16 @@ class FormatsSDK(unittest.TestCase):
 
     def test_guided_route_choices_exact_progress_and_readonly(self):
         nav=guided_cli.WorkspaceNavigation();nav.module="video"
-        for number,args in (("1",["short"]),("2",["video","--route","topic"]),("3",["video","--route","reference"]),("4",["clip"])):
-            client,opener=self.client(Response(workspace()))
-            with patch.object(guided_cli.terminal_ui,"menu"),patch.object(guided_cli.terminal_ui,"message"),patch("builtins.input",return_value=number):
-                self.assertEqual(nav.choose("2",client,lambda c:c._approved_workspace()),["video","draft",*args])
-            self.assertEqual([r.get_method() for r,_ in opener.calls],["GET"])
+        for number,format,route,has_reference in (("1","short",None,False),("2","short",None,True),("3","video","topic",False),("4","video","reference",True),("5","clip",None,False),("6","clip",None,True)):
+            client,opener=self.client(Response(workspace()),Response(workspace()),Response({"available":True,"source_head":"a"*40,"runs":[]}))
+            prompts=[number,"PUBLIC","exact-run"] + ([] if number=="2" else ["Topic"]) + ["Brief"]
+            if has_reference: prompts.append("https://youtu.be/abcdefghijk")
+            if format=="video": prompts.append("8")
+            with patch.object(guided_cli.terminal_ui,"menu"),patch.object(guided_cli.terminal_ui,"message"),patch("builtins.input",side_effect=prompts):
+                result=nav.choose("2",client,lambda c:c._approved_workspace())
+                self.assertEqual(result[:4],["video","create","exact-run",format])
+                if route: self.assertEqual(result[result.index("--route")+1],route)
+            self.assertEqual([r.get_method() for r,_ in opener.calls],["GET","GET","GET"])
         client,opener=self.client(Response(workspace(access="read_only")))
         with patch.object(guided_cli.terminal_ui,"menu") as menu,patch("builtins.input",return_value="2"):
             self.assertEqual(nav.choose("3",client,lambda c:c._approved_workspace()),["video","assignments","video-topic"])

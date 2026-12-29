@@ -2,7 +2,7 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pidailey_workflow import WorkflowClient, AccessDeniedError, ProtocolError
 from pidailey_workflow.pipeline_tools import IDS
 from pidailey_workflow import cli, pipeline_cli
@@ -20,6 +20,8 @@ def definition(id):
 
 
 HEAD = "a" * 40
+NEW_HEAD = "b" * 40
+QUOTE = "Create research/example"
 FULL = {"status":"approved","access":"full","email":"synthetic@example.invalid","runs":[]}
 READ_ONLY=dict(FULL, access="read_only")
 
@@ -38,6 +40,12 @@ def state(revision=1, agent=None, status="pending", approved=False, report=None)
 
 def mutation(revision, **kw):
     return Response({"state":state(revision, **kw),"publication":"committed","source_head":HEAD,"execution_authorized":False,"secret":"do not project"})
+
+
+def created(s=None, **overrides):
+    return Response({"state":s or state(),"publication":"committed","source_head":NEW_HEAD,
+                     "execution_authorized":False,"action":"create","pipeline":"research","run":"example",
+                     "revision":1,"drive_pending":False,"creation_instance":"d"*32,**overrides})
 
 
 class PipelineSDKTests(unittest.TestCase):
@@ -62,23 +70,23 @@ class PipelineSDKTests(unittest.TestCase):
         marked=dict(baseline,creation_instance="0123456789abcdef"*2)
         c,o=self.client(Response(READ_ONLY),Response({"state":baseline,"source_head":HEAD}),
                         Response(READ_ONLY),Response({"state":marked,"source_head":HEAD}),
-                        Response(FULL),Response({"state":marked,"publication":"committed","source_head":HEAD,"execution_authorized":False}))
+                        Response(FULL),created(marked))
         legacy=c.pipeline_run("research","example")
         enhanced=c.pipeline_run("research","example")
         self.assertEqual(enhanced,legacy)
         self.assertNotIn("creation_instance",enhanced["state"])
-        created=c.create_pipeline_run("research","example","O",{"brief":"B"},"Q",confirmed=True,public_safe=True)
-        self.assertNotIn("creation_instance",created["state"])
+        result=c.create_pipeline_run("research","example","O",{"brief":"B"},QUOTE,expected_head=HEAD,confirmed=True,public_safe=True)
+        self.assertNotIn("creation_instance",result["state"])
         request=next(req for req,_ in o.calls if req.get_method()=="POST")
         self.assertNotIn("creation_instance",json.loads(request.data))
 
     def test_create_assign_approve_claim_complete(self):
         report="Sanitized public report"
-        c,o=self.client(Response(FULL),mutation(1),Response(FULL),mutation(2,agent="ChatGPT"),
+        c,o=self.client(Response(FULL),created(),Response(FULL),mutation(2,agent="ChatGPT"),
                         Response(FULL),mutation(3,agent="ChatGPT",approved=True),
                         Response(FULL),mutation(4,agent="ChatGPT",approved=True,status="claimed"),
                         Response(FULL),mutation(5,agent="ChatGPT",approved=True,status="done",report=report))
-        c.create_pipeline_run("research","example","O",{"brief":"B"},"Public-approved",public_safe=True,confirmed=True)
+        c.create_pipeline_run("research","example","O",{"brief":"B"},QUOTE,expected_head=HEAD,public_safe=True,confirmed=True)
         c.assign_pipeline_agents("research","example",[{"step":"scope","agent":"ChatGPT"}],expected_revision=1,confirmed=True)
         c.approve_pipeline_step("research","example","scope","Public-approved",expected_revision=2,public_safe=True,confirmed=True)
         c.claim_pipeline_step("research","example","scope","ChatGPT",expected_revision=3,confirmed=True)
@@ -107,18 +115,22 @@ class PipelineSDKTests(unittest.TestCase):
         self.assertEqual(e.exception.status,409);self.assertEqual(len(o.calls),2)
 
     def test_fabricated_execution_rejected(self):
-        c,o=self.client(Response(FULL),Response({"state":state(1),"publication":"committed","source_head":HEAD,"execution_authorized":True}))
+        c,o=self.client(Response(FULL),created(execution_authorized=True))
         with self.assertRaises(ProtocolError):
-            c.create_pipeline_run("research","example","O",{"brief":"B"},"Q",confirmed=True,public_safe=True)
+            c.create_pipeline_run("research","example","O",{"brief":"B"},QUOTE,expected_head=HEAD,confirmed=True,public_safe=True)
 
     def test_cli_flags_and_cancel_before_mutation(self):
         p=cli._parser()
-        opts=p.parse_args(["pipeline-create","research","example","O",'{"brief":"B"}',"Q","--public-safe"])
+        opts=p.parse_args(["pipeline-create","research","example","O",'{"brief":"B"}',QUOTE,"--public-safe"])
         m=Mock()
-        self.assertEqual(pipeline_cli.execute(m,"pipeline-create",opts,lambda _:False,lambda x:None),1)
+        m.run_lifecycle.return_value={"available":True,"source_head":HEAD,"runs":[]}
+        m.create_pipeline_run.return_value={"drive_pending":False}
+        with patch("builtins.input",return_value="CANCEL"):
+            self.assertEqual(pipeline_cli.execute(m,"pipeline-create",opts,lambda _:False,lambda x:None),1)
         m.create_pipeline_run.assert_not_called()
-        self.assertEqual(pipeline_cli.execute(m,"pipeline-create",opts,lambda _:True,lambda x:None),0)
-        m.create_pipeline_run.assert_called_once_with("research","example","O",{"brief":"B"},"Q",definition=None,confirmed=True,public_safe=True)
+        with patch("builtins.input",return_value=QUOTE):
+            self.assertEqual(pipeline_cli.execute(m,"pipeline-create",opts,lambda _:True,lambda x:None),0)
+        m.create_pipeline_run.assert_called_once_with("research","example","O",{"brief":"B"},QUOTE,definition=None,expected_head=HEAD,confirmed=True,public_safe=True)
         with self.assertRaises(SystemExit):
             p.parse_args(["pipeline-approve","research","example","1","scope","Q"])
 

@@ -10,9 +10,9 @@ async function execute(env,slug,args,fetcher){
 }
 // Only fixed URLs and whitelisted purpose text are interpolated. The code is
 // validated as a six-digit string before reaching this markup.
-function verificationHtml(code,purpose){
- const action=purpose==='signup'?'registration':'sign-in';
- const heading=purpose==='signup'?'Verify your email':'Sign in to Pidailey Workflow';
+function verificationHtml(code){
+ const action='sign-in';
+ const heading='Sign in to Pidailey Workflow';
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Pidailey Workflow verification code</title></head>
 <body style="margin:0;padding:0;background-color:#000000;color:#f5f5f5;font-family:Arial,Helvetica,sans-serif">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#000000" style="background-color:#000000;width:100%"><tr><td align="center" style="padding:24px 12px">
@@ -37,9 +37,9 @@ function verificationHtml(code,purpose){
 </body></html>`;
 }
 export async function sendCode(env,email,code,purpose,fetcher=fetch){
- if(!mailReady(env)||typeof code!=='string'||!/^\d{6}$/.test(code)||!['signup','login'].includes(purpose))throw Error('Email delivery unavailable');
+ if(!mailReady(env)||typeof code!=='string'||!/^\d{6}$/.test(code)||purpose!=='login')throw Error('Email delivery unavailable');
  const profile=await execute(env,'GMAIL_GET_PROFILE',{user_id:'me'},fetcher);
  if(profile?.emailAddress!==SENDER)throw Error('Sender identity not verified');
- const sent=await execute(env,'GMAIL_SEND_EMAIL',{recipient_email:email,subject:'Pidailey Workflow verification code',body:verificationHtml(code,purpose),is_html:true,user_id:'me',from_email:SENDER,include_signature:false},fetcher);
+ const sent=await execute(env,'GMAIL_SEND_EMAIL',{recipient_email:email,subject:'Pidailey Workflow verification code',body:verificationHtml(code),is_html:true,user_id:'me',from_email:SENDER,include_signature:false},fetcher);
  if(typeof sent?.id!=='string'||!sent.id)throw Error('Delivery acknowledgement unavailable');return true;
 }

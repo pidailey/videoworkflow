@@ -97,6 +97,10 @@ def onboard(roster, invoke, cf_account, account_id, database_id):
             same=[k for k in known if k["profile"]==pid]
             if same:
                 require(same[0]["email"]==email,"connection identity changed")
+                # A registration commit may have succeeded before its journal
+                # cleanup response was lost. Discard only the exact duplicate
+                # for that verified generation, without reading or rotating keys.
+                sql("DELETE FROM drive_onboarding WHERE profile=? AND email=? AND EXISTS (SELECT 1 FROM drive_access_keys k WHERE k.profile=drive_onboarding.profile AND k.email=drive_onboarding.email AND k.folder_id=drive_onboarding.folder_id AND k.created=drive_onboarding.created AND k.verifier=drive_onboarding.verifier)",(pid,email))
                 statuses.append({"profile":pid,"status":"already-registered"})
                 continue
             old=[k for k in known if k["email"]==email]
@@ -158,7 +162,7 @@ def onboard(roster, invoke, cf_account, account_id, database_id):
                 (m["id"],pid,email,fid,m["md5Checksum"],pid,email))
             rows=sql("SELECT profile,email,folder_id,key_file_id FROM drive_access_keys WHERE profile=? AND email=?",(pid,email))
             require(len(rows)==1 and rows[0]["folder_id"]==fid and rows[0]["key_file_id"]==m["id"],"registration not verified")
-            sql("DELETE FROM drive_onboarding WHERE profile=? AND email=? AND EXISTS (SELECT 1 FROM drive_access_keys WHERE profile=? AND email=? AND key_file_id=?)",(pid,email,pid,email,m["id"]))
+            sql("DELETE FROM drive_onboarding WHERE profile=? AND email=? AND EXISTS (SELECT 1 FROM drive_access_keys k WHERE k.profile=drive_onboarding.profile AND k.email=drive_onboarding.email AND k.folder_id=drive_onboarding.folder_id AND k.created=drive_onboarding.created AND k.verifier=drive_onboarding.verifier AND k.key_file_id=?)",(pid,email,m["id"]))
             statuses.append({"profile":pid,"status":"registered"})
         except OnboardingBlocked as e:
             statuses.append({"profile":pid,"status":"pending","reason":str(e)})

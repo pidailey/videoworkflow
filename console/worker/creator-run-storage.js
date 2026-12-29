@@ -1,0 +1,148 @@
+// Server-only creator-bound Drive operations. Never route arbitrary tools or
+// expose credentials, root IDs, key IDs or private account inventory to clients.
+import * as nativeSync from './native-sync.js';
+import {driveRosterBounds} from './monitor.js';
+const ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
+const NATIVE_RUN=/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const PID=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
+const DRIVE_ID=/^[-_A-Za-z0-9]{1,180}$/;
+const HEX32=/^[a-f0-9]{32}$/;
+const HEX64=/^[a-f0-9]{64}$/;
+const HEX40=/^[a-f0-9]{40}$/;
+const FOLDER='application/vnd.google-apps.folder';
+const ORIGIN='https://backend.composio.dev/api/v3.1/tools/execute/';
+const allowed=new Set(['GOOGLEDRIVE_GET_ABOUT','GOOGLEDRIVE_GET_FILE_METADATA','GOOGLEDRIVE_LIST_PERMISSIONS','GOOGLEDRIVE_FIND_FILE','GOOGLEDRIVE_CREATE_FILE','GOOGLEDRIVE_CREATE_PERMISSION','GOOGLEDRIVE_TRASH_FILE']);
+const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(a)))),v=>v.toString(16).padStart(2,'0')).join('');
+const leaseToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+const epoch=()=>Math.floor(Date.now()/1000);
+const err=()=>Error('Creator Drive folder requires verified owner, scope and readback.');
+function scope(s){
+ if(!s||!ID.test(s.pipeline||'')||!(s.pipeline==='video'?NATIVE_RUN:ID).test(s.run||'')||!PID.test(s.profile||'')||!HEX32.test(s.creation_instance||'')||!HEX64.test(s.creator_id||'')||!HEX40.test(s.source_head||'')||typeof s.key_created!=='string'||!s.key_created||s.key_created.length>100)throw err();
+ const folderName=s.pipeline==='video'?s.run:s.pipeline+'--'+s.run;
+ return {...s,folderName,marker:'Pidailey managed run '+s.pipeline+'/'+s.run+' '+s.creation_instance};
+}
+const FILE_FIELDS='id,name,mimeType,ownedByMe,shared,trashed,parents,description';
+const permsQuery=id=>({fileId:id,fields:'nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery)',pageSize:100});
+function ownerAndLink(p,email,link=false){
+ if(p?.nextPageToken||!Array.isArray(p?.permissions))return false;
+ const a=p.permissions,owner=a.filter(x=>x.type==='user'&&x.role==='owner'&&String(x.emailAddress).toLowerCase()===email);
+ const shared=a.filter(x=>x.type==='anyone'&&x.role==='reader'&&x.allowFileDiscovery===false);
+ return owner.length===1&&a.length===(link?2:1)&&(!link||shared.length===1);
+}
+function exactRoot(m,root){
+ return m?.id===root&&m.name==='subhajit-workflow'&&m.mimeType===FOLDER&&m.ownedByMe===true&&m.shared===false&&m.trashed===false;
+}
+function exactFolder(m,s,folder,root,trashed=false){
+ return DRIVE_ID.test(folder||'')&&folder!==root&&m?.id===folder&&m.name===s.folderName&&m.description===s.marker&&m.mimeType===FOLDER&&m.ownedByMe===true&&m.trashed===trashed&&Array.isArray(m.parents)&&m.parents.length===1&&m.parents[0]===root;
+}
+async function provider(env,account,slug,args,fetcher){
+ if(!allowed.has(slug)||!account?.id)throw err();
+ if(!nativeSync.configured(env,'drive')){
+  // The live Console does not hold Composio secrets. Use the private named
+  // Portal Drive provider binding, never a public URL or raw secret transfer.
+  if(typeof env.WORKFLOW_DRIVE_PROVIDER?.driveOperation!=='function')throw err();
+  const value=await env.WORKFLOW_DRIVE_PROVIDER.driveOperation({id:account.id,word_id:account.word_id},slug,args);
+  if(!value||typeof value!=='object')throw err();return value;
+ }
+ const d=await nativeSync.readJson(ORIGIN+slug,{method:'POST',headers:{'x-api-key':env.COMPOSIO_API_KEY,'content-type':'application/json'},body:JSON.stringify({connected_account_id:account.id,user_id:env.COMPOSIO_USER_ID,arguments:args})},fetcher);
+ if(d?.successful!==true||!d.data)throw err();
+ return d.data;
+}
+async function registration(env,s,trash=false){
+ const bounds=driveRosterBounds();
+ const row=await env.DB.prepare("SELECT k.email,k.folder_id,k.key_file_id,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email AND m.mode='full' JOIN workspace roster ON roster.id='drive_roster' AND julianday(roster.updated) BETWEEN julianday(?) AND julianday(?) WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(...bounds,s.profile).first();
+ if(!row||!DRIVE_ID.test(row.folder_id||'')||!DRIVE_ID.test(row.key_file_id||'')||row.folder_id===row.key_file_id||typeof row.email!=='string'||row.created!==s.key_created)throw err();
+ const email=row.email.toLowerCase(),creator=await digest(['workflow-run-creator-v1',row.folder_id,email]);
+ const proof=await env.WORKFLOW_DB.prepare("SELECT creator_id FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=? AND status='verified'").bind(s.pipeline,s.run,s.creation_instance).first();
+ if(!HEX64.test(proof?.creator_id||'')||proof.creator_id!==creator||s.creator_id!==creator)throw err();
+ const deletion=await env.WORKFLOW_DB.prepare("SELECT creator_id,deletion_commit FROM run_ownership_deletions WHERE pipeline=? AND run=? AND creation_instance=?").bind(s.pipeline,s.run,s.creation_instance).first();
+ if(trash?(deletion?.creator_id!==creator||deletion.deletion_commit!==s.source_head):!!deletion)throw err();
+ return {email,creator,root:row.folder_id,key:row.key_file_id};
+}
+const record=(db,s)=>db.prepare('SELECT * FROM creator_run_drive WHERE pipeline=? AND run=? AND creation_instance=?').bind(s.pipeline,s.run,s.creation_instance).first();
+const same=(r,reg,s)=>r&&r.creator_id===reg.creator&&r.root_id===reg.root&&r.folder_name===s.folderName;
+async function operate(env,raw,trash,fetcher=fetch,dependency={}){
+ const s=scope(raw),reg=await registration(env,s,trash),db=env.DB;
+ const accounts=await (dependency.accounts||nativeSync.privateDriveAccounts)(env,fetcher);
+ const matches=accounts.filter(a=>a.word_id===s.profile);
+ if(matches.length!==1)throw err();
+ const invoke=(slug,args)=>(dependency.call||provider)(env,matches[0],slug,args,fetcher);
+ const about=await invoke('GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'});
+ if(String(about?.user?.emailAddress||'').trim().toLowerCase()!==reg.email)throw err();
+ const meta=id=>invoke('GOOGLEDRIVE_GET_FILE_METADATA',{fileId:id,fields:FILE_FIELDS});
+ if(!exactRoot(await meta(reg.root),reg.root)||!ownerAndLink(await invoke('GOOGLEDRIVE_LIST_PERMISSIONS',permsQuery(reg.root)),reg.email))throw err();
+ // Lease by exact run instance. Retry after expiry, never adopt a same-name
+ // unmarked folder or create a second folder based on a failed provider read.
+ await db.prepare("INSERT OR IGNORE INTO creator_run_drive(pipeline,run,creation_instance,creator_id,profile,root_id,folder_name,created,updated) VALUES(?,?,?,?,?,?,?,?,?)").bind(s.pipeline,s.run,s.creation_instance,reg.creator,s.profile,reg.root,s.folderName,epoch(),epoch()).run();
+ let r=await record(db,s);
+ if(!same(r,reg,s))throw err();
+ if(r.status==='trashed'&&!trash)throw err();
+ const lease=leaseToken(),now=epoch();
+ const lock=await db.prepare("UPDATE creator_run_drive SET lease_token=?,lease_until=?,profile=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND (?=1 OR status!='trashed') AND lease_until<=? RETURNING creation_instance").bind(lease,now+180,s.profile,now,s.pipeline,s.run,s.creation_instance,reg.creator,trash?1:0,now).first();
+ if(!lock)throw err();
+ const assertCurrent=async()=>{const current=await registration(env,s,trash),x=await record(db,s);if(current.creator!==reg.creator||current.root!==reg.root||current.key!==reg.key||!same(x,reg,s)||x.lease_token!==lease||x.lease_until<=epoch())throw err();return x;};
+ const persist=async(folder,status)=>{
+  const x=await db.prepare("UPDATE creator_run_drive SET folder_id=?,status=?,create_attempted=0,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND lease_token=? AND root_id=? AND profile=? AND lease_until>? AND (folder_id IS NULL OR folder_id=?) RETURNING creation_instance").bind(folder,status,epoch(),s.pipeline,s.run,s.creation_instance,reg.creator,lease,reg.root,s.profile,epoch(),folder).first();
+  if(!x)throw err();
+ };
+ let uncertainWrite=false;
+ try{
+  r=await assertCurrent();let folder=r.folder_id;
+  if(!folder){
+   // Name is safe because scope validates slugs, and root is an exact ID.
+   const result=await invoke('GOOGLEDRIVE_FIND_FILE',{q:"trashed = false and mimeType = '"+FOLDER+"' and '"+reg.root+"' in parents and name = '"+s.folderName+"'",fields:'nextPageToken,incompleteSearch,files('+FILE_FIELDS+')',pageSize:100});
+   if(result?.incompleteSearch||result?.nextPageToken||!Array.isArray(result?.files)||result.files.length>1)throw err();
+   if(result.files.length){const f=result.files[0];if(f.id===reg.key||!exactFolder(f,s,f.id,reg.root))throw err();folder=f.id;}
+   else if(trash){if(r.create_attempted)throw err();await assertCurrent();await persist(null,'trashed');return {trashed:true};}
+   else{
+    if(r.create_attempted)throw err(); // an unknown previous create cannot safely be repeated
+    await assertCurrent();
+    const reserved=await db.prepare("UPDATE creator_run_drive SET create_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=? AND lease_until>? AND create_attempted=0 AND folder_id IS NULL RETURNING creation_instance").bind(epoch(),s.pipeline,s.run,s.creation_instance,lease,epoch()).first();
+    if(!reserved)throw err();
+    uncertainWrite=true;
+    const created=await invoke('GOOGLEDRIVE_CREATE_FILE',{name:s.folderName,mimeType:FOLDER,parents:[reg.root],description:s.marker,fields:'id'});
+    if(!DRIVE_ID.test(created?.id||'')||created.id===reg.key||created.id===reg.root)throw err();folder=created.id;
+   }
+   if(!exactFolder(await meta(folder),s,folder,reg.root))throw err();
+   await assertCurrent();await persist(folder,'pending');uncertainWrite=false;
+  }
+  if(folder===reg.key)throw err();
+  let item=await meta(folder);
+  if(trash&&exactFolder(item,s,folder,reg.root,true)){await assertCurrent();await persist(folder,'trashed');if(s.pipeline==='video')await db.prepare("UPDATE managed_drive_run_folders SET status='trashed',updated=? WHERE profile=? AND run=? AND folder_id=? AND root_id=?").bind(new Date().toISOString(),s.profile,s.run,folder,reg.root).run();return {trashed:true};}
+  if(!exactFolder(item,s,folder,reg.root))throw err();
+  if(trash){
+   await assertCurrent();uncertainWrite=true;await invoke('GOOGLEDRIVE_TRASH_FILE',{file_id:folder,fields:'id,trashed'});
+   if(!exactFolder(await meta(folder),s,folder,reg.root,true))throw err();
+   await assertCurrent();await persist(folder,'trashed');uncertainWrite=false;
+   if(s.pipeline==='video')await db.prepare("UPDATE managed_drive_run_folders SET status='trashed',updated=? WHERE profile=? AND run=? AND folder_id=? AND root_id=?").bind(new Date().toISOString(),s.profile,s.run,folder,reg.root).run();
+   return {trashed:true};
+  }
+  let permission=await invoke('GOOGLEDRIVE_LIST_PERMISSIONS',permsQuery(folder));
+  if(!ownerAndLink(permission,reg.email,true)){
+   if(!ownerAndLink(permission,reg.email))throw err();
+   await assertCurrent();
+   uncertainWrite=true;
+   await invoke('GOOGLEDRIVE_CREATE_PERMISSION',{file_id:folder,type:'anyone',role:'reader',allow_file_discovery:false});
+   permission=await invoke('GOOGLEDRIVE_LIST_PERMISSIONS',permsQuery(folder));
+  }
+  item=await meta(folder);
+  if(!ownerAndLink(permission,reg.email,true)||!exactFolder(item,s,folder,reg.root)||item.shared!==true)throw err();
+  await assertCurrent();await persist(folder,'active');uncertainWrite=false;
+  // Only new native Video lineage is exposed in old inventory mapping. A
+  // preexisting different mapping does not get overwritten.
+  if(s.pipeline==='video'){
+   const stamp=new Date().toISOString();
+   await db.prepare("INSERT INTO managed_drive_run_folders(profile,run,folder_id,root_id,status,created,updated) VALUES(?,?,?,?,'active',?,?) ON CONFLICT(profile,run) DO UPDATE SET folder_id=excluded.folder_id,root_id=excluded.root_id,status='active',updated=excluded.updated WHERE managed_drive_run_folders.status='trashed' AND managed_drive_run_folders.root_id=excluded.root_id").bind(s.profile,s.run,folder,reg.root,stamp,stamp).run();
+   const mapped=await db.prepare("SELECT folder_id,root_id,status FROM managed_drive_run_folders WHERE profile=? AND run=?").bind(s.profile,s.run).first();
+   if(mapped?.folder_id!==folder||mapped.root_id!==reg.root||mapped.status!=='active')throw err();
+  }
+  return {ready:true,link:'https://drive.google.com/drive/folders/'+folder};
+ }finally{
+  // Only own lease; do not clear a concurrent repair.
+  await db.prepare("UPDATE creator_run_drive SET lease_token=NULL,lease_until=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=?").bind(uncertainWrite?epoch()+180:0,s.pipeline,s.run,s.creation_instance,lease).run();
+ }
+}
+export const ensureCreatorRunFolder=(env,s,fetcher=fetch)=>operate(env,s,false,fetcher);
+export const trashCreatorRunFolder=(env,s,fetcher=fetch)=>operate(env,s,true,fetcher);
+// Dependency injection is available only to module-level isolated tests.
+export const creatorRunStorageTest=(env,s,trash,dep)=>operate(env,s,trash,fetch,dep);

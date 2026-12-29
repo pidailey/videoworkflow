@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import tempfile
 if os.name == "nt":
     import msvcrt
@@ -389,6 +390,14 @@ def verify_reports(state, directory):
                 fail("Report evidence missing or changed: " + id)
 
 
+def production_checkout(root):
+    """Only detached, remote-free synthetic fixture roots can initialize locally."""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, timeout=4)
+        return result.returncode == 0 and bool(result.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
 def local_action(root, args):
     if args.command == "validate-definition":
         definition = validate_custom(read_json(Path(args.file)))
@@ -425,6 +434,9 @@ def local_action(root, args):
     # Lock only a local checkout, not the canonical remote. The connector must
     # independently compare the reviewed main head and publish an atomic commit.
     if args.command == "init":
+        root = Path(root).resolve()
+        if root==Path(__file__).resolve().parents[1] or production_checkout(root):
+            fail("Production run creation is restricted to the authenticated Workflow website or Python SDK")
         if args.pipeline not in definitions:
             fail("Unknown pipeline")
         definition = definitions[args.pipeline]
