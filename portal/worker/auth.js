@@ -1,4 +1,3 @@
-import {safeApiMonitor} from './api-monitor.js';
 import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
 import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
@@ -282,14 +281,6 @@ export async function resources(req,env){
  const snapshot=await env.CONSOLE_SHARED.sharedResources(),latest=await currentAccount(req,env);
  if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
-}
-export async function apiMonitor(req,env){
- const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- if(effectiveAccess(a)!=='full')return json({error:'Full access required'},403);
- if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.sharedApiMonitor!=='function')return json({error:'API monitor temporarily unavailable'},503);
- const snapshot=await env.CONSOLE_SHARED.sharedApiMonitor(),latest=await currentAccount(req,env);
- if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
- const data=safeApiMonitor(snapshot);return data?json(data):json({error:'API monitor temporarily unavailable'},503);
 }
 export async function prune(env){
  if(!env.WORKFLOW_DB)return;
