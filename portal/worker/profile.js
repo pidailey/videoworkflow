@@ -53,12 +53,16 @@ async function allowWrite(env,a,bucket,max){
 }
 const limited = () => reply({error:'Too many profile changes. Try again later.'},429,{'retry-after':'600'});
 
+const continuationHeader=req=>req.headers.get('x-pidailey-profile-continuation');
+const validContinuation=req=>continuationHeader(req)===null||/^[a-f0-9]{64}$/.test(continuationHeader(req));
 async function centralWrite(req,env,a,change){
- const enabled=serverProfileEnabled(env),journal=await serverProfileRow(env.WORKFLOW_DB,a.id);
- if(!enabled&&!journal)return null;
+ const enabled=serverProfileEnabled(env),journal=await serverProfileRow(env.WORKFLOW_DB,a.id),continuation=continuationHeader(req);
+ if(!enabled&&!journal)return continuation===null?null:reply({error:'Profile continuation changed.'},409);
  if(!enabled)return unavailable();
- const check=async()=>sameAccount(a,await currentAccount(req,env));
- try{await writeServerProfile(env,a,change,check,sessionHash(env,readCookie(req)));return checkedSummary(req,env,a)}catch{return await check()?unavailable():changed()}
+ // Central provider operations must retain the exact verified key/session
+ // generation and private creator binding, not just the effective role.
+ const check=async()=>{const b=await currentAccount(req,env);return sameAccount(a,b)&&['key_created','owner_ref','drive_profile','email'].every(k=>a[k]===b[k])};
+ try{const result=await writeServerProfile(env,a,change,check,sessionHash(env,readCookie(req)),undefined,continuation);return result?.status==='pending'?reply(result,202):checkedSummary(req,env,a)}catch(e){return !await check()?changed():e?.code==='PROFILE_CONTINUATION_CONFLICT'?reply({error:'Profile continuation changed.'},409):unavailable()}
 }
 // The account identity is always taken from the existing private session.
 // Pending and None can manage only their own profile; no role/grant is changed.
@@ -69,7 +73,8 @@ export async function profile(req,env){
  const a=await currentAccount(req,env);if(!a)return reply({error:'Sign in required.'},401);
  if(m==='GET')return checkedSummary(req,env,a);
  if(m!=='POST')return reply({error:'Not found.'},404);
- if(!await allowWrite(env,a,'username',12))return limited();
+ if(!validContinuation(req))return bodyError(400);
+ if(continuationHeader(req)===null&&!await allowWrite(env,a,'username',12))return limited();
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type')||''))return bodyError(400);
  const body=await boundedBody(req,MAX_PROFILE_BYTES);if(body.status)return bodyError(body.status);
  let value;
@@ -104,7 +109,8 @@ export async function avatar(req,env){
   return new Response(bytes,{headers:{...ownHeaders,'content-type':mime,'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"sandbox; default-src 'none'",'x-frame-options':'DENY'}});
  }
  if(m!=='POST'&&m!=='DELETE')return reply({error:'Not found.'},404);
- if(!await allowWrite(env,a,'avatar',6))return limited();
+ if(!validContinuation(req))return bodyError(400);
+ if(continuationHeader(req)===null&&!await allowWrite(env,a,'avatar',6))return limited();
  if(m==='DELETE'){
   if(req.body)return bodyError(400);
   if(!sameAccount(a,await currentAccount(req,env)))return changed();

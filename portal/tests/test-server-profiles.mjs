@@ -7,7 +7,7 @@ import {profile,avatar} from '../worker/profile.js';
 import {sessionHash} from '../worker/auth.js';
 import {projectRunCreator,readRunCreatorAvatar} from '../../console/worker/run-creators-read.js';
 const raw=new DatabaseSync(':memory:');raw.exec('PRAGMA foreign_keys=ON');
-for(const f of ['0008_run_creators.sql','0010_key_auth.sql','0016_profile_avatar_limit.sql','0019_server_profiles.sql'])raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+for(const f of ['0008_run_creators.sql','0010_key_auth.sql','0016_profile_avatar_limit.sql','0019_server_profiles.sql','0022_profile_continuations.sql'])raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const db={prepare(sql){const make=(params=[])=>({bind:(...p)=>make(p),first:async()=>raw.prepare(sql).get(...params)??null,run:async()=>({meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()}};
 const now=()=>Math.floor(Date.now()/1000),id='A'.repeat(22),other='B'.repeat(22),identity='f'.repeat(64),origin='https://workflow.example.test',sha=v=>createHash('sha256').update(v).digest('hex');
 const env={WORKFLOW_DB:db,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),SERVER_DRIVE_PROFILE_STORAGE_ENABLED:'false',CONSOLE_SHARED:{workflowKeyGrant:async b=>({...b,ownerRef:sha(b.profile),access:'full'})}};
@@ -15,7 +15,7 @@ function account(account,status,access){
  const token=account[0].repeat(43),drive='googledrive_'+account;
  raw.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) VALUES(?,?,?,?,?,?,1,?,?)").run(account,account[0].toLowerCase()+'@example.test',drive,sha(drive),status,access,now(),now());
  raw.prepare("INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) VALUES(?,?,?,?,?)").run(sessionHash(env,token),account,'fixture-key',now()+3600,now());
- return {id:account,status,access,revision:1,key_created:'fixture-key',cookie:'__Host-pidailey_workflow='+token}
+ return {id:account,status,access,revision:1,email:account[0].toLowerCase()+'@example.test',drive_profile:drive,owner_ref:sha(drive),key_created:'fixture-key',cookie:'__Host-pidailey_workflow='+token}
 }
 const a=account(id,'approved','full'),b=account(other,'pending','none');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMUmhTAwMDAxMDAwMDAAAALXAD4Bv47zwAAAABJRU5ErkJggg==','base64');
@@ -48,7 +48,8 @@ const mock={
  }
 };
 const check=async()=>true;
-const put=(acct,change,recheck=check)=>writeServerProfile(env,acct,change,recheck,sessionHash(env,acct.cookie.split('=')[1]),mock);
+const phase=(acct,change,recheck=check,continuation=null)=>writeServerProfile(env,acct,change,recheck,sessionHash(env,acct.cookie.split('=')[1]),mock,continuation);
+const put=async(acct,change,recheck=check)=>{let continuation=null;for(let i=0;i<15;i++){const r=await phase(acct,change,recheck,continuation);if(r.status!=='pending')return r;assert.match(r.continuation,/^[a-f0-9]{64}$/);continuation=r.continuation}throw Error('Too many phases')};
 assert.deepEqual(await readOwnProfileRecord(db,id).then(x=>({username:x.username,hasAvatar:x.hasAvatar})),{username:'Legacy',hasAvatar:true});
 await assert.rejects(put(a,{username:'Disabled'}));assert.equal(calls.length,0);
 env.SERVER_DRIVE_PROFILE_STORAGE_ENABLED='true';

@@ -178,6 +178,7 @@ jobs:
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-storage-provider.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-storage-bootstrap.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-server-profiles.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-profile-continuations.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-pointer-outbox.mjs
           node --experimental-sqlite orchestrator/tests/test-collaboration.mjs
           node --experimental-sqlite orchestrator/tests/test-collaboration-integration.mjs
