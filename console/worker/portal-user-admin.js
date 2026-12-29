@@ -26,18 +26,18 @@ export async function portalUserAdmin(req,db,auth,body){
  if(req.method==='GET'){
   const after=u.searchParams.get('after'),filter=u.searchParams.get('status')??'all';
   if([...u.searchParams.keys()].some(k=>!['after','status'].includes(k))||u.searchParams.getAll('after').length>1||u.searchParams.getAll('status').length>1||after!==null&&!cleanId(after)||!['pending','all'].includes(filter))return response({error:'Invalid filter or cursor'},400);
-  const list=await db.prepare("SELECT * FROM (SELECT id,email,status,CASE WHEN status='approved' THEN access ELSE 'none' END AS access,revision,created,updated,0 AS awaiting_key FROM portal_key_accounts UNION ALL SELECT e.id,e.email,CASE WHEN e.status='accepted' THEN 'approved' ELSE e.status END AS status,e.access,e.revision,e.created,e.updated,CASE WHEN e.key_ready_at IS NULL THEN 1 ELSE 0 END AS awaiting_key FROM portal_drive_enrollments e WHERE e.status!='registered' AND NOT EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.email=e.email)) WHERE id>? AND (?='all' OR status='pending') ORDER BY id LIMIT 51").bind(after||'',filter).all();
+  const list=await db.prepare("SELECT * FROM (SELECT id,email,status,CASE WHEN status='approved' THEN access ELSE 'none' END AS access,revision,created,updated,0 AS awaiting_key,0 AS awaiting_verification FROM portal_key_accounts UNION ALL SELECT e.id,e.email,CASE WHEN e.status='accepted' THEN 'approved' ELSE e.status END AS status,e.access,e.revision,e.created,e.updated,CASE WHEN e.key_ready_at IS NULL THEN 1 ELSE 0 END AS awaiting_key,CASE WHEN e.status='accepted' AND e.key_ready_at IS NOT NULL THEN 1 ELSE 0 END AS awaiting_verification FROM portal_drive_enrollments e WHERE e.status!='registered' AND NOT EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.email=e.email)) WHERE id>? AND (?='all' OR status='pending') ORDER BY id LIMIT 51").bind(after||'',filter).all();
   const count=await db.prepare("SELECT (SELECT COUNT(*) FROM portal_key_accounts WHERE status='pending')+(SELECT COUNT(*) FROM portal_drive_enrollments e WHERE e.status='pending' AND NOT EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.email=e.email)) AS n").first();
   if(!await auth.current())return forbidden();
   if(!Array.isArray(list.results)||!Number.isSafeInteger(count?.n)||count.n<0)return unavailable();
-  const rows=list.results.slice(0,50).map(({awaiting_key,...a})=>({...a,protected:a.email===ownerEmail,...(awaiting_key?{awaiting_key:true}:{})}));return response({accounts:rows,next:list.results.length>50?rows.at(-1).id:null,pendingCount:count.n});
+  const rows=list.results.slice(0,50).map(({awaiting_key,awaiting_verification,...a})=>({...a,protected:a.email===ownerEmail,...(awaiting_key?{awaiting_key:true}:{}),...(awaiting_verification?{awaiting_verification:true}:{})}));return response({accounts:rows,next:list.results.length>50?rows.at(-1).id:null,pendingCount:count.n});
  }
  const keys=body&&typeof body==='object'&&!Array.isArray(body)?Object.keys(body).sort().join(','):'';
  const roleAction=body?.action==='access'||body?.action==='approve',explicit=keys==='access,action,confirmed,id,revision';
  if(req.method!=='POST'||u.search||req.headers.get('origin')!==u.origin||!body||!(explicit&&roleAction&&roles.has(body.access)||keys==='action,confirmed,id,revision'&&['approve','revoke'].includes(body.action))||body.confirmed!==true||!cleanId(body.id)||!Number.isSafeInteger(body.revision)||body.revision<1)return response({error:'Invalid or unconfirmed action'},400);
  const actor=auth.audit;if(!actor||!['portal','console_drive'].includes(actor.kind)||!hex64(actor.ref))return forbidden();
  const status=body.action==='revoke'?'revoked':'approved',access=body.action==='revoke'?'none':body.access||'none';
- const predicate=body.action==='access'?"status='approved' AND access!=?":body.action==='approve'?"status!='approved'":"status!='revoked'";
+ const predicate=body.action==='access'?"status='approved' AND access!=?":body.action==='approve'?"status='revoked'":"status!='revoked'";
  // For portal authentication, this is an exact same-D1 session/account/revision
  // guard inside INSERT ... SELECT. For separate Console D1, current() checks
  // the verified exact owner immediately before this single audited mutation.
@@ -49,7 +49,7 @@ export async function portalUserAdmin(req,db,auth,body){
  // Owner acceptance is an audited CAS, never a key generation or grant.
  const enrollment=await db.prepare("SELECT id FROM portal_drive_enrollments e WHERE e.id=? AND e.status!='registered' AND NOT EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.email=e.email)").bind(body.id).first();
  if(enrollment){
-  const es=body.action==='revoke'?'revoked':'accepted',ep=body.action==='access'?"status='accepted' AND access!=?":body.action==='approve'?"status!='accepted'":"status!='revoked'";
+  const es=body.action==='revoke'?'revoked':'accepted',ep=body.action==='access'?"status='accepted' AND access!=?":body.action==='approve'?"status='revoked'":"status!='revoked'";
   if(!await auth.current())return forbidden();
   const q=await db.prepare("INSERT INTO portal_drive_enrollment_actions(id,actor_kind,actor_ref,target_id,action,from_status,from_access,from_revision,to_status,to_access,to_revision,created) SELECT ?,?,?,id,?,status,access,revision,?,?,revision+1,unixepoch() FROM portal_drive_enrollments WHERE id=? AND revision=? AND email!=? AND status!='registered' AND ("+ep+") AND ("+guard.sql+") RETURNING id").bind(actionId,actor.kind,actor.ref,body.action,es,access,body.id,body.revision,ownerEmail,...(body.action==='access'?[access]:[]),...guard.params).first();
   if(q?.id!==actionId){if(!await auth.current())return forbidden();return changed()}

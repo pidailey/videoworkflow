@@ -5,7 +5,7 @@ import {sessionHash} from '../../portal/worker/auth.js';
 // Test-only fixtures use real migration schemas and separate registered Drive
 // grants. A Portal session alone cannot supply its own current Drive grant.
 export function keyPortalSchema(raw){
- for(const name of ['0008_run_creators.sql','0010_key_auth.sql','0011_run_ownership.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql']){
+ for(const name of ['0008_run_creators.sql','0010_key_auth.sql','0011_run_ownership.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql']){
   raw.exec(readFileSync(new URL('../../portal/migrations/'+name,import.meta.url),'utf8'));
  }
 }

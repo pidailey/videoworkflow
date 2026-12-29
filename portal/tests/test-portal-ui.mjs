@@ -292,7 +292,7 @@ assert.equal(h.requests.filter(([p])=>p==='/api/auth/key/verify').length,2,'six 
 assert.deepEqual(JSON.parse(h.requests.filter(([p])=>p==='/api/auth/key/verify').at(-1)[1].body),{challenge:'S'.repeat(43),code:'123456'});
 assert.equal(n.workspace.hidden,false);
 assert.equal(n.auth.hidden,true);
-assert.match(n['workspace-content'].textContent,/Full access user must approve/i);
+assert.match(n['workspace-content'].textContent,/connected account is not yet verified/i);
 assert(!n['workspace-content'].textContent.includes('Shared runs'));
 await h.open('menu');
 assert.equal(n.menu.getAttribute('aria-expanded'),'true');
@@ -574,7 +574,7 @@ assert(planRace.nodes.workspace.hidden);assert(!planRace.nodes['workspace-conten
 
 console.log('PASS: single auth-token entry point, exact logo bytes, CSP and responsive/reduced-motion CSS contracts, file validation, bound-email OTP auto-submit, approval gate, nav, authorized rendering and logout via executed client.');
 
-const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'pending',access:'none',revision:1};
+const member={id:'abcdefghijklmnopqrstuv',email:'pending@example.test',status:'approved',access:'full',revision:1,awaiting_key:true};
 const fullUsers=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 const adminArea=fullUsers.nodes['workspace-content'];
 assert(fullUsers.nodes['nav-users'].hidden);
@@ -582,43 +582,41 @@ assert(!fullUsers.requests.some(([p])=>p.startsWith('/api/users')));
 fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'other@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden,'Full nonowner does not see Users');const noAdminRead=fullUsers.requests.length;await fullUsers.open('nav-users');assert.equal(fullUsers.requests.length,noAdminRead);
 fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});
 await fullUsers.open('refresh');assert(!fullUsers.nodes['nav-users'].hidden);
-fullUsers.setUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});
+fullUsers.setUsers({status:200,json:{accounts:[member],next:null,pendingCount:0}});
 await fullUsers.open('nav-users');await flush();
-assert.match(adminArea.textContent,/1 pending request(?!s)/);
-assert.match(adminArea.textContent,/pending@example.test/);
+assert.match(adminArea.textContent,/1 onboarding on this page/);
+assert.match(adminArea.textContent,/pending@example.test/);assert.match(adminArea.textContent,/Awaiting key provisioning/);
 const byText=(area,label)=>find(area,e=>e.tagName==='button'&&e.textContent===label);
-const selectRole=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');
-selectRole.value='full';selectRole.onchange();
-byText(adminArea,'Approve account').onclick();assert(byText(adminArea,'Confirm approval'));
-assert(!fullUsers.requests.some(([p])=>p==='/api/users'),'no automatic grant');
-byText(adminArea,'Cancel').onclick();assert(!byText(adminArea,'Confirm approval'));
-byText(adminArea,'Approve account').onclick();
-fullUsers.setUsersWrite({status:200,json:{ok:true,status:'approved',access:'full',revision:2}});
-fullUsers.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});
-await byText(adminArea,'Confirm approval').onclick();await flush();
-assert.deepEqual(JSON.parse(fullUsers.requests.find(([p])=>p==='/api/users')[1].body),{id:member.id,revision:1,action:'approve',confirmed:true,access:'full'});
-assert.match(adminArea.textContent,/0 pending requests/);
-assert(!adminArea.textContent.includes(member.email));
-const approved={...member,status:'approved',access:'full',revision:2};
+assert(!byText(adminArea,'Approve account'));assert(!byText(adminArea,'Manage accounts'));assert(!byText(adminArea,'Restore access'));
+const selectRole=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');assert.equal(selectRole.value,'full');
+selectRole.value='read_only';selectRole.onchange();
+byText(adminArea,'Apply access').onclick();assert(byText(adminArea,'Confirm access change'));
+assert(!fullUsers.requests.some(([p])=>p==='/api/users'),'no routine acceptance or automatic write');
+byText(adminArea,'Cancel').onclick();assert(!byText(adminArea,'Confirm access change'));
+byText(adminArea,'Apply access').onclick();
+fullUsers.setUsersWrite({status:200,json:{ok:true,status:'approved',access:'read_only',revision:2,awaiting_key:true}});
+const approved={...member,status:'approved',access:'read_only',revision:2};
 fullUsers.setUsers({status:200,json:{accounts:[approved],next:null,pendingCount:0}});
-assert(!byText(adminArea,'Pending requests'));assert(!byText(adminArea,'All accounts'));assert.match(adminArea.textContent,/Pending approvals/);byText(adminArea,'Manage accounts').onclick();await flush();
+await byText(adminArea,'Confirm access change').onclick();await flush();
+assert.deepEqual(JSON.parse(fullUsers.requests.find(([p])=>p==='/api/users')[1].body),{id:member.id,revision:1,action:'access',confirmed:true,access:'read_only'});
+assert.match(adminArea.textContent,/Awaiting key provisioning/);
 assert(fullUsers.requests.some(([p])=>p==='/api/users?status=all'));
 const change=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');
-change.value='read_only';change.onchange();byText(adminArea,'Apply access').onclick();
+change.value='full';change.onchange();byText(adminArea,'Apply access').onclick();
 fullUsers.setUsersWrite({status:409,json:{error:'stale'}});
 await byText(adminArea,'Confirm access change').onclick();await flush();
-assert.match(adminArea.textContent,/Account changed/);
-assert(!adminArea.textContent.includes(member.email));
-fullUsers.setUsers({status:200,json:{accounts:[approved],next:null,pendingCount:0}});
-await byText(adminArea,'Refresh requests').onclick();await flush();
+assert.match(adminArea.textContent,/Account changed/);assert(!adminArea.textContent.includes(member.email));
+fullUsers.setUsers({status:200,json:{accounts:[{...approved,awaiting_key:false,awaiting_verification:true}],next:null,pendingCount:0}});
+await byText(adminArea,'Refresh accounts').onclick();await flush();assert.match(adminArea.textContent,/Key ready · sign-in required/);
 byText(adminArea,'Revoke access').onclick();assert(byText(adminArea,'Confirm revocation'));
 fullUsers.setUsersWrite({status:200,json:{ok:true,status:'revoked',access:'none',revision:3}});
-fullUsers.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});
+const revoked={...approved,status:'revoked',access:'none',revision:3};fullUsers.setUsers({status:200,json:{accounts:[revoked],next:null,pendingCount:0}});
 await byText(adminArea,'Confirm revocation').onclick();await flush();
 assert.deepEqual(JSON.parse(fullUsers.requests.filter(([p])=>p==='/api/users').at(-1)[1].body),{id:member.id,revision:2,action:'revoke',confirmed:true});
+const restore=find(adminArea,e=>e.tagName==='select'&&e.getAttribute('aria-label')==='Access for pending@example.test');restore.value='full';restore.onchange();byText(adminArea,'Restore access').onclick();assert(byText(adminArea,'Confirm restoration'));byText(adminArea,'Cancel').onclick();
 for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'owner@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
 fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
-console.log('PASS: verified-owner-only Users visibility, pending count, explicit grants and revoke, CAS conflict, downgrade and late logout response privacy');
+console.log('PASS: verified-owner-only Users visibility, automatic onboarding, explicit role changes and revocation, CAS conflict, downgrade and late logout response privacy');
 
 
 // Workflow-only polling uses the saved restricted workspace, not profile/resources,
@@ -720,9 +718,9 @@ console.log('PASS: current visible resource cadence, idempotent avatar sources, 
  let release;qa.setWorkspace(new Promise(r=>release=r));before=qa.requests.length;const refreshA=qa.open('refresh'),refreshB=qa.open('refresh');await flush();assert.equal(qa.requests.slice(before).filter(([path])=>path==='/api/workspace').length,1);release({status:200,json:snapshot});await Promise.all([refreshA,refreshB]);await flush();
  qa.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});await qa.open('nav-users');await flush();before=qa.requests.length;
  qa.forceUsersDue();qa.online(false);await qa.pollAssignments();assert.equal(qa.requests.length,before);assert.equal(qa.timerStats().poll,null);
- qa.online(true);await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=pending']);before=qa.requests.length;
+ qa.online(true);await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=all']);before=qa.requests.length;
  qa.visibility('hidden');await qa.pollAssignments();assert.equal(qa.requests.length,before);assert.equal(qa.timerStats().poll,null);
- qa.visibility('visible');await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=pending']);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
+ qa.visibility('visible');await flush();assert.deepEqual(qa.requests.slice(before).map(([path])=>path),['/api/users?status=all']);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
  await qa.open('logout');assert.equal(qa.timerStats().poll,null);
 }
 console.log('PASS: zero interval wakes, one due timer, 304 authenticated cache, static account silence, one refresh flight, scoped online/visible Users recheck and logout cancellation');

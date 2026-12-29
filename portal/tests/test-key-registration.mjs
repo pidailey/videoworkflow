@@ -3,13 +3,14 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash,pbkdf2Sync} from 'node:crypto';
 import {applyRoster} from '../../console/worker/studio.js';
+import consoleWorker from '../../console/worker/index.js';
 import {readWorkflowKeyMetadata,privateDriveAccounts} from '../../console/worker/native-sync.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant,refreshWorkflowKeyMembership} from '../../console/worker/workflow-key-auth.js';
 const sha=x=>createHash('sha256').update(x).digest('hex'),md5=x=>createHash('md5').update(x).digest('hex');
 const raw=new DatabaseSync(':memory:'),p=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())raw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));
 p.exec(readFileSync(new URL('../migrations/0010_key_auth.sql',import.meta.url),'utf8'));
-function binding(db){return {prepare(sql){const make=(params=[])=>({bind(...a){return make(a)},first:async()=>db.prepare(sql).get(...params)??null,all:async()=>({results:db.prepare(sql).all(...params)}),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...params).changes)}}),_run:()=>db.prepare(sql).run(...params)});return make()},async batch(stmts){db.exec('BEGIN');try{const out=stmts.map(s=>s._run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}}
+function binding(db){return {prepare(sql){const make=(params=[])=>({bind(...a){return make(a)},first:async()=>db.prepare(sql).get(...params)??null,all:async()=>({results:db.prepare(sql).all(...params)}),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...params).changes)}}),_run:()=>({meta:{changes:Number(db.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){db.exec('BEGIN');try{const out=stmts.map(s=>s._run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}}
 const env={DB:binding(raw),WORKFLOW_DB:binding(p),COMPOSIO_API_KEY:'fixture-not-real-credential',COMPOSIO_USER_ID:'fixture-owner',CLOUDFLARE_CONNECTION_ID:'cloudflare_fixture'};
 const rows=['first','second'].map((name,i)=>{
  const email=name+'@example.test',profile='googledrive_'+name,key=Buffer.alloc(32,i+11).toString('base64url'),salt=sha('Pidailey Drive key v1:'+email),proof=pbkdf2Sync(key,'Pidailey Studio key v1:'+salt,600000,32,'sha256').toString('base64url');
@@ -103,6 +104,34 @@ try{
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
  raw.prepare('UPDATE workflow_drive_membership SET observed_at=? WHERE profile=?').run(Date.now()-36*60000,one.profile);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'stale dedicated observation cannot authorize');
+ await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
+ // An unrelated For You connector refresh (even an empty roster) cannot
+ // deactivate an exact dedicated verified registered owner. Restore an
+ // already deactivated historical registration only after metadata proof.
+ assert.equal(raw.prepare('SELECT managed FROM workflow_drive_membership WHERE profile=?').get(one.profile).managed,1);
+ await applyRoster(env.DB,{roster:[],drives:[]});
+ assert.equal(raw.prepare('SELECT active FROM drive_profiles WHERE id=?').get(one.profile).active,1);
+ assert.equal(raw.prepare('SELECT active FROM drive_profiles WHERE id=?').get(two.profile).active,0);
+ raw.prepare("UPDATE workspace SET updated='2000-01-01' WHERE id='drive_roster'").run();
+ raw.prepare('UPDATE drive_profiles SET active=0 WHERE id=?').run(one.profile);
+ assert.equal(await portalSessionGrant(bridgeEnv,auth),null);
+ assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
+ assert.equal(raw.prepare('SELECT active FROM drive_profiles WHERE id=?').get(one.profile).active,1);
+ assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
+ const origin='https://console.pidailey.workers.dev',request=(path,body,cookie)=>consoleWorker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{...(body?{origin,'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})}),bridgeEnv);
+ const ch=await request('/auth/drive-challenge',{email:one.email});assert.equal(ch.status,200);
+ const unlocked=await request('/auth/drive-unlock',{email:one.email,proof:one.proof});assert.equal(unlocked.status,200);
+ const session=unlocked.headers.get('set-cookie').split(';')[0];
+ assert.equal((await request('/api/dashboard',null,session)).status,200);
+ assert.equal((await request('/api/monitor-permissions',null,session)).status,200);
+ assert.equal((await request('/auth/drive-challenge',{email:two.email})).status,503,'legacy stale roster still blocks unrelated identity');
+ await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
+ assert.equal(await portalSessionGrant(bridgeEnv,auth),null);
+ assert.notEqual((await request('/api/dashboard',null,session)).status,200);
+ // Roster freshness cannot override a known dedicated disconnect.
+ await applyRoster(env.DB,{roster:grants,drives:grants.map(g=>({...g,files:[]}))});
+ assert.notEqual((await request('/auth/drive-challenge',{email:one.email})).status,200);
  await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
 

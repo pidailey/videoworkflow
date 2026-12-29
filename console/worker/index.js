@@ -1,4 +1,4 @@
-import {managedDriveGuard} from './monitor.js';
+import {managedDriveGuard,driveIdentityFresh} from './monitor.js';
 import {monitoredFetch} from './monitoring.js';
 // Independent hosting: one private owner access key, no third-party login.
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
@@ -165,7 +165,7 @@ async function setDriveSession(db,req,key,pages,attemptId){
  // proof, raw token, IP, or key is stored in the mail journal.
  const results=await db.batch([
   db.prepare('DELETE FROM drive_access_sessions WHERE expires<=?').bind(now()),
-  db.prepare("INSERT INTO drive_access_sessions(id,profile,email,key_created,expires) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.profile=? AND k.email=? AND k.created=? AND k.verifier=? AND "+managedDriveGuard('k')+") AND EXISTS(SELECT 1 FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?))").bind(id,key.profile,key.email,key.created,exp,key.profile,key.email,key.created,key.verifier,...driveRosterBounds()),
+  db.prepare("INSERT INTO drive_access_sessions(id,profile,email,key_created,expires) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.profile=? AND k.email=? AND k.created=? AND k.verifier=? AND "+driveIdentityFresh('k')+")").bind(id,key.profile,key.email,key.created,exp,key.profile,key.email,key.created,key.verifier,...driveRosterBounds()),
   db.prepare("INSERT OR IGNORE INTO project_mail_events(event_key,profile,recipient,kind,template_version,status,created,updated) SELECT ?,s.profile,s.email,'drive_login',1,'pending',?,? FROM drive_access_sessions s WHERE s.id=? AND s.profile=? AND s.email=? AND s.key_created=?").bind(reference,at,at,id,key.profile,key.email,key.created)
  ]);
  if(!results?.[1]?.meta?.changes)return await driveRosterFresh(db)?json({error:'Invalid email or Drive key.'},401):rosterUnavailable();
@@ -184,17 +184,17 @@ async function driveAuth(req,db,path,pages){
   if(!await rate(req,db,'drive-challenge'))return json({error:'Too many attempts. Try in 10 minutes.'},429);
   // One read binds registration and exact active identity to the same fresh
   // authoritative private roster. No profile IDs, email echoes or key data.
-  const eligibility=await db.prepare("SELECT (SELECT COUNT(*) FROM drive_profiles WHERE active=1 AND lower(email)=?) AS matches,(SELECT COUNT(*) FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.email=? AND "+managedDriveGuard('k')+") AS registered FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)").bind(email,email,...driveRosterBounds()).first();
-  if(!eligibility)return rosterUnavailable();
+  const eligibility=await db.prepare("SELECT (SELECT COUNT(*) FROM drive_profiles WHERE active=1 AND lower(email)=?) AS matches,(SELECT COUNT(*) FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.email=? AND "+driveIdentityFresh('k')+") AS registered").bind(email,email,...driveRosterBounds()).first();
+  if(!eligibility?.registered&&!await driveRosterFresh(db))return rosterUnavailable();
   if(eligibility.matches!==1||eligibility.registered!==1)return json({error:'Email not connected with database',code:'drive_email_not_connected'},403);
   const scheme=await db.prepare("SELECT COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 LEFT JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created WHERE k.email=? LIMIT 1").bind(email).first();
   if(!scheme||!['pbkdf2-sha256-600000-v1','sha256-token-v2'].includes(scheme.scheme))return rosterUnavailable();
   return json({eligible:true,salt:await driveSalt(email),scheme:scheme.scheme});
  }
  if(!await rate(req,db))return json({error:'Too many attempts. Try in 10 minutes.'},429);
- if(!await driveRosterFresh(db))return rosterUnavailable();
  if(!valid(data.proof))return json({error:'Invalid email or Drive key.'},401);
- const rows=(await db.prepare('SELECT k.profile,k.email,k.verifier,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.email=? AND '+managedDriveGuard('k')+' LIMIT 2').bind(email).all()).results;
+ const rows=(await db.prepare('SELECT k.profile,k.email,k.verifier,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.email=? AND '+driveIdentityFresh('k')+' AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 LIMIT 2').bind(email,...driveRosterBounds()).all()).results;
+ if(!rows.length&&!await driveRosterFresh(db))return rosterUnavailable();
  const key=rows.length===1?rows[0]:null,proof=await hash(data.proof),expected=key?.verifier||await hash('invalid:'+email);
  const ok=compare(proof,expected);if(!key||!ok)return json({error:'Invalid email or Drive key.'},401);
  return await setDriveSession(db,req,key,pages,data.attemptId)
@@ -232,10 +232,10 @@ async function auth(req,env,path,pages=false){
   if(!pages)return denied(403);
   const id=await bearerSession(req,db);if(!id){
    const ds=await driveSession(req,db,true);if(!ds)return denied();
-   if(!await driveRosterFresh(db))return rosterUnavailable();
+   if(!await monitorSession(db,ds.id,driveRosterBounds()))return rosterUnavailable();
    const t=now(),exp=t+SESSION_TTL;
    await db.prepare('UPDATE drive_access_sessions SET expires=? WHERE id=? AND expires>? AND expires<?').bind(exp,ds.id,t,exp-86400).run();
-   const renewed=await driveSession(req,db,true);if(!renewed)return denied();if(!await driveRosterFresh(db))return rosterUnavailable();await noteSession(db,req,'drive',renewed.id);return json({ok:true,expires:renewed.expires,access:'drive'});
+   const renewed=await driveSession(req,db,true);if(!renewed)return denied();if(!await monitorSession(db,renewed.id,driveRosterBounds()))return rosterUnavailable();await noteSession(db,req,'drive',renewed.id);return json({ok:true,expires:renewed.expires,access:'drive'});
   }
   // Renew authenticated devices at most once per day. Never revive an expired or revoked token.
   const t=now(),exp=t+SESSION_TTL;
@@ -732,12 +732,12 @@ async function driveMonitorRead(db,id){
  return infrastructureResponse({payload:row.cfPayload,updated:row.cfUpdated},{payload:row.cuPayload,updated:row.cuUpdated},actor.role==='full'?{payload:row.ciPayload,updated:row.ciUpdated}:null,providerObservations,driveProviderObservations)
 }
 const monitorRevision=async p=>hash(JSON.stringify([p.profile,p.email,p.created,p.verifier,p.mode,p.updated??null]));
-const monitorRegistrationSql="SELECT p.id AS profile,p.label,k.email,k.created,k.verifier,COALESCE(m.mode,'none') AS mode,m.updated FROM drive_profiles p JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) LEFT JOIN monitor_permissions m ON m.profile=p.id AND m.email=k.email WHERE p.active=1 AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1";
+const monitorRegistrationSql="SELECT p.id AS profile,p.label,k.email,k.created,k.verifier,COALESCE(m.mode,'none') AS mode,m.updated FROM drive_profiles p JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) LEFT JOIN monitor_permissions m ON m.profile=p.id AND m.email=k.email WHERE p.active=1 AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 AND "+driveIdentityFresh('k');
 async function monitorPermissionsApi(req,db,actor){
  if(!await technicalAllowed(db,actor,driveRosterBounds(),req.method!=='GET'))return denied(403);
  if(req.method==='GET'){
-  const rows=(await db.prepare("WITH roster AS (SELECT 1 FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)) SELECT a.* FROM roster LEFT JOIN ("+monitorRegistrationSql+") a ON 1=1 ORDER BY a.profile LIMIT 51").bind(...driveRosterBounds()).all()).results;
-  if(!rows.length)return rosterUnavailable();
+  const rows=(await db.prepare(monitorRegistrationSql+" ORDER BY p.id LIMIT 51").bind(...driveRosterBounds()).all()).results;
+  if(!rows.length&&!await driveRosterFresh(db))return rosterUnavailable();
   if(rows.length>50)return json({error:'Monitor account list unavailable'},503);
   const permissions=await Promise.all(rows.filter(p=>p.profile).map(async p=>({profile:p.profile,label:technicalLabel(p.label),mode:MONITOR_MODES.has(p.mode)?p.mode:'none',revision:await monitorRevision(p),updated:p.updated||null})));
   if(!await technicalAllowed(db,actor,driveRosterBounds()))return denied(403);
@@ -747,10 +747,9 @@ async function monitorPermissionsApi(req,db,actor){
  if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length')||0)>1024)return denied(400);
  const text=await req.text();if(text.length>1024)return denied(400);let b;try{b=JSON.parse(text)}catch{return denied(400)}
  if(!b||Object.keys(b).length!==4||b.confirmed!==true||typeof b.profile!=='string'||!(/^googledrive_[A-Za-z0-9_-]{1,128}$/).test(b.profile)||!MONITOR_MODES.has(b.mode)||typeof b.revision!=='string'||!(/^[a-f0-9]{64}$/).test(b.revision))return denied(400);
- if(!await driveRosterFresh(db))return rosterUnavailable();
- const p=await db.prepare(monitorRegistrationSql+' AND p.id=?').bind(b.profile).first();
+ const p=await db.prepare(monitorRegistrationSql+' AND p.id=?').bind(...driveRosterBounds(),b.profile).first();
  if(!p||!compare(await monitorRevision(p),b.revision))return json({error:'Registration changed. Reload monitor permissions.'},409);
- const result=await db.prepare("INSERT INTO monitor_permissions(profile,email,mode,updated) SELECT p.id,k.email,?,? FROM drive_profiles p JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) WHERE p.active=1 AND p.id=? AND k.email=? AND k.created=? AND k.verifier=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 AND "+technicalGuard(actor,true)+" AND EXISTS(SELECT 1 FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)) AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM monitor_permissions WHERE profile=p.id)) OR EXISTS(SELECT 1 FROM monitor_permissions WHERE profile=p.id AND email=k.email AND mode=? AND updated=?)) ON CONFLICT(profile) DO UPDATE SET email=excluded.email,mode=excluded.mode,updated=excluded.updated").bind(b.mode,iso(),p.profile,p.email,p.created,p.verifier,...technicalBindings(actor,driveRosterBounds()),...driveRosterBounds(),p.updated??null,p.mode,p.updated??null).run();
+ const result=await db.prepare("INSERT INTO monitor_permissions(profile,email,mode,updated) SELECT p.id,k.email,?,? FROM drive_profiles p JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) WHERE p.active=1 AND p.id=? AND k.email=? AND k.created=? AND k.verifier=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1 AND "+technicalGuard(actor,true)+" AND "+driveIdentityFresh('k')+" AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM monitor_permissions WHERE profile=p.id)) OR EXISTS(SELECT 1 FROM monitor_permissions WHERE profile=p.id AND email=k.email AND mode=? AND updated=?)) ON CONFLICT(profile) DO UPDATE SET email=excluded.email,mode=excluded.mode,updated=excluded.updated").bind(b.mode,iso(),p.profile,p.email,p.created,p.verifier,...technicalBindings(actor,driveRosterBounds()),...driveRosterBounds(),p.updated??null,p.mode,p.updated??null).run();
  if(!result.meta?.changes){if(!await technicalAllowed(db,actor,driveRosterBounds(),true))return denied(actor.scope==='owner'?401:403);return await driveRosterFresh(db)?json({error:'Registration or permission changed. Reload monitor permissions.'},409):rosterUnavailable()}
  return json({ok:true,profile:p.profile,mode:b.mode})
 }

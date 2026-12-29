@@ -2,7 +2,7 @@
 
 Created by **Subhajit Maji**. A Python 3.10+ SDK and interactive terminal
 interface for the existing Workflow website. The package never grants access
-itself; account approval and access levels are evaluated on the server.
+itself; account registration and current access levels are evaluated on the server.
 
 ## Install
 
@@ -57,7 +57,7 @@ pidailey audio help
 pidailey account help
 ```
 
-Protected operations require an authenticated, approved account. Help is local and does not start a run or dispatch an agent. Flat commands remain compatible with existing scripts.
+Protected operations require authenticated current account access. Help is local and does not start a run or dispatch an agent. Flat commands remain compatible with existing scripts.
 
 ## Generic pipeline domains
 
@@ -94,13 +94,12 @@ python -m pidailey_workflow login
 On first sign-in, drag the registered `auth.subhajitkey` file onto the
 terminal prompt (or enter its path). The file name and token format are checked
 locally; the server verifies the token and sends a six-digit code to its
-registered address. Enter the code to complete authentication. Approval by the
-registered Workflow owner remains required for protected operations. Use a private
+registered address. Enter the code to complete authentication. A newly registered exact connected Drive account gets Full access automatically after private key provisioning and verification; existing owner-set roles or revocations remain authoritative. No routine acceptance is needed. Use a private
 terminal; codes are visible by default. Set `PIDAILEY_HIDE_CODE=1` to hide them
 on compatible terminals. Authentication shows animated status, and redirected
 file-path/code input is supported without animation. Unrecognized tokens
 return `INVALID_CREDENTIALS` without identifying an account. The SDK never saves
-the token, proof or code. After approved sign-in it
+the token, proof or code. After verified sign-in it
 can remember only the current HTTPS session in Windows Credential Locker,
 macOS Keychain, the native Apple Keychain in compatible iOS/iPadOS Python hosts,
 or a supported Linux Secret Service. Every new command rechecks
@@ -131,8 +130,8 @@ already have reached the server; wait for email before retrying.
 - `video draft FORMAT`: create/refresh your separate unassigned current Short v7, Video v8 (explicit `--route topic|reference`) or Clip v9 draft (Full; confirm).
 - `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
 - `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
-- `account users [pending|all] [CURSOR]`: one page of account status (Workflow owner; default pending).
-- `account approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Workflow owner; confirm).
+- `account users [all] [CURSOR]`: one page of account status (Workflow owner; default all).
+- `account restore ID REV ROLE`: restore a previously revoked portal user with the chosen role (Workflow owner; confirm).
 - `account set-user-access ID REV ROLE`: change an approved portal user's role (Workflow owner; confirm).
 - `account revoke-user ID REV`: revoke one portal account and its sessions (Workflow owner; confirm).
 - `logout`: revoke the current server session and clear the saved credential.
@@ -195,12 +194,11 @@ against a live plan still use `assign ... --source-review REVIEW`, not
 `assign-live`. Neither operation starts an AI model, purchases API credits,
 or substitutes a different agent.
 
-The verified Workflow owner can use `users pending`, or `users all` and the
+The verified Workflow owner can use `users` (all), or `users all` and the
 returned `next` cursor for another page. Copy the intended account ID and its
 current revision from the listing. The roles are `full`, `read_only`, `none`.
-For example, use `approve-user ACCOUNT_ID REVISION read_only` after reviewing
-the target. Each approval, permission change or revocation asks for explicit
-`CONFIRM`; no role is auto-granted. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
+For example, use `restore ACCOUNT_ID REVISION read_only` only after reviewing a revoked target. Each restoration, permission change or revocation asks for explicit
+`CONFIRM`. New accounts onboard automatically; awaiting-key rows have no active session until verification. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
 These operations affect only the Workflow portal account system.
 
 ## Python API
@@ -240,7 +238,7 @@ authoritative and independently validates roles, revision and account scope.
 For `assign_live_agent`, copy both review fields directly from the reviewed
 `assignment_plan(run)`; never guess or regenerate them.
 
-Auth token verification alone does not approve access. All operations use the approved portal,
+Auth token and email verification grant the current registered role; owner overrides and revocations remain enforceable. All operations use the approved portal,
 not the private Console. The SDK sends a descriptive versioned User-Agent,
 never pretending to be a browser or weakening protections. Assigned or
 claimed step status is recorded workflow state, not live model telemetry.

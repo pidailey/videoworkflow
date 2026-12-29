@@ -14,7 +14,7 @@ const sha=x=>createHash('sha256').update(x).digest('hex'),md5=x=>createHash('md5
 function binding(db){return {prepare(sql){const make=(params=[])=>({bind(...a){return make(a)},first:async()=>db.prepare(sql).get(...params)??null,all:async()=>({results:db.prepare(sql).all(...params)}),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...params).changes)}}),_run:()=>({meta:{changes:Number(db.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){db.exec('BEGIN');try{const out=stmts.map(s=>s._run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}}
 async function fixture(verifyOwner=false){
  const p=new DatabaseSync(':memory:'),c=new DatabaseSync(':memory:');
- for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql'])p.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql'])p.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())c.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));
  const pdb=binding(p),cdb=binding(c),t=Math.floor(Date.now()/1000);
  const ownerRoot='owner-root',ownerProfile='googledrive_owner_fixture',ownerRef=sha(JSON.stringify(['workflow-run-creator-v1',ownerRoot,owner]));
@@ -60,9 +60,9 @@ async function fixture(verifyOwner=false){
  const rpc={discoverDriveIdentities:()=>discoverDriveIdentities(env,fetcher),provisionDriveEnrollment:id=>provisionDriveEnrollment(env,id,fetcher),keyMetadata:rs=>keyMetadata(env,rs,fetcher)};
  const cenv={WORKFLOW_OWNER_EMAIL:owner,DB:cdb,WORKFLOW_DB:pdb,WORKFLOW_DRIVE_PROVIDER:rpc};
  const sync=()=>syncWorkflowDriveEnrollments(cenv,Date.now());
- await sync();const enrolled=p.prepare('SELECT * FROM portal_drive_enrollments WHERE email=?').get(email);assert(enrolled);assert.equal(enrolled.status,'pending');assert.equal(roots+keys,0);
+ await syncWorkflowDriveEnrollments({...cenv,WORKFLOW_DRIVE_PROVIDER:{discoverDriveIdentities:rpc.discoverDriveIdentities}},Date.now());const enrolled=p.prepare('SELECT * FROM portal_drive_enrollments WHERE email=?').get(email);assert(enrolled);assert.equal(enrolled.status,'accepted');assert.equal(enrolled.access,'full');assert.equal(roots+keys,0);
  const origin='https://workflow.example.test',audit=await auditActor('portal',ownerId),auth={ownerEmail:owner,current:async()=>true,atomic:{sql:"EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND email=? AND access='full' AND status='approved')",params:[ownerId,owner]},audit,selfId:ownerId};
- const approve=(access='none')=>portalUserAdmin(new Request(origin+'/api/users',{method:'POST',headers:{origin}}),pdb,auth,{action:'approve',id:enrolled.id,revision:1,confirmed:true,access});
+ const approve=(access='none')=>access==='full'?Promise.resolve(new Response(null,{status:200})):portalUserAdmin(new Request(origin+'/api/users',{method:'POST',headers:{origin}}),pdb,auth,{action:'access',id:enrolled.id,revision:enrolled.revision,confirmed:true,access});
  const release=()=>p.exec('UPDATE portal_drive_provisioning SET lease_until=0');
  return {p,c,env,cenv,files,sync,approve,release,enrolled,auth,pdb,cdb,origin,writes:()=>[roots,keys],raw:()=>rawToken,loseRoot:()=>{rootLost=true},restoreRoot:()=>{rootLost=false},loseKey:()=>{keyLost=true},restoreKey:()=>{keyLost=false},skipKey:()=>{skipKeyCreation=true},revokeDuring:()=>{revokeOnCreate=true},badAcl:()=>{badAcl=true},close:()=>{p.close();c.close()}};
 }
@@ -116,10 +116,10 @@ async function verify(f){
  assert.equal(await pruneVerifiedEnrollmentJournals(f.cenv),1);assert.equal(f.p.prepare('SELECT COUNT(*) n FROM portal_drive_provisioning').get().n,0);f.close();
 }
 for(const role of ['read_only','full']){
- const f=await fixture(true);assert.equal((await f.approve(role)).status,200);await f.sync();
+ const f=await fixture(role!=='full');assert.equal((await f.approve(role)).status,200);await f.sync();
  const k=f.c.prepare('SELECT * FROM drive_access_keys WHERE email=?').get(email),b={profile,email,keyCreated:k.created};
  assert.equal(f.c.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(profile).mode,role);
- assert.equal(f.c.prepare('SELECT outcome FROM workflow_owner_role_installations').get().outcome,'applied');assert.equal(f.c.prepare('SELECT COUNT(*) n FROM workflow_owner_role_confirmations').get().n,1);
+ assert.equal(f.c.prepare('SELECT outcome FROM workflow_owner_role_installations').get().outcome,'applied');assert.equal(f.c.prepare('SELECT authorization_source FROM workflow_owner_role_installations').get().authorization_source,role==='full'?'provider_connection':'manual_owner');assert.equal(f.c.prepare('SELECT COUNT(*) n FROM workflow_owner_role_confirmations').get().n,1);
  const raw=f.raw(),proof=Buffer.from(sha('Pidailey Drive token v2:'+sha('Pidailey Drive key v1:'+email)+'\0'+raw),'hex').toString('base64url');
  const shared={resolveWorkflowKey:checks=>resolveWorkflowKey(f.cenv,checks),verifyWorkflowKey:(v,p)=>verifyWorkflowKey(f.cenv,v,p),workflowKeyGrant:v=>workflowKeyGrant(f.cenv,v),workflowKeyRebind:(v,old,ref)=>workflowKeyRebind(f.cenv,v,old,ref)};
  const penv={...f.env,WORKFLOW_ORIGIN:f.origin,WORKFLOW_AUTH_SECRET:'ab'.repeat(32),WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'gmail-fixture-key',WORKFLOW_COMPOSIO_USER_ID:'gmail-fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'gmail-fixture-connection',CONSOLE_SHARED:shared};
@@ -150,9 +150,9 @@ for(const role of ['read_only','full']){
  f.c.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(profile,email,'none',new Date(t-60000).toISOString());
  f.c.prepare('INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,0)').run(profile,email,rootId,keyCreated,t);
  const member='B'.repeat(22),oref=sha(JSON.stringify(['workflow-run-creator-v1',rootId,email]));
- f.p.prepare("INSERT INTO portal_key_accounts VALUES(?,?,?,?,'pending','none',1,?,?)").run(member,email,profile,oref,Math.floor(t/1000),Math.floor(t/1000));
+ f.p.prepare("INSERT INTO portal_key_accounts VALUES(?,?,?,?,'revoked','none',1,?,?)").run(member,email,profile,oref,Math.floor(t/1000),Math.floor(t/1000));
  f.p.prepare("UPDATE portal_drive_enrollments SET status='registered' WHERE email=?").run(email);
- const roster={identities:[{email,profile}]};assert.equal(await reconcileWorkflowOwnerRoles(f.cenv,roster),0,'no approval, no grant');
+ const roster={authConfig:config,identities:[{email,profile}]};assert.equal(await reconcileWorkflowOwnerRoles(f.cenv,roster),0,'prior pending account must not grant without its exact verified connection migration');
  const response=await portalUserAdmin(new Request(f.origin+'/api/users',{method:'POST',headers:{origin:f.origin}}),f.pdb,f.auth,{action:'approve',id:member,revision:1,confirmed:true,access:'read_only'});assert.equal(response.status,200);
  assert.equal(await reconcileWorkflowOwnerRoles(f.cenv,roster),1);assert.equal(f.c.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(profile).mode,'read_only');f.close();
 }
@@ -168,5 +168,5 @@ for(const role of ['read_only','full']){
  assert.equal(f.c.prepare('SELECT COUNT(*) n FROM workflow_owner_role_reverts').get().n,1);
  assert.equal(f.c.prepare('SELECT COUNT(*) n FROM workflow_owner_role_confirmations').get().n,0);f.close();
 }
-console.log('PASS: exact verified journal cleanup, explicit sole-owner Full/read-only role effective after Key+OTP, no replay/implicit elevation, existing non-None preserved, previous registered None only explicit grant.');
-console.log('PASS: accepted-only native V2 setup, exact Auth Config/owner-private root+key, verifier-only intent before writes, lost root/key response recovery without duplicates, ambiguous absent key blocked, revoke race and ACL failure deny, exact registry and no auto Full.');
+console.log('PASS: exact verified journal cleanup, automatic Full and explicit owner read-only after Key+OTP, no replay, existing roles preserved, revoked-only restoration.');
+console.log('PASS: authorized native V2 setup, exact Auth Config/owner-private root+key, verifier-only intent before writes, lost root/key response recovery without duplicates, ambiguous absent key blocked, revoke race and ACL failure deny, exact registry and explicit None override.');

@@ -386,6 +386,22 @@ class AccountToolsTests(unittest.TestCase):
         client.list_users("all", after=NEXT)
         self.assertEqual(opener.calls[1][0].full_url, DEFAULT_ORIGIN + "/api/users?status=all&after=" + NEXT)
 
+    def test_default_account_view_and_revoked_restore_wire_compatibility(self):
+        c,o=self.client(Response(OWNER),Response({"accounts":[],"next":None,"pendingCount":0}))
+        c.list_users()
+        self.assertTrue(o.calls[-1][0].full_url.endswith("/api/users?status=all"))
+        c,o=self.client(Response(OWNER),Response({"ok":True,"status":"approved","access":"read_only",
+                                                 "revision":3,"awaiting_key":True}))
+        restored=c.update_user(ACCOUNT,revision=2,action="restore",access="read_only",confirmed=True)
+        self.assertTrue(restored["awaiting_key"])
+        self.assertEqual(json.loads(o.calls[-1][0].data)["action"],"approve")
+        # A pending/active account is not a restore target. Server conflict/denial
+        # stays authoritative and never triggers another acceptance call.
+        c,o=self.client(Response(OWNER),failure(409))
+        with self.assertRaises(HTTPStatusError):
+            c.update_user(ACCOUNT,revision=2,action="restore",access="full",confirmed=True)
+        self.assertEqual(len(o.calls),2)
+
     def test_explicit_owner_approval_access_revoke_and_exact_revision(self):
         for action, access, status in (("approve", "full", "approved"), ("access", "none", "approved"),
                                        ("revoke", None, "revoked")):

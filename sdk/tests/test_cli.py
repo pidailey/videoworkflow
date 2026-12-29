@@ -56,7 +56,7 @@ class CLITests(unittest.TestCase):
         for flat in ("assign-live RUN","pipeline-create","approve-user ACCOUNT_ID","list-runs","status example-run"):
             self.assertNotIn(flat,out)
         self.assertIn("pidailey login | readiness | logout | account | help",out)
-        self.assertIn("owner approval", out)
+        self.assertIn("registered auth token", out)
         self.assertNotRegex(out, r"\bv[1-6]\b|legacy|draft-v")
         factory.assert_not_called()
         prompt.assert_not_called()
@@ -69,7 +69,7 @@ class CLITests(unittest.TestCase):
                 client.workspace.return_value = PENDING
                 rc, out, err, _, prompt = self.invoke(command, client, [EMAIL], [TOKEN, OTP])
                 self.assertEqual(rc, 1)
-                self.assertIn("Account approval is pending", err)
+                self.assertIn("Account is not active", err)
                 self.assertNotIn("AUTHORIZED", out)
                 self.assertNotIn('"runs"', out)
                 self.assertEqual(prompt.call_count, 2)
@@ -84,7 +84,7 @@ class CLITests(unittest.TestCase):
             ["login"], client, [EMAIL, "list-runs"], [TOKEN, OTP]
         )
         self.assertEqual(rc, 1)
-        self.assertIn("Account approval is pending", err)
+        self.assertIn("Account is not active", err)
         self.assertEqual(prompt.call_count, 3)
         self.assertEqual(client.workspace.call_count, 2)
         client.logout.assert_called_once_with()
@@ -165,7 +165,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual([r.full_url for r, _ in opener.calls], [DEFAULT_ORIGIN + p for p in
                          ("/api/auth/key/resolve", "/api/auth/key/start", "/api/auth/key/verify", "/api/workspace",
                           "/api/workspace", "/api/resources", "/api/workspace", "/api/assignment-plan?run=demo",
-                          "/api/workspace", "/api/users?status=pending", "/api/auth/logout")])
+                          "/api/workspace", "/api/users?status=all", "/api/auth/logout")])
 
     def test_live_assignment_cli_confirmation_and_explicit_clear(self):
         for text, selected in (("ChatGPT", "ChatGPT"), ("Muse/Subhajit", "Muse"), ("Muse", "Muse"), ("Unassigned", None)):
@@ -419,7 +419,7 @@ class CLITests(unittest.TestCase):
             (["draft", "short"], "create_assignment_draft"),
             (["assign", "draft-current-short-v7", "01-reference", "ChatGPT", "0", "0"], "assign_agent"),
             (["assign-live", "demo", "01-reference", "ChatGPT", "4", "b"*64], "assign_live_agent"),
-            (["approve-user", account, "2", "full"], "update_user"),
+            (["account", "restore", account, "2", "full"], "update_user"),
             (["set-user-access", account, "2", "read_only"], "update_user"),
             (["revoke-user", account, "2"], "update_user"),
         ):
@@ -440,7 +440,7 @@ class CLITests(unittest.TestCase):
 
     def test_full_nonowner_never_prompts_for_account_admin_mutation(self):
         for state in (FULL,dict(FULL,can_admin_users=False)):
-            for args in (["account","users"],["account","approve-user","A"*22,"2","full"],
+            for args in (["account","users"],["account","restore","A"*22,"2","full"],["account","approve-user","A"*22,"2","full"],
                          ["account","set-user-access","A"*22,"2","none"],["account","revoke-user","A"*22,"2"]):
                 client=Mock()
                 client.begin_login.return_value=AUTH_CHALLENGE

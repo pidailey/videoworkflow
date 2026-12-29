@@ -65,8 +65,8 @@ for _view in sorted(VIEWS):
 ACCOUNT = {
     "workspace": ("workspace", "", "Show approved workspace and Video run summaries"),
     "resources": ("resources", "", "Show shared safe resource usage (Full)"),
-    "users": ("users", "[pending|all] [CURSOR]", "List portal accounts (Workflow owner)"),
-    "approve-user": ("approve-user", "ACCOUNT_ID REVISION ROLE", "Approve account (Workflow owner; confirmed)"),
+    "users": ("users", "[all] [CURSOR]", "List portal accounts (Workflow owner)"),
+    "restore": ("restore-user", "ACCOUNT_ID REVISION ROLE", "Restore revoked account (Workflow owner; confirmed)"),
     "set-user-access": ("set-user-access", "ACCOUNT_ID REVISION ROLE", "Change account access (Workflow owner; confirmed)"),
     "revoke-user": ("revoke-user", "ACCOUNT_ID REVISION", "Revoke account and its sessions (Workflow owner; confirmed)"),
 }
@@ -101,7 +101,7 @@ def top_help():
             "\n".join(f"  {id:<24} {label}" for id,label in MODULES.items()) +
             "\n\nUse pidailey MODULE or pidailey MODULE help for its commands.\n"
             "General: pidailey login | readiness | logout | account | help\n"
-            "Operational commands require successful sign-in and owner approval.\n"
+            "Operational commands require a registered auth token, email verification and current access.\n"
             "Help is local; it does not access runs or dispatch agents.\n"
             "Tip: run pidailey in a terminal for the guided menu, or pidailey version to see the installed version.\n"
             "Examples:\n  pidailey video\n  pidailey education help\n  pidailey audio\n")
@@ -115,8 +115,10 @@ def module_help(module):
             args += " [--definition-json JSON]"
         syntax="pidailey "+module+" "+name+(" "+args if args else "")
         out.append(f"  {syntax}")
-    out.extend(("","Sign-in and owner approval are required for operations.",
+    out.extend(("","A registered auth token, email verification and current access are required for operations.",
                 "Workflow changes require Full access, explicit confirmation and reviewed revisions. Account administration is sole-owner only. Create/delete require verified account; delete is creator-only. No automatic dispatch."))
+    if module=="account":
+        out.append("Registered accounts onboard automatically. Restore is only for revoked accounts.")
     return "\n".join(out)
 
 def route(parts):
@@ -128,6 +130,8 @@ def route(parts):
     if not rest or rest in (["help"],["-h"],["--help"]):
         return "help",module_help(module)
     name=rest[0]
+    if module=="account" and name=="approve-user":
+        name="restore"  # Private compatibility alias; backend restricts restoration to revoked accounts.
     table=VIDEO if module=="video" else ACCOUNT if module=="account" else UNIVERSAL
     if name not in table:
         return "error",f"Unknown {module} command. Use pidailey {module} help."

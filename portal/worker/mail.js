@@ -30,7 +30,7 @@ function verificationHtml(code){
 <p aria-label="Your Pidailey Workflow ${action} code is: ${code}" style="margin:0;color:#ffdf42;font-family:Consolas,'Courier New',monospace;font-size:34px;font-weight:bold;letter-spacing:6px;line-height:1.35;white-space:nowrap">${code}</p>
 <p style="margin:11px 0 0;color:#b8b8b8;font-size:12px;line-height:1.5">Expires in 10 minutes</p>
 </td></tr></table>
-<p style="margin:22px 0 0;color:#d1d1d1;font-size:14px;line-height:1.65">If you did not request this code, ignore this email. Do not share the code. Account access requires owner approval.</p>
+<p style="margin:22px 0 0;color:#d1d1d1;font-size:14px;line-height:1.65">If you did not request this code, ignore this email. Do not share the code. Account access requires a verified connected Drive key and verification code.</p>
 </td></tr>
 <tr><td bgcolor="#000000" style="padding:16px 24px;border-top:1px solid #383838;color:#a5a5a5;font-size:12px;line-height:1.6">Pidailey Workflow &middot; Account-specific security notification</td></tr>
 </table></td></tr></table>

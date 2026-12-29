@@ -82,12 +82,12 @@ Console master-key/Drive authentication is unchanged; Workflow uses the exact re
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,
 not a separate role. Registered Drive accounts keep their explicit grants.
-New/missing grants are None. Only the sole verified Workflow owner, authenticated to the exact registered identity with current Full access, can review enrollment, accept/reject other accounts or administer Workflow user grants. Full alone does not grant that authority, and credentials unlinked to that identity cannot authorize it.
+Legacy Console roles remain their explicit grants; do not infer a changed roster or migrate them from unrelated connectors. An intentional verified private connection in the exact dedicated Auth Config starts automatic Workflow setup. New accounts default Full after successful private-key and inbox-code verification; only the sole verified Workflow owner with current Full access may change, revoke or restore account access. Existing owner restrictions/revocations persist. Full alone and credentials unlinked to that owner do not authorize account administration.
 
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
   provider refresh, recovery, checkpoint export, notifications and session
-  management. Current Drive role grants remain explicit; no retired credential or signup grant migration. Workflow enrollment acceptance and user-grant management are sole-owner-only, not general Full controls. The separate human-only create/delete controls require a linked Full Drive identity, and Delete requires the exact verified creator ID. Master access or another creator's Full role alone is insufficient. Existing workflow revision, provider quota, review and
+  management. Current Drive role grants remain explicit; no retired credential or signup grant migration. Workflow setup is automatic for verified dedicated connections. Role management, revocation and restoration are sole-owner-only, not general Full controls. The separate human-only create/delete controls require a linked Full Drive identity, and Delete requires the exact verified creator ID. Master access or another creator's Full role alone is insufficient. Existing workflow revision, provider quota, review and
   confirmation gates still apply; no service/MCP or raw credentials.
 - **Read-only**: all safe section views, existing workflow summary and own
   Drive inventory. No mutation or refresh. Numeric provider/Drive storage
@@ -104,8 +104,8 @@ New/missing grants are None. Only the sole verified Workflow owner, authenticate
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
-| GET /api/workflow-portal/users | Sole verified Workflow owner only; pending enrollment and registered key accounts | No | No |
-| POST /api/workflow-portal/users | Sole verified Workflow owner only; audited accept/reject and grant changes, exact revision and fresh confirmation | No | No |
+| GET /api/workflow-portal/users | Sole verified Workflow owner only; eligible/setup-pending and registered key accounts | No | No |
+| POST /api/workflow-portal/users | Sole verified Workflow owner only; audited role changes, revocation/restoration, exact revision and fresh confirmation | No | No |
 | GET /api/run-lifecycle | Verified current creator/ownership and readback | Authorized read only | No |
 | POST /api/run-lifecycle | Human confirmed create; exact linked Full creator for delete | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
@@ -121,7 +121,7 @@ New/missing grants are None. Only the sole verified Workflow owner, authenticate
 
 All roles require the exact active registered identity and current key
 generation, valid session, unique active email and authoritative roster
-fresh within 70 minutes. Workflow additionally checks dedicated Config membership. A newly discovered connection is not a sign-in, account grant or provisioning authorization. Full does not impersonate the master credential:
+fresh within 70 minutes. Workflow additionally checks dedicated Config membership. A newly discovered exact dedicated connection authorizes setup, not a signed-in session or unrestricted external actions. Full does not impersonate the master credential:
 each request retains its actual actor. Downgrades, disconnection, identity
 reassociation, expired sessions and key replacement invalidate stale actions.
 Same-identity ordinary key rotation retains role; a new identity defaults
@@ -297,7 +297,7 @@ connection is authorized.
 
 ### Confirmed Drive key lifecycle
 
-The existing Console technical key lifecycle is separate from sole-owner Workflow enrollment acceptance. In Users, an authorized verified Full actor may explicitly confirm
+The existing Console technical key lifecycle is separate from sole-owner Workflow account administration. In Users, an authorized verified Full actor may explicitly confirm
 **Revoke Key** for one verified active Drive account. The canonical
 cookie-authenticated technical API
 atomically removes that exact registration and its sessions, records a durable

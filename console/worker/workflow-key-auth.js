@@ -12,7 +12,7 @@ const roles={none:0,read_only:1,full:2};
 const LEGACY='pbkdf2-sha256-600000-v1',V2='sha256-token-v2';
 const scheme=x=>x===undefined?LEGACY:[LEGACY,V2].includes(x)?x:null;
 const role=x=>Object.hasOwn(roles,x)?x:'none';
-const registrationFrom=" FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 LEFT JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email LEFT JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created";
+const registrationFrom=" FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email LEFT JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email LEFT JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created";
 const uniqueEmail="(SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1";
 const safe=row=>row&&validProfile(row.profile)&&validEmail(row.email)&&created(row.keyCreated)&&typeof row.folder_id==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(row.folder_id)?{profile:row.profile,email:row.email,keyCreated:row.keyCreated,access:role(row.access),scheme:scheme(row.scheme)}:null;
 const stableOwner=async row=>sha(JSON.stringify(['workflow-run-creator-v1',row.folder_id,row.email]));
@@ -26,11 +26,12 @@ async function membershipAllowed(env,row){
 }
 async function currentRegistration(env,b,includeVerifier=false){
  if(!b||!validProfile(b.profile)||!validEmail(b.email)||!created(b.keyCreated))return null;
- const row=await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+(includeVerifier?",k.verifier":"")+registrationFrom+" WHERE k.profile=? AND k.email=? AND k.created=? AND "+uniqueEmail).bind(b.profile,b.email,b.keyCreated).first();
+ const row=await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+(includeVerifier?",k.verifier":"")+registrationFrom+" WHERE p.active=1 AND k.profile=? AND k.email=? AND k.created=? AND "+uniqueEmail).bind(b.profile,b.email,b.keyCreated).first();
  return row&&safe(row)&&await membershipAllowed(env,row)?row:null;
 }
 async function registrationRows(env){
- const rows=(await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,k.key_file_id,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+registrationFrom+" WHERE "+uniqueEmail+" ORDER BY k.profile LIMIT 13").all()).results;
+ const eligible=usesMembership(env)?"(SELECT COUNT(*) FROM drive_access_keys q WHERE q.email=k.email)=1 AND NOT EXISTS(SELECT 1 FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email AND q.id!=k.profile)":"p.active=1 AND "+uniqueEmail;
+ const rows=(await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,k.key_file_id,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+registrationFrom+" WHERE "+eligible+" ORDER BY k.profile LIMIT 13").all()).results;
  if(!Array.isArray(rows)||rows.length>12||rows.some(r=>!safe(r)))throw Error('Unverified registered Drive roster');
  return rows;
 }
@@ -40,7 +41,16 @@ async function recordMembership(env,rows,metadata,observedAt){
  const matched=new Set(metadata.map(r=>r.profile));
  // Recheck identical registration in the write itself. A stale/overlapping
  // observation cannot overwrite newer membership or authorize a rotation.
- await env.DB.batch(rows.map(r=>env.DB.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) SELECT ?,?,?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.profile=? AND k.email=? AND k.folder_id=? AND k.created=?) ON CONFLICT(profile) DO UPDATE SET email=excluded.email,folder_id=excluded.folder_id,key_created=excluded.key_created,observed_at=excluded.observed_at,connected=excluded.connected WHERE workflow_drive_membership.observed_at<=excluded.observed_at").bind(r.profile,r.email,r.folder_id,r.keyCreated,observedAt,matched.has(r.profile)?1:0,r.profile,r.email,r.folder_id,r.keyCreated)));
+ const statements=[];
+ for(const r of rows){
+  const connected=matched.has(r.profile)?1:0;
+  statements.push(env.DB.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email WHERE k.profile=? AND k.email=? AND k.folder_id=? AND k.created=? AND NOT EXISTS(SELECT 1 FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email AND q.id!=k.profile)) ON CONFLICT(profile) DO UPDATE SET email=excluded.email,folder_id=excluded.folder_id,key_created=excluded.key_created,observed_at=excluded.observed_at,connected=excluded.connected,managed=CASE WHEN excluded.connected=1 THEN 1 ELSE workflow_drive_membership.managed END WHERE workflow_drive_membership.observed_at<=excluded.observed_at").bind(r.profile,r.email,r.folder_id,r.keyCreated,observedAt,connected,connected,r.profile,r.email,r.folder_id,r.keyCreated));
+  // An old For You roster is no longer the authority for this identity.
+  // Restore only after exact private registered root+key metadata has been
+  // observed and the same generation is still current in this transaction.
+  if(connected)statements.push(env.DB.prepare("UPDATE drive_profiles SET active=1 WHERE id=? AND lower(email)=? AND EXISTS(SELECT 1 FROM workflow_drive_membership d JOIN drive_access_keys k ON k.profile=d.profile AND k.email=d.email AND k.folder_id=d.folder_id AND k.created=d.key_created WHERE d.profile=drive_profiles.id AND d.email=? AND d.folder_id=? AND d.key_created=? AND d.connected=1 AND d.managed=1 AND d.observed_at=?) AND NOT EXISTS(SELECT 1 FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=lower(drive_profiles.email) AND q.id!=drive_profiles.id)").bind(r.profile,r.email,r.email,r.folder_id,r.keyCreated,observedAt));
+ }
+ await env.DB.batch(statements);
 }
 export async function refreshWorkflowKeyMembership(env,readMetadata=readWorkflowKeyMetadata){
  if(!env.DB||!usesMembership(env))return {status:'disabled'};

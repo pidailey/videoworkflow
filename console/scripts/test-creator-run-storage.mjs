@@ -111,3 +111,18 @@ test('new provider alias maps transport only; registered creator, role and rotat
  assert.equal((await creatorRunStorageTest(f.env,{...scope,key_created:'rotated'},true,dep)).trashed,true);
  assert.equal(f.calls.filter(c=>c.slug==='GOOGLEDRIVE_TRASH_FILE').length,1);
 });
+
+test('exact dedicated membership permits creator storage without any old For You roster; disconnect denies',async()=>{
+ const f=await fixture();f.env.WORKFLOW_DRIVE_PROVIDER={};
+ f.raw.prepare("DELETE FROM workspace WHERE id='drive_roster'").run();
+ f.raw.prepare("INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,1)").run(profile,email,root,scope.key_created,Date.now());
+ assert.equal((await creatorRunStorageTest(f.env,scope,false,f.dep)).ready,true);
+ f.raw.prepare("UPDATE workflow_drive_membership SET connected=0 WHERE profile=?").run(profile);
+ const before=f.calls.length;
+ await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));assert.equal(f.calls.length,before);
+ f.raw.prepare("INSERT INTO workspace VALUES('drive_roster','{}',?)").run(new Date().toISOString());
+ await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));assert.equal(f.calls.length,before);
+ f.raw.prepare("UPDATE workflow_drive_membership SET connected=1,observed_at=? WHERE profile=?").run(Date.now(),profile);
+ f.portal.prepare('INSERT INTO run_ownership_deletions VALUES(?,?,?,?,?)').run(scope.pipeline,scope.run,scope.creation_instance,scope.creator_id,scope.source_head);
+ assert.equal((await creatorRunStorageTest(f.env,scope,true,f.dep)).trashed,true);
+});

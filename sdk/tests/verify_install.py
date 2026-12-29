@@ -25,7 +25,7 @@ for cmd in ([str(bin_dir/"pidailey")],[str(bin_dir/"pidailey-workflow")],[sys.ex
     assert subprocess.check_output(cmd,text=True,timeout=20)==expected
 cli=str(bin_dir/"pidailey")
 help_text=subprocess.check_output([cli,"help"],text=True,timeout=20)
-assert all(c in help_text for c in ("Available modules","login","video","education","audio","owner approval"))
+assert all(c in help_text for c in ("Available modules","login","video","education","audio","registered auth token"))
 assert "pipeline-create" not in help_text
 for module, command in (("video","assignments"),("education","create"),("audio","report"),("account","resources")):
     scoped=subprocess.check_output([cli,module],text=True,timeout=20)

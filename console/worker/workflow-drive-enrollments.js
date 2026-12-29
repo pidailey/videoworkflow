@@ -1,7 +1,8 @@
-// Native pending-user discovery: exact dedicated Auth Config, verified private
-// provider identities only. No keys, folders, grants, or legacy profile changes.
+// Native automatic enrollment: exact dedicated Auth Config and verified
+// private identities only. Connection audit is distinct from owner decisions.
 import {workflowOwnerEmail} from './portal-user-admin.js';
 import {reconcileWorkflowOwnerRoles} from './workflow-owner-role-install.js';
+import {workflowKeyGrant} from './workflow-key-auth.js';
 const profile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(x);
 const email=x=>typeof x==='string'&&x===x.toLowerCase()&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
 const config=x=>typeof x==='string'&&/^ac_[A-Za-z0-9_-]{1,180}$/.test(x);
@@ -17,19 +18,29 @@ export async function syncWorkflowDriveEnrollments(env,time=Date.now()){
  const db=env.WORKFLOW_DB,stmts=[];
  for(const x of r.identities){
   if(x.email===owner)continue; // sole owner is verified by existing root/key+OTP.
-  // No logical account/grant is moved by discovery. A project/alias conflict
-  // cannot inherit acceptance; an exact same verified identity may reconnect
-  // within the same config and retain its existing pending review.
-  stmts.push(db.prepare("INSERT INTO portal_drive_enrollments(id,email,provider_profile,auth_config_id,status,access,revision,created,updated,last_seen) SELECT ?,?,?,?,'pending','none',1,?,?,? WHERE NOT EXISTS(SELECT 1 FROM portal_key_accounts WHERE email=?) AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments WHERE provider_profile=? AND email!=?) ON CONFLICT(email) DO UPDATE SET provider_profile=excluded.provider_profile,last_seen=excluded.last_seen,revision=portal_drive_enrollments.revision+CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN 1 ELSE 0 END,updated=CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN excluded.updated ELSE portal_drive_enrollments.updated END WHERE portal_drive_enrollments.auth_config_id=excluded.auth_config_id AND portal_drive_enrollments.status!='registered' AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments q WHERE q.provider_profile=excluded.provider_profile AND q.email!=excluded.email)").bind(id(),x.email,x.profile,r.authConfig,t,t,t,x.email,x.profile,x.email));
+  // Never silently migrate an existing account by address alone. An old,
+  // untouched pending Key+OTP account can adopt automatic authorization
+  // only if its exact registered root identity is still verified.
+  const account=await db.prepare("SELECT id,status,access,drive_profile,owner_ref FROM portal_key_accounts WHERE email=?").bind(x.email).first();
+  if(account){
+   if(account.status!=='pending'||account.access!=='none'||!env.DB)continue;
+   const k=await env.DB.prepare("SELECT created FROM drive_access_keys WHERE profile=? AND email=?").bind(account.drive_profile,x.email).first();
+   const grant=k&&await workflowKeyGrant(env,{profile:account.drive_profile,email:x.email,keyCreated:k.created});
+   if(!grant||grant.ownerRef!==account.owner_ref)continue;
+   if(await db.prepare("SELECT 1 AS seen FROM portal_key_access_actions WHERE target_id=?").bind(account.id).first())continue;
+  }
+  const enrollmentId=account?.id||id();
+  stmts.push(db.prepare("INSERT INTO portal_drive_enrollments(id,email,provider_profile,auth_config_id,status,access,revision,created,updated,last_seen) SELECT ?,?,?,?,'pending','none',1,?,?,? WHERE NOT EXISTS(SELECT 1 FROM portal_key_accounts WHERE email=? AND id!=?) AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments WHERE provider_profile=? AND email!=?) ON CONFLICT(email) DO UPDATE SET provider_profile=excluded.provider_profile,last_seen=excluded.last_seen,revision=portal_drive_enrollments.revision+CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN 1 ELSE 0 END,updated=CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN excluded.updated ELSE portal_drive_enrollments.updated END WHERE portal_drive_enrollments.auth_config_id=excluded.auth_config_id AND (portal_drive_enrollments.status!='registered' OR portal_drive_enrollments.id=?) AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments q WHERE q.provider_profile=excluded.provider_profile AND q.email!=excluded.email)").bind(enrollmentId,x.email,x.profile,r.authConfig,t,t,t,x.email,enrollmentId,x.profile,x.email,account?.id??null));
+  stmts.push(db.prepare("INSERT OR IGNORE INTO portal_drive_connection_authorizations(id,enrollment_id,email,provider_profile,auth_config_id,from_revision,created,account_id,account_owner_ref) SELECT ?,e.id,e.email,e.provider_profile,e.auth_config_id,e.revision,?,?,? FROM portal_drive_enrollments e WHERE e.email=? AND e.provider_profile=? AND e.auth_config_id=? AND e.access='none' AND (e.status='pending' OR (e.status='registered' AND e.id=?)) AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollment_actions WHERE target_id=e.id) AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM portal_key_accounts WHERE email=e.email)) OR EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.id=? AND a.id=e.id AND a.email=e.email AND a.owner_ref=? AND a.status='pending' AND a.access='none' AND NOT EXISTS(SELECT 1 FROM portal_key_access_actions WHERE target_id=a.id)))").bind(id(),t,account?.id??null,account?.owner_ref??null,x.email,x.profile,r.authConfig,account?.id??null,account?.id??null,account?.id??null,account?.owner_ref??null));
  }
  if(stmts.length)await db.batch(stmts);
  const provisioned=typeof env.WORKFLOW_DRIVE_PROVIDER?.provisionDriveEnrollment==='function'&&env.DB?await provisionOneAccepted(env,r,t,owner):false;
  if(env.DB)try{await reconcileWorkflowOwnerRoles(env,r)}catch{}
- return {status:'ok',checked:r.identities.length,considered:stmts.length,...(provisioned?{provisioned:1}:{})};
+ return {status:'ok',checked:r.identities.length,considered:stmts.length/2,...(provisioned?{provisioned:1}:{})};
 }
 
-// One owner-accepted, currently verified connection per sync; no role grants
-// are synthesized. A lost/ambiguous provider response is reconciled by the
+// One currently verified, authorized connection per sync. Separate role
+// reconciliation installs defaults without overriding prior access. A lost/ambiguous provider response is reconciled by the
 // Portal's private journal, not retried as another file creation.
 const fileId=x=>typeof x==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(x);
 const keyGen=x=>typeof x==='string'&&x.length<=100&&!!x;
@@ -53,7 +64,10 @@ export async function pruneVerifiedEnrollmentJournals(env){
 }
 export async function provisionOneAccepted(env,roster,t,owner){
  const db=env.WORKFLOW_DB,source=env.DB,now=Math.floor(Date.now()/1000),observedAt=Date.now();
- const accepted=await db.prepare("SELECT id,email,provider_profile,auth_config_id,revision FROM portal_drive_enrollments WHERE status='accepted' AND key_ready_at IS NULL AND last_seen>=? AND auth_config_id=? AND email!=? ORDER BY created,id LIMIT 1").bind(t-40*60,roster.authConfig,owner).first();
+ const eligible=roster.identities.filter(x=>x.email!==owner);
+ if(!eligible.length)return false;
+ const match=eligible.map(()=>"(email=? AND provider_profile=?)").join(" OR ");
+ const accepted=await db.prepare("SELECT id,email,provider_profile,auth_config_id,revision FROM portal_drive_enrollments WHERE status='accepted' AND key_ready_at IS NULL AND last_seen>=? AND auth_config_id=? AND ("+match+") ORDER BY created,id LIMIT 1").bind(t-40*60,roster.authConfig,...eligible.flatMap(x=>[x.email,x.profile])).first();
  if(!accepted||!roster.identities.some(x=>x.profile===accepted.provider_profile&&x.email===accepted.email))return false;
  const current=async()=>await db.prepare("SELECT id FROM portal_drive_enrollments WHERE id=? AND revision=? AND status='accepted' AND email=? AND provider_profile=? AND auth_config_id=? AND key_ready_at IS NULL").bind(accepted.id,accepted.revision,accepted.email,accepted.provider_profile,accepted.auth_config_id).first();
  const revoked=async()=>!!await source.prepare("SELECT 1 AS found FROM drive_key_lifecycle WHERE email=? AND status!='generated'").bind(accepted.email).first();

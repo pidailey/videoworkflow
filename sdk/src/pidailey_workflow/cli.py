@@ -20,9 +20,9 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
-_OWNER_COMMANDS = frozenset(("users", "approve-user", "set-user-access", "revoke-user"))
+                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
+_OWNER_COMMANDS = frozenset(("users", "restore-user", "set-user-access", "revoke-user"))
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
 _SIGN_OUT = 3
@@ -64,10 +64,10 @@ def _parser():
     live_assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
     live_assign.add_argument("source_review", metavar="SOURCE_REVIEW")
     users = sub.add_parser("users", help="List one page of portal accounts (Workflow owner only).")
-    users.add_argument("status", nargs="?", choices=("pending", "all"), default="pending")
+    users.add_argument("status", nargs="?", choices=("pending", "all"), default="all", metavar="all")
     users.add_argument("after", nargs="?", metavar="CURSOR")
     for name, desc in (
-        ("approve-user", "Approve a pending or revoked portal account with an explicit role"),
+        ("restore-user", "Restore a revoked portal account with an explicit role"),
         ("set-user-access", "Change an approved portal account's access"),
         ("revoke-user", "Revoke a portal account and its sessions"),
     ):
@@ -189,7 +189,7 @@ def _report_error(exc):
         if exc.owner_required:
             message = "Only the verified Workflow owner can manage account access."
         elif exc.status == "pending":
-            message = "Account approval is pending. Operational commands are unavailable."
+            message = "Account is not active. Operational commands are unavailable."
         elif exc.access == "none":
             message = "Your account has not been granted operational access."
         else:
@@ -324,8 +324,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         _json(result)
     elif command == "users":
         _json(_spinner(client.list_users, options.status, after=options.after, label="Loading accounts"))
-    elif command in ("approve-user", "set-user-access", "revoke-user"):
-        action = {"approve-user": "approve", "set-user-access": "access", "revoke-user": "revoke"}[command]
+    elif command in ("restore-user", "set-user-access", "revoke-user"):
+        action = {"restore-user": "restore", "set-user-access": "access", "revoke-user": "revoke"}[command]
         access = getattr(options, "access", None)
         description = (f"{action} portal account {options.account}, revision {options.revision}"
                        + (f", role {access}" if access is not None else ", revoke active sessions"))
@@ -384,6 +384,8 @@ def _interactive(client):
         if result and result[0]=="namespace":
             options=result[1]
         else:
+            if parts[0] == "approve-user":
+                parts = ["restore-user", *parts[1:]]
             if parts[0] not in _OPERATIONS:
                 print(_COMMANDS)
                 continue
@@ -514,7 +516,7 @@ def _authenticated_command(client, args):
             try:
                 client._restore_session(saved)
                 authenticated = True
-                # No cached approval or role. The normal server workspace
+                # No cached role or authorization. The normal server workspace
                 # authorization is required before every resumed invocation.
                 workspace = _spinner(_approved_workspace, client, label="Checking workspace access")
             except AuthenticationError as exc:
@@ -621,6 +623,8 @@ def _main(argv=None):
     else:
         if routed and routed[0]=="legacy":
             parts = routed[1]
+        if parts and parts[0] == "approve-user":
+            parts = ["restore-user", *parts[1:]]
         parser = _parser()
         args = parser.parse_args(parts)
     if args.command is None:

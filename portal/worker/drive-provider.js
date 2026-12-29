@@ -233,7 +233,7 @@ async function verifyNewKey(env,a,fileId,rootId,ownerEmail,journal,fetcher){
 }
 // Named private enrollment operation. The Console verifies no old registry
 // or revoked generation exists before calling; this Worker separately
-// proves explicit owner acceptance, live exact Auth Config identity,
+// proves connection/owner authorization, live exact Auth Config identity,
 // private folder/file ACL and one durable lease, before any mutation.
 export async function provisionDriveEnrollment(env,requestedId,fetcher=fetch){
  const creds=driveProviderCredentials(env),owner=configOwner(env),db=env.WORKFLOW_DB;

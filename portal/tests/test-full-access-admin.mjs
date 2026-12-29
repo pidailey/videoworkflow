@@ -16,7 +16,7 @@ let beforeInsert=null;
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...a){return make(a)},first:async()=>{if(raw===p&&sql.startsWith('INSERT INTO portal_key_access_actions')&&beforeInsert){const callback=beforeInsert;beforeInsert=null;await callback()}return raw.prepare(sql).get(...params)??null},all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(items){raw.exec('BEGIN');try{const out=items.map(x=>x._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
 const pdb=binding(p),cdb=binding(c),origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev',env={WORKFLOW_DB:pdb,WORKFLOW_OWNER_EMAIL:ownerEmail,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'ab'.repeat(32),CONSOLE_SHARED:{workflowKeyGrant:async b=>b.keyCreated==='fixture-generation'&&b.profile.startsWith('googledrive_')?{...b,ownerRef:fixtureOwner(b.profile),access:'full'}:null}},cenv={DB:cdb,WORKFLOW_DB:pdb,WORKFLOW_OWNER_EMAIL:ownerEmail};
 const fixture=(n,status,access)=>{const account=id(n),email=n===1?ownerEmail:'account'+n+'@example.test',profile=n===1?ownerProfile:'googledrive_'+account;p.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,revision,created,updated,access) VALUES(?,?,?,?,?,1,?,?,?)').run(account,email,profile,fixtureOwner(profile),status,now(),now(),access);if(status!=='revoked')p.prepare('INSERT INTO portal_key_sessions VALUES(?,?,?,?,?)').run(sessionHash(env,token(n)),account,'fixture-generation',now()+3600,now());return {id:account,session:'__Host-pidailey_workflow='+token(n),email}};
-let full=fixture(1,'approved','full'),read=fixture(2,'approved','read_only'),none=fixture(3,'approved','none'),pending=fixture(4,'pending','none'),second=fixture(5,'pending','none'),third=fixture(6,'pending','none');
+let full=fixture(1,'approved','full'),read=fixture(2,'approved','read_only'),none=fixture(3,'approved','none'),pending=fixture(4,'pending','none'),second=fixture(5,'revoked','none'),third=fixture(6,'revoked','none'),restored=fixture(8,'revoked','none');
 const request=(path,method,body,session,headers={})=>portal.fetch(new Request(origin+path,{method,headers:{...(method==='POST'?{origin,'content-type':'application/json'}:{}),...(session?{cookie:session}:{}),...headers},body:body===undefined?undefined:JSON.stringify(body)}),env);
 const action=(target,access='full',revision=1,kind='approve')=>({id:target.id,action:kind,revision,confirmed:true,...(kind==='revoke'?{}:{access})});
 const admin=(account,method='GET',body,query='',headers={})=>request('/api/users'+query,method,body,account?.session,headers);
@@ -24,24 +24,25 @@ assert.equal((await admin(null)).status,401);
 for(const invalid of [undefined,'', 'OWNER@example.test',' owner@example.test','not-an-address']){env.WORKFLOW_OWNER_EMAIL=invalid;assert.equal((await admin(full)).status,403);assert.equal((await admin(full,'POST',action(second))).status,403)}env.WORKFLOW_OWNER_EMAIL=ownerEmail;
 for(const a of [read,none,pending]){assert.equal((await admin(a)).status,403);assert.equal((await admin(a,'POST',action(second))).status,403)}
 let list=await (await admin(full,'GET',undefined,'?status=pending')).json();
-assert.equal(list.pendingCount,3);assert.equal(list.accounts.length,3);assert(list.accounts.every(a=>a.status==='pending'));
+assert.equal(list.pendingCount,1);assert.equal(list.accounts.length,1);assert(list.accounts.every(a=>a.status==='pending'));
 assert(!JSON.stringify(list).includes('fixture-hash'));assert(!JSON.stringify(list).includes('password'));
 assert.equal((await admin(full,'GET',undefined,'?status=other')).status,400);
 assert.equal((await admin(full,'POST',action(second), '',{origin:'https://evil.test'})).status,403);
 assert.equal((await admin(full,'POST',{...action(second),confirmed:false})).status,400);
-let r=await admin(full,'POST',action(pending));assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,status:'approved',access:'full',revision:2});
-assert.equal((await admin(pending)).status,403,'newly Full approved cannot manage other users');assert.equal((await admin(pending,'POST',action(second))).status,403);
+assert.equal((await admin(full,'POST',action(pending))).status,409,'untouched onboarding is not manually approved');
+let r=await admin(full,'POST',action(restored));assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,status:'approved',access:'full',revision:2});
+assert.equal((await admin(restored)).status,401,'restored account cannot resurrect prior sessions');p.prepare('INSERT INTO portal_key_sessions VALUES(?,?,?,?,?)').run(sessionHash(env,token(8)),restored.id,'fixture-generation',now()+3600,now());assert.equal((await admin(restored)).status,403,'newly Full restored cannot manage users');assert.equal((await admin(restored,'POST',action(second))).status,403);
 assert.equal((await admin(full,'POST',action(pending))).status,409);
-assert.equal((await(await admin(full,'GET',undefined,'?status=pending')).json()).pendingCount,2);
+assert.equal((await(await admin(full,'GET',undefined,'?status=pending')).json()).pendingCount,1);
 // Simulate actor losing Full between preflight and atomic target action. The
 // D1 guard must reject the mutation, not merely reject the returned response.
 beforeInsert=()=>p.prepare("UPDATE portal_key_accounts SET access='read_only',revision=revision+1 WHERE id=?").run(full.id);
 assert.equal((await admin(full,'POST',action(second))).status,403);
-assert.equal(p.prepare('SELECT status FROM portal_key_accounts WHERE id=?').get(second.id).status,'pending');
+assert.equal(p.prepare('SELECT status FROM portal_key_accounts WHERE id=?').get(second.id).status,'revoked');
 assert.equal(p.prepare('SELECT COUNT(*) n FROM portal_key_access_actions').get().n,1);
 p.prepare('UPDATE portal_key_accounts SET access=?,revision=revision+1 WHERE id=?').run('full',full.id);r=await admin(full,'POST',action(second,'read_only'));assert.equal(r.status,200);
-assert.equal((await admin(second)).status,403);
-const own=await admin(full,'POST',action(pending,'read_only',2,'access'));assert.equal(own.status,200);assert.equal((await admin(pending)).status,403);assert.equal((await admin(full,'POST',action(full,'none',3,'access'))).status,409,'exact owner account protected');
+assert.equal((await admin(second)).status,401);
+const own=await admin(full,'POST',action(restored,'read_only',2,'access'));assert.equal(own.status,200);assert.equal((await admin(pending)).status,403);assert.equal((await admin(full,'POST',action(full,'none',3,'access'))).status,409,'exact owner account protected');
 // Real Console master and Drive Full scope; current roster/key/session checks.
 const masterToken=token(20),master='__Host-pidailey_key='+masterToken;
 c.prepare('INSERT INTO owner_sessions VALUES(?,?)').run(hash(masterToken),now()+3600);
@@ -63,7 +64,7 @@ const step=await call('/api/security/step-up/challenge','POST',{action:route,pay
 const challenge=(await step.json()).challenge,headers={'X-Console-Step-Up':challenge,'X-Console-Step-Up-Proof':proof};
 r=await call(route,'POST',b,cookies[0],headers);assert.equal(r.status,200);assert.equal((await r.json()).access,'full');
 assert.equal((await call(route,'POST',b,cookies[0],headers)).status,403,'one-time proof cannot replay');
-assert.equal((await admin(third)).status,403,'Full workflow grantee is not owner');
+assert.equal((await admin(third)).status,401,'restored account requires fresh login');p.prepare('INSERT INTO portal_key_sessions VALUES(?,?,?,?,?)').run(sessionHash(env,token(6)),third.id,'fixture-generation',now()+3600,now());assert.equal((await admin(third)).status,403,'Full workflow grantee is not owner');
 assert.equal((await call(route,'GET',undefined,cookies[0])).status,200);
 const logs=p.prepare('SELECT * FROM portal_key_access_actions').all();assert.equal(logs.length,4);assert(logs.every(x=>/^[a-f0-9]{64}$/.test(x.actor_ref)));
 assert(logs.some(x=>x.actor_kind==='console_drive')&&logs.some(x=>x.actor_kind==='portal'));
@@ -77,10 +78,10 @@ assert.equal((await admin(full,'POST',action(third,'full',3))).status,200);
 assert.equal((await admin(third)).status,401,'reapproval must never resurrect the revoked session');
 assert.equal(p.prepare('SELECT COUNT(*) n FROM portal_key_sessions WHERE account_id=?').get(third.id).n,0);
 
-assert.equal((await(await call(route,'GET',undefined,cookies[0])).json()).pendingCount,0);
+assert.equal((await(await call(route,'GET',undefined,cookies[0])).json()).pendingCount,1);
 // Role revoked after issuing fresh Drive step-up: no further access grants.
-let fourth=fixture(7,'pending','none'),next=action(fourth,'full'),s2=await call('/api/security/step-up/challenge','POST',{action:route,payloadHash:hash(JSON.stringify(next))},cookies[0]);assert.equal(s2.status,200);
+let fourth=fixture(7,'revoked','none'),next=action(fourth,'full'),s2=await call('/api/security/step-up/challenge','POST',{action:route,payloadHash:hash(JSON.stringify(next))},cookies[0]);assert.equal(s2.status,200);
 c.prepare("UPDATE monitor_permissions SET mode='read_only',updated=? WHERE profile=?").run(new Date(Date.now()+5000).toISOString(),profiles[0].id);
 assert.equal((await call(route,'POST',next,cookies[0],{'X-Console-Step-Up':(await s2.json()).challenge,'X-Console-Step-Up-Proof':proof})).status,403);
-assert.equal(p.prepare('SELECT status FROM portal_key_accounts WHERE id=?').get(fourth.id).status,'pending');
+assert.equal(p.prepare('SELECT status FROM portal_key_accounts WHERE id=?').get(fourth.id).status,'revoked');
 console.log('PASS sole verified owner account administration: atomic stale-role guard, linked Console owner step-up, master/nonowner Full/read-only/None denial, pending counts, CAS, protected owner, immutable audit, revocation');

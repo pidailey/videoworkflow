@@ -42,6 +42,22 @@ class ModuleCLI(unittest.TestCase):
             rc,out,err,factory,prompt=self.invoke(args)
             self.assertEqual((rc,err),(0,""));factory.assert_not_called();prompt.assert_not_called()
 
+    def test_account_help_shows_restore_not_manual_acceptance(self):
+        rc,out,err,factory,prompt=self.invoke(["account","help"])
+        self.assertEqual((rc,err),(0,""))
+        self.assertIn("pidailey account restore ACCOUNT_ID REVISION ROLE",out)
+        self.assertIn("Registered accounts onboard automatically.",out)
+        self.assertNotIn("approve-user",out)
+        self.assertNotIn("pending|all",out)
+        factory.assert_not_called()
+        prompt.assert_not_called()
+        for cmd in ("restore","approve-user"):
+            c=self.signed_in(dict(FULL,can_admin_users=True))
+            c.update_user.return_value={"ok":True}
+            rc,_,err,*_=self.invoke(["account",cmd,"A"*22,"2","read_only"],c,[EMAIL,"CONFIRM"],[TOKEN,OTP])
+            self.assertEqual((rc,err),(0,""))
+            c.update_user.assert_called_once_with("A"*22,revision=2,action="restore",access="read_only",confirmed=True)
+
     def test_scoped_run_projection_and_native_video(self):
         c=self.signed_in(APPROVED)
         c.pipeline_run.return_value={"state":{"run":"demo","pipeline":"education"}}
@@ -76,7 +92,7 @@ class ModuleCLI(unittest.TestCase):
             c=self.signed_in(access)
             rc,out,err,*_=self.invoke([module,*args],c,[EMAIL],[TOKEN,OTP])
             self.assertEqual(rc,1)
-            self.assertIn("approval" if access==PENDING else "Full access",err)
+            self.assertIn("not active" if access==PENDING else "Full access",err)
             c.pipeline_run.assert_not_called();c.pipelines.assert_not_called();c.claim_pipeline_step.assert_not_called()
             c.logout.assert_called_once()
 

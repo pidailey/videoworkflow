@@ -1,6 +1,6 @@
 """Standard-library HTTPS client for the existing Workflow account portal.
 
-Only owner-approved, role-scoped projections and reviewed manual changes are
+Only live registered-account role-scoped projections and reviewed manual changes are
 available. The client never dispatches agents or grants itself permissions.
 """
 
@@ -550,8 +550,8 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                                 body=body, authenticated=True)
         return manual_assignment_projection(data, assignment_id, agent_id, expected_source_revision)
 
-    def list_users(self, status="pending", *, after=None):
-        """List one bounded page of portal accounts (verified Workflow owner only)."""
+    def list_users(self, status="all", *, after=None):
+        """List all account states by default (verified Workflow owner only)."""
         if status not in ("pending", "all") or (after is not None and not matches(ACCOUNT_ID, after)):
             raise ValueError("Invalid user status or pagination cursor")
         self._approved_workspace(owner=True)
@@ -564,7 +564,11 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
 
         The server verifies the exact registered Workflow owner atomically. This does not modify
         Console credentials, canonical production approvals, or other grants.
+        Restore re-enables a revoked account only; the old wire action
+        approve remains solely as a compatible recovery alias.
         """
+        if action == "restore":
+            action = "approve"
         if (confirmed is not True or not matches(ACCOUNT_ID, account_id) or not integer(revision, 1) or
                 action not in ("approve", "access", "revoke") or
                 (action in ("approve", "access") and access not in ROLES) or

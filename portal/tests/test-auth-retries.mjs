@@ -7,7 +7,7 @@ import {mac,randomToken} from '../worker/crypto.js';
 import {prune} from '../worker/auth.js';
 
 const db=new DatabaseSync(':memory:');
-for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const epoch=1800*1_000_000;
 let t=epoch,sends=[],fetches=0,allowSend=true;
 const realNow=Date.now,realFetch=globalThis.fetch;

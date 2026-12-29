@@ -57,7 +57,7 @@ class AccessDeniedError(WorkflowError):
         self.full_required = full
         self.owner_required = owner
         if status == "pending":
-            message = "Owner approval is pending."
+            message = "Account is not active."
         elif access == "none":
             message = "The owner has not granted operational access."
         elif owner:
