@@ -259,16 +259,30 @@ try{
  // The Console Drive Full path also can assign but never create/delete via
  // the retired generic lifecycle route; role downgrade blocks mutation.
  const driveP={profile:'googledrive_creator_fixture',email:'drive-new@example.test'},driveProof=Buffer.alloc(32,15).toString('base64url');
- driveFixture(consoleDb,{...driveP,proof:driveProof});
+ const driveRegistration=driveFixture(consoleDb,{...driveP,proof:driveProof});
  const unlocked=await cReq('/auth/drive-unlock','POST',{email:driveP.email,proof:driveProof});assert.equal(unlocked.status,200);
  const driveCookie=unlocked.headers.get('set-cookie').split(';')[0];
  assert.equal((await cReq('/api/pipelines/research/drive-created','POST',create(),driveCookie)).status,403);
  const dState=await seed('research','drive-existing'),dPath='/api/pipelines/research/drive-existing',dStep=dState.definition.stages[0].id;
- const dWrite=await cReq(dPath,'POST',payload(dState,'assign',{changes:[{step:dStep,agent:'Muse'}]}),driveCookie);assert.equal(dWrite.status,200);
+ const selection=payload(dState,'assign',{changes:[{step:dStep,agent:'Muse'}]}),beforeLinked=count;
+ // A legacy Full Drive registration without an approved linked account is not
+ // a workspace grant. Verify denial rather than silently promoting it.
+ assert.equal((await cReq(dPath,'POST',selection,driveCookie)).status,403);assert.equal(count,beforeLinked);
+ const driveId='e'.repeat(22);
+ portalSessionFixture(raw,pe,{id:driveId,cookie:'f'.repeat(43),...driveRegistration});
+ const linked=await cReq('/api/dashboard','GET',null,driveCookie);assert.equal(linked.status,200);
+ const linkedView=await linked.json();assert.equal(linkedView.platform_role,'user');assert.equal(linkedView.capabilities.use_workspace,true);assert.equal(linkedView.capabilities.view_technical,false);
+ assert.equal((await cReq('/api/pipelines/research/drive-created','POST',create(),driveCookie)).status,403);
+ assert.equal((await cReq('/api/reliability','GET',null,driveCookie)).status,403);
+ const dWrite=await cReq(dPath,'POST',selection,driveCookie);assert.equal(dWrite.status,200);assert.equal(count,beforeLinked+1);
  const dNew=(await dWrite.json()).state;
  assert(!JSON.stringify(dNew).includes(driveP.email));assert(!JSON.stringify(dNew).includes(driveP.profile));
+ const change=payload(dNew,'assign',{changes:[{step:dStep,agent:'Gemini'}]});
+ raw.prepare("UPDATE portal_key_accounts SET access='read_only',revision=revision+1 WHERE id=?").run(driveId);
+ assert.equal((await cReq(dPath,'POST',change,driveCookie)).status,403);assert.equal(count,beforeLinked+1);
+ raw.prepare("UPDATE portal_key_accounts SET access='full',revision=revision+1 WHERE id=?").run(driveId);
  consoleDb.prepare("UPDATE monitor_permissions SET mode='read_only' WHERE profile=?").run(driveP.profile);
- assert.equal((await cReq(dPath,'POST',payload(dNew,'assign',{changes:[{step:dStep,agent:'Gemini'}]}),driveCookie)).status,403);
+ assert.equal((await cReq(dPath,'POST',change,driveCookie)).status,403);assert.equal(count,beforeLinked+1);
  console.log('Two Portal sessions cannot create through generic gateway; actual Drive grant cap, rotated generation, late publication revoke, and Full Drive assignments: pass');
  console.log('Actual Portal RPC and Console master gateway session, Full/Read-only/None, CSRF checks: pass');
 }finally{globalThis.fetch=oldFetch}

@@ -173,8 +173,23 @@ for(const profile of drives)consoleRaw.prepare('INSERT INTO drive_access_keys VA
 const login=async profile=>{const r=await con(null,'/auth/drive-unlock',{method:'POST',headers:{origin:consoleOrigin,'content-type':'application/json'},body:JSON.stringify({email:profile.email,proof})});assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0]};
 const readCookie=await login(drives[0]),noneCookie=await login(drives[1]);
 consoleRaw.prepare("INSERT INTO monitor_permissions(profile,email,mode,updated) VALUES(?,?,?,?)").run(drives[0].id,drives[0].email,'read_only',new Date().toISOString());
-assert.equal((await con(readCookie)).status,200);
+// An unlinked legacy Drive registration cannot obtain creator photo bytes.
+assert.equal((await con(readCookie)).status,403);
 assert.equal((await con(noneCookie)).status,403);
+const consoleReaders=['A'.repeat(22),'B'.repeat(22)];
+for(const [i,p] of drives.entries()){
+ const ownerRef=hash(JSON.stringify(['workflow-run-creator-v1','folder-'+p.id,p.email]));
+ portalSessionFixture(db,env,{id:consoleReaders[i],profile:p.id,email:p.email,generation:'generation-'+p.id,ownerRef,access:'full',cookie:token(i?'B':'A')});
+}
+// A linked general User sees only the permitted run photo, bounded by the
+// narrower independent Drive grant; another linked account with None cannot.
+const allowed=await con(readCookie);assert.equal(allowed.status,200);
+assert.equal(allowed.headers.get('cache-control'),'private, no-store');assert.deepEqual(Buffer.from(await allowed.arrayBuffer()),png);
+assert.equal((await con(noneCookie)).status,403);
+assert.equal((await con(readCookie,'/api/cloudflare-stats')).status,403,'Creator photo permission does not grant technical access');
+afterRead=sql=>{if(sql.includes('END AS avatar_bytes')){afterRead=null;db.prepare("UPDATE portal_key_accounts SET access='none',revision=revision+1 WHERE id=?").run(consoleReaders[0])}};
+assert.equal((await con(readCookie)).status,403,'Late linked-account downgrade cannot return private creator image bytes');
+db.prepare("UPDATE portal_key_accounts SET access='full',revision=revision+1 WHERE id=?").run(consoleReaders[0]);
 assert.equal((await con(ownerCookie,path+'?v=5',{headers:{origin:'https://else.example.test'}})).status,401);
 // Exercise the shared avatar limit through the actual Console route. A valid
 // PNG with a large ancillary comment has an exact byte length; privacy
