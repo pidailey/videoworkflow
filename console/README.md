@@ -377,7 +377,7 @@ Interactions endpoint, the exact public application ID and Ed25519 public key,
 the updated published privacy notice, and explicit server configuration of
 `DISCORD_NOTIFICATION_POLICY_READY=true` and `DISCORD_INTERACTIONS_READY=true`.
 The private bot Worker retains its secret and receives only bounded generic
-notification categories, plus a bounded event-time run summary only after a Full administrator opts in for that bound channel. It never receives reports, topics, credentials, emails, or arbitrary text.
+notification categories across all 21 workflows, plus a bounded event-time run summary only after a Full administrator opts in for that bound channel. Run notices never include reports, topics, credentials, emails or arbitrary text. Authentication success is independently opt-in; only separately enabled details may include verified sign-in email and coarse location.
 
 The fixed public policy is served at
 https://console.pidailey.workers.dev/discord-privacy.html (GET/HEAD only; no
@@ -405,9 +405,7 @@ Setup codes are unavailable until registration is verified; registration
 itself does not bind a channel or send a message.
 
 
-Only the actual Console owner may check setup, generate a one-time five-minute
-code, opt in to categories, enable/disable notices, queue a test or delete local
-notification data. Run `/setup code:<code>` in the intended ordinary guild text
+Full may generate a one-time five-minute code, opt in to categories, enable/disable notices, queue a test or delete local notification data; delegated Full requires the existing fresh action-bound proof. Read only can check safe status without server/channel identifiers. Run `/setup code:<code>` in the intended ordinary guild text
 channel as a server administrator/Manage Guild member. The signed interaction
 binds that exact channel and leaves notifications disabled until separately
 enabled. Setup codes are shown once, stored only as hashes and cannot be reused.
@@ -420,21 +418,18 @@ Deployment checkpoint (2026-12-26): the public privacy notice and signed
 ingress were verified, and the fixed `/setup` command was registered. Channel
 setup was deferred by the owner; registration does not enable notices.
 
-Detailed notices are rendered as Discord cards with run ID, format, revision,
+Detailed native run notices are rendered as Discord cards with run ID, format, revision,
 progress, completed step and actual canonical assigned agent, next assignment,
 and approval/blocker status. Historical native runs without a verified creator receipt show Creator not recorded rather than guessing; notices do not infer ownership from a Git author or folder. See [creator lifecycle](../docs/pipelines.md#owner-run-lifecycle).
 For new Video v8, format and graph size distinguish topic (six locks) and
 reference (four locks); Clip v9 is the two-lock AutoClip workflow. Forward
 event titles and opt-in Discord details use exact route stage labels and
 reject unsupported formats/graphs and mismatched agent details; existing stored schema-1
-event histories are unchanged. No historical entries are regenerated or
-replayed.
+event histories are unchanged. Generic workflow details use verified catalog labels, numbered steps, revision/progress and permitted agents, never the run name or raw inputs; custom stages use ordinal labels. No historical entries are regenerated or replayed.
 Enable details only in a trusted channel. The card uses Discord’s native text-only Containers; no external media or
 links are required. The existing generic setting remains available; rebinding
 clears details consent. Event-time details are cleared on terminal delivery.
-Notifications use existing workflow event IDs and the existing reconciliation
-lease. Only future selected events are queued; no historical messages are
-backfilled. A test is explicitly confirmed and queued, not sent immediately.
+Notifications use verified workflow event IDs and the existing reconciliation lease. The optional `authentication_success` category uses a random opaque receipt, not a session identifier; only a newly successful explicit Workflow website, Python SDK or Console authentication qualifies. Failed, replayed or restored sessions, refreshes, rotations and ordinary access produce no notices. Authentication notices carry no run details, credentials, code, IP address or exact coordinates. Without details they are anonymous. Opted-in details may include the verified sign-in email and approximate city/country from trusted Cloudflare edge request metadata, if available; never raw input or a guessed master-account address. No tracking or fallback lookup. Email/location remain only in the short-lived delivery receipt and pending/in-progress outbox, then clear on delivery, cancellation or expiry. Only future selected events are queued; old category choices do not opt in to authentication automatically and no historical messages are backfilled. A test is explicitly confirmed and queued, not sent immediately.
 The local journal distinguishes accepted, pending, uncertain, failed and
 cancelled delivery; accepted is provider acceptance, not read receipt. Provider
 rate limits are respected, ambiguous delivery is never automatically resent,

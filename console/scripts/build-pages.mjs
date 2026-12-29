@@ -34,7 +34,7 @@ function showRestorePanel(heading,detail,retry=false){lockTitle.hidden=true;form
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v);
 const stored=()=>{for(const storage of ['localStorage','sessionStorage'])try{const value=window[storage].getItem(STORAGE);if(valid(value))return value}catch{}return null};
 const publicBridgeMode=new URLSearchParams(location.search).get('module')==='gng-house';
-let session=publicBridgeMode?null:stored(),ready=false;
+let session=publicBridgeMode?null:stored(),ready=false,masterAttempt='';
 function remember(value){session=value;try{localStorage.setItem(STORAGE,value);sessionStorage.removeItem(STORAGE)}catch{try{sessionStorage.setItem(STORAGE,value)}catch{}}}
 function clear(){const old=session;session=null;for(const storage of ['localStorage','sessionStorage'])try{const s=window[storage];if(s.getItem(STORAGE)===old)s.removeItem(STORAGE)}catch{}}
 function lock(){clear();location.replace(location.pathname+location.search)}
@@ -51,7 +51,7 @@ if(window.top!==window.self){revealLockForm();form.remove();driveButton.hidden=t
  restoreManual.hidden=true;document.getElementById('legacy-gng-link').hidden=false;
 
 }else{
-form.addEventListener('submit',async e=>{e.preventDefault();cancelRestore();if(!beginAuth())return;try{if(driveMode){const d=await driveStage((path,data)=>call(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)},false));if(!d){endAuth();fileInput.focus();return}if(!valid(d.token))throw Error('Invalid Drive session');remember(d.token);input.value='';await showStudio();return}const c=await call('/auth/challenge',{},false);if(!c.ok)throw Error('Studio temporarily unavailable');const challenge=await c.json();if(!challenge.configured)throw Error('Key not set yet');const proof=await derive(input.value,challenge.salt);const r=await call('/auth/unlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({proof})},false);const d=await r.json();if(!r.ok||!valid(d.token))throw Error(d.error||'Invalid key');remember(d.token);input.value='';await showStudio()}catch(e){msg.textContent=e.message;endAuth()}});
+form.addEventListener('submit',async e=>{e.preventDefault();cancelRestore();if(!beginAuth())return;try{if(driveMode){const d=await driveStage((path,data)=>call(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)},false));if(!d){endAuth();fileInput.focus();return}if(!valid(d.token))throw Error('Invalid Drive session');remember(d.token);input.value='';await showStudio();return}const c=await call('/auth/challenge',{},false);if(!c.ok)throw Error('Studio temporarily unavailable');const challenge=await c.json();if(!challenge.configured)throw Error('Key not set yet');const proof=await derive(input.value,challenge.salt);masterAttempt||=newDriveAttempt();const r=await call('/auth/unlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({proof,attemptId:masterAttempt})},false);const d=await r.json();if(!r.ok||!valid(d.token))throw Error(d.error||'Invalid key');remember(d.token);input.value='';masterAttempt='';await showStudio()}catch(e){msg.textContent=e.message;endAuth()}});
 const RESTORE_BACKOFF=120000,RESTORE_TIMEOUT=15000,RESTORE_MAX_ATTEMPTS=3;
 let restoreEnabled=valid(session),restorePending=false,restoreTimer=null,restoreDue=0,restoreAttempts=0,restoreController=null;
 const restoreVisible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false;

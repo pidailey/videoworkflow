@@ -1,6 +1,6 @@
 """Offline, immutable Git-object run projection for Console verification.
 
-Never reads the working tree, credentials, provider accounts, reports, or media.
+Never reads working-tree state, credentials, provider accounts or media. Generic report blobs are verified locally against their committed digests and never exported.
 This checks a local commit, NOT whether it is currently authoritative main.
 No network calls, production writes, or approvals. Normal CLI output is metadata
 only; the optional private file contains the existing committed run projection.
@@ -531,6 +531,71 @@ def project_run(run, state, registry):
     return project_creative_run(out)
 
 
+def generic_projection(repo, commit):
+    """Project only validated generic journal transitions; never publish raw run data."""
+    root = tree(repo, commit, "pipeline-runs").get("pipeline-runs")
+    if root is None:
+        return None  # historical fixtures and legacy commits
+    if root[:2] != ("040000", "tree"):
+        raise SnapshotError("Generic run directory is not a tree")
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from validate_pipeline_runs import tree as generic_tree, group_runs, verify_run
+        from pipelines import canonical, PipelineError
+        catalog_entry = tree(repo, commit, "pipelines/catalog.json").get("pipelines/catalog.json")
+        catalog = blob_json(repo, catalog_entry)
+        allowed = {d["id"]: d for d in catalog["pipelines"]}
+        groups = group_runs(generic_tree(repo, commit))
+        if len(groups) > 100:
+            raise SnapshotError("Generic run count exceeds safety bound")
+        result, complete = [], True
+        for (pipeline, run), subset in sorted(groups.items()):
+            try:
+                state = verify_run(repo, pipeline, run, subset)
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+                # An invalid run cannot authorize an event. Preserve the
+                # native snapshot and other independently verified runs.
+                complete = False
+                continue
+            if pipeline not in allowed:
+                complete = False
+                continue
+            definition = state["definition"]
+            ids = {stage["id"]: i + 1 for i, stage in enumerate(definition["stages"])}
+            specs = [{"deps": [ids[x] for x in stage["dependsOn"]], "gate": stage["approvalRequired"]}
+                     for stage in definition["stages"]]
+            # Stage labels/IDs never cross the wire. For a pinned definition
+            # different from today's catalog, the generic ordinal is displayed.
+            aligned = definition == allowed[pipeline]
+            genesis = {**state, "revision": 1,
+                       "steps": {sid: {"state": "pending", "agent": None} for sid in ids},
+                       "approvals": {}, "events": [state["events"][0]]}
+            instance = hashlib.sha256(canonical(genesis)).hexdigest()
+            def normalized(agent):
+                return "Muse" if agent == "Muse/Subhajit" else agent
+            events = []
+            for ev in state["events"][1:]:
+                act = ev["action"]
+                item = {"action": act}
+                if act == "assign":
+                    item["changes"] = [{"step": ids[c["step"]], "agent": normalized(c["agent"])}
+                                       for c in ev["changes"]]
+                else:
+                    item["step"] = ids[ev["step"]]
+                    if act != "approve":
+                        item["agent"] = normalized(ev["agent"])
+                events.append(item)
+            result.append({"pipeline": pipeline, "instance": instance, "custom": not aligned,
+                           "specs": specs, "events": events})
+        if len({r["instance"] for r in result}) != len(result):
+            raise SnapshotError("Duplicate generic run instance")
+        return result, complete
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+        raise SnapshotError("Generic run projection failed validation") from exc
+    finally:
+        sys.path.pop(0)
+
 def build(repo, commit):
     if not isinstance(commit, str) or not SHA.fullmatch(commit):
         raise SnapshotError("A full lowercase 40-character commit SHA is required")
@@ -557,10 +622,30 @@ def build(repo, commit):
            "runsTree": root[2], "currentMainVerified": False,
            "snapshot": {"runs": runs}, "evidence": evidence}
     try:
+        generic = generic_projection(repo, commit)
+    except SnapshotError:
+        generic = ([], False)  # no partial/oversized inventory or false deletion
+    if generic is not None:
+        rows, complete = generic
+        out["snapshot"]["generic"] = rows
+        if not complete:
+            out["snapshot"]["genericComplete"] = False
+    try:
         encoded = json.dumps(out, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
                              allow_nan=False).encode("utf-8")
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise SnapshotError("Run metadata cannot be safely encoded") from exc
+    if len(encoded) > MAX_BUNDLE and "generic" in out["snapshot"]:
+        # Do not let generic journal bounds interrupt native delivery.
+        out["snapshot"]["generic"] = []
+        out["snapshot"]["genericComplete"] = False
+        encoded = json.dumps(out, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                             allow_nan=False).encode("utf-8")
+        if len(encoded) > MAX_BUNDLE:
+            del out["snapshot"]["generic"]
+            del out["snapshot"]["genericComplete"]
+            encoded = json.dumps(out, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                                 allow_nan=False).encode("utf-8")
     if len(encoded) > MAX_BUNDLE:
         raise SnapshotError("Immutable run candidate exceeds console safety bound")
     return out, encoded

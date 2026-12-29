@@ -83,7 +83,7 @@ same current-client authentication attempt reference does not generate a
 duplicate notice. Owner-key sign-in, rejected or stale authentication,
 remembered-session restoration, page refresh and normal app use do not
 create notices. The reference is independent of the session credential.
-There is no new public notification endpoint or credential grant.
+There is no new public notification endpoint or credential grant. Separately, the opt-in [Discord authentication-success category](../console/README.md#discord-notification-setup-disabled-by-default) can announce a newly successful explicit sign-in. Generic notices are anonymous; opted-in detailed notices may show the verified sign-in email and approximate city/country from trusted edge metadata, not raw input, IP or coordinates. Unavailable values are omitted. This does not change the email security notice or its recipient.
 
 The existing private scheduled coordinator checks separately authorized
 login notices within the ordinary half-hour reconciliation cadence after a

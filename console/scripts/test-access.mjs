@@ -1,3 +1,4 @@
+import './test-console-auth-notices.mjs';
 import {currentRun} from './current-run-fixture.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';

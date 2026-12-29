@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
 import {dedicatedDriveConfigurationValid} from './drive-provider-config.js';
 import {workflowOwnerEmail} from './portal-user-admin.js';
+import {recordAuthenticationNotice,recoverAuthenticationNotices} from './auth-notices.js';
 const COOKIE='__Host-pidailey_workflow';
 
 const LEGACY_SCHEME='pbkdf2-sha256-600000-v1',V2_SCHEME='sha256-token-v2';
@@ -138,7 +139,7 @@ export async function begin(req,env,ctx,send=sendCode){
  }
  return json({ok:true,challenge,email:grant.email,expiresIn:Math.max(1,t+CODE_TTL-now())},202);
 }
-export async function verify(req,env){
+export async function verify(req,env,ctx){
  if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
  const b=await body(req,'challenge,code');if(!validToken(b?.challenge)||typeof b?.code!=='string'||!/^\d{6}$/.test(b.code))return invalid();
  const t=now(),db=env.WORKFLOW_DB,ip=mac(env.WORKFLOW_AUTH_SECRET,'ip',addr(req));if(!await limit(db,'verify-ip:'+ip,600,30,t))return limited();
@@ -171,6 +172,7 @@ export async function verify(req,env){
  // A rotation/revocation racing cross-D1 session issue is never allowed to
  // return an authenticated cookie. Every later request repeats this guard.
  if(!await currentKeyGrant(env,row)){await db.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sid).run();return invalid()}
+ await recordAuthenticationNotice(env,ctx,sid,req.cf,g.email);
  return json({ok:true},200,{'set-cookie':cookie(session)});
 }
 export async function logout(req,env){if(!portalReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);const token=readCookie(req);if(token)await env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id=?').bind(sessionHash(env,token)).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
@@ -235,4 +237,4 @@ export async function resources(req,env){
  if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
  const data=safeResources(snapshot);return data?json(data):json({error:'Shared workflow data is temporarily unavailable'},503);
 }
-export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_key_resolutions WHERE id IN (SELECT id FROM portal_key_resolutions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare("DELETE FROM portal_key_challenges WHERE id IN (SELECT id FROM portal_key_challenges WHERE expires<? OR status='failed' OR attempts>=10 LIMIT 500)").bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id IN (SELECT id FROM portal_key_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_limits WHERE rowid IN (SELECT rowid FROM portal_key_limits WHERE window<? LIMIT 500)').bind(t-172800)])}
+export async function prune(env){if(!env.WORKFLOW_DB)return;const t=now();await env.WORKFLOW_DB.batch([env.WORKFLOW_DB.prepare('DELETE FROM portal_key_resolutions WHERE id IN (SELECT id FROM portal_key_resolutions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare("DELETE FROM portal_key_challenges WHERE id IN (SELECT id FROM portal_key_challenges WHERE expires<? OR status='failed' OR attempts>=10 LIMIT 500)").bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_sessions WHERE id IN (SELECT id FROM portal_key_sessions WHERE expires<? LIMIT 500)').bind(t),env.WORKFLOW_DB.prepare('DELETE FROM portal_key_limits WHERE rowid IN (SELECT rowid FROM portal_key_limits WHERE window<? LIMIT 500)').bind(t-172800)]);await recoverAuthenticationNotices(env)}

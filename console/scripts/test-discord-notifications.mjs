@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup,processInbox} from '../worker/index.js';
 import {ingest} from '../worker/studio.js';
-import {pruneNoticeData,drainNotice,issueSetupCode,acceptSignedSetup} from '../worker/discord-notifications.js';
+import {pruneNoticeData,drainNotice,issueSetupCode,acceptSignedSetup,queueAuthenticationNotice,queueOpaqueNotice,opaqueNoticeStatement} from '../worker/discord-notifications.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 let beforeRun,statements=0;
@@ -122,7 +122,7 @@ console.log('PASS: actual Console owner Discord setup/code CAS, signed named RPC
 // Detailed data is explicitly opted in for one generation. The immutable
 // event-time summary survives later progress; no topics, emails, reports or
 // arbitrary payload are sent, and terminal delivery clears the summary.
-import {validNotice,noticeEmbed,noticeCard} from '../worker/discord-protocol.js';
+import {validNotice,noticeEmbed,noticeCard,authNoticeLocation} from '../worker/discord-protocol.js';
 code=await issue();assert.equal(await setup.accept(...await signed(code.code,channel)),'bound');
 let detailed=(await status()).config;assert.equal(detailed.detailsEnabled,false);
 r=await call('/config','POST',{confirmed:true,expectedGeneration:detailed.generation,enabled:true,detailsEnabled:true,categories:['run_connected','stage_completed','handoff','approval_waiting','workflow_complete']});
@@ -185,3 +185,63 @@ for(const f of [
 }
 console.log('PASS: current status/forward log projection uses exact route vocabulary.');
 
+
+// Additive migration preserves every old opt-in and delivery row, including
+// in-flight/terminal semantics, setup fields, cooldown and indexes.
+const beforeMigration=new DatabaseSync(':memory:');
+for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')&&x<'0025').sort())beforeMigration.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+beforeMigration.prepare("UPDATE discord_notification_config SET generation=17,guild_id=?,channel_id=?,enabled=1,category_mask=31,details_enabled=1,setup_hash=?,setup_session=?,setup_scope='drive',setup_role_updated='fixture',setup_expires=100,last_interaction='fixture',cooldown_until=123,updated=1 WHERE id=1").run(guild,channel,'a'.repeat(64),'b'.repeat(64));
+beforeMigration.prepare("INSERT INTO discord_notice_outbox(event_id,generation,category,status,attempts,created,updated,next_attempt,details_json) VALUES('old-event',17,'handoff','sending',1,5,6,7,?)").run(JSON.stringify(scopedNotice(routeNotices[0]).details));
+const preserve=table=>beforeMigration.prepare('SELECT * FROM '+table).all();
+const oldConfig=preserve('discord_notification_config'),oldOutbox=preserve('discord_notice_outbox');
+beforeMigration.exec(readFileSync(new URL('../migrations/0025_discord_auth_notifications.sql',import.meta.url),'utf8'));
+assert.deepEqual(preserve('discord_notification_config'),oldConfig);assert.deepEqual(preserve('discord_notice_outbox'),oldOutbox);
+assert.deepEqual(beforeMigration.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'discord_notice_%' ORDER BY name").all().map(x=>x.name),['discord_notice_created','discord_notice_due']);
+assert.throws(()=>beforeMigration.exec('UPDATE discord_notification_config SET category_mask=64'),/CHECK constraint failed/);
+assert.throws(()=>beforeMigration.exec("INSERT INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt,details_json) VALUES('illegal',17,'authentication_success','pending',1,1,1,'{}')"),/CHECK constraint failed/);
+beforeMigration.close();
+// Auth category never takes workflow/user fields; exact receipt IDs are
+// deduped even across retries and no event is sent into a later setup.
+const authId='auth:'+'A'.repeat(22),authTime=Date.now()+30000,authT=Math.floor(authTime/1000);
+raw.prepare("UPDATE discord_notification_config SET enabled=1,category_mask=31,details_enabled=1,updated=? WHERE id=1").run(authT-1);
+assert.equal(await queueAuthenticationNotice(DB,authId,true,authTime),true);
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(authId).n,0);
+raw.prepare("UPDATE discord_notification_config SET category_mask=63,updated=? WHERE id=1").run(authT);
+assert.equal(await queueAuthenticationNotice(DB,authId,true,authTime),true,'same-second opt-in cannot backfill receipt');
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(authId).n,0);
+const freshAuth='auth:'+'B'.repeat(22),freshTime=authTime+1000;
+assert.equal(await queueAuthenticationNotice(DB,freshAuth,true,freshTime),true);assert.equal(await queueAuthenticationNotice(DB,freshAuth,true,freshTime),true);
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(freshAuth).n,1);
+assert.deepEqual(JSON.parse(raw.prepare('SELECT details_json FROM discord_notice_outbox WHERE event_id=?').get(freshAuth).details_json),authNoticeLocation(null));
+assert.equal(await queueAuthenticationNotice(DB,'bad-auth-id',true,freshTime),false);
+assert.equal(await queueAuthenticationNotice(DB,'auth:'+'C'.repeat(22),false,freshTime),false);
+const authWire={guildId:guild,channelId:channel,nonce:'a'.repeat(24),category:'authentication_success'};
+assert(validNotice(authWire));assert.equal(noticeEmbed(authWire).title,'Authentication successful');assert(!Object.hasOwn(noticeEmbed(authWire),'fields'));assert(!validNotice({...authWire,details:scopedNotice(routeNotices[0]).details}));
+const coarse=authNoticeLocation({city:'Kolkata',region:'West Bengal',country:'IN',ip:'203.0.113.9',latitude:'22.5',longitude:'88.4'});
+assert.deepEqual(coarse,{schema:4,city:'Kolkata',country:'IN',email:null});
+assert(validNotice({...authWire,details:coarse}));assert.equal(noticeEmbed({...authWire,details:coarse}).fields[0].value,'Kolkata, India');
+assert.equal(noticeEmbed({...authWire,details:authNoticeLocation(null)}).fields[0].value,'Location unavailable');
+const verified=authNoticeLocation({city:'Kolkata',region:'West Bengal',country:'IN'},'Synthetic+Tag@Example.Test');
+assert.equal(verified.email,'synthetic+tag@example.test');assert.equal(noticeEmbed({...authWire,details:verified}).fields.find(x=>x.name==='Email').value,'`synthetic+tag@example.test`');
+assert(!validNotice({...authWire,details:{...verified,region:'West Bengal'}}));
+for(const email of ['@everyone','victim@example.test\n@everyone','code`@example.test','bad..dot@example.test','bad@example','x@-example.test','A@example.test','x'.repeat(65)+'@example.test'])assert(!validNotice({...authWire,details:{...coarse,email}}));
+
+assert.deepEqual(authNoticeLocation({city:'@everyone',region:'203.0.113.8',country:'@here'}),authNoticeLocation(null));
+assert.deepEqual(authNoticeLocation({city:'São Paulo',region:"Île-de-France",country:'BR'}),{schema:4,city:'São Paulo',country:'BR',email:null});
+for(const bad of [{...coarse,ip:'203.0.113.9'},{...coarse,city:'*bold*'},{...coarse,city:'<@123>'},{...coarse,city:'A'.repeat(65)},{...coarse,region:'23.4'},{...coarse,country:'IND'},{...coarse,region:'A\u202eB'}])assert(!validNotice({...authWire,details:bad}));
+const locId='auth:'+'D'.repeat(22);assert.equal(await queueAuthenticationNotice(DB,locId,true,freshTime,verified),true);assert.deepEqual(JSON.parse(raw.prepare('SELECT details_json FROM discord_notice_outbox WHERE event_id=?').get(locId).details_json),verified);
+raw.prepare('UPDATE discord_notification_config SET details_enabled=0 WHERE id=1').run();
+const noLocId='auth:'+'E'.repeat(22);let wakes=0;const wake=()=>{wakes++;throw Error('synthetic wake failure')};assert.equal(await queueAuthenticationNotice(DB,noLocId,true,freshTime,verified,wake),true);assert.equal(await queueAuthenticationNotice(DB,noLocId,true,freshTime,verified,wake),true);assert.equal(await queueAuthenticationNotice(DB,'auth:'+'F'.repeat(22),false,freshTime,verified,wake),false);assert.equal(await queueAuthenticationNotice(DB,'auth:'+'G'.repeat(22),true,authTime,verified,wake),true);assert.equal(wakes,1,'Wake only after actual new insertion, never duplicate/disabled/not-ready; callback cannot change durable success');assert.equal(raw.prepare('SELECT details_json FROM discord_notice_outbox WHERE event_id=?').get(noLocId).details_json,null,'Location remains explicit details opt-in');
+raw.prepare('UPDATE discord_notification_config SET details_enabled=1 WHERE id=1').run();
+
+const genericDetails={schema:3,pipeline:'builder',custom:true,revision:2,total:24,completed:[{step:1,agent:'ChatGPT'}],stage:1,next:{step:2,agent:'Gemini',state:'pending',ready:true},waiting:false};
+const genericNotice={...authWire,category:'stage_completed',details:genericDetails};
+assert(validNotice(genericNotice));assert.equal(noticeEmbed(genericNotice).fields.find(x=>x.name==='Completed now').value,'Stage 1 — ChatGPT');
+assert(!validNotice({...genericNotice,details:{...genericDetails,run:'private-run'}}));assert(!validNotice({...genericNotice,details:{...genericDetails,pipeline:'custom-user-label'}}));assert(!validNotice({...genericNotice,details:{...genericDetails,stage:'raw-user-id'}}));assert(!validNotice({...genericNotice,details:{...genericDetails,custom:false}}));
+const publicCatalog=JSON.parse(readFileSync(new URL('../../pipelines/catalog.json',import.meta.url),'utf8'));
+for(const p of publicCatalog.pipelines){const d={...genericDetails,custom:false,pipeline:p.id,total:p.stages.length};const n={...genericNotice,details:d};assert(validNotice(n));const e=noticeEmbed(n);assert.equal(e.fields.find(x=>x.name==='Workflow').value,p.label);assert.equal(e.fields.find(x=>x.name==='Completed now').value,'01 · '+p.stages[0].label+' — ChatGPT')}
+const opaqueId='generic:'+'d'.repeat(64);await DB.batch([opaqueNoticeStatement(DB,opaqueId,'stage_completed',true,freshTime,genericDetails)]);assert.equal(await queueOpaqueNotice(DB,opaqueId,'stage_completed',true,freshTime,genericDetails),true);
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(opaqueId).n,1);
+const delayedGeneric='generic:'+'e'.repeat(64);assert.equal(await queueOpaqueNotice(DB,delayedGeneric,'stage_completed',true,authTime,genericDetails),true);assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(delayedGeneric).n,0,'Prior or same-second generic observation cannot reach rebound destination');
+for(const r of routeNotices){const routes=r.format==='short'?['topic','reference']:r.format==='video'?[r.total===6?'topic':'reference']:[null];for(const route of routes){const n=scopedNotice(r);n.details={...n.details,schema:2,route};assert(validNotice(n));assert.equal(noticeEmbed(n).fields.find(x=>x.name==='Format').value,r.format==='clip'?'Clip':(r.format==='short'?'Short':'Long')+' ('+(route==='topic'?'Topic':'Reference')+')');assert(!validNotice({...n,details:{...n.details,route:'private-text'}}))}}
+console.log('PASS: exact Discord migration preservation, anonymous auth receipts, no rebind/backfill, schema-1/2 native and bounded schema-3 generic cards');

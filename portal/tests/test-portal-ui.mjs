@@ -25,6 +25,7 @@ assert.match(login,/<title>Authenticate · Pidailey Workflow<\/title>/);
 assert.doesNotMatch(login,/Subhajit Workflow|id="(?:email|password|password-toggle|auth-switches|signup-tab|login-tab|header-switch|console-link|back)"|>Verify<\/button>|href="\/signup"/);
 assert.match(login,/<input type="file" id="auth-key" accept="\.subhajitkey"[^>]*required>/);
 assert.match(login,/>Authenticate<\/button>/);
+assert.match(login,/Sign-in notices may share your verified email and approximate city\/country with the configured Discord channel\./);
 assert.match(login,/<label for="auth-key">Auth Key:<\/label>/);
 assert.match(login,/<span id="auth-announcement" role="status" aria-live="polite"><\/span>/);
 assert.match(login,/<section class="auth-box" id="auth-card"[^>]*data-step="1">/);

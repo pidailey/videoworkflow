@@ -12,6 +12,8 @@ import {creatorRunAvatar} from './universal-pipelines.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
+import {policyReady,queueAuthenticationNotice} from './discord-notifications.js';
+import {authNoticeLocation,validNoticeDetails} from './discord-protocol.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:displayAgent(a?.agent)||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -51,11 +53,27 @@ export function projectSharedResources(row){
  if(m.limits)out.limits=m.limits;
  return out;
 }
+// Installed once by the Console entry module, keeping this named RPC free
+// from a cyclic dependency on the inbox processor.
+let wakeAuthenticationInbox=null;
+export function installAuthenticationInboxWake(wake){wakeAuthenticationInbox=wake}
 export class WorkflowSharedRuns extends WorkerEntrypoint {
  async resolveWorkflowKey(checks){return resolveWorkflowKey(this.env,checks)}
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
  async workflowKeyGrant(binding){return workflowKeyGrant(this.env,binding)}
  async workflowKeyRebind(binding,oldProfile,ownerRef){return workflowKeyRebind(this.env,binding,oldProfile,ownerRef)}
+ // Only a fresh, claimed, opaque receipt from the private Portal database
+ // can authorize this generic notice. No browser route or auth material.
+ async authenticationNotice(id){
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{22}$/.test(id)||!this.env.WORKFLOW_DB)return false;
+  try{
+   const t=Math.floor(Date.now()/1000),receipt=await this.env.WORKFLOW_DB.prepare('SELECT created,details_json FROM portal_auth_notice_receipts WHERE id=? AND created>? AND created<=? AND attempts BETWEEN 1 AND 3 AND next_attempt>?').bind(id,t-86400,t,t).first();
+   if(!receipt)return false;
+   const details=receipt.details_json===null?authNoticeLocation(null):JSON.parse(receipt.details_json);
+   if(!validNoticeDetails(details,'authentication_success'))return false;
+   return await queueAuthenticationNotice(this.env.DB,'auth:'+id,policyReady(this.env)&&!!this.env.DISCORD_IDENTITY&&typeof this.env.DISCORD_IDENTITY.notify==='function',receipt.created*1000,details,()=>wakeAuthenticationInbox?.(this.env,this.ctx));
+  }catch{return false}
+ }
  async listSharedRuns(){try{const row=await this.env.DB.prepare("SELECT payload FROM workspace WHERE id='workflow' AND length(payload)<=500000").first();const p=await sharedRunProjection(row?.payload);if(!p)return null;return {...structuredClone(p.safe),runFreshness:await runFreshness(this.env.DB,p.revisions)}}catch{return null}}
  async livePlanSource(run){return readLivePlanSource(this.env.DB,run)}
  // Combined private read avoids a separate readiness round-trip; only

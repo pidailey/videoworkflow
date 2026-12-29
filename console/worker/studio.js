@@ -1,6 +1,7 @@
 import {driveRosterBounds,technicalGuard,technicalBindings,technicalAllowed,managedDriveGuard,managedDriveFresh,driveIdentityFresh} from './monitor.js';
 import {delegatedRequestGuard,delegatedPushGuard,cancelInvalidDelegatedRequests} from './console-roles.js';
 import {eventNoticeStatement,policyReady} from './discord-notifications.js';
+import {genericObservationBatch} from './generic-notice-observation.js';
 import {noticeStepLabel} from './discord-protocol.js';
 import {icon,assetBytes,iconPng,logoPng,icon512} from './studio-assets.js';
 import {client,lockClient} from './studio-client.js';
@@ -80,7 +81,9 @@ function statusFor(s){
   const candidate=eventId.slice(eventId.lastIndexOf(':')+1);
   const stage=completed.some(x=>x.step===candidate)?candidate:null;
   const n=view.next;
-  return {schema:1,run:s.run,format:s.format,revision:s.revision,total:view.total,completed,stage,next:n?{...step(n.id),state:n.state,ready:n.ready}:null,waiting:view.waiting,owner:null};
+  const route=s.format==='short'?s.intake?.source_kind:s.format==='video'?s.route:s.format==='clip'?null:undefined;
+  const known=(s.format==='clip'&&route===null)||(['short','video'].includes(s.format)&&['topic','reference'].includes(route));
+  return {schema:known?2:1,...(known?{route}:{}),run:s.run,format:s.format,revision:s.revision,total:view.total,completed,stage,next:n?{...step(n.id),state:n.state,ready:n.ready}:null,waiting:view.waiting,owner:null};
  }
 function projectDashboardRun(s){
  // Only strict current graph may expose canonical data. Unsupported stored
@@ -123,6 +126,8 @@ async function ingest(db,data,env={},actionMarker=null,observationMarker=null,ge
  if(observationMarker)batch.push(db.prepare("INSERT INTO workspace(id,payload,updated) VALUES('github_observation',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(JSON.stringify(observationMarker),t));
  for(const x of generationChanges)batch.push(db.prepare('INSERT INTO run_lifecycle(run,generation,active,updated) VALUES(?,?,?,?) ON CONFLICT(run) DO UPDATE SET generation=excluded.generation,active=excluded.active,updated=excluded.updated').bind(x.run,x.generation,x.active,t));
 
+ // Generic observations originate only in verified signed action snapshots.
+ if(actionMarker&&Object.hasOwn(data,'generic'))batch.push(...await genericObservationBatch(db,data.generic,env,t,actionMarker.observedAt,data.genericComplete!==false));
  const byRun=new Map(data.runs.map(s=>[s.run,s]));
  for(const e of events){const notice=eventNoticeStatement(db,e.id,noticeCategories.get(e.id),policyReady(env),Date.parse(t),discordRunDetails(byRun.get(e.run),e.id));if(notice)batch.push(notice);batch.push(db.prepare("INSERT OR IGNORE INTO handoffs(id,run,revision,title,detail,created) VALUES(?,?,?,?,?,?)").bind(e.id,e.run,e.revision,e.title,e.detail,e.created))}
  if(data.analytics?.status==="ok"&&Array.isArray(data.analytics.videos)&&data.analytics.videos.length)batch.push(db.prepare("INSERT OR IGNORE INTO analytics_history(id,payload,updated) VALUES(?,?,?)").bind(data.analytics.date||t.slice(0,10),JSON.stringify(data.analytics),t));

@@ -12,10 +12,11 @@ import {recordSessionInfo,listSessionInfo,pruneSessionInfo} from './session-info
 import {MONITOR_MODES,monitorSession,monitorSnapshotRows,projectCloudflare,projectMonitorStatus,technicalGuard,technicalBindings,technicalAllowed,technicalLabel} from './monitor.js';
 import {plannerDraftApi} from './planner-drafts.js';
 import {projectRunCreative,supportedWorkflow} from './creative-projection.js';
-import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive,noticeWorkProbe} from './discord-notifications.js';
+import {validateGenericObservation} from './generic-notice-observation.js';
+import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,queueAuthenticationNotice,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive,noticeWorkProbe} from './discord-notifications.js';
 export {DiscordSetup} from './discord-setup-entry.js';
 export {WorkflowSharedRuns} from './workflow-portal.js';
-import {portalAdminApi,consolePortalAdminAccess} from './workflow-portal.js';
+import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
 import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
@@ -26,6 +27,7 @@ import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATI
 import {readDriveStorageObservation} from './drive-storage-observations.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
 import {discordPrivacy} from './discord-privacy.js';
+import {authNoticeLocation} from './discord-protocol.js';
 import {aiGatewayApi} from './ai-gateway.js';
 import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
 import {syncWorkflowDriveEnrollments} from './workflow-drive-enrollments.js';
@@ -66,7 +68,7 @@ function directBrowserRedirect(req,env,url){
  return new Response(null,{status:302,headers:{...headers,location:location.href+'#','x-robots-tag':'noindex, nofollow'}});
 }
 
-const keyPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><title>Subhajit’s Console</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style>html{color-scheme:dark;background:#000;color:#f0f0f0;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{margin:0;min-height:100dvh;box-sizing:border-box;display:grid;place-items:center;padding:28px max(24px,env(safe-area-inset-right)) 28px max(24px,env(safe-area-inset-left));background:#000}main{width:min(100%,360px);text-align:left;min-width:0}.lock-brand{display:flex;align-items:center;justify-content:flex-start;gap:9px;margin:0 0 30px}.lock-brand img{width:32px;height:32px;border-radius:6px;object-fit:contain;flex:none}.lock-brand span{font-size:16px;font-weight:650;letter-spacing:-.015em;white-space:normal}h1{font-weight:650;font-size:clamp(22px,6vw,27px);line-height:1.25;letter-spacing:-.035em;margin:0 0 20px;color:#f0f0f0}form{display:grid;gap:10px}label{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden;white-space:nowrap}input,button{min-width:0;box-sizing:border-box;font:inherit;min-height:44px;border-radius:9px;padding:10px 13px}input{width:100%;background:#141414;color:#f0f0f0;border:1px solid #353535;outline:none;appearance:none;-webkit-appearance:none}.key-picker{position:relative;min-height:44px;display:flex;align-items:stretch;background:#141414;border:1px solid #353535;border-radius:9px;box-sizing:border-box;overflow:hidden}.key-picker:focus-within{border-color:#ffdf43;box-shadow:0 0 0 2px #ffdf4322}.key-picker:has(input[aria-invalid="true"]){border-color:#f19e9e}.key-picker .key-pick-label{position:relative;clip:auto;width:100%;height:auto;overflow:hidden;white-space:normal;display:flex;align-items:center;gap:10px;box-sizing:border-box;text-align:left;padding:10px 13px;cursor:pointer;color:#f0f0f0;font-size:15px;line-height:1.4}.key-pick-icon{width:18px;height:18px;flex:0 0 18px;color:#fff}.key-pick-name{min-width:0;overflow-wrap:anywhere;word-break:break-word}.key-picker input[type=file]{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;border:0}.key-picker:has(input:disabled){opacity:.65}input::placeholder{color:#a8a8a8}input:focus{border-color:#ffdf43;box-shadow:0 0 0 2px #ffdf4322}button{justify-self:start;max-width:100%;border:1px solid #ffdf43;background:#ffdf43;color:#080808;font-size:14px;font-weight:650;cursor:pointer;appearance:none;-webkit-appearance:none;border-radius:12px}button:hover{background:#f2cc35}button:focus-visible{outline:2px solid #ffdf43;outline-offset:3px}button:active{transform:scale(.985)}button:disabled{opacity:.48;cursor:not-allowed}button[aria-busy="true"]{cursor:wait}button.secondary{margin-top:12px;background:#141414;color:#f0f0f0;border:1px solid #353535}button.secondary:hover{background:#242424}[hidden]{display:none!important}p{margin:12px 0 0;color:#a8a8a8;font-size:14px;line-height:1.5;overflow-wrap:anywhere}p[data-auth-error="true"]{color:#f19e9e}input[aria-invalid="true"]{border-color:#f19e9e}p:empty{display:none}@media(prefers-reduced-motion:no-preference){button{transition:background-color .16s ease,transform .16s ease}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main><div class="lock-brand"><img src="/icon.png" alt=""><span>Subhajit’s Console</span></div><h1>Ask Subhajit for an Encryption Key.</h1><form id="gate"><label for="email">Drive account email</label><input id="email" type="email" autocomplete="email" placeholder="Drive account email" maxlength="254" aria-describedby="message" hidden><label for="key">Encryption key</label><input id="key" type="password" required autocomplete="current-password" placeholder="Encryption key" maxlength="512"><div class="key-picker" id="drive-picker" hidden><label class="key-pick-label" for="drive-file"><svg class="key-pick-icon" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="4.9"/><path d="M11.5 11.5 21 21m-3.5-3.5 3-3m-6 0 3-3"/></svg><span class="key-pick-name" id="drive-file-name">Choose private key file</span></label><input id="drive-file" type="file" accept=".subhajitkey" aria-label="Private Drive key file" aria-describedby="drive-file-name message" hidden></div><button id="go" type="submit" aria-describedby="message">Enter</button></form><button type="button" class="secondary" id="drive-mode">Authenticate with Drive</button><p id="message" role="status"></p></main><script src="/key.js"></script></body></html>';
+const keyPage='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><title>Subhajit’s Console</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style>html{color-scheme:dark;background:#000;color:#f0f0f0;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{margin:0;min-height:100dvh;box-sizing:border-box;display:grid;place-items:center;padding:28px max(24px,env(safe-area-inset-right)) 28px max(24px,env(safe-area-inset-left));background:#000}main{width:min(100%,360px);text-align:left;min-width:0}.lock-brand{display:flex;align-items:center;justify-content:flex-start;gap:9px;margin:0 0 30px}.lock-brand img{width:32px;height:32px;border-radius:6px;object-fit:contain;flex:none}.lock-brand span{font-size:16px;font-weight:650;letter-spacing:-.015em;white-space:normal}h1{font-weight:650;font-size:clamp(22px,6vw,27px);line-height:1.25;letter-spacing:-.035em;margin:0 0 20px;color:#f0f0f0}form{display:grid;gap:10px}label{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden;white-space:nowrap}input,button{min-width:0;box-sizing:border-box;font:inherit;min-height:44px;border-radius:9px;padding:10px 13px}input{width:100%;background:#141414;color:#f0f0f0;border:1px solid #353535;outline:none;appearance:none;-webkit-appearance:none}.key-picker{position:relative;min-height:44px;display:flex;align-items:stretch;background:#141414;border:1px solid #353535;border-radius:9px;box-sizing:border-box;overflow:hidden}.key-picker:focus-within{border-color:#ffdf43;box-shadow:0 0 0 2px #ffdf4322}.key-picker:has(input[aria-invalid="true"]){border-color:#f19e9e}.key-picker .key-pick-label{position:relative;clip:auto;width:100%;height:auto;overflow:hidden;white-space:normal;display:flex;align-items:center;gap:10px;box-sizing:border-box;text-align:left;padding:10px 13px;cursor:pointer;color:#f0f0f0;font-size:15px;line-height:1.4}.key-pick-icon{width:18px;height:18px;flex:0 0 18px;color:#fff}.key-pick-name{min-width:0;overflow-wrap:anywhere;word-break:break-word}.key-picker input[type=file]{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;border:0}.key-picker:has(input:disabled){opacity:.65}input::placeholder{color:#a8a8a8}input:focus{border-color:#ffdf43;box-shadow:0 0 0 2px #ffdf4322}button{justify-self:start;max-width:100%;border:1px solid #ffdf43;background:#ffdf43;color:#080808;font-size:14px;font-weight:650;cursor:pointer;appearance:none;-webkit-appearance:none;border-radius:12px}button:hover{background:#f2cc35}button:focus-visible{outline:2px solid #ffdf43;outline-offset:3px}button:active{transform:scale(.985)}button:disabled{opacity:.48;cursor:not-allowed}button[aria-busy="true"]{cursor:wait}button.secondary{margin-top:12px;background:#141414;color:#f0f0f0;border:1px solid #353535}button.secondary:hover{background:#242424}[hidden]{display:none!important}p{margin:12px 0 0;color:#a8a8a8;font-size:14px;line-height:1.5;overflow-wrap:anywhere}#sign-in-notice{margin:0;font-size:12px}p[data-auth-error="true"]{color:#f19e9e}input[aria-invalid="true"]{border-color:#f19e9e}p:empty{display:none}@media(prefers-reduced-motion:no-preference){button{transition:background-color .16s ease,transform .16s ease}}@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main><div class="lock-brand"><img src="/icon.png" alt=""><span>Subhajit’s Console</span></div><h1>Ask Subhajit for an Encryption Key.</h1><form id="gate"><label for="email">Drive account email</label><input id="email" type="email" autocomplete="email" placeholder="Drive account email" maxlength="254" aria-describedby="message" hidden><label for="key">Encryption key</label><input id="key" type="password" required autocomplete="current-password" placeholder="Encryption key" maxlength="512"><div class="key-picker" id="drive-picker" hidden><label class="key-pick-label" for="drive-file"><svg class="key-pick-icon" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="4.9"/><path d="M11.5 11.5 21 21m-3.5-3.5 3-3m-6 0 3-3"/></svg><span class="key-pick-name" id="drive-file-name">Choose private key file</span></label><input id="drive-file" type="file" accept=".subhajitkey" aria-label="Private Drive key file" aria-describedby="drive-file-name message" hidden></div><button id="go" type="submit" aria-describedby="message sign-in-notice">Enter</button><p id="sign-in-notice">Sign-in notices may share your verified email and approximate city/country with the configured Discord channel.</p></form><button type="button" class="secondary" id="drive-mode">Authenticate with Drive</button><p id="message" role="status"></p></main><script src="/key.js"></script></body></html>';
 const driveUi=`
 const emailInput=document.getElementById('email'),driveButton=document.getElementById('drive-mode'),fileInput=document.getElementById('drive-file'),filePicker=document.getElementById('drive-picker'),fileName=document.getElementById('drive-file-name');
 let driveMode=false,driveSalt=null,driveScheme=null,driveEmail='',driveAttempt=null,authBusy=false,driveContentProblem='';
@@ -99,6 +101,7 @@ async function driveStage(call){if(!driveSalt){driveEmail=emailInput.value.trim(
  let key;try{try{key=await readDriveKey(fileInput.files?.[0])}catch{driveContentProblem='Check Auth unavailable: this file could not be read as a valid Drive key. Re-select the original auth.subhajitkey file.';showDriveSelection();throw Error(driveContentProblem)}const proof=await deriveDriveProof(key,driveSalt,driveScheme);let r,d;try{r=await call('/auth/drive-unlock',{email:driveEmail,proof,attemptId:driveAttempt});d=await r.json()}catch{throw Error('Authentication could not be checked. Your selected file is still local. Tap Check Auth to retry.')}if(!r.ok)throw Error(d.error||'Invalid email or Drive key.');clearDriveFile();syncAuthControls();return d}finally{key=undefined}}
 `;
 const keyJs=`const form=document.getElementById('gate'), input=document.getElementById('key'), msg=document.getElementById('message'), go=document.getElementById('go');
+let masterAttempt='';
 let invite=location.hash.slice(1); if(invite){history.replaceState(null,'',location.pathname);if(!/^[A-Za-z0-9_-]{43}$/.test(invite))invite='';}
 const enc=new TextEncoder();
 async function derive(key,salt){const raw=await crypto.subtle.importKey('raw',enc.encode(key),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('Pidailey Studio key v1:'+salt),iterations:600000},raw,256);return btoa(String.fromCharCode(...new Uint8Array(bits))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
@@ -126,7 +129,7 @@ async function resumeRememberedCookie(){
  }catch{}finally{clearTimeout(timeout);msg.textContent='';endAuth()}
 }
 if(invite){go.textContent='Set key';input.autocomplete='new-password';input.placeholder='Choose a strong key';msg.textContent='Choose a unique key of at least 16 characters.';input.minLength=16;driveButton.hidden=true;}
-form.addEventListener('submit',async e=>{e.preventDefault();if(!beginAuth())return;try{if(driveMode){const d=await driveStage(call);if(!d){endAuth();fileInput.focus();return}input.value='';location.replace(location.pathname==='/stats'?'/stats':'/'+location.search);return}const challenge=await fetch('/auth/challenge',{cache:'no-store'});if(!challenge.ok)throw Error('Still locked. Ask Subhajit.');const {salt,configured}=await challenge.json();if(!configured&&!invite)throw Error('Key not set yet.');if(invite&&configured)throw Error('This setup link is no longer valid.');const proof=await derive(input.value,salt);const r=await call(invite?'/auth/setup':'/auth/unlock',{proof,...(invite?{invite}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Still locked.');input.value='';invite='';location.replace(location.pathname==='/stats'?'/stats':'/'+location.search);}catch(e){msg.textContent=e.message;endAuth();}});
+form.addEventListener('submit',async e=>{e.preventDefault();if(!beginAuth())return;try{if(driveMode){const d=await driveStage(call);if(!d){endAuth();fileInput.focus();return}input.value='';location.replace(location.pathname==='/stats'?'/stats':'/'+location.search);return}const challenge=await fetch('/auth/challenge',{cache:'no-store'});if(!challenge.ok)throw Error('Still locked. Ask Subhajit.');const {salt,configured}=await challenge.json();if(!configured&&!invite)throw Error('Key not set yet.');if(invite&&configured)throw Error('This setup link is no longer valid.');const proof=await derive(input.value,salt);masterAttempt||=newDriveAttempt();const r=await call(invite?'/auth/setup':'/auth/unlock',{proof,attemptId:masterAttempt,...(invite?{invite}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Still locked.');input.value='';masterAttempt='';invite='';location.replace(location.pathname==='/stats'?'/stats':'/'+location.search);}catch(e){msg.textContent=e.message;endAuth();}});
 resumeRememberedCookie();
 `;
 
@@ -134,7 +137,26 @@ async function session(req,db){const cookies=(req.headers.get('cookie')||'').spl
 async function bearerSession(req,db){const a=req.headers.get('authorization')||'';if(!a.startsWith('Bearer ')||!valid(a.slice(7)))return null;const id=await hash('pages:'+a.slice(7));return (await db.prepare('SELECT id FROM owner_sessions WHERE id=? AND expires>?').bind(id,now()).first())?.id||null}
 async function noteSession(db,req,scope,id,login=false){try{await recordSessionInfo(db,req,scope,id,{login})}catch{/* Optional metadata must not block authentication. */}}
 async function sessionInfoView(db,actor){try{return await listSessionInfo(db,actor)}catch{return null}}
-async function setSession(db,req,pages,verifier,salt){
+// Explicit new sessions only. Use a random client attempt, independent of
+// tokens, account identity or proof; duplicate transport attempts reuse an
+// opaque outbox ID. Optional queueing never blocks a successful login.
+async function noteAuthentication(env,ctx,attemptId,scope,cf,verifier,principal,verifiedEmail=null){
+ if(!policyReady(env)||!env.DISCORD_IDENTITY||typeof env.DISCORD_IDENTITY.notify!=='function')return;
+ const details=authNoticeLocation(cf,verifiedEmail),created=Date.now();
+ const task=(async()=>{
+  try{
+   const attempt=typeof attemptId==='string'&&/^[a-f0-9]{32}$/.test(attemptId)?attemptId:crypto.randomUUID().replaceAll('-','');
+   if(typeof verifier!=='string'||!/^[a-f0-9]{64}$/.test(verifier))return;
+   const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(verifier),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+   const bytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(JSON.stringify(['console-auth-notice-v1',scope,principal,attempt])))).slice(0,16);
+   const opaque=btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+   await queueAuthenticationNotice(env.DB,'auth:'+opaque,true,created,details,()=>wakeAuthenticationInbox(env,ctx));
+  }catch{}
+ })();
+ try{if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task}catch{}
+}
+async function setSession(env,req,pages,verifier,salt,attemptId,ctx){
+ const db=env.DB;
  const raw=token(),exp=now()+SESSION_TTL,id=await hash(pages?'pages:'+raw:raw);
  await db.prepare('DELETE FROM owner_sessions WHERE expires<=?').bind(now()).run();
  // A key replacement can occur after proof comparison but before issuance.
@@ -142,8 +164,9 @@ async function setSession(db,req,pages,verifier,salt){
  const inserted=await db.prepare('INSERT INTO owner_sessions(id,expires) SELECT ?,? WHERE EXISTS(SELECT 1 FROM owner_key WHERE id=1 AND verifier=? AND salt=?)').bind(id,exp,verifier,salt).run();
  if(!inserted.meta?.changes)return json({error:'Key changed. Sign in again.'},401);
  await noteSession(db,req,'owner',id,true);
- if(pages)return json({ok:true,token:raw,expires:exp});
+ if(pages){await noteAuthentication(env,ctx,attemptId,'master',req.cf,verifier,'master');return json({ok:true,token:raw,expires:exp})}
  const prior=await driveSession(req,db,false);if(prior)await db.prepare('DELETE FROM drive_access_sessions WHERE id=?').bind(prior.id).run();
+ await noteAuthentication(env,ctx,attemptId,'master',req.cf,verifier,'master');
  const response=json({ok:true},200,{'set-cookie':COOKIE+'='+raw+'; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict'});response.headers.append('set-cookie',DRIVE_COOKIE+'=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');return response;
 }
 const normalizeEmail=v=>typeof v==='string'&&v.trim().length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())?v.trim().toLowerCase():null;
@@ -154,7 +177,8 @@ async function driveSession(req,db,pages){
  const id=await hash((pages?'drive:pages:':'drive:cookie:')+raw);
  return await db.prepare('SELECT s.id,s.profile,s.expires FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 AND '+managedDriveGuard('k')+' WHERE s.id=? AND s.expires>?').bind(id,now()).first()||null
 }
-async function setDriveSession(db,req,key,pages,attemptId){
+async function setDriveSession(env,req,key,pages,attemptId,ctx){
+ const db=env.DB;
  const raw=token(),exp=now()+SESSION_TTL,id=await hash((pages?'drive:pages:':'drive:cookie:')+raw),at=iso();
  // A random client attempt identifier is unrelated to any issued session or
  // credential. An HTTP retry of the same explicit attempt keeps one notice;
@@ -172,11 +196,13 @@ async function setDriveSession(db,req,key,pages,attemptId){
  ]);
  if(!results?.[1]?.meta?.changes)return await driveRosterFresh(db)?json({error:'Invalid email or Drive key.'},401):rosterUnavailable();
  await noteSession(db,req,'drive',id,true);
- if(pages)return json({ok:true,token:raw,expires:exp,access:'drive'});
+ if(pages){await noteAuthentication(env,ctx,attemptId,'drive',req.cf,key.verifier,JSON.stringify([key.profile,key.email,key.created]),key.email);return json({ok:true,token:raw,expires:exp,access:'drive'})}
  const prior=await session(req,db);if(prior)await db.prepare('DELETE FROM owner_sessions WHERE id=?').bind(prior).run();
+ await noteAuthentication(env,ctx,attemptId,'drive',req.cf,key.verifier,JSON.stringify([key.profile,key.email,key.created]),key.email);
  const response=json({ok:true,access:'drive'},200,{'set-cookie':DRIVE_COOKIE+'='+raw+'; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict'});response.headers.append('set-cookie',COOKIE+'=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');return response
 }
-async function driveAuth(req,db,path,pages){
+async function driveAuth(req,env,path,pages,ctx){
+ const db=env.DB;
  if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length')||0)>1024)return denied(400);
  const body=await req.text();if(body.length>1024)return denied(400);let data;try{data=JSON.parse(body)}catch{return denied(400)}
  const email=normalizeEmail(data?.email);if(!email)return json({error:'Enter a valid email address.'},400);
@@ -199,7 +225,7 @@ async function driveAuth(req,db,path,pages){
  if(!rows.length&&!await driveRosterFresh(db))return rosterUnavailable();
  const key=rows.length===1?rows[0]:null,proof=await hash(data.proof),expected=key?.verifier||await hash('invalid:'+email);
  const ok=compare(proof,expected);if(!key||!ok)return json({error:'Invalid email or Drive key.'},401);
- return await setDriveSession(db,req,key,pages,data.attemptId)
+ return await setDriveSession(env,req,key,pages,data.attemptId,ctx)
 }
 async function rate(req,db,scope='proof'){
  const bucket=Math.floor(now()/600),challenge=scope==='drive-challenge',id=await hash((challenge?'rate:drive-challenge:':'rate:')+String(req.headers.get('CF-Connecting-IP')||'unknown'));
@@ -209,7 +235,7 @@ async function rate(req,db,scope='proof'){
  }
  return true;
 }
-async function auth(req,env,path,pages=false){
+async function auth(req,env,path,pages=false,ctx){
  const db=env.DB;
  if(path==='/auth/challenge'&&req.method==='GET'){
   const row=await db.prepare('SELECT salt,verifier IS NOT NULL AS configured FROM owner_key WHERE id=1').first();
@@ -224,7 +250,7 @@ async function auth(req,env,path,pages=false){
   if(id&&ds)return denied(403);
   return id||ds?new Response(null,{status:204,headers}):denied();
  }
- if(path==='/auth/drive-challenge'||path==='/auth/drive-unlock')return driveAuth(req,db,path,pages);
+ if(path==='/auth/drive-challenge'||path==='/auth/drive-unlock')return driveAuth(req,env,path,pages,ctx);
  if(path==='/auth/lock'){
   const id=pages?await bearerSession(req,db):await session(req,db);if(id)await db.prepare('DELETE FROM owner_sessions WHERE id=?').bind(id).run();
   const ds=await driveSession(req,db,pages);if(ds)await db.prepare('DELETE FROM drive_access_sessions WHERE id=?').bind(ds.id).run();
@@ -257,7 +283,7 @@ async function auth(req,env,path,pages=false){
   const updated=await db.prepare('UPDATE owner_key SET verifier=?,invite_hash=NULL,invite_expires=NULL WHERE id=1 AND verifier IS NULL AND invite_hash=? AND invite_expires>?').bind(verifier,key.invite_hash,now()).run();
   if(!updated.meta?.changes)return denied(403);
  }else if(!key.verifier||!compare(verifier,key.verifier))return json({error:'Invalid key.'},401);
- return setSession(db,req,pages,verifier,key.salt);
+ return setSession(env,req,pages,verifier,key.salt,data.attemptId,ctx);
 }
 const RUN_PATH=/^runs\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})\/(?:state|artifacts)\.json$/;
 function githubRuns(event){const names=new Set();for(const c of Array.isArray(event?.commits)?event.commits:[]){for(const file of [...(Array.isArray(c.added)?c.added:[]),...(Array.isArray(c.modified)?c.modified:[]),...(Array.isArray(c.removed)?c.removed:[])]){if(typeof file==='string'){const m=RUN_PATH.exec(file);if(m)names.add(m[1])}}}return [...names].slice(0,50)}
@@ -322,15 +348,16 @@ async function receiveGithubSnapshot(req,env,ctx){
  if(!compare(sig,'sha256='+expected))return denied(403);
  let d;try{d=JSON.parse(raw)}catch{return denied(400)}
  if(!d||d.repository_id!==1510420184||d.owner_id!==316597086||d.ref!=='refs/heads/main')return denied(403);
- if(Object.keys(d).sort().join(',')!=='delivery,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence'||d.schema!==1||!Number.isSafeInteger(d.sequence)||d.sequence<1||!(/^[a-f0-9]{40}$/.test(d.head||''))||!(/^[A-Za-z0-9_-]{1,80}$/.test(d.delivery||''))||!isTime(d.observedAt)||new Date(d.observedAt).toISOString()!==d.observedAt||Date.parse(d.observedAt)>Date.now()+5000||Date.now()-Date.parse(d.observedAt)>300000)return denied(400);
- let runs;try{validateSnapshot({runs:d.runs});
+ if(!['delivery,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence','delivery,generic,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence','delivery,generic,genericComplete,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence'].includes(Object.keys(d).sort().join(','))||d.schema!==1||!Number.isSafeInteger(d.sequence)||d.sequence<1||!(/^[a-f0-9]{40}$/.test(d.head||''))||!(/^[A-Za-z0-9_-]{1,80}$/.test(d.delivery||''))||!isTime(d.observedAt)||new Date(d.observedAt).toISOString()!==d.observedAt||Date.parse(d.observedAt)>Date.now()+5000||Date.now()-Date.parse(d.observedAt)>300000)return denied(400);
+ let runs,generic,genericComplete;try{if(Object.hasOwn(d,'generic')){if(Object.hasOwn(d,'genericComplete')&&d.genericComplete!==false)throw Error('Invalid generic coverage');generic=validateGenericObservation(d.generic);genericComplete=d.genericComplete!==false}}catch{generic=[];genericComplete=false}
+ try{validateSnapshot({runs:d.runs});
   const fields=new Set(['run','topic','format','version','minutes','revision','steps','approvals','render_backend','agent_overrides','reference','reference_url','creative','artifacts','manual_assignments','assignment_log','intake','route','short_review','format_review']);
   if(d.runs.some(r=>Object.keys(r).some(k=>!fields.has(k))))throw Error('Unexpected snapshot field');
   runs=d.runs.map(projectRunCreative);if(new Set(runs.map(r=>r.run)).size!==runs.length)throw Error('Duplicate runs')}catch{return denied(400)}
  const prior=await githubActionObservation(env.DB);
  if(prior&&(d.sequence<prior.sequence||d.sequence===prior.sequence&&d.head!==prior.head))return json({error:'Stale GitHub action sequence'},409);
  const t=iso();
- await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated) VALUES(?,?,'pending',?,?)").bind('snapshot:'+d.delivery,JSON.stringify({githubPush:true,sequence:d.sequence,runs,githubHead:d.head,observedAt:d.observedAt,syncNote:'GitHub Actions exact current-main snapshot verified by signed publisher.'}),t,t).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated) VALUES(?,?,'pending',?,?)").bind('snapshot:'+d.delivery,JSON.stringify({githubPush:true,sequence:d.sequence,runs,...(generic!==undefined?{generic,genericComplete}:{}),githubHead:d.head,observedAt:d.observedAt,syncNote:'GitHub Actions exact current-main snapshot verified by signed publisher.'}),t,t).run();
  if(ctx?.waitUntil)ctx.waitUntil(processInbox(env,true));
  return json({ok:true,queued:true},202);
 }
@@ -553,6 +580,12 @@ async function cronInboxWorkDue(env,ms=Date.now()){
   return result?.cron_due!==0;
  }catch{return true}
 }
+function wakeAuthenticationInbox(env,ctx){
+ // All send/lease, registration, cooldown and quota checks remain in the
+ // existing processor. Failure falls back to the normal scheduled drain.
+ try{if(typeof ctx?.waitUntil==='function')ctx.waitUntil(processInbox(env,true).catch(()=>{}))}catch{}
+}
+installAuthenticationInboxWake(wakeAuthenticationInbox);
 async function processInbox(env,drain=false){
  const db=env.DB,holder=token(),exp=now()+120,started=Date.now();
  await db.prepare("INSERT OR IGNORE INTO sync_lock(id,holder,expires) VALUES(1,'',0)").run();
@@ -1055,7 +1088,7 @@ async function handleRequest(req,env,ctx){
      return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':PAGE_ORIGIN,'Access-Control-Allow-Methods':method,'Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Max-Age':'600','Vary':'Origin, Access-Control-Request-Method, Access-Control-Request-Headers'}});
     }
     if(!pageRoute(path,req.method))return denied(403);
-    if(path.startsWith('/auth/'))return cors(await auth(req,env,path,true));
+    if(path.startsWith('/auth/'))return cors(await auth(req,env,path,true,ctx));
     const ownerId=await bearerSession(req,env.DB);
     if(!ownerId){
      const ds=await driveSession(req,env.DB,true);if(!ds)return cors(denied());
@@ -1076,7 +1109,7 @@ async function handleRequest(req,env,ctx){
    if(origin&&origin!==url.origin)return denied(req.method==='GET'?401:403);
    const browserRedirect=directBrowserRedirect(req,env,url);if(browserRedirect)return browserRedirect;
    if(path.startsWith('/agent-icons/'))return !url.search?agentIcon(req.method,path)||json({error:'Not found'},404):json({error:'Not found'},404);
-   if(path.startsWith('/auth/'))return await auth(req,env,path);
+   if(path.startsWith('/auth/'))return await auth(req,env,path,false,ctx);
    if(path==='/key.js'&&req.method==='GET')return new Response(keyJs,{headers:{...headers,'content-type':'application/javascript;charset=utf-8'}});
    if(path.startsWith('/api/service/')||['/api/sync','/api/roster'].includes(path))return denied(403);
    const h=new Headers(req.headers);for(const x of ['oai-authenticated-user-id','OAI-Sites-Authorization','Authorization','CF-Access-Jwt-Assertion','cookie'])h.delete(x);

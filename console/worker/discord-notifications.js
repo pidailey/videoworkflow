@@ -2,7 +2,7 @@ import {technicalGuard,technicalBindings,driveRosterBounds,MONITOR_SESSION_FROM}
 // Standalone Console core. Integrate via actual-owner cookie routes and the
 // existing ingest batch/cron lease only; do not call from browser-supplied
 // identities or run state. D1 must be the existing private Console database.
-import {NOTICE_CATEGORIES,snowflake,validNoticeDetails} from './discord-protocol.js';
+import {NOTICE_CATEGORIES,snowflake,validNoticeDetails,authNoticeLocation} from './discord-protocol.js';
 import {verifyInteraction,validSetupCode} from './discord-interaction.js';
 const epoch=ms=>Math.floor(ms/1000);
 const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -14,7 +14,7 @@ const args=(a,ms=Date.now())=>a.scope==='owner'?[a.id,epoch(ms)]:technicalBindin
 const validGeneration=v=>Number.isSafeInteger(v)&&v>=1&&v<Number.MAX_SAFE_INTEGER;
 const changed=r=>r?.meta?.changes===1;
 
-const eligible="(e.category='test' OR (c.enabled=1 AND ((CASE e.category WHEN 'run_connected' THEN 1 WHEN 'stage_completed' THEN 2 WHEN 'handoff' THEN 4 WHEN 'approval_waiting' THEN 8 WHEN 'workflow_complete' THEN 16 ELSE 0 END)&c.category_mask)>0))";
+const eligible="(e.category='test' OR (c.enabled=1 AND ((CASE e.category WHEN 'run_connected' THEN 1 WHEN 'stage_completed' THEN 2 WHEN 'handoff' THEN 4 WHEN 'approval_waiting' THEN 8 WHEN 'workflow_complete' THEN 16 WHEN 'authentication_success' THEN 32 ELSE 0 END)&c.category_mask)>0))";
 export const policyReady=env=>env?.DISCORD_NOTIFICATION_POLICY_READY==='true'&&env.DISCORD_INTERACTIONS_READY==='true'&&snowflake(env.DISCORD_APPLICATION_ID)&&typeof env.DISCORD_PUBLIC_KEY==='string'&&/^[A-Fa-f0-9]{64}$/.test(env.DISCORD_PUBLIC_KEY);
 export async function issueSetupCode(db,actor,ready,ms=Date.now(),rng=random){
  actor=principal(actor);if(!ready||!validActor(actor))return null;
@@ -64,11 +64,33 @@ export async function updateNoticeConfig(db,actor,body,ready,ms=Date.now()){
 // the handoff event. A duplicate previously committed event will never be
 // replayed into a later configuration, even if its old outbox row is pruned.
 export function eventNoticeStatement(db,eventId,category,ready,ms=Date.now(),details=null){
- if(!ready||typeof eventId!=='string'||eventId.length<1||eventId.length>256||typeof category!=='string'||!Object.hasOwn(NOTICE_CATEGORIES,category))return null;
+ if(!ready||typeof eventId!=='string'||eventId.length<1||eventId.length>256||typeof category!=='string'||!Object.hasOwn(NOTICE_CATEGORIES,category)||category==='authentication_success')return null;
  const t=epoch(ms),mask=NOTICE_CATEGORIES[category];
  return db.prepare("INSERT OR IGNORE INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt,details_json) SELECT ?,generation,?,'pending',?,?,?,CASE WHEN details_enabled=1 THEN ? ELSE NULL END FROM discord_notification_config WHERE id=1 AND enabled=1 AND (category_mask&?)>0 AND guild_id IS NOT NULL AND channel_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM handoffs WHERE id=?) AND (SELECT COUNT(*) FROM discord_notice_outbox WHERE status IN ('pending','sending'))<100")
   .bind(eventId,category,t,t,t,validNoticeDetails(details,category)?JSON.stringify(details):null,mask,eventId);
 }
+// Trusted private RPCs call this with a verified opaque immutable receipt.
+// The durable event key is not derived from a credential or raw actor ID.
+// Return true for successful/deduplicated queueing, or explicitly disabled
+// category (never backfill on a later enable). False means retry only within
+// the trusted receipt's bounded lifetime, never make a new ID.
+export function opaqueNoticeStatement(db,eventId,category,ready,ms=Date.now(),details=null){
+ if(!ready||typeof eventId!=='string'||typeof category!=='string'||!Object.hasOwn(NOTICE_CATEGORIES,category))return null;
+ const auth=category==='authentication_success',validId=auth?/^auth:[A-Za-z0-9_-]{22}$/:/^generic:[a-f0-9]{64}$/;
+ if(!validId.test(eventId)||(details!==null&&(!validNoticeDetails(details,category)||details.schema!==(auth?4:3))))return null;
+ const t=epoch(ms),mask=NOTICE_CATEGORIES[category];
+ return db.prepare("INSERT OR IGNORE INTO discord_notice_outbox(event_id,generation,category,status,created,updated,next_attempt,details_json) SELECT ?,generation,?,'pending',?,?,?,CASE WHEN details_enabled=1 THEN ? ELSE NULL END FROM discord_notification_config WHERE id=1 AND enabled=1 AND (category_mask&?)>0 AND guild_id IS NOT NULL AND channel_id IS NOT NULL AND updated<? AND (SELECT COUNT(*) FROM discord_notice_outbox WHERE status IN ('pending','sending'))<100")
+    .bind(eventId,category,t,t,t,details===null?null:JSON.stringify(details),mask,t);
+}
+export async function queueOpaqueNotice(db,eventId,category,ready,ms=Date.now(),details=null,onQueued){
+ try{
+  const statement=opaqueNoticeStatement(db,eventId,category,ready,ms,details);if(!statement)return false;
+  const r=await statement.run();if(changed(r)){try{onQueued?.()}catch{}return true}
+  const state=await db.prepare("SELECT EXISTS(SELECT 1 FROM discord_notice_outbox WHERE event_id=? AND category=?) duplicate,EXISTS(SELECT 1 FROM discord_notification_config WHERE id=1 AND (enabled=0 OR (category_mask&?)=0 OR guild_id IS NULL OR channel_id IS NULL OR updated>=?)) disabled").bind(eventId,category,NOTICE_CATEGORIES[category],epoch(ms)).first();
+  return !!(state?.duplicate||state?.disabled);
+ }catch{return false}
+}
+export const queueAuthenticationNotice=(db,eventId,ready,ms=Date.now(),details=authNoticeLocation(null),onQueued)=>queueOpaqueNotice(db,eventId,'authentication_success',ready,ms,details,onQueued);
 // A test is only queued after explicit actual-owner confirmation and only
 // for the bound current generation. One test per minute, even on retries.
 export async function queueNoticeTest(db,actor,body,ready,ms=Date.now(),rng=random){

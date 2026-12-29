@@ -88,7 +88,7 @@ def confirm_head(repo, head, command=git):
         raise Superseded("Push superseded by a newer main")
 
 
-def make_body(head, delivery, sequence, runs, now=None):
+def make_body(head, delivery, sequence, runs, now=None, *, generic=None, generic_complete=True):
     if type(sequence) is not int or not 1 <= sequence <= 2**53 - 1:
         raise PublishError("Snapshot sequence is invalid")
     if not isinstance(runs, list) or len(runs) > 50:
@@ -98,6 +98,14 @@ def make_body(head, delivery, sequence, runs, now=None):
     value = {"schema": 1, "repository_id": int(REPOSITORY_ID), "owner_id": int(OWNER_ID),
              "ref": REF, "head": head, "observedAt": stamp, "delivery": delivery,
              "sequence": sequence, "runs": runs}
+    if generic is not None:
+        if not isinstance(generic, list) or len(generic) > 100:
+            raise PublishError("Generic run list exceeds safety bound")
+        value["generic"] = generic
+        if generic_complete is False:
+            value["genericComplete"] = False
+        elif generic_complete is not True:
+            raise PublishError("Generic completeness flag is invalid")
     try:
         body = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
                           allow_nan=False).encode("utf-8")
@@ -161,7 +169,7 @@ def publish(repo, env, *, verifier=confirm_head, projector=build, sender=send, p
     # slow older response cannot become newer than a later observation.
     observed = clock()
     verifier(repo, head)
-    body = make_body(head, delivery, sequence, candidate["snapshot"].get("runs"), observed)
+    body = make_body(head, delivery, sequence, candidate["snapshot"].get("runs"), observed, generic=candidate["snapshot"].get("generic"), generic_complete=candidate["snapshot"].get("genericComplete", True))
     # Bounded retry is safe: same exact signed bytes and delivery ID. The
     # receiver deduplicates accepted deliveries. Recheck main before retry.
     if sender(body, secret):

@@ -371,7 +371,7 @@ let infra=null,infraLoading=false,infraDirty=false,infraError='',lastInfraPoll=0
 let gatewayStatus=null,gatewayBusy=false,gatewayAttempted=false,gatewayEpoch=0,gatewayMessage='',gatewayDraftProvider=null;
 let discordIdentity=null,discordIdentityBusy=false,discordIdentityEpoch=0;
 let discordNotice=null,discordNoticeBusy=false,discordNoticeEpoch=0,discordNoticeMessage='',discordSetupCode=null,discordDraftEnabled=false,discordDraftDetails=false,discordDraftCategories=[];
-const discordCategoryLabels={run_connected:'Run connected',stage_completed:'Stage completed',handoff:'Handoff ready',approval_waiting:'Approval awaiting review',workflow_complete:'Workflow completed'};
+const discordCategoryLabels={run_connected:'Run connected',stage_completed:'Stage completed',handoff:'Handoff ready',approval_waiting:'Approval awaiting review',workflow_complete:'Workflow completed',authentication_success:'Authentication successful'};
 // A stalled mobile fetch or response body must not indefinitely retain
 // loading state or a Full user's last privileged view. Only saved GETs use
 // this deadline; mutating requests and the established polling cadence do not.
@@ -689,7 +689,7 @@ function discordNotificationControls(){
  const d=canPoll()?discordNotice:null,c=d?.config,code=canPoll()&&discordSetupCode&&Date.parse(discordSetupCode.expiresAt)>Date.now()?discordSetupCode:null;
  const disabled=discordNoticeBusy||!canPoll()||!technicalWrite()?'disabled':'',ready=d?.ready===true,linked=c?.linked===true;
  const btn=(action,label,blocked=false)=>'<button type="button" data-discord-action="'+action+'" '+((action==='check'?discordNoticeBusy||!canPoll():disabled)||blocked?'disabled':'')+'>'+esc(label)+'</button>';
- let out='<div class="rule"></div><h3>Notifications</h3><p class="meta">Run /setup in the intended channel with the one-time code. Notices off by default. Detailed notifications include run and assignment metadata only in the linked channel; no message history or credentials.</p>'+btn('check','Check notification setup');
+ let out='<div class="rule"></div><h3>Workflow notifications</h3><p class="meta">Run /setup in the intended channel with the one-time code. Notices are off by default and cover all workflows.</p>'+btn('check','Check notification setup');
  if(discordNoticeMessage)out+='<p role="status" aria-live="polite">'+esc(discordNoticeMessage)+'</p>';
  if(!c)return out+'<p class="small">Check saved setup; no automatic Discord request.</p>';
   const registration=d?.registration,registered=registration==='registered',retryAt=discordRegistrationRetry(d?.registrationRetryAt);
@@ -700,10 +700,10 @@ function discordNotificationControls(){
  out+=btn('code','Generate setup code',!ready||!registered);
  if(code)out+='<div class="notice"><p>Run <strong>/setup</strong> in the intended server text channel and enter this one-time code:</p><p class="mono"><strong>'+esc(code.code)+'</strong></p><p class="small">Expires '+esc(fmt(code.expiresAt))+'; shown only in this view. Do not share it.</p></div>';
  if(linked){
-  out+='<div class="task"><strong>Linked channel</strong>'+(technicalWrite()?'<p class="small">Server ID '+esc(c.guildId)+' · Channel ID '+esc(c.channelId)+'</p>':'')+monitorBadge('neutral',c.enabled?'Notifications enabled':'Notifications off')+'</div><p class="meta">Choose notice categories. Existing events are not replayed.</p>';
+  out+='<div class="task"><strong>Linked channel</strong>'+(technicalWrite()?'<p class="small">Server ID '+esc(c.guildId)+' · Channel ID '+esc(c.channelId)+'</p>':'')+monitorBadge('neutral',c.enabled?'Notifications enabled':'Notifications off')+'</div><p class="meta">Choose categories. Only new verified events are sent.</p>';
   out+=Object.entries(discordCategoryLabels).map(([k,label])=>'<label class="row"><span>'+esc(label)+'</span><input type="checkbox" data-discord-category="'+k+'" '+(discordDraftCategories.includes(k)?'checked ':'')+disabled+'></label>').join('');
   out+='<label class="row"><span>Enable notifications for selected categories</span><input type="checkbox" id="discord-notice-enabled" '+(discordDraftEnabled?'checked ':'')+disabled+'></label>';
-  out+='<label class="row"><span>Include run details and agent handoffs</span><input type="checkbox" id="discord-notice-details" '+(discordDraftDetails?'checked ':'')+disabled+'></label><p class="small">Channel members can see run IDs, completed steps, assigned agents and verified creator usernames when available. Only enable in a trusted channel.</p>';
+  out+='<label class="row"><span>Include run details and agent handoffs</span><input type="checkbox" id="discord-notice-details" '+(discordDraftDetails?'checked ':'')+disabled+'></label><p class="small">Basic authentication notices are anonymous. With details enabled, notices may include the verified sign-in email and approximate city and country. Never includes IP, exact coordinates, auth key, code or session. Run details may show run IDs, completed steps, agents and verified creator usernames. Enable only in a trusted channel.</p>';
   out+=btn('apply','Apply notification settings',discordDraftEnabled&&(!ready||!discordDraftCategories.length))+btn('test','Send test notification',!ready);
  }else out+='<p class="small">No channel linked yet.</p>';
  if(c.cooldownUntil)out+='<p class="small">Provider cooldown until '+esc(fmt(c.cooldownUntil))+'</p>';

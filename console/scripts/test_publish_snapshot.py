@@ -107,6 +107,15 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn(KEY.encode(), body)
         self.assertIsNone(p.RejectRedirect().redirect_request(req, None, 302, "", {}, "https://other.invalid"))
 
+    def test_optional_generic_observation_is_signed_and_bounded(self):
+        now = dt.datetime(2026,1,2,tzinfo=dt.timezone.utc)
+        generic = [{"pipeline":"builder","instance":"a"*64,"custom":True,"specs":[{"deps":[],"gate":True}],"events":[]}]
+        body=p.make_body(HEAD,"d",42,[],now,generic=generic)
+        self.assertEqual(json.loads(body)["generic"],generic)
+        self.assertNotIn("generic",json.loads(p.make_body(HEAD,"d",42,[],now)))
+        with self.assertRaises(p.PublishError):
+            p.make_body(HEAD,"d",42,[],now,generic=[None]*101)
+
     def test_invalid_inputs_and_ack(self):
         for bad in (None, [None] * 51, [{"topic": "x" * p.MAX_BODY}], [{"duration": float("nan")}]):
             with self.subTest(bad=type(bad)), self.assertRaises(p.PublishError):

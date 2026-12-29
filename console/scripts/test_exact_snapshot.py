@@ -89,6 +89,51 @@ class ExactSnapshotTests(unittest.TestCase):
         (d/"artifacts.json").write_text(json.dumps({"artifacts": [{"type":"final_video","file":"sample.mp4","location":"https://example.test/private-link","verified":False}]}))
         return d
 
+    def test_generic_projection_uses_exact_journal_and_reports_without_leaking(self):
+        import sys
+        source = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(source / "scripts"))
+        from pipelines import initialize, mutation
+        data = json.loads((source / "pipelines/catalog.json").read_text())
+        (self.root / "pipelines").mkdir()
+        (self.root / "pipelines/catalog.json").write_text(json.dumps(data))
+        expected = []
+        for definition in data["pipelines"]:
+            pid = definition["id"]
+            inputs = {f["id"]: ("https://example.test/synthetic-private-path" if f["type"] == "url" else "PRIVATE synthetic input")
+                      for f in definition["inputFields"] if f["required"]}
+            state = initialize(definition, "synthetic-private-run", "PRIVATE synthetic objective", inputs,
+                               "PRIVATE synthetic creator quote", creation_instance="a"*32)
+            step = next(s for s in definition["stages"] if not s["dependsOn"])
+            sid = step["id"]
+            state = mutation(state, "assign", state["revision"], changes=[{"step":sid,"agent":"ChatGPT"}])
+            if step["approvalRequired"]:
+                state = mutation(state, "approve", state["revision"], step=sid, quote="PRIVATE synthetic approval")
+            state = mutation(state, "claim", state["revision"], step=sid, agent="ChatGPT")
+            report = "PRIVATE synthetic stage report"
+            state = mutation(state, "complete", state["revision"], step=sid, agent="ChatGPT", report=report)
+            path = self.root / "pipeline-runs" / pid / "synthetic-private-run"
+            (path / "reports").mkdir(parents=True)
+            (path / "state.json").write_text(json.dumps(state))
+            (path / "reports" / (sid+".md")).write_text(report)
+            expected.append(pid)
+        result, payload = build(self.root, self.commit())
+        generic = result["snapshot"]["generic"]
+        self.assertEqual([r["pipeline"] for r in generic], sorted(expected))
+        self.assertEqual(len(generic),20)
+        self.assertNotIn(b"PRIVATE",payload)
+        self.assertNotIn(b"synthetic-private-run",payload)
+        self.assertNotIn(b"synthetic-private-path",payload)
+        self.assertTrue(all(r["events"][-1]["action"]=="complete" and set(r["events"][-1])=={"action","step","agent"} for r in generic))
+        # A tampered report cannot authorize events for that instance. Other
+        # independently validated runs/native state remain intact.
+        bad=next((self.root / "pipeline-runs" / expected[0] / "synthetic-private-run" / "reports").glob("*.md"))
+        bad.write_text("changed synthetic report")
+        result,_=build(self.root,self.commit())
+        self.assertEqual(len(result["snapshot"]["generic"]),19)
+        self.assertIs(result["snapshot"]["genericComplete"],False)
+        self.assertEqual(result["snapshot"]["runs"],[])
+
     def test_verified_zero_requires_runs_tree(self):
         commit = self.commit()
         out, encoded = build(self.root, commit)

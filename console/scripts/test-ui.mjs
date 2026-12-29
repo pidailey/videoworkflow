@@ -366,7 +366,18 @@ console.log('PASS: identity redaction preserves numerical metrics through pendin
  assert.equal(calls.length,0);c.data={role:'read_only',access:'drive',actorProfile:'fixture'};const originalFetch=c.window.studioFetch;c.window.studioFetch=async(url,opts)=>{calls.push({url,body:opts.body||null});return {ok:true,json:async()=>({ready:true,registrationReady:true,registration:'registered',registrationRetryAt:null,config:{...cfg,guildId:null,channelId:null}})}};await act('check');assert(paint.includes('Linked channel'));assert(!paint.includes(cfg.channelId));const roCalls=calls.length;for(const a of ['code','apply','test','delete'])await act(a);assert.equal(calls.length,roCalls);calls.length=0;c.window.studioFetch=originalFetch;c.accessMode='owner';c.data={role:'full',access:'owner'};await act('check');assert(paint.includes('Linked channel'));assert.equal(calls[0].url,'/api/discord/notifications');assert.equal(calls[0].body,null);
  await act('code');assert(paint.includes(code));assert.deepEqual(calls.at(-1).body,{confirmed:true});assert(paint.includes('/setup'));
  visible=false;vm.runInContext('pauseInfraIdentity()',c);assert(!paint.includes(code));assert(!paint.includes(cfg.channelId));visible=true;
- await act('check');vm.runInContext("discordDraftCategories=['stage_completed'];discordDraftEnabled=true",c);await act('apply');assert.deepEqual(calls.at(-1),{url:'/api/discord/notifications/config',body:{confirmed:true,expectedGeneration:2,enabled:true,detailsEnabled:false,categories:['stage_completed']}});
+ await act('check');
+ assert(paint.includes('Workflow notifications'));assert(paint.includes('cover all workflows'));assert(paint.includes('Authentication successful'));assert(paint.includes('Basic authentication notices are anonymous.'));assert(paint.includes('verified sign-in email and approximate city and country'));assert(paint.includes('Never includes IP, exact coordinates, auth key, code or session.'));
+ const existingCategories=['run_connected','stage_completed','handoff','approval_waiting','workflow_complete'];
+ const sixCategories=[...existingCategories,'authentication_success'];
+ c.window.studioFetch=async(url,opts)=>{calls.push({url,body:opts.body?JSON.parse(opts.body):null});return {ok:true,json:async()=>({ready:true,registrationReady:true,registration:'registered',registrationRetryAt:null,config:{...cfg,enabled:true,categories:existingCategories}})}};
+ await act('check');
+ assert.deepEqual([...paint.matchAll(/data-discord-category="([^"]+)" checked/g)].map(m=>m[1]),existingCategories,'old active configuration remains unchanged, new authentication checkbox unchecked');
+ assert.deepEqual([...paint.matchAll(/data-discord-category="([^"]+)"/g)].map(m=>m[1]),sixCategories,'six visible categories');
+ assert.match(paint,/data-discord-category="authentication_success" >/);
+ vm.runInContext("discordDraftCategories.push('authentication_success')",c);await act('apply');
+ assert.deepEqual(calls.at(-1).body,{confirmed:true,expectedGeneration:2,enabled:true,detailsEnabled:false,categories:sixCategories},'explicit category selection uses existing generation and preserves old settings');
+ c.window.studioFetch=originalFetch;await act('check');vm.runInContext("discordDraftCategories=['stage_completed'];discordDraftEnabled=true",c);await act('apply');assert.deepEqual(calls.at(-1),{url:'/api/discord/notifications/config',body:{confirmed:true,expectedGeneration:2,enabled:true,detailsEnabled:false,categories:['stage_completed']}});
  assert(paint.includes('Include run details and agent handoffs'));vm.runInContext("discordDraftCategories=['stage_completed'];discordDraftEnabled=true;discordDraftDetails=true",c);await act('apply');assert.equal(calls.at(-1).body.detailsEnabled,true);
  await act('test');assert(paint.includes('Test queued'));assert.deepEqual(calls.at(-1).body,{confirmed:true,expectedGeneration:2});
  await act('delete');assert(paint.includes('Stored notification setup deleted'));assert(!paint.includes(cfg.channelId));
@@ -1145,7 +1156,7 @@ function renderedLock(markup,script,pages,{lostUnlock=false,eligibility=[]}={}){
  return {elements,fire,requests,local,navigations,shown:()=>shown,focused:()=>focused,choose:async(name,body)=>{elements['drive-file'].files=[new File([body],name,{type:'text/plain'})];elements['drive-file'].value='selected';await fire('drive-file','change')},pages};
 }
 for(const [markup,script,pages] of [[workerLock,workerKeyCode,false],[html,keyCode,true]]){
- for(const detail of ['<label class="key-pick-label" for="drive-file">','id="drive-picker" hidden','stroke="#fff"','aria-hidden="true" focusable="false"','id="drive-file-name"','aria-label="Private Drive key file"','aria-describedby="drive-file-name message"','id="go" type="submit" aria-describedby="message"','.key-picker:focus-within','opacity:0','button:disabled{opacity:.48;cursor:not-allowed}'])assert(markup.includes(detail),detail);
+ for(const detail of ['<label class="key-pick-label" for="drive-file">','id="drive-picker" hidden','stroke="#fff"','aria-hidden="true" focusable="false"','id="drive-file-name"','aria-label="Private Drive key file"','aria-describedby="drive-file-name message"','id="go" type="submit" aria-describedby="message sign-in-notice"','id="sign-in-notice"','Sign-in notices may share your verified email and approximate city/country with the configured Discord channel.','.key-picker:focus-within','opacity:0','button:disabled{opacity:.48;cursor:not-allowed}'])assert(markup.includes(detail),detail);
  // The rendered email stage must reject unknown and stale inputs without
  // exposing the key picker or progressing on legacy salt-only responses.
  const rejected=renderedLock(markup,script,pages,{eligibility:[

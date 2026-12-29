@@ -9,8 +9,9 @@ export const authMarkup=`<main class="auth-shell" id="auth">
      <label for="auth-key">Auth Key:</label>
      <input type="file" id="auth-key" accept=".subhajitkey" aria-describedby="auth-key-help" required>
      <p class="hint" id="auth-key-help">Choose auth.subhajitkey from your private Drive folder.</p>
-     <button class="primary" type="submit" id="submit" disabled>Authenticate</button>
+     <button class="primary" type="submit" id="submit" aria-describedby="auth-notice-disclosure" disabled>Authenticate</button>
      <span id="auth-announcement" role="status" aria-live="polite"></span>
+     <p id="auth-notice-disclosure" class="hint">Sign-in notices may share your verified email and approximate city/country with the configured Discord channel.</p>
    </form>
    <form id="verification" hidden>
      <p id="verification-email" class="verification-copy"></p>
@@ -39,6 +40,7 @@ export const authCss=`#auth{overflow-x:clip;place-items:start center;padding:cla
 #auth .primary[data-verifying=true]{opacity:1;cursor:wait;width:42px;padding:0}
 #auth .primary[data-verifying=true]::after{content:"";position:absolute;top:50%;left:50%;width:18px;height:18px;box-sizing:border-box;border:2px solid #0003;border-top-color:#000;border-radius:50%;transform:translate(-50%,-50%);animation:auth-spin .8s linear infinite}
 @keyframes auth-spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+#auth-notice-disclosure{font-size:12px;line-height:1.5;margin:0;text-align:left}
 #auth-announcement{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #auth .primary:hover:not(:disabled){background:var(--primary-hover);border-color:var(--primary-hover)}
 #auth .primary:active:not(:disabled){transform:translateY(1px)}
