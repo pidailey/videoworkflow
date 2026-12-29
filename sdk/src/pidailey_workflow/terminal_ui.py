@@ -155,7 +155,7 @@ class Terminal:
 
     def heading(self, title, subtitle=None):
         self.put()
-        self.put("PIDAILEY  " + self.glyph("●", "*") + "  WORKFLOW", role="brand")
+        self.put("PIDAILEY WORKFLOW", role="brand")
         self.rule()
         self.put(title, role="heading")
         if subtitle:
@@ -297,6 +297,15 @@ def startup_logo(*, stream=None):
         out.stream.flush()
         if i < len(_LOGO_DELAYS):
             time.sleep(_LOGO_DELAYS[i])
+
+
+def startup_attribution(*, stream=None):
+    """Copyright attribution belongs only to the no-argument guided launcher."""
+    out = Terminal(stream)
+    if out.human:
+        symbol = "©" if out.unicode else "(c)"
+        out.put(f"{symbol} 2026 Subhajit Maji", role="muted")
+        out.stream.flush()
 
 
 def welcome(*, stream=None):
@@ -515,26 +524,15 @@ def emit(value, *, stream=None):
 
 
 def orbit_frames(out, length):
-    """A continuous traveling highlight with a fading trail, no simulated progress."""
+    """A single yellow dot travels continuously, without a colored trail."""
     if length < 3:
         raise ValueError("Orbit length must be at least three")
     # The reverse leg shares the endpoints with the forward leg: the head
-    # never teleports from end to end, and each frame is the same cell width.
+    # never teleports from end to end, and each frame has fixed cell width.
     path = tuple(range(length)) + tuple(range(length - 2, 0, -1))
-    for phase, head in enumerate(path):
-        near = path[(phase - 1) % len(path)]
-        far = path[(phase - 2) % len(path)]
-        frame = []
-        for i in range(length):
-            if i == head:
-                frame.append(out.paint(out.glyph("●", "O"), "brand"))
-            elif i == near:
-                frame.append(out.paint(out.glyph("•", "o"), "active"))
-            elif i == far:
-                frame.append(out.paint(out.glyph("·", ":"), "active"))
-            else:
-                frame.append(out.paint(out.glyph("·", "."), "muted"))
-        yield "".join(frame)
+    dot = out.paint(out.glyph("●", "O"), "brand")
+    for head in path:
+        yield " " * head + dot + " " * (length - head - 1)
 
 
 def spinner(call, *args, label="Connecting to Workflow", stream=None, **kwargs):

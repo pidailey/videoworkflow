@@ -1,35 +1,103 @@
-"""Guided navigation selects verified reads; no source writes/auth requests."""
+"""Guided workflow navigation and explicit creation selection."""
 import unittest
+import json
 from unittest.mock import patch, Mock
 from pidailey_workflow import guided_cli, module_cli
 
 
 class GuidedMenuTests(unittest.TestCase):
     def test_launch_defaults_to_workspace_but_does_not_authenticate(self):
-        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "startup_logo") as logo, patch("builtins.input", return_value=""):
+        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "startup_logo") as logo, patch.object(guided_cli.terminal_ui, "startup_attribution") as attribution, patch("builtins.input", return_value=""):
             self.assertEqual(guided_cli.launch(), ("login",))
             logo.assert_called_once_with()
+            attribution.assert_called_once_with()
         with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="2"):
-            self.assertEqual(guided_cli.launch(), ("help",))
+            self.assertEqual(guided_cli.launch(), ("readiness",))
         with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="0"):
             self.assertIsNone(guided_cli.launch())
 
-    def test_run_choice_reads_only_approved_workspace_and_selects_exact_id(self):
+    def test_workspace_enters_selector_then_scoped_dashboard(self):
+        nav = guided_cli.WorkspaceNavigation()
+        with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", return_value="2"):
+            self.assertTrue(nav.select())
+        self.assertEqual(nav.module, "builder")
+        self.assertEqual(menu.call_args_list[0].args[0], "Explore workflows")
+        self.assertEqual(menu.call_args_list[1].args[0], "Universal Workflow Builder")
+        items = menu.call_args_list[1].args[1]
+        self.assertEqual([x[1] for x in items[:2]], ["Runs", "Create run"])
+
+    def test_video_runs_picker_and_open_use_exact_id(self):
         client = Mock()
-        authorize = Mock(return_value={"runs": [{"name": "first-run", "format": "short"}, {"name": "second-run", "format": "video"}]})
-        with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="2"):
-            self.assertEqual(guided_cli.choose("2", client, authorize), ["status", "second-run"])
+        authorize = Mock(return_value={"access":"full","runs":[{"name":"first-run","format":"short"},{"name":"second-run","format":"video"}]})
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module = "video"
+        with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", side_effect=["2","1"]):
+            self.assertEqual(nav.choose("1", client, authorize), ["video","run","second-run"])
         authorize.assert_called_once_with(client)
         self.assertEqual(client.mock_calls, [])
 
-    def test_workflow_picker_selects_read_only_route(self):
-        with patch.object(guided_cli.terminal_ui, "menu"), patch("builtins.input", return_value="2"):
-            chosen = guided_cli.choose("4", Mock(), Mock())
-        self.assertEqual(chosen, [list(module_cli.MODULES)[1], "list-runs"])
-        self.assertEqual(guided_cli.choose("7", Mock(), Mock()), ["logout"])
-        self.assertEqual(guided_cli.choose("0", Mock(), Mock()), ["exit"])
-        self.assertIsNone(guided_cli.choose("pipeline-assign x", Mock(), Mock()))
+    def test_disabled_delete_cannot_mutate_and_read_only_has_no_delete(self):
+        client = Mock()
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module = "video"
+        rows = [{"name":"first-run","format":"short"}]
+        with patch.object(guided_cli.terminal_ui, "menu"), patch.object(guided_cli.terminal_ui, "message") as msg, patch("builtins.input", side_effect=["1","2"]):
+            self.assertEqual(nav.choose("1",client,Mock(return_value={"access":"full","runs":rows})),[])
+            self.assertIn("Nothing was deleted", msg.call_args.args[0])
+        with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",return_value="1"):
+            self.assertEqual(nav.choose("1",client,Mock(return_value={"access":"read_only","runs":rows})),["video","run","first-run"])
+        self.assertEqual(client.mock_calls, [])
+
+    def test_generic_run_filter_and_agent_view(self):
+        client = Mock()
+        client.pipelines.return_value = {"runs":[{"pipeline":"education","run":"school"},{"pipeline":"research","run":"survey"}]}
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module="education"
+        authorize=Mock(return_value={"access":"read_only","runs":[]})
+        with patch.object(guided_cli.terminal_ui,"menu") as menu, patch("builtins.input",return_value="1"):
+            self.assertEqual(nav.choose("1",client,authorize),["education","run","school"])
+            self.assertEqual(menu.call_args.args[1][0][1],"school")
+            self.assertEqual(len(menu.call_args.args[1]),1)
+            self.assertEqual(nav.choose("3",client,authorize),["education","agents","school"])
+        client.pipeline_run.assert_not_called()
+
+    def test_create_guided_generic_collects_actual_definition_and_quote(self):
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module="education"
+        client=Mock()
+        client.pipelines.return_value={"catalog":{"pipelines":[{"id":"education","objectiveLabel":"Course goal","inputFields":[{"id":"audience","label":"Audience","type":"text","required":True},{"id":"link","label":"Reference","type":"url","required":False}]}]}}
+        with patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["PUBLIC","course-example","Teach basic maths","Beginners","","I approve this public run"]):
+            parts=nav.choose("2",client,Mock(return_value={"access":"full"}))
+        self.assertEqual(parts[:4],["education","create","course-example","Teach basic maths"])
+        self.assertEqual(json.loads(parts[4]),{"audience":"Beginners"})
+        self.assertEqual(parts[5:],["I approve this public run","--public-safe"])
+        client.create_pipeline_run.assert_not_called()
+        with patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input") as prompts:
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"read_only"})),[])
+            prompts.assert_not_called()
+        with patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",return_value=""):
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),[])
+        client.create_pipeline_run.assert_not_called()
+
+    def test_video_create_offers_draft_without_canonical_claim(self):
+        nav=guided_cli.WorkspaceNavigation()
+        nav.module="video"
+        client=Mock()
+        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message") as msg, patch("builtins.input",return_value="1"):
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),["video","draft","short"])
+            self.assertIn("private draft is not a run",msg.call_args.args[0])
+        self.assertEqual(client.mock_calls, [])
+
+    def test_switch_workflow_and_existing_unscoped_commands(self):
+        nav=guided_cli.WorkspaceNavigation()
+        nav.module="video"
+        with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",return_value="2"):
+            self.assertEqual(nav.choose("4",Mock(),Mock()),[])
+            self.assertEqual(nav.module,"builder")
+        self.assertEqual(nav.choose("7",Mock(),Mock()),["logout"])
+        self.assertEqual(nav.choose("0",Mock(),Mock()),["exit"])
+        self.assertIsNone(nav.choose("pipeline-assign x",Mock(),Mock()))
 
     def test_menu_no_tty_preserves_script_mode(self):
-        with patch.object(guided_cli.sys.stdin, "isatty", return_value=False), patch.object(guided_cli.terminal_ui, "is_interactive", return_value=True):
+        with patch.object(guided_cli.sys.stdin,"isatty",return_value=False),patch.object(guided_cli.terminal_ui,"is_interactive",return_value=True):
             self.assertFalse(guided_cli.available())

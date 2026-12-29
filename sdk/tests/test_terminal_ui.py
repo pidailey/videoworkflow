@@ -118,19 +118,19 @@ class TerminalUITests(unittest.TestCase):
         mock.assert_called_once_with()
         self.assertEqual(stream.getvalue(), "")
 
-    def test_orbit_frames_smooth_gold_cyan_and_ascii(self):
+    def test_orbit_frames_single_gold_dot_and_ascii(self):
         rich = ui.Terminal(TTY())
         frames = tuple(ui.orbit_frames(rich, 7))
         self.assertEqual(len(frames), 12)
-        self.assertTrue(any("\x1b[1;33m" in f and "\x1b[36m" in f for f in frames))
+        self.assertTrue(all("\x1b[1;33m" in f and "\x1b[36m" not in f for f in frames))
         clean = [ANSI.sub("", f) for f in frames]
-        self.assertTrue(all(len(f) == 7 and f.count("●") == 1 for f in clean))
+        self.assertTrue(all(len(f) == 7 and f.count("●") == 1 and set(f) <= {"●", " "} for f in clean))
         positions = [f.index("●") for f in clean]
         self.assertTrue(all(abs(a-b)==1 for a,b in zip(positions, positions[1:]+positions[:1])))
         with patch.dict(os.environ, {"NO_COLOR":"1"}):
             frames = tuple(ui.orbit_frames(ui.Terminal(ASCIITTY()), 7))
             self.assertTrue(all(len(f)==7 and f.count("O")==1 and "\x1b" not in f for f in frames))
-            self.assertEqual(frames[0], "Oo:....")
+            self.assertEqual(frames[0], "O      ")
 
     def test_spinner_actual_wait_and_cleanup_success_or_error(self):
         for fail in (False, True):
@@ -150,8 +150,8 @@ class TerminalUITests(unittest.TestCase):
                     self.assertEqual(ui.spinner(request, stream=stream, label="Waiting"), "ok")
             self.assertEqual(calls, [True])
             raw = stream.getvalue()
-            self.assertIn("\rOo:......  Waiting", raw)
-            self.assertIn("\roO.......  Waiting", raw)
+            self.assertIn("\rO          Waiting", raw)
+            self.assertIn("\r O         Waiting", raw)
             self.assertTrue(raw.endswith("\r" + " "*18 + "\r"))
             self.assertNotIn("\x1b", raw)
 
@@ -252,6 +252,19 @@ class TerminalUITests(unittest.TestCase):
             ui.startup_logo(stream=stream)
         self.assertNotIn("\x1b[7A", stream.getvalue())
         self.assertTrue(ANSI.sub("", stream.getvalue()).endswith("p ●\n"))
+
+    def test_header_without_dot_and_launcher_only_attribution(self):
+        stream = TTY()
+        ui.Terminal(stream).heading("Example")
+        clean = ANSI.sub("", stream.getvalue())
+        self.assertIn("PIDAILEY WORKFLOW", clean)
+        self.assertNotIn("PIDAILEY  ●", clean)
+        self.assertNotIn("Subhajit Maji", clean)
+        ui.startup_attribution(stream=stream)
+        self.assertIn("© 2026 Subhajit Maji", ANSI.sub("", stream.getvalue()))
+        stream = io.StringIO()
+        ui.startup_attribution(stream=stream)
+        self.assertEqual(stream.getvalue(), "")
 
     def test_menu_plain_prompt_and_terminal_injection(self):
         stream = TTY()
