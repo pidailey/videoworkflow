@@ -7,7 +7,7 @@ import {profile,avatar} from '../worker/profile.js';
 import {sessionHash} from '../worker/auth.js';
 import {projectRunCreator,readRunCreatorAvatar} from '../../console/worker/run-creators-read.js';
 const raw=new DatabaseSync(':memory:');raw.exec('PRAGMA foreign_keys=ON');
-for(const f of ['0008_run_creators.sql','0010_key_auth.sql','0016_profile_avatar_limit.sql','0019_server_profiles.sql','0022_profile_continuations.sql'])raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+for(const f of ['0008_run_creators.sql','0010_key_auth.sql','0011_run_ownership.sql','0016_profile_avatar_limit.sql','0019_server_profiles.sql','0022_profile_continuations.sql'])raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const db={prepare(sql){const make=(params=[])=>({bind:(...p)=>make(p),first:async()=>raw.prepare(sql).get(...params)??null,run:async()=>({meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()}};
 const now=()=>Math.floor(Date.now()/1000),id='A'.repeat(22),other='B'.repeat(22),identity='f'.repeat(64),origin='https://workflow.example.test',sha=v=>createHash('sha256').update(v).digest('hex');
 const env={WORKFLOW_DB:db,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),SERVER_DRIVE_PROFILE_STORAGE_ENABLED:'false',CONSOLE_SHARED:{workflowKeyGrant:async b=>({...b,ownerRef:sha(b.profile),access:'full'})}};
