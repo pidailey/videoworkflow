@@ -458,6 +458,18 @@ await unconfigured.submit('credentials');assert(!unconfigured.requests.some(([p]
  e['otp-0'].value='123456';await e['otp-0'].oninput();assert.equal(e.workspace.hidden,false,'complete SMS autofill on the first input is distributed and verified');
  assert.equal(invalid.requests.filter(([p])=>p==='/api/auth/key/verify').length,1);
 }
+// One versioned challenge determines the proof, never fallback after rejection.
+for(const [scheme,supported] of [['pbkdf2-sha256-600000-v1',true],['sha256-token-v2',true],['unknown-version',false],[null,false]]){
+ const ui=makeHarness(login,'/login',{authToken:true});await flush();
+ ui.setAuthResolution({status:200,json:{ok:true,challenge:'R'.repeat(43),salt:'ab'.repeat(32),scheme}});
+ ui.nodes['auth-key'].files=[f('auth.subhajitkey',token+'\r\n')];await ui.nodes['auth-key'].onchange();await ui.submit('credentials');
+ const start=ui.requests.find(([p])=>p==='/api/auth/key/start');
+ if(!supported){assert(!start);assert(ui.nodes.verification.hidden);continue}
+ assert(start);assert(!ui.nodes.verification.hidden);
+ const expected=scheme==='sha256-token-v2'?Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode('Pidailey Drive token v2:'+'ab'.repeat(32)+String.fromCharCode(0)+token))).toString('base64url'):pbkdf2Sync(token,'Pidailey Studio key v1:'+'ab'.repeat(32),600000,32,'sha256').toString('base64url');
+ assert.deepEqual(JSON.parse(start[1].body),{challenge:'R'.repeat(43),proof:expected});
+}
+console.log('PASS: Portal versioned proof vectors, legacy/modern and unknown-scheme rejection.');
 const staleProfile=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
 staleProfile.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test'}});
 let resolveProfile;staleProfile.setProfileResponse(new Promise(r=>resolveProfile=r));
@@ -567,7 +579,8 @@ const fullUsers=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});a
 const adminArea=fullUsers.nodes['workspace-content'];
 assert(fullUsers.nodes['nav-users'].hidden);
 assert(!fullUsers.requests.some(([p])=>p.startsWith('/api/users')));
-fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'admin@example.test',runs:[]}});
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'other@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden,'Full nonowner does not see Users');const noAdminRead=fullUsers.requests.length;await fullUsers.open('nav-users');assert.equal(fullUsers.requests.length,noAdminRead);
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});
 await fullUsers.open('refresh');assert(!fullUsers.nodes['nav-users'].hidden);
 fullUsers.setUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});
 await fullUsers.open('nav-users');await flush();
@@ -603,9 +616,9 @@ fullUsers.setUsersWrite({status:200,json:{ok:true,status:'revoked',access:'none'
 fullUsers.setUsers({status:200,json:{accounts:[],next:null,pendingCount:0}});
 await byText(adminArea,'Confirm revocation').onclick();await flush();
 assert.deepEqual(JSON.parse(fullUsers.requests.filter(([p])=>p==='/api/users').at(-1)[1].body),{id:member.id,revision:2,action:'revoke',confirmed:true});
-for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
-fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'admin@example.test',runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
-console.log('PASS: Full-only Users visibility, pending count, explicit grants and revoke, CAS conflict, downgrade and late logout response privacy');
+for(const role of ['read_only','none']){fullUsers.setWorkspace({status:200,json:{status:'approved',access:role,email:'owner@example.test',can_admin_users:false,runs:[]}});await fullUsers.open('refresh');assert(fullUsers.nodes['nav-users'].hidden);const count=fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length;await fullUsers.open('nav-users');await flush();assert.equal(fullUsers.requests.filter(([p])=>p.startsWith('/api/users')).length,count);assert(!adminArea.textContent.includes(member.email))}
+fullUsers.setWorkspace({status:200,json:{status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[]}});await fullUsers.open('refresh');let resolveUsers;fullUsers.setUsers(new Promise(resolve=>resolveUsers=resolve));await fullUsers.open('nav-users');await flush();await fullUsers.open('logout');resolveUsers({status:200,json:{accounts:[member],next:null,pendingCount:1}});await flush();assert(!adminArea.textContent.includes(member.email));assert(fullUsers.nodes['nav-users'].hidden);
+console.log('PASS: verified-owner-only Users visibility, pending count, explicit grants and revoke, CAS conflict, downgrade and late logout response privacy');
 
 
 // Workflow-only polling uses the saved restricted workspace, not profile/resources,
@@ -694,7 +707,7 @@ console.log('PASS: current visible resource cadence, idempotent avatar sources, 
 // Users pause completely offline/hidden then revalidate only scoped data.
 {
  const qa=makeHarness(login,'/login',{authToken:true,oauthProviders:[]});await flush();
- const snapshot={status:'approved',access:'full',email:'fixture@example.test',runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
+ const snapshot={status:'approved',access:'full',email:'owner@example.test',can_admin_users:true,runs:[],runFreshness:{observedAt:new Date().toISOString(),source:'action',pending:false,cooldownUntil:null,stale:false}};
  qa.setWorkspace({status:200,json:snapshot,etag:'"sample-current"'});qa.setProfileResponse({status:200,json:{username:'fixture',hasAvatar:false}});qa.setResources({status:200,json:{status:'pending'}});
  await qa.open('refresh');await qa.open('nav-overview');await flush();let before=qa.requests.length;assert.equal(qa.timerStats().intervals,0);assert(qa.timerStats().poll>20000&&qa.timerStats().poll<=30000);
  await qa.pollAssignments();assert.equal(qa.requests.length,before,'no due visible request before deadline');

@@ -20,3 +20,16 @@ entrypoint = "WorkflowSharedRuns"
 crons = ["0 0 * * *"]
 # Private Worker secrets: WORKFLOW_AUTH_SECRET (32 random bytes, hex),
 # WORKFLOW_COMPOSIO_API_KEY, WORKFLOW_COMPOSIO_USER_ID, WORKFLOW_GMAIL_CONNECTION_ID.
+
+# Optional distinct paired server-side Drive provider secrets (never commit values):
+# WORKFLOW_DRIVE_COMPOSIO_API_KEY, WORKFLOW_DRIVE_COMPOSIO_USER_ID.
+# Set both or neither; requires Connected Accounts Read and Tool execution
+# (Legacy) Write for the approved operations and exact registered Drive owner.
+# Existing WORKFLOW_COMPOSIO_* + WORKFLOW_GMAIL_CONNECTION_ID remain Gmail-only
+# when the dedicated Drive pair is configured.
+
+# Exact dedicated private Google Drive Auth Config ID (nonsecret binding):
+# WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID = "REPLACE-EXACT-DRIVE-AUTH-CONFIG-ID"
+# Set key, user scope and Auth Config together, or none.
+# Private explicit sole owner identity (host-supplied, no source default):
+# WORKFLOW_OWNER_EMAIL. Both Workers must use the same verified canonical email.

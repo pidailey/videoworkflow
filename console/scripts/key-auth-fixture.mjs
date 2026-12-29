@@ -5,14 +5,14 @@ import {sessionHash} from '../../portal/worker/auth.js';
 // Test-only fixtures use real migration schemas and separate registered Drive
 // grants. A Portal session alone cannot supply its own current Drive grant.
 export function keyPortalSchema(raw){
- for(const name of ['0008_run_creators.sql','0010_key_auth.sql','0011_run_ownership.sql']){
+ for(const name of ['0008_run_creators.sql','0010_key_auth.sql','0011_run_ownership.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql']){
   raw.exec(readFileSync(new URL('../../portal/migrations/'+name,import.meta.url),'utf8'));
  }
 }
 export function minimalDriveSchema(raw){
  // The existing assignment fixture provides its own workspace table.
  raw.exec("CREATE TABLE drive_profiles(id TEXT PRIMARY KEY,email TEXT NOT NULL,payload TEXT NOT NULL,updated TEXT NOT NULL,label TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1)");
- for(const name of ['0005_drive_access.sql','0011_monitor_permissions.sql'])raw.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of ['0005_drive_access.sql','0011_monitor_permissions.sql','0020_drive_key_proof_scheme.sql','0021_workflow_drive_membership.sql','0022_workflow_owner_role_install.sql'])raw.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
 }
 export function driveFixture(raw,{profile,email,access='full',generation='fixture-key-generation',proof='a'.repeat(43)}){
  const stamp=new Date().toISOString();

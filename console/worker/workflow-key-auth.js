@@ -1,5 +1,6 @@
 import {driveRosterBounds} from './monitor.js';
 import {readWorkflowKeyMetadata} from './native-sync.js';
+const MEMBERSHIP_MAX_AGE=35*60000;
 const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
 const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[0-9a-f]+$/.test(x);
 const validProfile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(x);
@@ -8,16 +9,45 @@ const created=x=>typeof x==='string'&&x.length<=100&&x.length>0;
 const sha=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
 const roles={none:0,read_only:1,full:2};
+const LEGACY='pbkdf2-sha256-600000-v1',V2='sha256-token-v2';
+const scheme=x=>x===undefined?LEGACY:[LEGACY,V2].includes(x)?x:null;
 const role=x=>Object.hasOwn(roles,x)?x:'none';
-const registrationFrom=" FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 JOIN workspace w ON w.id='drive_roster' AND julianday(w.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email";
+const registrationFrom=" FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 LEFT JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email LEFT JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created";
 const uniqueEmail="(SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1";
-const safe=row=>row&&validProfile(row.profile)&&validEmail(row.email)&&created(row.keyCreated)&&typeof row.folder_id==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(row.folder_id)?{profile:row.profile,email:row.email,keyCreated:row.keyCreated,access:role(row.access)}:null;
+const safe=row=>row&&validProfile(row.profile)&&validEmail(row.email)&&created(row.keyCreated)&&typeof row.folder_id==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(row.folder_id)?{profile:row.profile,email:row.email,keyCreated:row.keyCreated,access:role(row.access),scheme:scheme(row.scheme)}:null;
 const stableOwner=async row=>sha(JSON.stringify(['workflow-run-creator-v1',row.folder_id,row.email]));
 const grant=async row=>safe(row)?{...safe(row),ownerRef:await stableOwner(row)}:null;
-async function currentRegistration(db,b,includeVerifier=false){
+const usesMembership=env=>!!env.WORKFLOW_DRIVE_PROVIDER;
+async function originalRosterFresh(db){return !!await db.prepare("SELECT 1 AS fresh FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)").bind(...driveRosterBounds()).first()}
+async function membershipAllowed(env,row){
+ if(!usesMembership(env))return originalRosterFresh(env.DB);
+ const t=Date.now();
+ return !!await env.DB.prepare('SELECT 1 AS ok FROM workflow_drive_membership WHERE profile=? AND email=? AND folder_id=? AND key_created=? AND connected=1 AND observed_at BETWEEN ? AND ?').bind(row.profile,row.email,row.folder_id,row.keyCreated,t-MEMBERSHIP_MAX_AGE,t+5000).first();
+}
+async function currentRegistration(env,b,includeVerifier=false){
  if(!b||!validProfile(b.profile)||!validEmail(b.email)||!created(b.keyCreated))return null;
- const row=await db.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access"+(includeVerifier?",k.verifier":"")+registrationFrom+" WHERE k.profile=? AND k.email=? AND k.created=? AND "+uniqueEmail).bind(...driveRosterBounds(),b.profile,b.email,b.keyCreated).first();
- return row&&safe(row)?row:null;
+ const row=await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,COALESCE(m.mode,'none') AS access,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+(includeVerifier?",k.verifier":"")+registrationFrom+" WHERE k.profile=? AND k.email=? AND k.created=? AND "+uniqueEmail).bind(b.profile,b.email,b.keyCreated).first();
+ return row&&safe(row)&&await membershipAllowed(env,row)?row:null;
+}
+async function registrationRows(env){
+ const rows=(await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,k.key_file_id,COALESCE(v.scheme,'pbkdf2-sha256-600000-v1') AS scheme"+registrationFrom+" WHERE "+uniqueEmail+" ORDER BY k.profile LIMIT 13").all()).results;
+ if(!Array.isArray(rows)||rows.length>12||rows.some(r=>!safe(r)))throw Error('Unverified registered Drive roster');
+ return rows;
+}
+function validMetadata(rows,metadata){return Array.isArray(metadata)&&metadata.length<=rows.length&&new Set(metadata.map(m=>m.profile)).size===metadata.length&&metadata.every(m=>rows.some(row=>row.profile===m.profile)&&[43,44,45].includes(m.size)&&(hex(m.sha,64)||hex(m.md5,32)))}
+async function recordMembership(env,rows,metadata,observedAt){
+ if(!usesMembership(env)||!rows.length)return;
+ const matched=new Set(metadata.map(r=>r.profile));
+ // Recheck identical registration in the write itself. A stale/overlapping
+ // observation cannot overwrite newer membership or authorize a rotation.
+ await env.DB.batch(rows.map(r=>env.DB.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) SELECT ?,?,?,?,?,?,0 WHERE EXISTS(SELECT 1 FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND lower(p.email)=k.email AND p.active=1 WHERE k.profile=? AND k.email=? AND k.folder_id=? AND k.created=?) ON CONFLICT(profile) DO UPDATE SET email=excluded.email,folder_id=excluded.folder_id,key_created=excluded.key_created,observed_at=excluded.observed_at,connected=excluded.connected WHERE workflow_drive_membership.observed_at<=excluded.observed_at").bind(r.profile,r.email,r.folder_id,r.keyCreated,observedAt,matched.has(r.profile)?1:0,r.profile,r.email,r.folder_id,r.keyCreated)));
+}
+export async function refreshWorkflowKeyMembership(env,readMetadata=readWorkflowKeyMetadata){
+ if(!env.DB||!usesMembership(env))return {status:'disabled'};
+ const observedAt=Date.now(),rows=await registrationRows(env),metadata=await readMetadata(env,rows);
+ if(!validMetadata(rows,metadata))throw Error('Unverified Drive metadata observation');
+ await recordMembership(env,rows,metadata,observedAt);
+ return {status:'ok',registered:rows.length,connected:metadata.length};
 }
 // Private named service binding: checksum selection returns no key/verifier
 // and never authenticates by checksum, even if SHA-256 is available. The
@@ -25,21 +55,19 @@ async function currentRegistration(db,b,includeVerifier=false){
 export async function resolveWorkflowKey(env,checks,readMetadata=readWorkflowKeyMetadata){
  if(!env.DB||!checks||Object.keys(checks).sort().join(',')!=='md5,md5CRLF,md5LF,sha,shaCRLF,shaLF'||!['sha','shaLF','shaCRLF'].every(k=>hex(checks[k],64))||!['md5','md5LF','md5CRLF'].every(k=>hex(checks[k],32)))return {status:'invalid'};
  try{
-  const rows=(await env.DB.prepare("SELECT k.profile,k.email,k.created AS keyCreated,k.folder_id,k.key_file_id"+registrationFrom+" WHERE "+uniqueEmail+" ORDER BY k.profile LIMIT 13").bind(...driveRosterBounds()).all()).results;
-  if(!Array.isArray(rows)||rows.length>12||rows.some(r=>!safe(r)))return {status:'unavailable'};
-  if(!rows.length){
-   const fresh=await env.DB.prepare("SELECT 1 AS fresh FROM workspace WHERE id='drive_roster' AND julianday(updated) BETWEEN julianday(?) AND julianday(?)").bind(...driveRosterBounds()).first();
-   return {status:fresh?'invalid':'unavailable'};
-  }
+  const observedAt=Date.now();
+  if(!usesMembership(env)&&!await originalRosterFresh(env.DB))return {status:'unavailable'};
+  const rows=await registrationRows(env);if(!rows.length)return {status:'invalid'};
   const metadata=await readMetadata(env,rows);
-  if(!Array.isArray(metadata)||metadata.length!==rows.length||new Set(metadata.map(m=>m.profile)).size!==rows.length||metadata.some(m=>!rows.some(row=>row.profile===m.profile)||![43,44,45].includes(m.size)||!hex(m.sha,64)&&!hex(m.md5,32)))return {status:'unavailable'};
+  if(!validMetadata(rows,metadata))return {status:'unavailable'};
+  await recordMembership(env,rows,metadata,observedAt);
   const matches=metadata.filter(m=>{
    const suffix=m.size===44?'LF':m.size===45?'CRLF':'';
    return hex(m.sha,64)?equal(m.sha,checks['sha'+suffix]):equal(m.md5,checks['md5'+suffix]);
   });
   if(matches.length!==1)return {status:'invalid'};
   const r=rows.find(row=>row.profile===matches[0].profile);
-  const current=await currentRegistration(env.DB,r);
+  const current=await currentRegistration(env,r);
   if(!current)return {status:'invalid'};
   return {status:'matched',...await grant(current),salt:await sha('Pidailey Drive key v1:'+current.email)};
  }catch{return {status:'unavailable'}}
@@ -47,7 +75,7 @@ export async function resolveWorkflowKey(env,checks,readMetadata=readWorkflowKey
 export async function verifyWorkflowKey(env,b,proof){
  if(!env.DB||!token(proof))return null;
  try{
-  const row=await currentRegistration(env.DB,b,true),digest=await sha(proof);
+  const row=await currentRegistration(env,b,true),digest=await sha(proof);
   if(!equal(digest,row?.verifier||'0'.repeat(64))||!row)return null;
   return grant(row);
  }catch{return null}
@@ -57,7 +85,7 @@ export async function verifyWorkflowKey(env,b,proof){
 // invalidates a prior resolution/challenge/session.
 export async function workflowKeyGrant(env,b){
  if(!env.DB)return null;
- try{return await grant(await currentRegistration(env.DB,b))}catch{return null}
+ try{return await grant(await currentRegistration(env,b))}catch{return null}
 }
 // A provider reconnect can re-associate the registered key/root with a new
 // Composio profile. Only the same stable registered root+email digest and a
@@ -65,7 +93,7 @@ export async function workflowKeyGrant(env,b){
 export async function workflowKeyRebind(env,b,oldProfile,ownerRef){
  if(!env.DB||!validProfile(oldProfile)||oldProfile===b?.profile||!hex(ownerRef,64))return false;
  try{
-  const row=await currentRegistration(env.DB,b);
+  const row=await currentRegistration(env,b);
   if(!row||!equal(await stableOwner(row),ownerRef))return false;
   const old=await env.DB.prepare('SELECT 1 AS found FROM drive_access_keys WHERE profile=? AND email=? AND folder_id=?').bind(oldProfile,row.email,row.folder_id).first();
   return !old;

@@ -40,6 +40,8 @@ except PackageNotFoundError:
 USER_AGENT = f"pidailey/{_VERSION} (+https://github.com/pidailey/workflow)"
 _COOKIE = "__Host-pidailey_workflow"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+_PBKDF_SCHEME = "pbkdf2-sha256-600000-v1"
+_TOKEN_SCHEME = "sha256-token-v2"
 _RUN = re.compile(r"[-a-zA-Z0-9_]{1,100}")
 _STATES = frozenset(("pending", "claimed", "done", "blocked"))
 _FORMATS = frozenset(DRAFT_FORMATS)
@@ -304,13 +306,24 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
             "POST", "/api/auth/key/resolve", 200, body={"key": key, "filename": AUTH_FILENAME}
         )
         salt = resolved.get("salt")
+        # Only an absent field from the compatible legacy server implies v1.
+        # An explicit unknown/null scheme must not silently downgrade.
+        scheme = resolved.get("scheme", _PBKDF_SCHEME)
         if (resolved.get("ok") is not True or not _token(resolved.get("challenge"))
                 or not isinstance(salt, str) or not re.fullmatch(r"[a-f0-9]{64}", salt)
+                or scheme not in (_PBKDF_SCHEME, _TOKEN_SCHEME)
                 or type(resolved.get("expiresIn")) is not int or not 1 <= resolved["expiresIn"] <= 120):
             raise ProtocolError("Invalid authentication key resolution.")
-        proof = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac(
-            "sha256", key.encode("ascii"), ("Pidailey Studio key v1:" + salt).encode("ascii"),
-            600000, 32)).decode("ascii").rstrip("=")
+        # Existing keys retain their original 600,000-iteration derivation.
+        # Only newly provisioned server-designated high-entropy tokens use
+        # the distinct domain-separated SHA-256 proof.
+        if scheme == _PBKDF_SCHEME:
+            derived = hashlib.pbkdf2_hmac(
+                "sha256", key.encode("ascii"), ("Pidailey Studio key v1:" + salt).encode("ascii"), 600000, 32)
+        else:
+            derived = hashlib.sha256(("Pidailey Drive token v2:" + salt + "\0" + key).encode("utf-8")).digest()
+        proof = base64.urlsafe_b64encode(derived).decode("ascii").rstrip("=")
+        del derived
         try:
             payload, _ = self._request(
                 "POST", "/api/auth/key/start", 202, body={"challenge": resolved["challenge"], "proof": proof}
@@ -343,6 +356,10 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         payload, _ = self._request("GET", "/api/workspace", 200, authenticated=True)
         status, email, rows = payload.get("status"), payload.get("email"), payload.get("runs")
         access = payload.get("access")
+        owner = payload.get("can_admin_users", False)
+        if type(owner) is not bool or owner and (status != "approved" or access != "full"):
+            raise ProtocolError("Invalid approval authority projection.")
+        capability = {"can_admin_users": owner} if "can_admin_users" in payload else {}
         if (status not in ("pending", "approved") or not isinstance(email, str)
                 or not isinstance(rows, list) or not isinstance(access, str)
                 or access not in _ACCESS):
@@ -403,14 +420,16 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                          "version": version,
                          **({"route": route} if version == VIDEO_SCHEMA else {}),
                          **({"creator": creator_label(row)} if "creator" in row else {})})
-        return {"status": status, "access": access, "email": email, "runs": safe}
+        return {"status": status, "access": access, "email": email, "runs": safe, **capability}
 
-    def _approved_workspace(self, *, full=False):
+    def _approved_workspace(self, *, full=False, owner=False):
         workspace = self.workspace()
         if workspace["status"] != "approved" or workspace["access"] == "none":
             raise AccessDeniedError(workspace["status"], workspace["access"])
         if full and workspace["access"] != "full":
             raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
+        if owner and workspace.get("can_admin_users") is not True:
+            raise AccessDeniedError(workspace["status"], workspace["access"], owner=True)
         return workspace
 
     def list_runs(self):
@@ -532,18 +551,18 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         return manual_assignment_projection(data, assignment_id, agent_id, expected_source_revision)
 
     def list_users(self, status="pending", *, after=None):
-        """List one bounded page of portal accounts (Full access only)."""
+        """List one bounded page of portal accounts (verified Workflow owner only)."""
         if status not in ("pending", "all") or (after is not None and not matches(ACCOUNT_ID, after)):
             raise ValueError("Invalid user status or pagination cursor")
-        self._approved_workspace(full=True)
+        self._approved_workspace(owner=True)
         path = "/api/users?status=" + status + ("&after=" + after if after is not None else "")
         data, _ = self._request("GET", path, 200, authenticated=True)
         return users_projection(data, status, after)
 
     def update_user(self, account_id, *, revision, action, access=None, confirmed=False):
-        """Perform a single explicitly confirmed, revision-bound Full admin action.
+        """Perform a single explicitly confirmed, revision-bound Workflow owner action.
 
-        The server verifies active Full access atomically. This does not modify
+        The server verifies the exact registered Workflow owner atomically. This does not modify
         Console credentials, canonical production approvals, or other grants.
         """
         if (confirmed is not True or not matches(ACCOUNT_ID, account_id) or not integer(revision, 1) or
@@ -551,7 +570,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                 (action in ("approve", "access") and access not in ROLES) or
                 (action == "revoke" and access is not None)):
             raise ValueError("Invalid user action, role or revision; explicit confirmation required")
-        self._approved_workspace(full=True)
+        self._approved_workspace(owner=True)
         body = {"id": account_id, "revision": revision, "action": action, "confirmed": True}
         if action != "revoke":
             body["access"] = access

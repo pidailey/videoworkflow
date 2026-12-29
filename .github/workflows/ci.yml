@@ -158,6 +158,8 @@ jobs:
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-drive-provider-bridge.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+      - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-drive-enrollments.mjs && node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-drive-provisioning.mjs
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-retired-schema.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","portal_ui","console_ui","frontend_ui","docs"]'), needs.classify.outputs.scope) }}
       - run: node portal/tests/test-assignment-plan.mjs

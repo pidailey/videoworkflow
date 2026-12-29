@@ -184,7 +184,7 @@ export async function readWorkflowKeyMetadata(env,registrations,fetcher=fetch){
  if(!Array.isArray(registrations)||registrations.length>12)throw Error('Registration bound exceeded');
  // One private RPC for the bounded login lookup when provider secrets live
  // on the Portal Worker. The existing direct native reconciliation is unchanged.
- if(!configured(env,'drive')){
+ if(env.WORKFLOW_DRIVE_PROVIDER||!configured(env,'drive')){
   if(typeof env.WORKFLOW_DRIVE_PROVIDER?.keyMetadata!=='function')throw Error('Private Drive provider unavailable');
   return env.WORKFLOW_DRIVE_PROVIDER.keyMetadata(registrations.map(({profile,email,folder_id,key_file_id})=>({profile,email,folder_id,key_file_id})));
  }

@@ -47,9 +47,14 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
   restart.setAttribute('aria-disabled',String(busy));
  }
  function invalidFile(text){selected=false;file.value='';file.setAttribute('aria-invalid','true');message(text,true);controls()}
- async function deriveProof(key,salt){
-  const enc=new TextEncoder(),raw=await crypto.subtle.importKey('raw',enc.encode(key),'PBKDF2',false,['deriveBits']);
-  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('Pidailey Studio key v1:'+salt),iterations:600000},raw,256);
+ async function deriveProof(key,salt,scheme){
+  const enc=new TextEncoder();
+  let bits;
+  if(scheme==='sha256-token-v2')bits=await crypto.subtle.digest('SHA-256',enc.encode('Pidailey Drive token v2:'+salt+String.fromCharCode(0)+key));
+  else if(scheme===undefined||scheme==='pbkdf2-sha256-600000-v1'){
+   const raw=await crypto.subtle.importKey('raw',enc.encode(key),'PBKDF2',false,['deriveBits']);
+   bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('Pidailey Studio key v1:'+salt),iterations:600000},raw,256);
+  }else throw Error('Unsupported auth key scheme.');
   return btoa(String.fromCharCode(...new Uint8Array(bits))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  }
  function clearCode(){for(const input of digits)input.value='';boxes.classList.remove('invalid');for(const input of digits)input.removeAttribute('aria-invalid')}
@@ -90,7 +95,7 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
    selected=false;selection++;file.value='';controls();
    const {r:resolved,j:challengeData}=await resolution;if(at!==epoch)return;
    if(!resolved.ok||challengeData?.ok!==true||!/^[A-Za-z0-9_-]{43}$/.test(challengeData.challenge||'')||!/^[a-f0-9]{64}$/i.test(challengeData.salt||'')){message(challengeData?.error||'Unable to authenticate this key.',true);return}
-   proof=await deriveProof(key,challengeData.salt);key='';if(at!==epoch)return;
+   proof=await deriveProof(key,challengeData.salt,challengeData.scheme);key='';if(at!==epoch)return;
    const pending=request('/api/auth/key/start',{challenge:challengeData.challenge,proof});proof='';
    const {r,j}=await pending;if(at!==epoch)return;
    if(!r.ok||j?.ok!==true||typeof j.challenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(j.challenge)||typeof j.email!=='string'||!j.email||j.email.length>254){message(j?.error||'Unable to authenticate this key.',true);return}

@@ -28,9 +28,9 @@ const challenge=async(path,body,who=a)=>{clear();return call('/api/security/step
 const step=async(path,body,who=a)=>{const r=await challenge(path,body,who);assert.equal(r.status,200);return (await r.json()).challenge};
 const finish=(path,body,code,who=a,derived=proof)=>call(path,'POST',body,who,{'X-Console-Step-Up':code,'X-Console-Step-Up-Proof':derived});
 // Portal approval is Full-role only, regardless of verified Console login mechanism.
-assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status,503);
+assert.equal((await call('/api/workflow-portal/users','GET',undefined,a)).status,403);
 assert.equal((await call('/api/workflow-portal/users','GET',undefined,b)).status,403);
-assert.equal((await call('/api/workflow-portal/users','GET',undefined,master)).status,503,'portal DB not configured in existing fixture');
+assert.equal((await call('/api/workflow-portal/users','GET',undefined,master)).status,403,'unlinked master is not Workflow owner proof');
 const dashboard=async(who,profile)=>{const r=await call('/api/dashboard'+(profile?'?profile='+profile:''),'GET',undefined,who);assert.equal(r.status,200);return r.json()};
 const run=currentRun({run:'fixture-run',doneThrough:'02-voiceover'});
 await ingest(DB,{runs:[run]},env);

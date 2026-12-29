@@ -1,13 +1,13 @@
 // Only authenticated server-known sessions may be recorded. The owner UI sees
 // random display aliases; never raw tokens, token-derived hashes, IP, full UA,
 // precise coordinates, or any client-provided geolocation/fingerprinting.
-import {driveRosterBounds} from './monitor.js';
+import {driveRosterBounds,managedDriveGuard} from './monitor.js';
 const SEEN_INTERVAL=300, MAX_MEMO=512, MAX_ROWS=200;
 const memo=new Map();
 const epoch=()=>Math.floor(Date.now()/1000);
 const validId=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
 const label=v=>typeof v==='string'&&v.trim().length<=80&&!/[\p{Cc}\p{Cf}<>]/u.test(v)?v.trim()||null:null;
-const DRIVE_ACTIVE="JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND p.active=1 AND lower(p.email)=s.email";
+const DRIVE_ACTIVE="JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND p.active=1 AND lower(p.email)=s.email AND "+managedDriveGuard('k');
 export function sessionClient(req){
  const ua=(req.headers.get('user-agent')||'').slice(0,512);
  let browser=null,os=null,device=null;

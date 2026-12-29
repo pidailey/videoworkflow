@@ -1,7 +1,11 @@
 import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
 import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
+import {dedicatedDriveConfigurationValid} from './drive-provider-config.js';
+import {workflowOwnerEmail} from './portal-user-admin.js';
 const COOKIE='__Host-pidailey_workflow';
+
+const LEGACY_SCHEME='pbkdf2-sha256-600000-v1',V2_SCHEME='sha256-token-v2';
 export const TTL=7*86400;
 const CODE_TTL=600, RESOLVE_TTL=120, AUTH_ATTEMPTS=10;
 const headers={'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
@@ -42,7 +46,7 @@ const grantValid=g=>g&&typeof g.profile==='string'&&/^googledrive_[A-Za-z0-9_-]{
 const binding=x=>({profile:x.drive_profile,email:x.email,keyCreated:x.key_created});
 const sameBinding=(row,g)=>grantValid(g)&&row.drive_profile===g.profile&&row.email===g.email&&row.key_created===g.keyCreated&&row.owner_ref===g.ownerRef;
 export function portalReady(env){return !!env.WORKFLOW_DB&&secretReady(env.WORKFLOW_AUTH_SECRET)&&typeof env.WORKFLOW_ORIGIN==='string'&&/^https:\/\/[a-z0-9.-]+$/.test(env.WORKFLOW_ORIGIN)}
-export function authTokenReady(env){return portalReady(env)&&mailReady(env)&&env.WORKFLOW_EMAIL_AUTH_ENABLED==='true'&&typeof env.CONSOLE_SHARED?.resolveWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.verifyWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyGrant==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyRebind==='function'}
+export function authTokenReady(env){return portalReady(env)&&mailReady(env)&&dedicatedDriveConfigurationValid(env)&&!!workflowOwnerEmail(env)&&env.WORKFLOW_EMAIL_AUTH_ENABLED==='true'&&typeof env.CONSOLE_SHARED?.resolveWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.verifyWorkflowKey==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyGrant==='function'&&typeof env.CONSOLE_SHARED?.workflowKeyRebind==='function'}
 async function currentKeyGrant(env,row){
  try{
   const g=await env.CONSOLE_SHARED?.workflowKeyGrant(binding(row));
@@ -77,9 +81,11 @@ export async function resolveKey(req,env){
  let r;try{r=await env.CONSOLE_SHARED.resolveWorkflowKey(checks)}catch{return unavailable()}
  if(r?.status==='unavailable')return unavailable();
  if(r?.status!=='matched'||!grantValid(r)||typeof r.salt!=='string'||!/^[a-f0-9]{64}$/.test(r.salt))return invalidKey();
+ const scheme=r.scheme===undefined?LEGACY_SCHEME:r.scheme;
+ if(![LEGACY_SCHEME,V2_SCHEME].includes(scheme))return invalidKey();
  const challenge=randomToken(),id=resolutionHash(env,challenge);
  await db.prepare('INSERT INTO portal_key_resolutions(id,drive_profile,email,owner_ref,key_created,expires,created) VALUES(?,?,?,?,?,?,?)').bind(id,r.profile,r.email,r.ownerRef,r.keyCreated,t+RESOLVE_TTL,t).run();
- return json({ok:true,challenge,salt:r.salt,expiresIn:RESOLVE_TTL});
+ return json({ok:true,challenge,salt:r.salt,scheme,expiresIn:RESOLVE_TTL});
 }
 // No account or grant is resurrected merely because an address appears in
 // the new roster. A moved provider alias must have the same registered owner
@@ -88,11 +94,13 @@ async function accountForGrant(env,g){
  const db=env.WORKFLOW_DB,account=await db.prepare('SELECT id,email,drive_profile,owner_ref,status FROM portal_key_accounts WHERE owner_ref=?').bind(g.ownerRef).first();
  const conflict=await db.prepare('SELECT 1 AS found FROM portal_key_accounts WHERE owner_ref<>? AND (email=? OR drive_profile=?)').bind(g.ownerRef,g.email,g.profile).first();
  if(conflict||account&&(account.email!==g.email||account.status==='revoked'))return {allowed:false};
+ const enrollment=account?null:await db.prepare("SELECT id,status,access,revision FROM portal_drive_enrollments WHERE email=? AND status!='registered'").bind(g.email).first();
+ if(enrollment?.status==='revoked')return {allowed:false};
  if(account&&account.drive_profile!==g.profile){
   try{if(await env.CONSOLE_SHARED.workflowKeyRebind({profile:g.profile,email:g.email,keyCreated:g.keyCreated},account.drive_profile,g.ownerRef)!==true)return {allowed:false}}catch{return {allowed:false}}
-  return {allowed:true,account,rebindFrom:account.drive_profile};
+  return {allowed:true,account,enrollment,rebindFrom:account.drive_profile};
  }
- return {allowed:true,account,rebindFrom:null};
+ return {allowed:true,account,enrollment,rebindFrom:null};
 }
 export async function begin(req,env,ctx,send=sendCode){
  if(!authTokenReady(env))return unavailable();if(!validOrigin(req,env))return json({error:'Forbidden'},403);
@@ -106,7 +114,7 @@ export async function begin(req,env,ctx,send=sendCode){
  const found=await accountForGrant(env,grant);if(!found.allowed)return invalidKey();const account=found.account;
  const emailBucket=mac(env.WORKFLOW_AUTH_SECRET,'email',grant.email);
  if(!await limit(db,'start-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'start-email:'+emailBucket,900,AUTH_ATTEMPTS,t))return limited();
- const challenge=randomToken(),otpId=challengeHash(env,challenge),nonce=randomToken(16),code=sixDigitCode(),accountId=account?.id||randomToken(16);
+ const challenge=randomToken(),otpId=challengeHash(env,challenge),nonce=randomToken(16),code=sixDigitCode(),accountId=account?.id||found.enrollment?.id||randomToken(16);
  // One resolution admits at most one OTP. The resolution and OTP row are
  // claimed atomically; competing proof requests never dispatch a second code.
  // The consumed resolution is removed in the same transaction as OTP issue.
@@ -142,17 +150,21 @@ export async function verify(req,env){
  const g=await currentKeyGrant(env,row);if(!g)return invalid();
  const found=await accountForGrant(env,g);if(!found.allowed)return invalid();
  const nonce=randomToken(16),session=randomToken(),sid=sessionHash(env,session);
+ const enrollment=found.enrollment,accountId=found.account?.id||enrollment?.id||row.account_id;
+ const initialStatus=g.email===workflowOwnerEmail(env)||enrollment?.status==='accepted'?'approved':'pending';
+ const initialAccess=g.email===workflowOwnerEmail(env)?g.access:enrollment?.status==='accepted'?enrollment.access:'none';
  // Fresh identities originate exclusively here after the exact registered
  // key and email OTP; no credential or legacy grant is migrated.
  // Remove the consumed challenge once the one-use session transaction completes.
  const result=await db.batch([
   db.prepare("UPDATE portal_key_challenges SET consumed_nonce=? WHERE id=? AND status='sent' AND code_hash=? AND expires>? AND attempts<? AND consumed_nonce IS NULL").bind(nonce,id,supplied,t,AUTH_ATTEMPTS),
-  db.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) SELECT account_id,email,drive_profile,owner_ref,'approved',?,1,?,? FROM portal_key_challenges WHERE id=? AND consumed_nonce=? ON CONFLICT DO NOTHING").bind(g.access,t,t,id,nonce),
+  db.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) SELECT ?,c.email,c.drive_profile,c.owner_ref,?,?,1,?,? FROM portal_key_challenges c WHERE c.id=? AND c.consumed_nonce=? AND (NOT EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.status!='registered') OR EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.email=c.email AND e.id=? AND e.revision=? AND e.status IN ('pending','accepted'))) ON CONFLICT DO NOTHING").bind(accountId,initialStatus,initialAccess,t,t,id,nonce,enrollment?.id??null,enrollment?.revision??null),
   // On verified root-preserving alias move, invalidate every previous
   // alias session in the same transaction before rebinding stable identity.
   db.prepare("DELETE FROM portal_key_sessions WHERE account_id IN (SELECT id FROM portal_key_accounts WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved')) AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.ownerRef,g.email,found.rebindFrom,id,nonce),
   db.prepare("UPDATE portal_key_accounts SET drive_profile=?,revision=revision+1,updated=? WHERE owner_ref=? AND email=? AND drive_profile=? AND status IN ('pending','approved') AND EXISTS(SELECT 1 FROM portal_key_challenges WHERE id=? AND consumed_nonce=?)").bind(g.profile,t,g.ownerRef,g.email,found.rebindFrom,id,nonce),
   db.prepare("INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) SELECT ?,a.id,c.key_created,?,? FROM portal_key_challenges c JOIN portal_key_accounts a ON a.drive_profile=c.drive_profile AND a.owner_ref=c.owner_ref AND a.email=c.email WHERE c.id=? AND c.consumed_nonce=? AND a.status IN ('pending','approved')").bind(sid,t+TTL,t,id,nonce),
+  db.prepare("UPDATE portal_drive_enrollments SET status='registered',updated=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('pending','accepted') AND EXISTS(SELECT 1 FROM portal_key_accounts a JOIN portal_key_challenges c ON a.email=c.email AND a.owner_ref=c.owner_ref AND a.drive_profile=c.drive_profile WHERE a.id=portal_drive_enrollments.id AND c.id=? AND c.consumed_nonce=?)").bind(t,enrollment?.id??null,enrollment?.revision??null,id,nonce),
   db.prepare('DELETE FROM portal_key_challenges WHERE id=? AND consumed_nonce=?').bind(id,nonce)
  ]);
  if(result[0]?.meta?.changes!==1||result[4]?.meta?.changes!==1)return invalid();
@@ -173,7 +185,7 @@ function workspaceResponse(req,env,a,data){
 }
 export async function workspace(req,env){
  const a=await currentAccount(req,env);if(!a)return json({error:'Sign in required'},401);
- const access=effectiveAccess(a);if(access==='none')return workspaceResponse(req,env,a,{status:a.status,email:a.email,access,runs:[]});
+ const access=effectiveAccess(a);if(access==='none')return workspaceResponse(req,env,a,{status:a.status,email:a.email,access,can_admin_users:false,runs:[]});
  if(!env.CONSOLE_SHARED||typeof env.CONSOLE_SHARED.listSharedRuns!=='function')return json({error:'Shared workflow data is temporarily unavailable'},503);
  const runs=await env.CONSOLE_SHARED.listSharedRuns();
  const latest=await currentAccount(req,env);if(!currentGrant(a,latest))return json({error:'Account access changed'},403);
@@ -194,7 +206,7 @@ export async function workspace(req,env){
  // Only public freshness scalars, never provider or GitHub identity data.
  const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
  const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};
- return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,runs:safe,runFreshness});
+ return workspaceResponse(req,env,a,{status:'approved',email:a.email,access,can_admin_users:a.email===workflowOwnerEmail(env)&&access==='full',runs:safe,runFreshness});
 }
 // Reconstruct only the documented scalar aggregate schema, even at this trusted binding boundary.
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);

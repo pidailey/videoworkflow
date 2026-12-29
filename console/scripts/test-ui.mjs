@@ -872,6 +872,15 @@ console.log('PASS: account sync queues authoritative owner request; displays tru
  c.data.role='read_only';await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,2);
  c.data.role='full';vm.runInContext('localProofDialog=async()=>syntheticKey',c);c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);c.data.role='none';return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()+120000).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,3);
  c.data.role='full';c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return {ok:true,json:async()=>({challenge,salt,expiresAt:new Date(Date.now()-1).toISOString()})}};await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,4);
+ for(const scheme of ['sha256-token-v2','unknown-version',null]){
+  const before=calls.length;
+  c.window.studioFetch=async(url,opts)=>{calls.push([url,opts]);return url.endsWith('/challenge')?{ok:true,json:async()=>({challenge,salt,scheme,expiresAt:new Date(Date.now()+120000).toISOString()})}:{ok:true}};
+  if(scheme==='sha256-token-v2'){
+   assert((await vm.runInContext('securityPost(syntheticPath,syntheticBody)',c)).ok);assert.equal(calls.length,before+2);
+   assert.equal(calls.at(-1)[1].headers['X-Console-Step-Up-Proof'],createHash('sha256').update('Pidailey Drive token v2:'+salt+String.fromCharCode(0)+key).digest('base64url'));
+  }else{await assert.rejects(vm.runInContext('securityPost(syntheticPath,syntheticBody)',c));assert.equal(calls.length,before+1)}
+ }
+
  // The Gateway caller binds a confirmed but not-yet-sent action to its API view.
  c.syntheticPath='/api/ai-gateway';c.syntheticBody={confirmed:true,expectedRevision:0,enabled:false,provider:'nvidia_nim',model:null};let viewCurrent=true,dispatches=[];
  c.currentView=()=>viewCurrent;c.data.role='full';c.data.actorProfile='fixture';
@@ -1179,6 +1188,23 @@ for(const [markup,script,pages] of [[workerLock,workerKeyCode,false],[html,keyCo
  owner.elements.key.value='synthetic-owner-passphrase';await owner.fire('gate','submit');
  assert.equal(owner.elements['drive-picker'].hidden,true);assert.deepEqual(owner.requests.map(x=>x[0]),['/auth/drive-challenge','/auth/challenge','/auth/unlock']);assert(!JSON.stringify(owner.requests).includes('synthetic-owner-passphrase'));
  const canonical=renderedLock(markup,script,pages);await canonical.fire('drive-mode','click');canonical.elements.email.value='Synthetic@Example.Test';await canonical.fire('gate','submit');await canonical.choose('auth.subhajitkey',rawFixture);await canonical.fire('gate','submit');assert.equal(canonical.requests.length,2);assert.equal(canonical.requests[1][0],'/auth/drive-unlock');
+ // Test the actual hosted and generated login scripts, not only the shared
+ // helper. A modern registered key never sends the legacy proof or raw key.
+ const modern=renderedLock(markup,script,pages,{eligibility:[{status:200,body:{eligible:true,salt:'a'.repeat(64),scheme:'sha256-token-v2'}}]});
+ await modern.fire('drive-mode','click');modern.elements.email.value='Synthetic@Example.Test';await modern.fire('gate','submit');
+ for(const bad of [' '+rawFixture,rawFixture+' ',rawFixture+'\r',rawFixture+'\n\n',rawFixture+'\t']){
+  await modern.choose('auth.subhajitkey',bad);await modern.fire('gate','submit');assert.equal(modern.requests.length,1);assert.equal(modern.elements.go.disabled,true);
+ }
+ await modern.choose('auth.subhajitkey',rawFixture+'\r\n');await modern.fire('gate','submit');
+ assert.equal(modern.requests.length,2);assert.equal(modern.requests[1][0],'/auth/drive-unlock');
+ assert.equal(modern.requests[1][1].proof,createHash('sha256').update('Pidailey Drive token v2:'+'a'.repeat(64)+String.fromCharCode(0)+rawFixture).digest('base64url'));
+ assert(!JSON.stringify(modern.requests).includes(rawFixture));
+ for(const scheme of ['unknown-version',null]){
+  const unknown=renderedLock(markup,script,pages,{eligibility:[{status:200,body:{eligible:true,salt:'a'.repeat(64),scheme}}]});
+  await unknown.fire('drive-mode','click');unknown.elements.email.value='Synthetic@Example.Test';await unknown.fire('gate','submit');
+  assert.equal(unknown.elements['drive-file'].hidden,true);assert.equal(unknown.requests.length,1);
+ }
+
 }
 console.log('PASS: hosted and generated lock entrypoints reject unknown/stale/legacy email challenges and gate local filename/size/content, preserve invalid selection, guide iOS rename, allow owner switching, retry lost transport with same attempt proof, and accept old/new valid files.');
 
@@ -1258,7 +1284,7 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  class Clock extends Date{static now(){return now}}
  const row={id:'a'.repeat(22),email:'fixture@example.invalid',status:'pending',access:'none',revision:2};
  const payload={accounts:[row],pendingCount:1,next:null};
- const c=vm.createContext({Date:Clock,tab:'users',technicalWrite:()=>write,canPoll:()=>visible,
+ const c=vm.createContext({Date:Clock,tab:'users',data:{can_admin_users:true},technicalWrite:()=>write,canPoll:()=>visible,
   monitorModes:['full','read_only','none'],render:()=>paints++,$:()=>({disabled:false}),window:{studioFetch:()=>{reads++;return new Promise(r=>release=r)}}});
  vm.runInContext(app.slice(app.indexOf('let portalAccounts=null'),app.indexOf('async function changePortalAccess(')),c);
  const first=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,1);
@@ -1268,7 +1294,7 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  now+=30000;const again=vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
  release({ok:true,json:async()=>structuredClone(payload)});await again;assert.equal(paints,1,'unchanged saved list does not rebuild controls');
  visible=false;now+=30000;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
- visible=true;write=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);
+ visible=true;write=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2);write=true;c.data.can_admin_users=false;await vm.runInContext('refreshPortalAccounts()',c);assert.equal(reads,2,'nonowner Full cannot fetch account list');c.data.can_admin_users=true;
  write=true;const manual=vm.runInContext('refreshPortalAccounts(null,true)',c);assert.equal(reads,3);
  release({ok:true,json:async()=>({accounts:[{...row,revision:3}],pendingCount:1,next:null})});await manual;
  assert.equal(paints,2);assert.equal(vm.runInContext('portalAccounts[0].revision',c),3);
@@ -1347,7 +1373,7 @@ console.log('PASS: modern monitor cards, real saved timestamps and zero measurem
  const current=()=>({sources:[{source:'cloudflare',status:nativeStatus,configured:true}]});
  const makePanel=name=>({hidden:false,closest:()=>null,getClientRects:()=>[{}],getBoundingClientRect:()=>shown.has(name)?{left:5,right:300,top:20,bottom:100}:{left:5,right:300,top:1200,bottom:1400}});
  const doc={get visibilityState(){return visible?'visible':'hidden'},querySelectorAll:selector=>selector.includes('.monitor-card')?[makePanel('infra')]:[makePanel(selector.match(/data-console-poll="([^"]+)"/)?.[1])]};
- const c=vm.createContext({Date:Clock,AbortController,setTimeout,clearTimeout,accessMode:'owner',data:{role:'full',access:'owner'},tab:'cloudflare',canPoll:()=>visible,document:doc,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+t,pill:(x,t)=>t,render(){},toast(){},$:()=>({disabled:false}),refresh(){throw Error('extra dashboard refresh')},window:{innerWidth:390,innerHeight:844,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'}),studioFetch:async(path,opts)=>{reads.push([path,opts.method||'GET']);if(path==='/api/native-sync')return {ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'cloudflare',status:'queued'}]}:current()};if(path==='/api/cloudflare-stats')return {ok:true,json:async()=>snapshot};if(path.startsWith('/api/workflow-portal/users?'))return {ok:true,json:async()=>({accounts:[],next:null,pendingCount:0})};if(path==='/api/reliability')return {ok:true,json:async()=>({sources:[],queue:{pending:0}})};if(path==='/api/drive-key/rotations')return {ok:true,json:async()=>({jobs:[],accounts:[]})};throw Error('Unexpected '+path)}}});
+ const c=vm.createContext({Date:Clock,AbortController,setTimeout,clearTimeout,accessMode:'owner',data:{role:'full',access:'owner',can_admin_users:true},tab:'cloudflare',canPoll:()=>visible,document:doc,NATIVE_POLL_MS:60000,INFRA_POLL_MS:300000,esc:String,fmt:String,card:(t,b)=>t+b,stat:(v,t)=>String(v)+t,pill:(x,t)=>t,render(){},toast(){},$:()=>({disabled:false}),refresh(){throw Error('extra dashboard refresh')},window:{innerWidth:390,innerHeight:844,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'}),studioFetch:async(path,opts)=>{reads.push([path,opts.method||'GET']);if(path==='/api/native-sync')return {ok:true,json:async()=>opts.method==='POST'?{jobs:[{source:'cloudflare',status:'queued'}]}:current()};if(path==='/api/cloudflare-stats')return {ok:true,json:async()=>snapshot};if(path.startsWith('/api/workflow-portal/users?'))return {ok:true,json:async()=>({accounts:[],next:null,pendingCount:0})};if(path==='/api/reliability')return {ok:true,json:async()=>({sources:[],queue:{pending:0}})};if(path==='/api/drive-key/rotations')return {ok:true,json:async()=>({jobs:[],accounts:[]})};throw Error('Unexpected '+path)}}});
  const {visiblePollPanel}=await import('../worker/scoped-poll.js');
  vm.runInContext('const visiblePollPanel='+visiblePollPanel.toString()+';'+app.slice(app.indexOf('function consolePanelVisible('),app.indexOf('const stat=')),c);
  vm.runInContext(statsCode,c);

@@ -12,6 +12,7 @@ NEXT = "B" * 22
 PENDING = {"status": "pending", "access": "none", "email": "user@example.invalid", "runs": []}
 FULL = {"status": "approved", "access": "full", "email": "user@example.invalid",
         "runs": [current_shared("demo-run")]}
+OWNER = dict(FULL, can_admin_users=True)
 READ = dict(FULL, access="read_only")
 NONE = dict(PENDING, status="approved")
 USER = {"id": ACCOUNT, "email": "user@example.invalid", "status": "pending", "access": "none",
@@ -341,22 +342,54 @@ class AccountToolsTests(unittest.TestCase):
                 client.assignment_plan("draft-current-short-v7")
             self.assertEqual(len(opener.calls), 1)
 
-    def test_full_paginated_users_and_projection(self):
-        client, opener = self.client(Response(FULL), Response({"accounts": [USER], "next": NEXT, "pendingCount": 3,
+    def test_full_nonowner_and_missing_capability_cannot_admin(self):
+        for state in (FULL, dict(FULL,can_admin_users=False)):
+            for call in (
+                lambda c:c.list_users("all"),
+                lambda c:c.update_user(ACCOUNT,revision=2,action="approve",access="full",confirmed=True),
+            ):
+                c,o=self.client(Response(state))
+                with self.assertRaises(AccessDeniedError) as exc:
+                    call(c)
+                self.assertTrue(exc.exception.owner_required)
+                self.assertEqual([r.get_method() for r,_ in o.calls],["GET"])
+        for bad in (dict(FULL,can_admin_users=1),dict(FULL,can_admin_users="true"),dict(READ,can_admin_users=True)):
+            c,o=self.client(Response(bad))
+            with self.assertRaises(ProtocolError):
+                c.list_users("all")
+            self.assertEqual(len(o.calls),1)
+
+    def test_awaiting_enrollment_and_protected_owner_projection(self):
+        rows=[dict(USER,awaiting_key=True,protected=False),
+              dict(USER,id=NEXT,status="approved",access="full",protected=True,awaiting_key=False)]
+        c,o=self.client(Response(OWNER),Response({"accounts":rows,"next":None,"pendingCount":1}))
+        result=c.list_users("all")
+        self.assertTrue(result["accounts"][0]["awaiting_key"])
+        self.assertTrue(result["accounts"][1]["protected"])
+        self.assertNotIn("DO_NOT_EXPOSE",json.dumps(result))
+        c,o=self.client(Response(OWNER),Response({"ok":True,"revision":3,"status":"approved","access":"full","awaiting_key":True}))
+        r=c.update_user(ACCOUNT,revision=2,action="approve",access="full",confirmed=True)
+        self.assertTrue(r["awaiting_key"])
+        c,o=self.client(Response(OWNER),Response({"accounts":[dict(USER,protected="yes")],"next":None,"pendingCount":1}))
+        with self.assertRaises(ProtocolError):
+            c.list_users("all")
+
+    def test_owner_paginated_users_and_projection(self):
+        client, opener = self.client(Response(OWNER), Response({"accounts": [USER], "next": NEXT, "pendingCount": 3,
                                                                "secret": "DO_NOT_EXPOSE"}))
         result = client.list_users("pending")
         self.assertEqual(result["next"], NEXT)
         self.assertEqual(result["accounts"][0]["email"], USER["email"])
         self.assertNotIn("DO_NOT_EXPOSE", json.dumps(result))
         self.assertEqual(opener.calls[1][0].full_url, DEFAULT_ORIGIN + "/api/users?status=pending")
-        client, opener = self.client(Response(FULL), Response({"accounts": [], "next": None, "pendingCount": 0}))
+        client, opener = self.client(Response(OWNER), Response({"accounts": [], "next": None, "pendingCount": 0}))
         client.list_users("all", after=NEXT)
         self.assertEqual(opener.calls[1][0].full_url, DEFAULT_ORIGIN + "/api/users?status=all&after=" + NEXT)
 
-    def test_explicit_full_approval_access_revoke_and_exact_revision(self):
+    def test_explicit_owner_approval_access_revoke_and_exact_revision(self):
         for action, access, status in (("approve", "full", "approved"), ("access", "none", "approved"),
                                        ("revoke", None, "revoked")):
-            client, opener = self.client(Response(FULL), Response({"ok": True, "status": status,
+            client, opener = self.client(Response(OWNER), Response({"ok": True, "status": status,
                           "access": access or "none", "revision": 3, "private": "DO_NOT_EXPOSE"}))
             result = client.update_user(ACCOUNT, revision=2, action=action, access=access, confirmed=True)
             self.assertEqual(result, {"ok": True, "status": status, "access": access or "none", "revision": 3})
@@ -374,31 +407,31 @@ class AccountToolsTests(unittest.TestCase):
             lambda c: c.assign_agent("draft-current-short-v7", "01-reference", "ChatGPT",
                                      expected_plan_revision=0, expected_source_revision=0, confirmed=True),
         ):
-            client, opener = self.client(Response(FULL), failure(409))
+            client, opener = self.client(Response(OWNER), failure(409))
             with self.assertRaises(HTTPStatusError) as caught:
                 call(client)
             self.assertEqual(caught.exception.status, 409)
             self.assertEqual(len(opener.calls), 2)
 
     def test_role_change_at_server_is_authoritative(self):
-        client, opener = self.client(Response(FULL), failure(403))
+        client, opener = self.client(Response(OWNER), failure(403))
         with self.assertRaises(AuthenticationError):
             client.list_users("all")
         self.assertIsNone(client._session)
         self.assertEqual(len(opener.calls), 2)
 
     def test_malformed_account_and_plan_responses_fail_closed(self):
-        client, _ = self.client(Response(FULL), Response({"accounts": [dict(USER, status="revoked", access="full")],
+        client, _ = self.client(Response(OWNER), Response({"accounts": [dict(USER, status="revoked", access="full")],
                                                           "pendingCount": 0, "next": None}))
         with self.assertRaises(ProtocolError):
             client.list_users("all")
-        client, _ = self.client(Response(FULL), Response({"ok": True, "status": "approved", "access": "full",
+        client, _ = self.client(Response(OWNER), Response({"ok": True, "status": "approved", "access": "full",
                                                           "revision": 99}))
         with self.assertRaises(ProtocolError):
             client.update_user(ACCOUNT, revision=2, action="approve", access="full", confirmed=True)
         bad = plan()
         bad["layers"][0]["assignments"][0]["eligible_agents"][0]["capability_status"] = "incompatible"
-        client, _ = self.client(Response(FULL), Response(bad))
+        client, _ = self.client(Response(OWNER), Response(bad))
         with self.assertRaises(ProtocolError):
             client.assignment_plan("draft-current-short-v7")
 

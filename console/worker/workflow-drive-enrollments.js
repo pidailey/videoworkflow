@@ -1,0 +1,97 @@
+// Native pending-user discovery: exact dedicated Auth Config, verified private
+// provider identities only. No keys, folders, grants, or legacy profile changes.
+import {workflowOwnerEmail} from './portal-user-admin.js';
+import {reconcileWorkflowOwnerRoles} from './workflow-owner-role-install.js';
+const profile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(x);
+const email=x=>typeof x==='string'&&x===x.toLowerCase()&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
+const config=x=>typeof x==='string'&&/^ac_[A-Za-z0-9_-]{1,180}$/.test(x);
+const id=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+export async function syncWorkflowDriveEnrollments(env,time=Date.now()){
+ const owner=workflowOwnerEmail(env);
+ if(!owner||!env.WORKFLOW_DB||typeof env.WORKFLOW_DRIVE_PROVIDER?.discoverDriveIdentities!=='function')return {status:'disabled'};
+ if(env.DB)try{await pruneVerifiedEnrollmentJournals(env)}catch{}
+ const r=await env.WORKFLOW_DRIVE_PROVIDER.discoverDriveIdentities();
+ if(r?.configured===false)return {status:'disabled'};
+ if(r?.configured!==true||!config(r.authConfig)||!Array.isArray(r.identities)||r.identities.length>12||r.identities.some(x=>!x||Object.keys(x).sort().join(',')!=='email,profile'||!email(x.email)||!profile(x.profile))||new Set(r.identities.map(x=>x.email)).size!==r.identities.length||new Set(r.identities.map(x=>x.profile)).size!==r.identities.length)throw Error('Invalid dedicated enrollment roster');
+ const t=Math.floor(time/1000);if(!Number.isSafeInteger(t)||t<0)throw Error('Invalid enrollment time');
+ const db=env.WORKFLOW_DB,stmts=[];
+ for(const x of r.identities){
+  if(x.email===owner)continue; // sole owner is verified by existing root/key+OTP.
+  // No logical account/grant is moved by discovery. A project/alias conflict
+  // cannot inherit acceptance; an exact same verified identity may reconnect
+  // within the same config and retain its existing pending review.
+  stmts.push(db.prepare("INSERT INTO portal_drive_enrollments(id,email,provider_profile,auth_config_id,status,access,revision,created,updated,last_seen) SELECT ?,?,?,?,'pending','none',1,?,?,? WHERE NOT EXISTS(SELECT 1 FROM portal_key_accounts WHERE email=?) AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments WHERE provider_profile=? AND email!=?) ON CONFLICT(email) DO UPDATE SET provider_profile=excluded.provider_profile,last_seen=excluded.last_seen,revision=portal_drive_enrollments.revision+CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN 1 ELSE 0 END,updated=CASE WHEN portal_drive_enrollments.provider_profile!=excluded.provider_profile THEN excluded.updated ELSE portal_drive_enrollments.updated END WHERE portal_drive_enrollments.auth_config_id=excluded.auth_config_id AND portal_drive_enrollments.status!='registered' AND NOT EXISTS(SELECT 1 FROM portal_drive_enrollments q WHERE q.provider_profile=excluded.provider_profile AND q.email!=excluded.email)").bind(id(),x.email,x.profile,r.authConfig,t,t,t,x.email,x.profile,x.email));
+ }
+ if(stmts.length)await db.batch(stmts);
+ const provisioned=typeof env.WORKFLOW_DRIVE_PROVIDER?.provisionDriveEnrollment==='function'&&env.DB?await provisionOneAccepted(env,r,t,owner):false;
+ if(env.DB)try{await reconcileWorkflowOwnerRoles(env,r)}catch{}
+ return {status:'ok',checked:r.identities.length,considered:stmts.length,...(provisioned?{provisioned:1}:{})};
+}
+
+// One owner-accepted, currently verified connection per sync; no role grants
+// are synthesized. A lost/ambiguous provider response is reconciled by the
+// Portal's private journal, not retried as another file creation.
+const fileId=x=>typeof x==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(x);
+const keyGen=x=>typeof x==='string'&&x.length<=100&&!!x;
+const hex64=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+// Recovery-only cleanup. Age is never evidence: a verified, key-ready
+// journal is redundant only after exact registered file/generation/verifier
+// and v2 scheme readback. Unresolved, ambiguous and leased rows remain.
+export async function pruneVerifiedEnrollmentJournals(env){
+ const now=Math.floor(Date.now()/1000),db=env.WORKFLOW_DB,source=env.DB;
+ if(!db||!source)return 0;
+ const rows=(await db.prepare("SELECT j.enrollment_id,j.email,j.root_id,j.key_file_id,j.key_created,j.verifier FROM portal_drive_provisioning j JOIN portal_drive_enrollments e ON e.id=j.enrollment_id AND e.email=j.email WHERE j.status='verified' AND e.key_ready_at IS NOT NULL AND (j.lease_token IS NULL OR j.lease_until<=?) ORDER BY j.updated LIMIT 12").bind(now).all()).results;
+ let removed=0;
+ for(const r of rows){
+  if(!fileId(r.root_id)||!fileId(r.key_file_id)||!keyGen(r.key_created)||!hex64(r.verifier))continue;
+  const exact=(await source.prepare("SELECT k.profile FROM drive_access_keys k JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created AND v.scheme='sha256-token-v2' WHERE k.email=? AND k.folder_id=? AND k.key_file_id=? AND k.created=? AND k.verifier=? LIMIT 2").bind(r.email,r.root_id,r.key_file_id,r.key_created,r.verifier).all()).results;
+  if(exact.length!==1)continue;
+  const result=await db.prepare("DELETE FROM portal_drive_provisioning WHERE enrollment_id=? AND status='verified' AND email=? AND root_id=? AND key_file_id=? AND key_created=? AND verifier=? AND (lease_token IS NULL OR lease_until<=?) AND EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.id=portal_drive_provisioning.enrollment_id AND e.email=portal_drive_provisioning.email AND e.key_ready_at IS NOT NULL)").bind(r.enrollment_id,r.email,r.root_id,r.key_file_id,r.key_created,r.verifier,now).run();
+  removed+=Number(result.meta?.changes===1);
+ }
+ return removed;
+}
+export async function provisionOneAccepted(env,roster,t,owner){
+ const db=env.WORKFLOW_DB,source=env.DB,now=Math.floor(Date.now()/1000),observedAt=Date.now();
+ const accepted=await db.prepare("SELECT id,email,provider_profile,auth_config_id,revision FROM portal_drive_enrollments WHERE status='accepted' AND key_ready_at IS NULL AND last_seen>=? AND auth_config_id=? AND email!=? ORDER BY created,id LIMIT 1").bind(t-40*60,roster.authConfig,owner).first();
+ if(!accepted||!roster.identities.some(x=>x.profile===accepted.provider_profile&&x.email===accepted.email))return false;
+ const current=async()=>await db.prepare("SELECT id FROM portal_drive_enrollments WHERE id=? AND revision=? AND status='accepted' AND email=? AND provider_profile=? AND auth_config_id=? AND key_ready_at IS NULL").bind(accepted.id,accepted.revision,accepted.email,accepted.provider_profile,accepted.auth_config_id).first();
+ const revoked=async()=>!!await source.prepare("SELECT 1 AS found FROM drive_key_lifecycle WHERE email=? AND status!='generated'").bind(accepted.email).first();
+ if(await revoked())return false;
+ const registered=(await source.prepare('SELECT profile,email,folder_id,key_file_id,created,verifier FROM drive_access_keys WHERE email=? OR profile=? LIMIT 2').bind(accepted.email,accepted.provider_profile).all()).results;
+ if(registered.length){
+  // Never regenerate an already registered key. A read-back membership
+  // observation proves it is actually available in the approved project.
+  const old=registered.length===1&&registered[0];
+  if(!old||old.email!==accepted.email)return false;
+  const m=await source.prepare('SELECT 1 AS ok FROM workflow_drive_membership WHERE profile=? AND email=? AND folder_id=? AND key_created=? AND connected=1 AND observed_at BETWEEN ? AND ?').bind(old.profile,old.email,old.folder_id,old.created,observedAt-35*60000,observedAt+5000).first();
+  if(!m||!await current())return false;
+  const done=await db.prepare("UPDATE portal_drive_enrollments SET key_ready_at=?,updated=? WHERE id=? AND revision=? AND status='accepted' AND key_ready_at IS NULL").bind(now,now,accepted.id,accepted.revision).run();
+  // A lost final acknowledgement can leave only a redundant verified
+  // journal. Retire it after exact registry + v2 scheme readback.
+  const scheme=await source.prepare("SELECT 1 AS ok FROM drive_key_proof_schemes WHERE email=? AND folder_id=? AND key_created=? AND scheme='sha256-token-v2'").bind(old.email,old.folder_id,old.created).first();
+  if(scheme)await db.prepare("DELETE FROM portal_drive_provisioning WHERE enrollment_id=? AND status='verified' AND email=? AND root_id=? AND key_file_id=? AND key_created=? AND verifier=? AND (lease_token IS NULL OR lease_until<=?)").bind(accepted.id,old.email,old.folder_id,old.key_file_id,old.created,old.verifier,now).run();
+  return done.meta?.changes===1;
+ }
+ const oldProfiles=(await source.prepare('SELECT id,email FROM drive_profiles WHERE lower(email)=? OR id=? LIMIT 2').bind(accepted.email,accepted.provider_profile).all()).results;
+ if(oldProfiles.length>1||oldProfiles.some(p=>String(p.email).toLowerCase()!==accepted.email))return false;
+ const logical=oldProfiles[0]?.id||accepted.provider_profile;
+ if(!profile(logical)||!await current()||await revoked())return false;
+ const r=await env.WORKFLOW_DRIVE_PROVIDER.provisionDriveEnrollment(accepted.id);
+ if(!r||r.enrollmentId!==accepted.id||r.revision!==accepted.revision||r.email!==accepted.email||r.providerProfile!==accepted.provider_profile||r.authConfig!==accepted.auth_config_id||!fileId(r.folder_id)||!fileId(r.key_file_id)||r.folder_id===r.key_file_id||!keyGen(r.key_created)||!hex64(r.verifier)||r.scheme!=='sha256-token-v2'||!await current()||await revoked())return false;
+ const at=new Date().toISOString();
+ // Atomic Console registry insertion: no existing key, competing email/profile,
+ // owner-revoked tombstone or incompatible provider identity can be overwritten.
+ await source.batch([
+  source.prepare("INSERT INTO drive_profiles(id,email,label,payload,updated,active) SELECT ?,?,?,?,?,1 WHERE NOT EXISTS(SELECT 1 FROM drive_profiles WHERE lower(email)=? AND id!=?) ON CONFLICT(id) DO UPDATE SET active=1 WHERE lower(drive_profiles.email)=excluded.email").bind(logical,r.email,r.email,JSON.stringify({files:[],status:'pending'}),at,r.email,logical),
+  source.prepare("INSERT OR IGNORE INTO drive_access_keys(profile,email,verifier,folder_id,key_file_id,created) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM drive_profiles p WHERE p.id=? AND lower(p.email)=? AND p.active=1) AND NOT EXISTS(SELECT 1 FROM drive_access_keys WHERE profile=? OR email=?) AND NOT EXISTS(SELECT 1 FROM drive_key_lifecycle WHERE email=? AND status!='generated')").bind(logical,r.email,r.verifier,r.folder_id,r.key_file_id,r.key_created,logical,r.email,logical,r.email,r.email),
+  source.prepare("INSERT OR IGNORE INTO drive_key_proof_schemes(email,folder_id,key_created,scheme) SELECT email,folder_id,created,'sha256-token-v2' FROM drive_access_keys WHERE profile=? AND email=? AND folder_id=? AND key_file_id=? AND created=? AND verifier=?").bind(logical,r.email,r.folder_id,r.key_file_id,r.key_created,r.verifier),
+  source.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) SELECT profile,email,folder_id,created,?,1,1 FROM drive_access_keys WHERE profile=? AND email=? AND folder_id=? AND key_file_id=? AND created=? AND verifier=? AND EXISTS(SELECT 1 FROM drive_key_proof_schemes v WHERE v.email=drive_access_keys.email AND v.folder_id=drive_access_keys.folder_id AND v.key_created=drive_access_keys.created AND v.scheme='sha256-token-v2') ON CONFLICT(profile) DO UPDATE SET email=excluded.email,folder_id=excluded.folder_id,key_created=excluded.key_created,observed_at=excluded.observed_at,connected=1,managed=1 WHERE workflow_drive_membership.observed_at<=excluded.observed_at").bind(Date.now(),logical,r.email,r.folder_id,r.key_file_id,r.key_created,r.verifier)
+ ]);
+ const exact=await source.prepare("SELECT 1 AS ok FROM drive_access_keys k JOIN drive_key_proof_schemes v ON v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created AND v.scheme='sha256-token-v2' WHERE k.profile=? AND k.email=? AND k.folder_id=? AND k.key_file_id=? AND k.created=? AND k.verifier=?").bind(logical,r.email,r.folder_id,r.key_file_id,r.key_created,r.verifier).first();
+ if(!exact||!await current())return false;
+ const done=await db.prepare("UPDATE portal_drive_enrollments SET key_ready_at=?,updated=? WHERE id=? AND revision=? AND status='accepted' AND key_ready_at IS NULL").bind(now,now,accepted.id,accepted.revision).run();
+ if(done.meta?.changes!==1)return false;
+ await db.prepare("DELETE FROM portal_drive_provisioning WHERE enrollment_id=? AND status='verified' AND email=? AND root_id=? AND key_file_id=? AND key_created=? AND verifier=? AND (lease_token IS NULL OR lease_until<=?)").bind(accepted.id,r.email,r.folder_id,r.key_file_id,r.key_created,r.verifier,now).run();
+ return true;
+}

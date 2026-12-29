@@ -2,6 +2,9 @@
 // and exact run binding; this bridge only holds the existing provider secret.
 // No public fetch route, arbitrary provider execution, file bytes or logs.
 import {WorkerEntrypoint} from 'cloudflare:workers';
+import {createHash,randomBytes} from 'node:crypto';
+import {driveProviderCredentials} from './drive-provider-config.js';
+import {workflowOwnerEmail} from './portal-user-admin.js';
 const ORIGIN='https://backend.composio.dev';
 const PID=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
 const DRIVE_ID=/^[-_A-Za-z0-9]{1,180}$/;
@@ -16,23 +19,24 @@ const str=(v,n)=>typeof v==='string'&&v.length<=n?v:null;
 const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const exact=(x,keys)=>object(x)&&Object.keys(x).sort().join(',')===keys;
 const denied=()=>Error('Private Drive provider unavailable or operation outside scope.');
-const configured=e=>typeof e?.WORKFLOW_COMPOSIO_API_KEY==='string'&&e.WORKFLOW_COMPOSIO_API_KEY.length>16&&typeof e.WORKFLOW_COMPOSIO_USER_ID==='string'&&e.WORKFLOW_COMPOSIO_USER_ID.trim().length>0;
+const configured=e=>driveProviderCredentials(e)!==null;
 const email=x=>typeof x==='string'&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)&&x===x.toLowerCase();
 async function readJson(env,path,opts,fetcher){
- if(!configured(env))throw denied();
- const r=await fetcher(ORIGIN+path,{...opts,headers:{...opts.headers,'x-api-key':env.WORKFLOW_COMPOSIO_API_KEY},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+ const creds=driveProviderCredentials(env);if(!creds)throw denied();
+ const r=await fetcher(ORIGIN+path,{...opts,headers:{...opts.headers,'x-api-key':creds.key},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw denied();
  const body=await r.text();if(body.length>256000)throw denied();
  try{return JSON.parse(body)}catch{throw denied()}
 }
 export async function listDriveAccounts(env,fetcher=fetch){
+ const creds=driveProviderCredentials(env);if(!creds)throw denied();
  let list=[],cursor=null;
  for(let page=0;page<3;page++){
-  const q=new URLSearchParams({toolkit_slugs:'googledrive',user_ids:env.WORKFLOW_COMPOSIO_USER_ID,limit:'100',account_type:'PRIVATE'});if(cursor)q.set('cursor',cursor);
+  const q=new URLSearchParams({toolkit_slugs:'googledrive',user_ids:creds.user,limit:'100',account_type:'PRIVATE',...(creds.dedicated?{auth_config_ids:creds.config}:{})});if(cursor)q.set('cursor',cursor);
   const d=await readJson(env,'/api/v3/connected_accounts?'+q,{},fetcher);
   if(!Array.isArray(d?.items))throw denied();
   for(const a of d.items){
-   if(a.user_id!==env.WORKFLOW_COMPOSIO_USER_ID||a.toolkit?.slug!=='googledrive'||(a.account_type!==undefined&&String(a.account_type).toUpperCase()!=='PRIVATE'))throw denied();
+   if(a.user_id!==creds.user||a.toolkit?.slug!=='googledrive'||creds.dedicated&&a.auth_config?.id!==creds.config||[a.account_type,a.experimental?.account_type].some(type=>type!==undefined&&String(type).toUpperCase()!=='PRIVATE'))throw denied();
    if(String(a.status).toLowerCase()!=='active'||a.is_disabled)continue;
    if(!profile(a.word_id)||typeof a.id!=='string'||a.id.length<1||a.id.length>200)throw denied();
    list.push({id:a.id,word_id:a.word_id,alias:str(a.alias,150)||''});if(list.length>12)throw denied();
@@ -45,7 +49,8 @@ export async function listDriveAccounts(env,fetcher=fetch){
  throw denied();
 }
 async function invoke(env,a,slug,args,fetcher){
- const d=await readJson(env,'/api/v3.1/tools/execute/'+slug,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:env.WORKFLOW_COMPOSIO_USER_ID,connected_account_id:a.id,arguments:args})},fetcher);
+ const creds=driveProviderCredentials(env);if(!creds)throw denied();
+ const d=await readJson(env,'/api/v3.1/tools/execute/'+slug,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:creds.user,connected_account_id:a.id,arguments:args})},fetcher);
  if(d?.successful!==true||d.error||!object(d.data))throw denied();return d.data;
 }
 const metaArgs=(fileId,fields=FILE_FIELDS)=>({fileId,fields});
@@ -127,24 +132,183 @@ export async function driveOperation(env,account,slug,args,fetcher=fetch){
  // exact metadata and ACL back. Never return raw provider messages.
  return {ok:true};
 }
-export async function keyMetadata(env,registrations,fetcher=fetch){
- if(!Array.isArray(registrations)||registrations.length>12||new Set(registrations.map(r=>r?.profile)).size!==registrations.length||registrations.some(r=>!exact(r,'email,folder_id,key_file_id,profile')||!profile(r.profile)||!email(r.email)||!id(r.folder_id)||!id(r.key_file_id)||r.folder_id===r.key_file_id))throw denied();
+// Logical Console ids are stable across provider project migrations. The
+// new private provider alias is a transport identity, NOT an account grant.
+// Resolve only an exact unique verified Drive email and the same registered
+// private root + key file + owner-only ACL; do not read file contents.
+function privateOwner(permissions,ownerEmail){
+ return !permissions?.nextPageToken&&Array.isArray(permissions?.permissions)&&permissions.permissions.length===1&&permissions.permissions[0].type==='user'&&permissions.permissions[0].role==='owner'&&String(permissions.permissions[0].emailAddress||'').toLowerCase()===ownerEmail;
+}
+function validRegistrations(registrations){
+ return Array.isArray(registrations)&&registrations.length<=12&&new Set(registrations.map(r=>r?.profile)).size===registrations.length&&new Set(registrations.map(r=>r?.email)).size===registrations.length&&new Set(registrations.map(r=>r?.folder_id)).size===registrations.length&&new Set(registrations.map(r=>r?.key_file_id)).size===registrations.length&&registrations.every(r=>exact(r,'email,folder_id,key_file_id,profile')&&profile(r.profile)&&email(r.email)&&id(r.folder_id)&&id(r.key_file_id)&&r.folder_id!==r.key_file_id);
+}
+async function verifiedRegistrations(env,registrations,fetcher){
+ if(!validRegistrations(registrations))throw denied();
+ if(!registrations.length)return [];
+ const creds=driveProviderCredentials(env);if(!creds)throw denied();
  const accounts=await listDriveAccounts(env,fetcher);
- return Promise.all(registrations.map(async r=>{
-  const a=accounts.find(x=>x.word_id===r.profile);if(!a)throw denied();
+ // At most three private-list pages and one about per candidate, then four
+ // metadata/ACL reads per registration. Leave room within Free Workers'
+ // per-invocation provider request budget; fail closed instead of truncating.
+ const verified=await Promise.all(accounts.map(async a=>{
   const about=await invoke(env,a,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher);
-  if(String(about.user?.emailAddress||'').trim().toLowerCase()!==r.email)throw denied();
-  const m=await invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs(r.key_file_id,KEY_FIELDS),fetcher);
+  const mail=String(about.user?.emailAddress||'').trim().toLowerCase();if(!email(mail))throw denied();
+  return {a,mail};
+ }));
+ const mapped=[];
+ for(const r of registrations){
+  const exactAlias=verified.find(x=>x.a.word_id===r.profile);
+  if(exactAlias&&exactAlias.mail!==r.email)throw denied();
+  const matches=verified.filter(x=>x.mail===r.email);
+  // A disconnected old registry entry remains in Console and retains its
+  // stored grant, but it cannot resolve a token without an active provider
+  // identity. Do not let an unrelated inactive entry block current users.
+  if(!matches.length)continue;
+  if(matches.length!==1||!creds.dedicated&&!exactAlias)throw denied();
+  mapped.push({r,a:matches[0].a});
+ }
+ if(3+accounts.length+4*mapped.length>45)throw denied();
+ return Promise.all(mapped.map(async ({r,a})=>{
+  const [rootMeta,keyMeta,rootAcl,keyAcl]=await Promise.all([
+   invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs(r.folder_id),fetcher),
+   invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs(r.key_file_id,KEY_FIELDS),fetcher),
+   invoke(env,a,'GOOGLEDRIVE_LIST_PERMISSIONS',permsArgs(r.folder_id),fetcher),
+   invoke(env,a,'GOOGLEDRIVE_LIST_PERMISSIONS',permsArgs(r.key_file_id),fetcher)
+  ]);
+  if(!root(rootMeta)||rootMeta.id!==r.folder_id||!privateOwner(rootAcl,r.email)||!privateOwner(keyAcl,r.email))throw denied();
+  const m=keyMeta;
   if(m?.id!==r.key_file_id||!['auth.subhajitkey','key.subhajitkey'].includes(m.name)||!['application/octet-stream','text/plain'].includes(m.mimeType)||!Array.isArray(m.parents)||m.parents.length!==1||m.parents[0]!==r.folder_id||m.ownedByMe!==true||m.shared!==false||m.trashed!==false||!['43','44','45'].includes(String(m.size)))throw denied();
   const sha=typeof m.sha256Checksum==='string'&&/^[0-9a-f]{64}$/i.test(m.sha256Checksum)?m.sha256Checksum.toLowerCase():null;
   const md5=typeof m.md5Checksum==='string'&&/^[0-9a-f]{32}$/i.test(m.md5Checksum)?m.md5Checksum.toLowerCase():null;
   if(!sha&&!md5)throw denied();
-  return {profile:r.profile,size:Number(m.size),sha,md5};
+  return {account:{id:a.id,word_id:a.word_id,registeredProfile:r.profile},metadata:{profile:r.profile,size:Number(m.size),sha,md5}};
  }));
+}
+export async function keyMetadata(env,registrations,fetcher=fetch){
+ return (await verifiedRegistrations(env,registrations,fetcher)).map(r=>r.metadata);
+}
+export async function registeredDriveAccount(env,registration,fetcher=fetch){
+ const matches=await verifiedRegistrations(env,[registration],fetcher);if(matches.length!==1)throw denied();return matches[0].account;
+}
+// Discover the exact approved private Auth Config roster for pending
+// enrollment. The logical Console registry is not rewritten here.
+export async function discoverDriveIdentities(env,fetcher=fetch){
+ const creds=driveProviderCredentials(env);if(!creds?.dedicated)return {configured:false,identities:[]};
+ const list=await listDriveAccounts(env,fetcher),identities=await Promise.all(list.map(async a=>{
+  const about=await invoke(env,a,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher);
+  const verified=String(about.user?.emailAddress||'').trim().toLowerCase();
+  if(!email(verified))throw denied();return {profile:a.word_id,email:verified}
+ }));
+ if(new Set(identities.map(x=>x.email)).size!==identities.length)throw denied();
+ return {configured:true,authConfig:creds.config,identities};
+}
+// New 256-bit tokens only use the explicitly versioned high-entropy proof;
+// the existing 600k PBKDF2 verifier is never regenerated or weakened.
+const provisionScheme='sha256-token-v2',epoch=()=>Math.floor(Date.now()/1000);
+const digest=(algorithm,value)=>createHash(algorithm).update(value).digest('hex');
+function tokenMaterial(ownerEmail){
+ const raw=randomBytes(32).toString('base64url'),salt=digest('sha256','Pidailey Drive key v1:'+ownerEmail);
+ const proof=createHash('sha256').update('Pidailey Drive token v2:'+salt+'\0'+raw).digest('base64url');
+ return {raw,verifier:digest('sha256',proof),
+  sha43:digest('sha256',raw),sha44:digest('sha256',raw+'\n'),sha45:digest('sha256',raw+'\r\n'),
+  md543:digest('md5',raw),md544:digest('md5',raw+'\n'),md545:digest('md5',raw+'\r\n')};
+}
+const enrollmentId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{22}$/.test(x);
+const configOwner=workflowOwnerEmail;
+async function exactFind(env,a,parent,name,fetcher){
+ if(!id(parent)||!['subhajit-workflow','auth.subhajitkey','key.subhajitkey'].includes(name))throw denied();
+ const data=await invoke(env,a,'GOOGLEDRIVE_FIND_FILE',{q:"trashed = false and name = '"+name+"' and '"+parent+"' in parents",fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,parents,ownedByMe,shared,trashed,size,sha256Checksum,md5Checksum,description)',pageSize:100,corpora:'user'},fetcher);
+ if(data.nextPageToken||data.incompleteSearch||!Array.isArray(data.files)||data.files.length>1)throw denied();
+ return data.files[0]||null;
+}
+async function verifyPrivateRoot(env,a,rootId,parent,ownerEmail,fetcher){
+ const [m,p]=await Promise.all([invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs(rootId),fetcher),invoke(env,a,'GOOGLEDRIVE_LIST_PERMISSIONS',permsArgs(rootId),fetcher)]);
+ if(!root(m)||m.id!==rootId||!Array.isArray(m.parents)||m.parents.length!==1||m.parents[0]!==parent||!privateOwner(p,ownerEmail))throw denied();return m;
+}
+async function verifyNewKey(env,a,fileId,rootId,ownerEmail,journal,fetcher){
+ const [m,p]=await Promise.all([invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs(fileId,KEY_FIELDS),fetcher),invoke(env,a,'GOOGLEDRIVE_LIST_PERMISSIONS',permsArgs(fileId),fetcher)]);
+ const size=String(m?.size),sha=typeof m?.sha256Checksum==='string'?m.sha256Checksum.toLowerCase():null,md5=typeof m?.md5Checksum==='string'?m.md5Checksum.toLowerCase():null;
+ if(m?.id!==fileId||m.name!=='auth.subhajitkey'||!['application/octet-stream','text/plain'].includes(m.mimeType)||!Array.isArray(m.parents)||m.parents.length!==1||m.parents[0]!==rootId||m.ownedByMe!==true||m.shared!==false||m.trashed!==false||!privateOwner(p,ownerEmail)||!['43','44','45'].includes(size)||!journal.verifier||!(sha?/^[0-9a-f]{64}$/.test(sha)&&sha===journal['sha'+size]:/^[0-9a-f]{32}$/.test(md5||'')&&md5===journal['md5'+size]))throw denied();
+ return m;
+}
+// Named private enrollment operation. The Console verifies no old registry
+// or revoked generation exists before calling; this Worker separately
+// proves explicit owner acceptance, live exact Auth Config identity,
+// private folder/file ACL and one durable lease, before any mutation.
+export async function provisionDriveEnrollment(env,requestedId,fetcher=fetch){
+ const creds=driveProviderCredentials(env),owner=configOwner(env),db=env.WORKFLOW_DB;
+ if(!db||!owner||!creds?.dedicated||!enrollmentId(requestedId))throw denied();
+ const now=epoch(),enrollment=await db.prepare("SELECT id,email,provider_profile,auth_config_id,revision FROM portal_drive_enrollments WHERE id=? AND status='accepted' AND last_seen>=? AND key_ready_at IS NULL").bind(requestedId,now-40*60).first();
+ if(!enrollment||enrollment.email===owner||!email(enrollment.email)||enrollment.auth_config_id!==creds.config||!profile(enrollment.provider_profile))throw denied();
+ const accounts=await listDriveAccounts(env,fetcher),verified=await Promise.all(accounts.map(async a=>{
+  const about=await invoke(env,a,'GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'},fetcher),mail=String(about.user?.emailAddress||'').trim().toLowerCase();if(!email(mail))throw denied();return {a,mail};
+ }));
+ const matches=verified.filter(x=>x.mail===enrollment.email);
+ if(matches.length!==1||matches[0].a.word_id!==enrollment.provider_profile)throw denied();
+ const a=matches[0].a,lease=randomBytes(16).toString('hex');
+ await db.prepare('INSERT OR IGNORE INTO portal_drive_provisioning(enrollment_id,email,auth_config_id,updated) VALUES(?,?,?,?)').bind(enrollment.id,enrollment.email,enrollment.auth_config_id,now).run();
+ const locked=await db.prepare("UPDATE portal_drive_provisioning SET lease_token=?,lease_until=?,updated=? WHERE enrollment_id=? AND email=? AND auth_config_id=? AND lease_until<=? AND EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.id=? AND e.revision=? AND e.status='accepted' AND e.key_ready_at IS NULL) RETURNING enrollment_id").bind(lease,now+180,now,enrollment.id,enrollment.email,enrollment.auth_config_id,now,enrollment.id,enrollment.revision).first();
+ if(!locked)throw denied();
+ let uncertain=false;
+ const current=async()=>{
+  const row=await db.prepare("SELECT j.* FROM portal_drive_provisioning j JOIN portal_drive_enrollments e ON e.id=j.enrollment_id AND e.email=j.email AND e.auth_config_id=j.auth_config_id WHERE j.enrollment_id=? AND j.lease_token=? AND j.lease_until>? AND e.revision=? AND e.status='accepted' AND e.provider_profile=? AND e.key_ready_at IS NULL").bind(enrollment.id,lease,epoch(),enrollment.revision,enrollment.provider_profile).first();
+  if(!row)throw denied();return row;
+ };
+ const update=async(sql,args)=>{
+  await current();
+  const r=await db.prepare(sql+" WHERE enrollment_id=? AND lease_token=? AND lease_until>? AND EXISTS(SELECT 1 FROM portal_drive_enrollments e WHERE e.id=? AND e.status='accepted' AND e.revision=? AND e.key_ready_at IS NULL)").bind(...args,enrollment.id,lease,epoch(),enrollment.id,enrollment.revision).run();
+  if(r.meta?.changes!==1)throw denied();
+ };
+ try{
+  let journal=await current();
+  const myRoot=await invoke(env,a,'GOOGLEDRIVE_GET_FILE_METADATA',metaArgs('root','id,name,mimeType,ownedByMe,shared,trashed,parents,description'),fetcher);
+  if(!id(myRoot?.id)||myRoot.mimeType!==FOLDER||myRoot.ownedByMe!==true||myRoot.trashed!==false)throw denied();
+  const marker='Pidailey private workflow root '+enrollment.id;
+  let r=await exactFind(env,a,myRoot.id,'subhajit-workflow',fetcher);
+  if(!r){
+   if(journal.root_intent||journal.root_id)throw denied(); // ambiguous previous create, reconcile only
+   await update('UPDATE portal_drive_provisioning SET root_intent=1,updated=?',[epoch()]);
+   uncertain=true;
+   await invoke(env,a,'GOOGLEDRIVE_CREATE_FILE',{name:'subhajit-workflow',mimeType:FOLDER,parents:[myRoot.id],description:marker,fields:'id'},fetcher);
+   r=await exactFind(env,a,myRoot.id,'subhajit-workflow',fetcher);if(!r)throw denied();
+  }
+  if(!id(r.id)||journal.root_id&&journal.root_id!==r.id)throw denied();
+  const rootMeta=await verifyPrivateRoot(env,a,r.id,myRoot.id,enrollment.email,fetcher);
+  if((journal.root_intent||uncertain)&&!journal.root_id&&rootMeta.description!==marker)throw denied();
+  if(!journal.root_id)await update('UPDATE portal_drive_provisioning SET root_id=?,updated=?',[r.id,epoch()]);
+  uncertain=false;journal=await current();
+  let file=await exactFind(env,a,r.id,'auth.subhajitkey',fetcher);
+  if(await exactFind(env,a,r.id,'key.subhajitkey',fetcher))throw denied();
+  if(!file){
+   if(journal.key_intent||journal.key_file_id)throw denied(); // do not generate again after unknown send
+   const regular=await invoke(env,a,'GOOGLEDRIVE_FIND_FILE',{q:"trashed = false and mimeType != '"+FOLDER+"' and '"+r.id+"' in parents",fields:'nextPageToken,incompleteSearch,files(id)',pageSize:100,corpora:'user'},fetcher);
+   if(regular.nextPageToken||regular.incompleteSearch||!Array.isArray(regular.files)||regular.files.length)throw denied();
+   const material=tokenMaterial(enrollment.email);
+   try{
+    const created=new Date().toISOString();
+    await update('UPDATE portal_drive_provisioning SET key_intent=1,key_created=?,verifier=?,sha43=?,sha44=?,sha45=?,md543=?,md544=?,md545=?,updated=?',[created,material.verifier,material.sha43,material.sha44,material.sha45,material.md543,material.md544,material.md545,epoch()]);
+    await current();uncertain=true;
+    await invoke(env,a,'GOOGLEDRIVE_CREATE_FILE_FROM_TEXT',{file_name:'auth.subhajitkey',text_content:material.raw,mime_type:'application/octet-stream',parent_id:r.id},fetcher);
+   }finally{material.raw=undefined}
+   file=await exactFind(env,a,r.id,'auth.subhajitkey',fetcher);if(!file)throw denied();
+  }
+  journal=await current();
+  if(!journal.key_intent||!id(file.id)||journal.key_file_id&&journal.key_file_id!==file.id)throw denied(); // never adopt unknown pre-existing token
+  await verifyPrivateRoot(env,a,r.id,myRoot.id,enrollment.email,fetcher);
+  await verifyNewKey(env,a,file.id,r.id,enrollment.email,journal,fetcher);
+  await update("UPDATE portal_drive_provisioning SET key_file_id=?,status='verified',updated=?",[file.id,epoch()]);
+  uncertain=false;journal=await current();
+  return {enrollmentId:enrollment.id,revision:enrollment.revision,email:enrollment.email,providerProfile:enrollment.provider_profile,authConfig:enrollment.auth_config_id,folder_id:r.id,key_file_id:file.id,key_created:journal.key_created,verifier:journal.verifier,scheme:provisionScheme};
+ }finally{
+  await db.prepare('UPDATE portal_drive_provisioning SET lease_token=NULL,lease_until=? WHERE enrollment_id=? AND lease_token=?').bind(uncertain?epoch()+180:0,enrollment.id,lease).run();
+ }
 }
 export class WorkflowDriveProvider extends WorkerEntrypoint {
  async providerStatus(){try{return {configured:configured(this.env),privateAccounts:(await listDriveAccounts(this.env)).length}}catch{return {configured:false,privateAccounts:0}}}
  async listDriveAccounts(){return listDriveAccounts(this.env)}
+ async discoverDriveIdentities(){return discoverDriveIdentities(this.env)}
+ async provisionDriveEnrollment(id){return provisionDriveEnrollment(this.env,id)}
  async keyMetadata(registrations){return keyMetadata(this.env,registrations)}
+ async registeredDriveAccount(registration){return registeredDriveAccount(this.env,registration)}
  async driveOperation(account,slug,args){return driveOperation(this.env,account,slug,args)}
 }

@@ -94,8 +94,8 @@ python -m pidailey_workflow login
 On first sign-in, drag the registered `auth.subhajitkey` file onto the
 terminal prompt (or enter its path). The file name and token format are checked
 locally; the server verifies the token and sends a six-digit code to its
-registered address. Enter the code to complete authentication. Approval by a
-Full administrator remains required for protected operations. Use a private
+registered address. Enter the code to complete authentication. Approval by the
+registered Workflow owner remains required for protected operations. Use a private
 terminal; codes are visible by default. Set `PIDAILEY_HIDE_CODE=1` to hide them
 on compatible terminals. Authentication shows animated status, and redirected
 file-path/code input is supported without animation. Unrecognized tokens
@@ -131,16 +131,15 @@ already have reached the server; wait for email before retrying.
 - `video draft FORMAT`: create/refresh your separate unassigned current Short v7, Video v8 (explicit `--route topic|reference`) or Clip v9 draft (Full; confirm).
 - `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
 - `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
-- `account users [pending|all] [CURSOR]`: one page of account status (Full; default pending).
-- `account approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Full; confirm).
-- `account set-user-access ID REV ROLE`: change an approved portal user's role (Full; confirm).
-- `account revoke-user ID REV`: revoke one portal account and its sessions (Full; confirm).
+- `account users [pending|all] [CURSOR]`: one page of account status (Workflow owner; default pending).
+- `account approve-user ID REV ROLE`: approve a pending or revoked portal user with the chosen role (Workflow owner; confirm).
+- `account set-user-access ID REV ROLE`: change an approved portal user's role (Workflow owner; confirm).
+- `account revoke-user ID REV`: revoke one portal account and its sessions (Workflow owner; confirm).
 - `logout`: revoke the current server session and clear the saved credential.
 
 Read-only accounts can inspect shared runs, recorded assignments and their own
 account-scoped plan. Full access adds the server-authorized aggregate resource
-monitor, own shadow planning, explicitly confirmed canonical manual handoffs,
-and portal account administration. None, pending
+monitor, own shadow planning and explicitly confirmed canonical manual handoffs. Only the verified registered owner can administer portal accounts, regardless of another user's Full access. None, pending
 and revoked accounts cannot access operational data. Every change requires an
 explicit selection and confirmation, fresh server role checks and the reviewed
 plan/account revision where applicable. A conflict requires refreshing and
@@ -196,13 +195,12 @@ against a live plan still use `assign ... --source-review REVIEW`, not
 `assign-live`. Neither operation starts an AI model, purchases API credits,
 or substitutes a different agent.
 
-Full portal administrators can use `users pending`, or `users all` and the
+The verified Workflow owner can use `users pending`, or `users all` and the
 returned `next` cursor for another page. Copy the intended account ID and its
 current revision from the listing. The roles are `full`, `read_only`, `none`.
 For example, use `approve-user ACCOUNT_ID REVISION read_only` after reviewing
 the target. Each approval, permission change or revocation asks for explicit
-`CONFIRM`; no role is auto-granted. If an administrator revokes or demotes
-their own account, the CLI refreshes their access before further commands.
+`CONFIRM`; no role is auto-granted. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
 These operations affect only the Workflow portal account system.
 
 ## Python API
@@ -222,7 +220,8 @@ try:
         print(client.assignments())
         if workspace["access"] == "full":
             print(client.resources())
-            print(client.list_users("pending"))
+            if workspace.get("can_admin_users") is True:
+                print(client.list_users("pending"))
 finally:
     client.logout()
 ```
@@ -235,7 +234,7 @@ expected_source_revision=..., expected_source_review=..., confirmed=True)`
 expected_source_review=..., confirmed=True)` (use `None` to explicitly clear),
 `list_users(status, after=...)` and
 `update_user(account_id, revision=..., action=..., access=..., confirmed=True)`
-use the same role-scoped portal routes. Review the exact account or plan before
+use the same role-scoped portal routes; user administration requires an exact owner capability from the current server session. Review the exact account or plan before
 passing literal `confirmed=True`; omit `access` for revoke. The server remains
 authoritative and independently validates roles, revision and account scope.
 For `assign_live_agent`, copy both review fields directly from the reviewed

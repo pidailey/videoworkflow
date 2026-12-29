@@ -7,6 +7,7 @@ import json
 import unittest
 from email.message import Message
 from urllib.error import HTTPError, URLError
+from unittest.mock import patch
 
 from pidailey_workflow import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -115,6 +116,36 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(login.get_header("Cookie"))
         self.assertIsNone(verify.get_header("Cookie"))
         self.assertTrue(all(t == 10 for r, t in opener.calls))
+
+    def test_explicit_legacy_and_high_entropy_proof_schemes(self):
+        legacy = Response({"ok": True,"challenge": RESOLUTION,"salt": SALT,"expiresIn":120,
+                           "scheme":"pbkdf2-sha256-600000-v1"})
+        client, opener = self.client(legacy,Response({"ok":True,**AUTH_CHALLENGE},202))
+        self.assertEqual(client.begin_login(KEY), AUTH_CHALLENGE)
+        proof = base64.urlsafe_b64encode(hashlib.pbkdf2_hmac(
+            "sha256",KEY.encode(),("Pidailey Studio key v1:"+SALT).encode(),600000,32)).decode().rstrip("=")
+        self.assertEqual(json.loads(opener.calls[-1][0].data),{"challenge":RESOLUTION,"proof":proof})
+        # Independent Node SHA-256/base64url fixture; exact domain and NUL matter.
+        v2 = Response({"ok": True,"challenge": RESOLUTION,"salt": SALT,"expiresIn":120,
+                       "scheme":"sha256-token-v2"})
+        client, opener = self.client(v2,Response({"ok":True,**AUTH_CHALLENGE},202),
+                                     Response({"ok":True},cookie=SET_COOKIE))
+        with patch("hashlib.pbkdf2_hmac",side_effect=AssertionError("Unexpected legacy derivation")):
+            self.assertEqual(client.begin_login(KEY+"\r\n"), AUTH_CHALLENGE)
+        self.assertEqual(json.loads(opener.calls[-1][0].data),
+                         {"challenge":RESOLUTION,"proof":"I2puD6RF2_PLo3wNqGwGY6pRTyujej6rEiO082knAPM"})
+        self.assertIsNone(client._session)
+        client.verify(CHALLENGE,"012345")
+        self.assertEqual(client._session,SESSION)
+
+    def test_unknown_explicit_proof_scheme_never_downgrades_or_requests_code(self):
+        for scheme in (None,"","sha256-token-v3",False,{},["sha256-token-v2"]):
+            client, opener = self.client(Response({"ok":True,"challenge":RESOLUTION,"salt":SALT,
+                                                   "expiresIn":120,"scheme":scheme}))
+            with self.assertRaises(ProtocolError):
+                client.begin_login(KEY)
+            self.assertEqual(len(opener.calls),1)
+            self.assertIsNone(client._session)
 
     def test_descriptive_user_agent_on_every_request(self):
         client, opener = self.client(

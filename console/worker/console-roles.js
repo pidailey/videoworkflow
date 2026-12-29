@@ -18,7 +18,7 @@ export const canChange=actor=>actor?.role==='full';
 export const requiresStepup=(actor,path,method)=>actor?.scope==='drive'&&method==='POST'&&CRITICAL_ACTIONS.has(path);
 async function driveProofRow(db,actor){
  if(actor?.scope!=='drive'||actor.role!=='full')return null;
- return await db.prepare("SELECT s.profile,s.email,s.key_created,k.verifier,m.updated AS role_updated "+MONITOR_SESSION_FROM+' '+MONITOR_SESSION_WHERE+" AND m.mode='full'").bind(...monitorSessionBindings(actor.id,driveRosterBounds())).first()||null;
+ return await db.prepare("SELECT s.profile,s.email,s.key_created,k.verifier,m.updated AS role_updated,COALESCE((SELECT v.scheme FROM drive_key_proof_schemes v WHERE v.email=k.email AND v.folder_id=k.folder_id AND v.key_created=k.created),'pbkdf2-sha256-600000-v1') AS scheme "+MONITOR_SESSION_FROM+' '+MONITOR_SESSION_WHERE+" AND m.mode='full'").bind(...monitorSessionBindings(actor.id,driveRosterBounds())).first()||null;
 }
 const revision=async row=>row?.salt&&row?.verifier?sha(JSON.stringify([row.salt,row.verifier])):null;
 async function ownerRevision(db){return revision(await db.prepare('SELECT salt,verifier FROM owner_key WHERE id=1').first())}
@@ -41,7 +41,7 @@ export async function createStepup(db,actor,body){
   db.prepare("INSERT INTO console_stepup(id,session_id,profile,key_created,role_updated,action,payload_hash,owner_revision,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE "+technicalGuard(actor,true)).bind(id,actor.id,current.profile,current.key_created,current.role_updated,body.action,body.payloadHash,rev,expires,...technicalBindings(actor,driveRosterBounds()))
  ]);
  if(!results?.[1]?.meta?.changes)return {status:403};
- return {status:200,challenge,salt:await sha('Pidailey Drive key v1:'+current.email),expiresAt:new Date(expires*1000).toISOString()};
+ return {status:200,challenge,salt:await sha('Pidailey Drive key v1:'+current.email),scheme:current.scheme,expiresAt:new Date(expires*1000).toISOString()};
 }
 export async function consumeStepup(db,actor,path,bodyText,challenge,proof){
  if(!requiresStepup(actor,path,'POST')||!canChange(actor)||!token(challenge)||!token(proof))return null;

@@ -10,7 +10,7 @@ import {universalPipelines} from './universal-pipelines.js';
 import {runLifecycle} from './run-lifecycle.js';
 import {creatorRunAvatar} from './universal-pipelines.js';
 import {creatorAvatarScope} from './run-creators-read.js';
-import {auditActor,portalUserAdmin} from './portal-user-admin.js';
+import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:displayAgent(a?.agent)||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
@@ -88,9 +88,24 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
  }
  async sharedResources(){try{const row=await this.env.DB.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();return projectSharedResources(row)}catch{return null}}
 }
-// Both master-key and verified Drive Full sessions map to the same logical Full role.
+// The shared master cannot prove an email identity. Only the live registered
+// Drive owner, with an independently approved exact Workflow owner grant, may administer accounts.
+async function consolePortalAdminGrant(env,actor){
+ try{
+  const ownerEmail=workflowOwnerEmail(env);
+  if(!ownerEmail||actor?.scope!=='drive'||actor.role!=='full'||!env.WORKFLOW_DB||!await sameConsoleActor(env.DB,actor))return null;
+  const grant=await workflowKeyGrant(env,{profile:actor.profile,email:ownerEmail,keyCreated:actor.keyCreated});
+  if(!grant||grant.email!==ownerEmail||grant.access!=='full')return null;
+  const account=await env.WORKFLOW_DB.prepare("SELECT id,revision,owner_ref FROM portal_key_accounts WHERE email=? AND drive_profile=? AND owner_ref=? AND status='approved' AND access='full'").bind(ownerEmail,actor.profile,grant.ownerRef).first();
+  return account&&workflowOwnerEmail(env)===ownerEmail&&await sameConsoleActor(env.DB,actor)?{...account,ownerEmail}:null;
+ }catch{return null}
+}
+export async function consolePortalAdminAccess(env,actor){return !!await consolePortalAdminGrant(env,actor)}
 export async function portalAdminApi(req,env,actor,body){
- if(!actor||!['owner','drive'].includes(actor.scope)||actor.role!=='full'||!await sameConsoleActor(env.DB,actor))return response({error:'Full access required'},403);
- const kind=actor.scope==='owner'?'console_master':'console_drive',identity=actor.scope==='owner'?actor.id:actor.profile;
- return portalUserAdmin(req,env.WORKFLOW_DB,{current:()=>sameConsoleActor(env.DB,actor),audit:await auditActor(kind,identity)},body);
+ const a=await consolePortalAdminGrant(env,actor);if(!a)return response({error:'Workflow owner approval authority required'},403);
+ const current=async()=>{const b=await consolePortalAdminGrant(env,actor);return !!b&&b.id===a.id&&b.revision===a.revision&&b.owner_ref===a.owner_ref&&b.ownerEmail===a.ownerEmail};
+ return portalUserAdmin(req,env.WORKFLOW_DB,{current,ownerEmail:a.ownerEmail,selfId:a.id,audit:await auditActor('console_drive',actor.profile),atomic:{
+  sql:"EXISTS(SELECT 1 FROM portal_key_accounts a WHERE a.id=? AND a.email=? AND a.drive_profile=? AND a.owner_ref=? AND a.status='approved' AND a.access='full' AND a.revision=?)",
+  params:[a.id,a.ownerEmail,actor.profile,a.owner_ref,a.revision]
+ }},body);
 }

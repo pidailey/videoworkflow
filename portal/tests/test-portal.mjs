@@ -11,6 +11,8 @@ import {currentRun} from '../../console/scripts/current-run-fixture.mjs';
 import {resolveWorkflowKey} from '../../console/worker/workflow-key-auth.js';
 import {applyRoster} from '../../console/worker/studio.js';
 await import('./test-auth-retries.mjs');
+await import('./test-drive-enrollments.mjs');
+await import('./test-drive-provisioning.mjs');
 await import('./test-key-registration.mjs');
 const origin='https://workflow.example.test',consoleOrigin='https://console.pidailey.workers.dev';
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{let out=[];for(let s of stmts)out.push(s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
@@ -18,7 +20,7 @@ const praw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../m
 const craw=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())craw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));const cDB=binding(craw);
 const now=()=>Math.floor(Date.now()/1000),sha=x=>createHash('sha256').update(x).digest('hex');
 const master=Buffer.alloc(32,17).toString('base64url'),ownerId=sha(master),owner={scope:'owner',id:ownerId,role:'full',profile:null};craw.prepare('INSERT INTO owner_sessions(id,expires) VALUES(?,?)').run(ownerId,now()+3600);
-const cenv={DB:cDB,WORKFLOW_DB:pDB};
+const cenv={DB:cDB,WORKFLOW_DB:pDB,WORKFLOW_OWNER_EMAIL:'owner@example.test'};
 const demo=currentRun({run:'demo-run',topic:'private title',format:'short',revision:9,doneThrough:'01-reference'});
 // The complete current graph is required at both projection boundaries. Seed
 // raw private fields and a non-authoritative agent hint to verify redaction.
@@ -29,17 +31,21 @@ demo.ownerEmail='private@example.test';demo.media='https://drive.google.com/secr
 craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('workflow',JSON.stringify({runs:[demo]}),new Date().toISOString());
 const shared=new WorkflowSharedRuns({},cenv);
 const email='viewer@example.test',profile='googledrive_fixture_viewer',key=Buffer.alloc(32,78).toString('base64url'),salt=sha('Pidailey Drive key v1:'+email),proof=pbkdf2Sync(key,'Pidailey Studio key v1:'+salt,600000,32,'sha256').toString('base64url');
-await applyRoster(cDB,{roster:[{id:profile,email,label:'Fixture'}],drives:[{id:profile,email,label:'Fixture',files:[]}]});
+const ownerEmail='owner@example.test',ownerProfile='googledrive_owner_fixture',ownerKey=Buffer.alloc(32,81).toString('base64url'),ownerSalt=sha('Pidailey Drive key v1:'+ownerEmail),ownerProof=pbkdf2Sync(ownerKey,'Pidailey Studio key v1:'+ownerSalt,600000,32,'sha256').toString('base64url');
+await applyRoster(cDB,{roster:[{id:profile,email,label:'Fixture'},{id:ownerProfile,email:ownerEmail,label:'Owner'}],drives:[{id:profile,email,label:'Fixture',files:[]},{id:ownerProfile,email:ownerEmail,label:'Owner',files:[]}]});
 craw.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?,?)').run(profile,email,sha(proof),'folder','key-file','generation-1');
 craw.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(profile,email,'none',new Date().toISOString());
-shared.resolveWorkflowKey=checks=>resolveWorkflowKey(cenv,checks,async (_,rows)=>rows.map(r=>({profile:r.profile,size:44,sha:sha(key+'\n')})));
+craw.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?,?)').run(ownerProfile,ownerEmail,sha(ownerProof),'owner-root','owner-key','owner-generation');
+craw.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(ownerProfile,ownerEmail,'full',new Date().toISOString());
+shared.resolveWorkflowKey=checks=>resolveWorkflowKey(cenv,checks,async (_,rows)=>rows.map(r=>({profile:r.profile,size:44,sha:sha((r.profile===ownerProfile?ownerKey:key)+'\n')})));
 const overridden=data=>({workflowKeyGrant:shared.workflowKeyGrant.bind(shared),...data});
 
 let sends=[],allowSend=true,sender='youtube.pidailey@gmail.com';const realFetch=globalThis.fetch;
 globalThis.fetch=async(url,opts)=>{assert.match(String(url),/^https:\/\/backend\.composio\.dev\/api\/v3\.1\/tools\/execute\/(GMAIL_GET_PROFILE|GMAIL_SEND_EMAIL)$/);let req=JSON.parse(opts.body);assert.equal(req.connected_account_id,'fixture-connection');assert.equal(req.user_id,'fixture-user');if(String(url).endsWith('GMAIL_GET_PROFILE'))return Response.json({successful:true,data:{emailAddress:sender}});assert.equal(req.arguments.from_email,'youtube.pidailey@gmail.com');assert.equal(req.arguments.extra_recipients,undefined);assert.equal(req.arguments.include_signature,false);assert.equal(req.arguments.is_html,true);assert.equal(req.arguments.subject,'Pidailey Workflow verification code');assert.match(req.arguments.body,/Pidailey Workflow/);assert.doesNotMatch(req.arguments.body,/Subhajit Workflow/);assert.match(req.arguments.body,/<table[^>]*role="presentation"/);assert.match(req.arguments.body,/https:\/\/workflow\.pidailey\.workers\.dev\/brand\.png/);assert.match(req.arguments.body,/#000000/);assert.match(req.arguments.body,/Expires in 10 minutes/);if(!allowSend)return Response.json({successful:false,error:'fixture offline'});let m=req.arguments.body.match(/code is: (\d{6})/);assert(m);sends.push({email:req.arguments.recipient_email,code:m[1],text:req.arguments.body});return Response.json({successful:true,data:{id:'fixture-sent'}})};
-const env={WORKFLOW_DB:pDB,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'fixture-key-not-real',WORKFLOW_COMPOSIO_USER_ID:'fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'fixture-connection',CONSOLE_SHARED:shared};
+const env={WORKFLOW_OWNER_EMAIL:'owner@example.test',WORKFLOW_DB:pDB,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'a3'.repeat(32),WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'fixture-key-not-real',WORKFLOW_COMPOSIO_USER_ID:'fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'fixture-connection',CONSOLE_SHARED:shared};
 function call(path,method='GET',body,session,opts={}){return portal.fetch(new Request(origin+path,{method,headers:{...(method==='POST'?{'content-type':'application/json',origin}:{}),'CF-Connecting-IP':'192.0.2.1',...(session?{cookie:session}:{}),...opts},body:body===undefined?undefined:JSON.stringify(body)}),env)}
-function admin(path='/api/workflow-portal/users',method='GET',body,who='__Host-pidailey_key='+master,opts={}){return consoleWorker.fetch(new Request(consoleOrigin+path,{method,headers:{...(method==='POST'?{'content-type':'application/json',origin:consoleOrigin}:{}),...(who?{cookie:who}:{}),...opts},body:body===undefined?undefined:JSON.stringify(body)}),cenv)}
+let ownerSession;
+function admin(path='/api/workflow-portal/users',method='GET',body,who,opts={}){if(path==='/api/workflow-portal/users')return call('/api/users',method,body,who===undefined?ownerSession:who,opts);if(who===undefined)who='__Host-pidailey_key='+master;return consoleWorker.fetch(new Request(consoleOrigin+path,{method,headers:{...(method==='POST'?{'content-type':'application/json',origin:consoleOrigin}:{}),...(who?{cookie:who}:{}),...opts},body:body===undefined?undefined:JSON.stringify(body)}),cenv)}
 async function beginKey(k=key,options={}){const a=await call('/api/auth/key/resolve','POST',{key:k,filename:'auth.subhajitkey'},undefined,options);if(a.status!==200)return a;const b=await a.json();assert.equal(b.salt,salt);return call('/api/auth/key/start','POST',{challenge:b.challenge,proof},undefined,options)}
 
 try{
@@ -52,15 +58,25 @@ try{
  assert.equal((await call('/api/auth/key/resolve','POST',{key:key+'\n\n',filename:'auth.subhajitkey'})).status,401);
  env.WORKFLOW_EMAIL_AUTH_ENABLED='false';assert.equal((await beginKey()).status,503);env.WORKFLOW_EMAIL_AUTH_ENABLED='true';
  assert.deepEqual(await (await call('/api/readiness')).json(),{authToken:true});
- let r=await beginKey(key+'\n');assert.equal(r.status,202);let j=await r.json();assert.equal(sends.length,1);assert.equal(sends[0].email,email);assert.equal(j.email,email);assert(!JSON.stringify(j).includes(sends[0].code));assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_accounts').get().n,0);
+ const ownerResolution=await(await call('/api/auth/key/resolve','POST',{key:ownerKey,filename:'auth.subhajitkey'})).json();
+ assert.equal(ownerResolution.scheme,'pbkdf2-sha256-600000-v1');
+ const ownerStart=await call('/api/auth/key/start','POST',{challenge:ownerResolution.challenge,proof:ownerProof});assert.equal(ownerStart.status,202);
+ const ownerChallenge=(await ownerStart.json()).challenge;
+ const ownerLogin=await call('/api/auth/key/verify','POST',{challenge:ownerChallenge,code:sends.at(-1).code});assert.equal(ownerLogin.status,200);
+ ownerSession=ownerLogin.headers.get('set-cookie').split(';')[0];assert.equal((await(await call('/api/workspace','GET',undefined,ownerSession)).json()).can_admin_users,true);
+ sends=[];praw.prepare('DELETE FROM portal_key_limits').run();
+
+ const enrollmentId='Z'.repeat(22);praw.prepare("INSERT INTO portal_drive_enrollments(id,email,provider_profile,auth_config_id,status,access,revision,created,updated,last_seen) VALUES(?,?,?,?,'pending','none',1,?,?,?)").run(enrollmentId,email,profile,'ac_fixture',now(),now(),now());
+ let r=await beginKey(key+'\n');assert.equal(r.status,202);let j=await r.json();assert.equal(sends.length,1);assert.equal(sends[0].email,email);assert.equal(j.email,email);assert(!JSON.stringify(j).includes(sends[0].code));assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_accounts WHERE email=?').get(email).n,0);
  let code=sends[0].code;assert.equal((await call('/api/auth/key/verify','POST',{challenge:j.challenge,code:code==='000000'?'111111':'000000'})).status,400);assert.equal(praw.prepare('SELECT attempts FROM portal_key_challenges').get().attempts,1);
- let pair=await Promise.all([call('/api/auth/key/verify','POST',{challenge:j.challenge,code}),call('/api/auth/key/verify','POST',{challenge:j.challenge,code})]);assert.deepEqual(pair.map(x=>x.status).sort(),[200,400]);let first=pair.find(x=>x.status===200);let session=first.headers.get('set-cookie').split(';')[0];assert.match(first.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert(!JSON.stringify(praw.prepare('SELECT * FROM portal_key_accounts').get()).includes(key));assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_sessions').get().n,1);
- let pending=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(pending.status,'approved');assert.equal(pending.access,'none');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(pending.runs,[]);
+ let pair=await Promise.all([call('/api/auth/key/verify','POST',{challenge:j.challenge,code}),call('/api/auth/key/verify','POST',{challenge:j.challenge,code})]);assert.deepEqual(pair.map(x=>x.status).sort(),[200,400]);let first=pair.find(x=>x.status===200);let session=first.headers.get('set-cookie').split(';')[0];assert.match(first.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert(!JSON.stringify(praw.prepare('SELECT * FROM portal_key_accounts WHERE email=?').get(email)).includes(key));assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE a.email=?').get(email).n,1);
+ assert.equal(praw.prepare('SELECT id FROM portal_key_accounts WHERE email=?').get(email).id,enrollmentId);assert.equal(praw.prepare('SELECT status FROM portal_drive_enrollments WHERE id=?').get(enrollmentId).status,'registered');
+ let pending=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(pending.status,'pending');assert.equal(pending.access,'none');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(pending.runs,[]);
  assert.equal((await admin(undefined,'GET',undefined,'')).status,401);assert.equal((await admin(undefined,'POST',{action:'approve',confirmed:true,id:'A'.repeat(22),revision:1},undefined,{origin:'https://evil.test'})).status,403);
- let approvedList=await admin();assert.equal(approvedList.status,200);let l=await approvedList.json();assert.equal(l.accounts.length,1);const a=l.accounts[0];assert.equal(a.status,'approved');assert.deepEqual(Object.keys(a).sort(),['access','created','email','id','revision','status','updated']);
+ let approvedList=await admin();assert.equal(approvedList.status,200);let l=await approvedList.json();assert.equal(l.accounts.length,2);const a=l.accounts.find(x=>x.email===email);assert.equal(a.status,'pending');assert.equal(a.protected,false);
  assert.equal((await portalAdminApi(new Request(consoleOrigin+'/api/workflow-portal/users'),cenv,{scope:'drive',role:'full',id:'a'.repeat(64)},null)).status,403);
  craw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);
- r=await admin(undefined,'POST',{id:a.id,action:'access',revision:a.revision,confirmed:true,access:'read_only'});assert.equal(r.status,200);
+ r=await admin(undefined,'POST',{id:a.id,action:'approve',revision:a.revision,confirmed:true,access:'read_only'});assert.equal(r.status,200);
  const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:7,revision:9,steps:[
   {id:'01-reference',state:'done',agent:'ChatGPT',required_agent:'ChatGPT',deps:[]},
   {id:'02-voiceover',state:'pending',agent:'Gemini',required_agent:'Gemini',deps:['01-reference']},
@@ -134,7 +150,7 @@ try{
  craw.prepare("UPDATE monitor_permissions SET mode='none' WHERE profile=?").run(profile);
  assert.deepEqual((await(await call('/api/workspace','GET',undefined,session)).json()).runs,[]);
  craw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);
- r=await admin(undefined,'POST',{id:a.id,action:'revoke',revision:7,confirmed:true});assert.equal(r.status,200);assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_sessions').get().n,0);
+ r=await admin(undefined,'POST',{id:a.id,action:'revoke',revision:7,confirmed:true});assert.equal(r.status,200);assert.equal((await call('/api/workspace','GET',undefined,session)).status,401);assert.equal(praw.prepare('SELECT COUNT(*) n FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE a.email=?').get(email).n,0);
  praw.prepare('DELETE FROM portal_key_limits').run();
  assert.equal((await beginKey()).status,401);assert.equal(sends.length,2);
  // Explicit reapproval permits a new key+OTP login, never old cookies.

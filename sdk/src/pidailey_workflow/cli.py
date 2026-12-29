@@ -22,6 +22,7 @@ _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
                          "plan", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
 _FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "approve-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
+_OWNER_COMMANDS = frozenset(("users", "approve-user", "set-user-access", "revoke-user"))
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
 _SIGN_OUT = 3
@@ -62,7 +63,7 @@ def _parser():
     live_assign.add_argument("agent", type=canonical_agent, choices=(*MANUAL_AGENTS, "Unassigned"), metavar="AGENT")
     live_assign.add_argument("source_revision", type=int, metavar="SOURCE_REV")
     live_assign.add_argument("source_review", metavar="SOURCE_REVIEW")
-    users = sub.add_parser("users", help="List one page of portal accounts (Full only).")
+    users = sub.add_parser("users", help="List one page of portal accounts (Workflow owner only).")
     users.add_argument("status", nargs="?", choices=("pending", "all"), default="pending")
     users.add_argument("after", nargs="?", metavar="CURSOR")
     for name, desc in (
@@ -70,7 +71,7 @@ def _parser():
         ("set-user-access", "Change an approved portal account's access"),
         ("revoke-user", "Revoke a portal account and its sessions"),
     ):
-        action = sub.add_parser(name, help=desc + " (Full; confirm).")
+        action = sub.add_parser(name, help=desc + " (Workflow owner; confirm).")
         action.add_argument("account", metavar="ACCOUNT_ID")
         action.add_argument("revision", type=int, metavar="REVISION")
         if name != "revoke-user":
@@ -185,7 +186,9 @@ def _report_error(exc):
     elif isinstance(exc, InvalidVerificationCodeError):
         message = "The verification code is invalid or expired. Request a new code."
     elif isinstance(exc, AccessDeniedError):
-        if exc.status == "pending":
+        if exc.owner_required:
+            message = "Only the verified Workflow owner can manage account access."
+        elif exc.status == "pending":
             message = "Account approval is pending. Operational commands are unavailable."
         elif exc.access == "none":
             message = "Your account has not been granted operational access."
@@ -234,8 +237,9 @@ def _confirm(message):
 
 
 def _after_user_change(client):
-    # A Full user may revoke/demote their own account. Show the confirmed
-    # mutation first, then refresh actor access before any further command.
+    # Show the confirmed change, then refresh authority. The owner cannot
+    # revoke or demote their protected account; another session change may
+    # still terminate operations.
     try:
         state = client.workspace()
     except (WorkflowError, ValueError):
@@ -244,8 +248,8 @@ def _after_user_change(client):
     if state["status"] != "approved" or state["access"] not in ("full", "read_only"):
         print("Account change saved. Operational access ended.")
         return _END_SESSION
-    if state["access"] != "full":
-        print("Account change saved. Your access is now Read only.")
+    if state.get("can_admin_users") is not True:
+        print("Account change saved. Account administration authority ended.")
     return 0
 
 
@@ -255,6 +259,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     # mode. Initial authentication and post-confirmation mutation checks remain.
     if workspace is None and command not in _SCOPED_READS:
         workspace = _spinner(_approved_workspace, client, label="Refreshing access")
+    if workspace is not None and command in _OWNER_COMMANDS and workspace.get("can_admin_users") is not True:
+        raise AccessDeniedError(workspace["status"], workspace["access"], owner=True)
     if workspace is not None and command in _FULL_COMMANDS and workspace["access"] != "full":
         raise AccessDeniedError(workspace["status"], workspace["access"], full=True)
     # Only the authenticated, approved projection is used. Every subsequent
@@ -267,7 +273,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     if command in pipeline_cli.COMMANDS:
         return pipeline_cli.execute(client, command, options, _confirm, _json)
     if command == "workspace":
-        _json({"status": workspace["status"], "access": workspace["access"], "runs": workspace["runs"]})
+        _json({"status": workspace["status"], "access": workspace["access"], "runs": workspace["runs"],
+               **({"can_admin_users": workspace["can_admin_users"]} if "can_admin_users" in workspace else {})})
     elif command == "list-runs":
         _json(workspace["runs"])
     elif command in ("status", "run"):

@@ -4,7 +4,10 @@ export const MONITOR_MODES=new Set(['full','read_only','none']);
 // One freshness policy; each authorization check still computes fresh bounds.
 const DRIVE_ROSTER_MAX_AGE=70*60000;
 export function driveRosterBounds(time=Date.now()){return [new Date(time-DRIVE_ROSTER_MAX_AGE).toISOString(),new Date(time+5000).toISOString()]}
-export const MONITOR_SESSION_FROM="FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 JOIN workspace roster ON roster.id='drive_roster' AND julianday(roster.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email";
+// New provider-managed registrations keep stored role grants when absent,
+ // but Console sessions for those identities also require fresh membership.
+export const managedDriveGuard=alias=>"(NOT EXISTS(SELECT 1 FROM workflow_drive_membership d WHERE d.profile="+alias+".profile AND d.email="+alias+".email AND d.managed=1 AND (d.folder_id!="+alias+".folder_id OR d.key_created!="+alias+".created OR d.connected!=1 OR d.observed_at<unixepoch()*1000-2100000 OR d.observed_at>unixepoch()*1000+5000)))";
+export const MONITOR_SESSION_FROM="FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 AND "+managedDriveGuard('k')+" JOIN workspace roster ON roster.id='drive_roster' AND julianday(roster.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email";
 export const MONITOR_SESSION_WHERE="WHERE s.id=? AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1";
 export function monitorSessionBindings(id,bounds){return [...bounds,id,Math.floor(Date.now()/1000)]}
 export async function monitorSession(db,id,bounds){

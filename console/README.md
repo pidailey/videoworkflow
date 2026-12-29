@@ -3,13 +3,13 @@
 Authenticated Worker source and legacy static regression fixtures. Never commit deployment IDs, generated artifacts, account selectors, credentials, owner keys, private logs/provider payloads or user data.
 
 
-The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile; an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. The additive Workflow migrations 0010 and 0011 must be verified before activating key/ownership-aware Workers; see the [staged retirement boundary](../portal/README.md#deployment-prerequisites-private). After irreversible legacy retirement, use only a key-auth-compatible release.
+The framework views share the authenticated shell and global API Monitor, Resources and Users. The selected domain has seven domain-specific submenu entries, retained when no run exists. See [navigation and exact functions](../docs/pipelines.md#framework-navigation). Creator badges use a confirmed private creation receipt and the latest authorized Workflow profile; an unlinked or historical creator remains unknown. Visible badges refresh at most every 60 seconds, with bounded verification of 12 canonical candidates per list response; unverified entries are not attributed. Changed source head or failed verification clears stale badges until explicit refresh. The public Git state contains no profile identity. Verify additive Workflow 0010/0011/0013/0014 and Console 0018–0021 migrations before activating the key/ownership/enrollment-aware Workers; see the [staged retirement boundary](../portal/README.md#deployment-prerequisites-private). After irreversible legacy retirement, use only a key-auth-compatible release.
 ## Task-local starting points
 Use the current Git blob hashes and open only the files for the requested change.
 - Canonical Console, legacy redirect and retired Pages fixtures: [pages-alias/README.md](pages-alias/README.md).
 - Sign-in, Drive key picker, session or API access: `worker/index.js`, `scripts/test-access.mjs` and `scripts/test-ui.mjs`; `scripts/build-pages.mjs` for the static lock page.
 - Authenticated Console browser behavior: `worker/studio-client.js`; layout and style: `worker/studio-page.js` and `worker/studio-style.js`; static brand assets: `worker/studio-assets.js` (do not read huge asset literals for ordinary UI tasks). Use `worker/studio.js` only for its server routes, workspace data projection and push/MCP logic, with relevant `scripts/test-app.mjs` / `scripts/test-ui.mjs`. For Modules navigation or external launch, also inspect `scripts/build-pages.mjs` and the launch section in [sync/access docs](../docs/console-sync.md). The fixed game link is https://pidailey.github.io/house/. Console uses a separate origin; historical GitHub browser credentials may remain on devices; the restored redirect does not inspect or revoke them. Preserve the fixed link, no opener/referrer or credential parameters. See the linked docs.
-- Account provisioning or rotation: `scripts/drive_onboarding.py` or `scripts/drive_rotation.py`, matching Python tests, and [sync/access docs](../docs/console-sync.md). The canonical managed filename is `auth.subhajitkey`; .txt remains rejected.
+- Account enrollment/provisioning: exact dedicated Drive roster and private Worker service binding; see [sync/access docs](../docs/console-sync.md#onboarding-key-replacement-and-owner-plans). Legacy Console setup/rotation: `scripts/drive_onboarding.py` or `scripts/drive_rotation.py`, matching Python tests. The canonical managed filename is `auth.subhajitkey`; .txt remains rejected.
 - Native sync, reliability or mail: `worker/native-sync.js`, relevant `scripts/test-native-sync.mjs` / `scripts/test-reliability.mjs`, or `scripts/project_mail*.py` and its tests. Use [email docs](../docs/email-notifications.md) only for mail changes.
 - Read run data only if required to reproduce the specific console issue; never claim or alter a production step during maintenance.
 
@@ -77,17 +77,17 @@ toolkit is not proof of live API health, remaining quota or provider cost.
 
 ## Console access policy
 
-Console master-key/Drive authentication is unchanged; Workflow uses the exact registered Drive `auth.subhajitkey` and inbox OTP with separate [portal session policy](../portal/README.md). Current Console grants are authoritative; shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
+Console master-key/Drive authentication is unchanged; Workflow uses the exact registered Drive `auth.subhajitkey` and inbox OTP with separate [portal session policy](../portal/README.md). Workflow uses the selected dedicated Drive Auth Config and the current authoritative grants; shared visual styling does not share sessions or broaden permissions. An explicit planner choice is private draft metadata only, not a native assignment or production approval; [receipt policy](../orchestrator/NATIVE_ASSIGNMENT.md).
 
 There are exactly three viewer-facing roles. The existing master-key
 credential is an internal authenticated principal with implicit Full access,
 not a separate role. Registered Drive accounts keep their explicit grants.
-No migration assigns or changes anyone's role; new/missing grants are None.
+New/missing grants are None. Only the sole verified Workflow owner, authenticated to the exact registered identity with current Full access, can review enrollment, accept/reject other accounts or administer Workflow user grants. Full alone does not grant that authority, and credentials unlinked to that identity cannot authorize it.
 
 - **Full**: all Console sections and authorized controls, including selected
   cross-profile workflow/inventory, technical accounts and key lifecycle,
   provider refresh, recovery, checkpoint export, notifications and session
-  management. Current Console Drive role grants (including Full) remain explicit and authoritative for Workflow; no legacy signup grant migration. The separate human-only create/delete controls require a linked Full Drive identity, and Delete requires the exact verified creator ID. Master access or another creator's Full role alone is insufficient. Existing workflow revision, provider quota, review and
+  management. Current Drive role grants remain explicit; no retired credential or signup grant migration. Workflow enrollment acceptance and user-grant management are sole-owner-only, not general Full controls. The separate human-only create/delete controls require a linked Full Drive identity, and Delete requires the exact verified creator ID. Master access or another creator's Full role alone is insufficient. Existing workflow revision, provider quota, review and
   confirmation gates still apply; no service/MCP or raw credentials.
 - **Read-only**: all safe section views, existing workflow summary and own
   Drive inventory. No mutation or refresh. Numeric provider/Drive storage
@@ -104,8 +104,8 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 | GET /api/cloudflare-stats, /api/native-sync, /api/reliability | Yes | Safe numeric/aggregate only | No |
 | GET /api/monitor-permissions, /api/drive-key/rotations, /api/drive-key/lifecycle | Yes | View only | No |
 | GET /api/planner-drafts | Selected profile | Own profile only | No |
-| GET /api/workflow-portal/users | Verified key-account list; local grants restricted by current Console role | No | No |
-| POST /api/workflow-portal/users | Revision-bound restrictions, approval/revocation and step-up; no elevation above Console grant | No | No |
+| GET /api/workflow-portal/users | Sole verified Workflow owner only; pending enrollment and registered key accounts | No | No |
+| POST /api/workflow-portal/users | Sole verified Workflow owner only; audited accept/reject and grant changes, exact revision and fresh confirmation | No | No |
 | GET /api/run-lifecycle | Verified current creator/ownership and readback | Authorized read only | No |
 | POST /api/run-lifecycle | Human confirmed create; exact linked Full creator for delete | No | No |
 | GET /api/assignment-plan | Own verified account | Own verified account | No |
@@ -121,7 +121,7 @@ No migration assigns or changes anyone's role; new/missing grants are None.
 
 All roles require the exact active registered identity and current key
 generation, valid session, unique active email and authoritative roster
-fresh within 70 minutes. Full does not impersonate the master credential:
+fresh within 70 minutes. Workflow additionally checks dedicated Config membership. A newly discovered connection is not a sign-in, account grant or provisioning authorization. Full does not impersonate the master credential:
 each request retains its actual actor. Downgrades, disconnection, identity
 reassociation, expired sessions and key replacement invalidate stale actions.
 Same-identity ordinary key rotation retains role; a new identity defaults
@@ -147,7 +147,7 @@ Use same-origin POST `/api/security/step-up/challenge` with
 `{action,payloadHash}`, where the action is the exact allowlisted route and
 payloadHash is SHA-256 of the final JSON request text. The two-minute
 challenge and salt are returned once; derive proof locally using the
-existing Drive-file key algorithm. Send the unchanged confirmed JSON
+algorithm designated by that exact key generation. Existing PBKDF2 proof verifiers remain unchanged; the explicit high-entropy token proof scheme applies only to newly generated marked keys. Send the unchanged confirmed JSON
 body to the selected action with `X-Console-Step-Up` and
 `X-Console-Step-Up-Proof`. Only challenge hash, action/body digest, exact
 actor role/key generation and expiry are retained; raw keys/proofs are
@@ -297,7 +297,7 @@ connection is authorized.
 
 ### Confirmed Drive key lifecycle
 
-In Users, a verified Full actor may explicitly confirm
+The existing Console technical key lifecycle is separate from sole-owner Workflow enrollment acceptance. In Users, an authorized verified Full actor may explicitly confirm
 **Revoke Key** for one verified active Drive account. The canonical
 cookie-authenticated technical API
 atomically removes that exact registration and its sessions, records a durable

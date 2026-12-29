@@ -1,7 +1,7 @@
 // Server-only creator-bound Drive operations. Never route arbitrary tools or
 // expose credentials, root IDs, key IDs or private account inventory to clients.
 import * as nativeSync from './native-sync.js';
-import {driveRosterBounds} from './monitor.js';
+import {workflowKeyGrant} from './workflow-key-auth.js';
 const ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const NATIVE_RUN=/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const PID=/^googledrive_[A-Za-z0-9_-]{1,128}$/;
@@ -37,7 +37,7 @@ function exactFolder(m,s,folder,root,trashed=false){
 }
 async function provider(env,account,slug,args,fetcher){
  if(!allowed.has(slug)||!account?.id)throw err();
- if(!nativeSync.configured(env,'drive')){
+ if(env.WORKFLOW_DRIVE_PROVIDER||!nativeSync.configured(env,'drive')){
   // The live Console does not hold Composio secrets. Use the private named
   // Portal Drive provider binding, never a public URL or raw secret transfer.
   if(typeof env.WORKFLOW_DRIVE_PROVIDER?.driveOperation!=='function')throw err();
@@ -49,9 +49,9 @@ async function provider(env,account,slug,args,fetcher){
  return d.data;
 }
 async function registration(env,s,trash=false){
- const bounds=driveRosterBounds();
- const row=await env.DB.prepare("SELECT k.email,k.folder_id,k.key_file_id,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email AND m.mode='full' JOIN workspace roster ON roster.id='drive_roster' AND julianday(roster.updated) BETWEEN julianday(?) AND julianday(?) WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(...bounds,s.profile).first();
+ const row=await env.DB.prepare("SELECT k.email,k.folder_id,k.key_file_id,k.created FROM drive_access_keys k JOIN drive_profiles p ON p.id=k.profile AND p.active=1 AND lower(p.email)=k.email JOIN monitor_permissions m ON m.profile=k.profile AND m.email=k.email AND m.mode='full' WHERE k.profile=? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email)=1").bind(s.profile).first();
  if(!row||!DRIVE_ID.test(row.folder_id||'')||!DRIVE_ID.test(row.key_file_id||'')||row.folder_id===row.key_file_id||typeof row.email!=='string'||row.created!==s.key_created)throw err();
+ const live=await workflowKeyGrant(env,{profile:s.profile,email:row.email.toLowerCase(),keyCreated:row.created});if(live?.access!=='full')throw err();
  const email=row.email.toLowerCase(),creator=await digest(['workflow-run-creator-v1',row.folder_id,email]);
  const proof=await env.WORKFLOW_DB.prepare("SELECT creator_id FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=? AND status='verified'").bind(s.pipeline,s.run,s.creation_instance).first();
  if(!HEX64.test(proof?.creator_id||'')||proof.creator_id!==creator||s.creator_id!==creator)throw err();
@@ -63,10 +63,19 @@ const record=(db,s)=>db.prepare('SELECT * FROM creator_run_drive WHERE pipeline=
 const same=(r,reg,s)=>r&&r.creator_id===reg.creator&&r.root_id===reg.root&&r.folder_name===s.folderName;
 async function operate(env,raw,trash,fetcher=fetch,dependency={}){
  const s=scope(raw),reg=await registration(env,s,trash),db=env.DB;
- const accounts=await (dependency.accounts||nativeSync.privateDriveAccounts)(env,fetcher);
- const matches=accounts.filter(a=>a.word_id===s.profile);
- if(matches.length!==1)throw err();
- const invoke=(slug,args)=>(dependency.call||provider)(env,matches[0],slug,args,fetcher);
+ let account;
+ if(dependency.registeredAccount||!dependency.accounts&&(env.WORKFLOW_DRIVE_PROVIDER||!nativeSync.configured(env,'drive'))){
+  const regIdentity={profile:s.profile,email:reg.email,folder_id:reg.root,key_file_id:reg.key};
+  if(!dependency.registeredAccount&&typeof env.WORKFLOW_DRIVE_PROVIDER?.registeredDriveAccount!=='function')throw err();
+  account=await (dependency.registeredAccount?dependency.registeredAccount(env,regIdentity):env.WORKFLOW_DRIVE_PROVIDER.registeredDriveAccount(regIdentity));
+  if(account?.registeredProfile!==s.profile||typeof account.id!=='string'||!account.id||account.id.length>200||!PID.test(account.word_id||''))throw err();
+ }else{
+  const accounts=await (dependency.accounts||nativeSync.privateDriveAccounts)(env,fetcher);
+  const matches=accounts.filter(a=>a.word_id===s.profile);if(matches.length!==1)throw err();account=matches[0];
+ }
+ // The provider's new alias is transport-only. All receipt, current key,
+ // permission and storage identity checks still use the registered profile.
+ const invoke=(slug,args)=>(dependency.call||provider)(env,account,slug,args,fetcher);
  const about=await invoke('GOOGLEDRIVE_GET_ABOUT',{fields:'user(emailAddress)'});
  if(String(about?.user?.emailAddress||'').trim().toLowerCase()!==reg.email)throw err();
  const meta=id=>invoke('GOOGLEDRIVE_GET_FILE_METADATA',{fileId:id,fields:FILE_FIELDS});

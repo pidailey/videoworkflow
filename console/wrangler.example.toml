@@ -46,9 +46,12 @@ crons = ["*/2 * * * *"]
 # database_id = "REPLACE-WITH-PORTAL-D1-ID"
 
 
-# Private named provider RPC uses existing Portal owner-scoped Composio secrets.
+# Private named provider RPC uses the Portal's exact owner-scoped Drive secret pair
+# (or existing authorized pair only when both dedicated settings are absent).
 # Stage the Portal entrypoint first; never call the default public fetch route.
 [[services]]
 binding = "WORKFLOW_DRIVE_PROVIDER"
 service = "workflow"
 entrypoint = "WorkflowDriveProvider"
+# Private explicit sole owner identity, same value as Portal:
+# WORKFLOW_OWNER_EMAIL. Missing/malformed authorization fails closed.

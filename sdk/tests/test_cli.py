@@ -20,8 +20,10 @@ CHALLENGE = "A" * 43
 RUN = current_shared("demo", steps=[{"id":"01-reference","state":"done","agent":"ChatGPT"}])
 APPROVED = {"status": "approved", "access": "read_only", "email": EMAIL, "runs": [RUN]}
 FULL = dict(APPROVED, access="full")
+OWNER = dict(FULL, can_admin_users=True)
 WIRE_APPROVED = dict(APPROVED, runs=[current_shared("demo", steps=RUN["steps"])])
 WIRE_FULL = dict(WIRE_APPROVED, access="full")
+WIRE_OWNER = dict(WIRE_FULL, can_admin_users=True)
 NONE = {"status": "approved", "access": "none", "email": EMAIL, "runs": []}
 PENDING = {"status": "pending", "access": "none", "email": EMAIL, "runs": []}
 
@@ -151,10 +153,10 @@ class CLITests(unittest.TestCase):
 
     def test_interactive_scoped_reads_avoid_duplicate_workspace_fetches(self):
         opener = MockOpener(*auth_responses(),
-                            Response({"ok": True}, cookie=SET_COOKIE), Response(WIRE_FULL),
-                            Response(WIRE_FULL), Response({"status": "pending"}),
-                            Response(WIRE_FULL), Response(plan("demo")),
-                            Response(WIRE_FULL), Response({"accounts": [], "next": None, "pendingCount": 0}),
+                            Response({"ok": True}, cookie=SET_COOKIE), Response(WIRE_OWNER),
+                            Response(WIRE_OWNER), Response({"status": "pending"}),
+                            Response(WIRE_OWNER), Response(plan("demo")),
+                            Response(WIRE_OWNER), Response({"accounts": [], "next": None, "pendingCount": 0}),
                             Response({"ok": True}))
         client = WorkflowClient(_opener=opener)
         rc, _, err, *_ = self.invoke(["login"], client,
@@ -411,7 +413,7 @@ class CLITests(unittest.TestCase):
         client.assignment_plan.assert_called_once_with("draft-current-short-v7")
         self.assertIn('"mode": "shadow"', out)
 
-    def test_full_admin_and_planner_require_explicit_confirmation(self):
+    def test_owner_admin_and_planner_require_explicit_confirmation(self):
         account = "A" * 22
         for args, method in (
             (["draft", "short"], "create_assignment_draft"),
@@ -424,7 +426,7 @@ class CLITests(unittest.TestCase):
             with self.subTest(args=args):
                 client = Mock()
                 client.begin_login.return_value = AUTH_CHALLENGE
-                client.workspace.return_value = FULL
+                client.workspace.return_value = OWNER
                 getattr(client, method).return_value = {"ok": True}
                 rc, out, err, *_ = self.invoke(args, client, [EMAIL, "no"], [TOKEN, OTP])
                 self.assertEqual(rc, 1)
@@ -436,6 +438,26 @@ class CLITests(unittest.TestCase):
                 getattr(client, method).assert_called_once()
                 client.logout.assert_called()
 
+    def test_full_nonowner_never_prompts_for_account_admin_mutation(self):
+        for state in (FULL,dict(FULL,can_admin_users=False)):
+            for args in (["account","users"],["account","approve-user","A"*22,"2","full"],
+                         ["account","set-user-access","A"*22,"2","none"],["account","revoke-user","A"*22,"2"]):
+                client=Mock()
+                client.begin_login.return_value=AUTH_CHALLENGE
+                client.workspace.return_value=state
+                rc,_,err,_,prompt=self.invoke(args,client,[EMAIL],[TOKEN,OTP])
+                self.assertEqual(rc,1)
+                self.assertIn("Only the verified Workflow owner",err)
+                self.assertEqual(prompt.call_count,2)
+                client.list_users.assert_not_called()
+                client.update_user.assert_not_called()
+            # Other Full workflow commands continue normally.
+            client=Mock()
+            client.begin_login.return_value=AUTH_CHALLENGE
+            client.workspace.return_value=state
+            client.resources.return_value={"status":"pending"}
+            self.assertEqual(self.invoke(["resources"],client,[EMAIL],[TOKEN,OTP])[0],0)
+
     def test_read_only_cannot_see_users_or_confirm_mutations(self):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
@@ -445,16 +467,16 @@ class CLITests(unittest.TestCase):
             rc, out, err, _, prompt = self.invoke(args, client, [EMAIL], [TOKEN, OTP])
             self.assertEqual(rc, 1)
             self.assertEqual(prompt.call_count, 2)
-            self.assertIn("Full access is required", err)
+            self.assertIn("Only the verified Workflow owner" if args[0] in ("users","approve-user") else "Full access is required", err)
         client.list_users.assert_not_called()
         client.create_assignment_draft.assert_not_called()
         client.update_user.assert_not_called()
         client.assign_live_agent.assert_not_called()
 
-    def test_user_self_revocation_ends_session_after_saved_confirmation(self):
+    def test_external_session_revocation_ends_session_after_saved_confirmation(self):
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
-        client.workspace.side_effect = [FULL, FULL, AuthenticationError(401)]
+        client.workspace.side_effect = [OWNER, OWNER, AuthenticationError(401)]
         client.update_user.return_value = {"ok": True, "status": "revoked", "revision": 3, "access": "none"}
         rc, out, err, _, prompt = self.invoke(
             ["login"], client, [EMAIL, "revoke-user " + "A" * 22 + " 2", "CONFIRM", "users"],
@@ -469,7 +491,7 @@ class CLITests(unittest.TestCase):
         from pidailey_workflow.errors import HTTPStatusError
         client = Mock()
         client.begin_login.return_value = AUTH_CHALLENGE
-        client.workspace.return_value = FULL
+        client.workspace.return_value = OWNER
         client.update_user.side_effect = HTTPStatusError(409)
         rc, _, err, *_ = self.invoke(["approve-user", "A" * 22, "2", "full"], client,
                                      [EMAIL, "CONFIRM"], [TOKEN, OTP])

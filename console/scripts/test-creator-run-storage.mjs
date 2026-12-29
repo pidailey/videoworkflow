@@ -89,3 +89,25 @@ test('unknown same-name folder never adopted or shared; timeout retries reconcil
 test('verified deleted instance without folder proves scoped absence; cannot create late',async()=>{const f=await fixture();f.portal.prepare('INSERT INTO run_ownership_deletions VALUES(?,?,?,?,?)').run(scope.pipeline,scope.run,scope.creation_instance,scope.creator_id,scope.source_head);await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));assert.equal((await creatorRunStorageTest(f.env,scope,true,f.dep)).trashed,true);assert.equal(f.calls.filter(c=>/CREATE_|TRASH_/.test(c.slug)).length,0)});
 
 test('ambiguous create not yet visible cannot cause duplicate after cooldown; rotation same file fails',async()=>{const f=await fixture();f.failAfterCreate();await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));const entry=f.files.get('run-folder-1');f.files.delete('run-folder-1');f.raw.exec('UPDATE creator_run_drive SET lease_until=0');f.readyAfterCreate();await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));assert.equal(f.calls.filter(c=>c.slug==='GOOGLEDRIVE_CREATE_FILE').length,1);f.files.set(entry.id,entry);f.raw.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run('new-generation',profile);await assert.rejects(creatorRunStorageTest(f.env,scope,false,f.dep));assert.equal((await creatorRunStorageTest(f.env,{...scope,key_created:'new-generation'},false,f.dep)).ready,true);});
+
+test('new provider alias maps transport only; registered creator, role and rotation gates stay exact',async()=>{
+ const f=await fixture(),mapped={id:'new-provider-connection',word_id:'googledrive_new_project_alias',registeredProfile:profile};let maps=0;
+ const dep={registeredAccount:async(_env,reg)=>{maps++;assert.deepEqual(reg,{profile,email,folder_id:root,key_file_id:key});return mapped},call:async(env,account,slug,args)=>{
+  assert.deepEqual(account,mapped);return f.dep.call(env,{...account,id:'conn-a'},slug,args);
+ }};
+ const result=await creatorRunStorageTest(f.env,scope,false,dep);assert.equal(result.ready,true);
+ const record=f.raw.prepare('SELECT profile,creator_id,root_id FROM creator_run_drive').get();assert.deepEqual({...record},{profile,creator_id:scope.creator_id,root_id:root});
+ let n=maps;await assert.rejects(creatorRunStorageTest(f.env,{...scope,profile:other},false,dep));assert.equal(maps,n,'another Full owner does not reach transport mapping');
+ f.raw.prepare("UPDATE monitor_permissions SET mode='read_only' WHERE profile=?").run(profile);
+ await assert.rejects(creatorRunStorageTest(f.env,scope,false,dep));assert.equal(maps,n);
+ f.raw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);
+ f.raw.prepare('UPDATE drive_access_keys SET created=? WHERE profile=?').run('rotated',profile);
+ await assert.rejects(creatorRunStorageTest(f.env,scope,false,dep));assert.equal(maps,n);
+ assert.equal((await creatorRunStorageTest(f.env,{...scope,key_created:'rotated'},false,dep)).ready,true);
+ assert.equal(f.calls.filter(c=>c.slug==='GOOGLEDRIVE_CREATE_FILE').length,1);
+ const m=maps;await assert.rejects(creatorRunStorageTest(f.env,{...scope,key_created:'rotated'},false,{...dep,registeredAccount:async()=>({...mapped,registeredProfile:other})}));
+ assert.equal(maps,m);
+ f.portal.prepare('INSERT INTO run_ownership_deletions VALUES(?,?,?,?,?)').run(scope.pipeline,scope.run,scope.creation_instance,scope.creator_id,scope.source_head);
+ assert.equal((await creatorRunStorageTest(f.env,{...scope,key_created:'rotated'},true,dep)).trashed,true);
+ assert.equal(f.calls.filter(c=>c.slug==='GOOGLEDRIVE_TRASH_FILE').length,1);
+});

@@ -7,7 +7,7 @@ import {mac,randomToken} from '../worker/crypto.js';
 import {prune} from '../worker/auth.js';
 
 const db=new DatabaseSync(':memory:');
-db.exec(readFileSync(new URL('../migrations/0010_key_auth.sql',import.meta.url),'utf8'));
+for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const epoch=1800*1_000_000;
 let t=epoch,sends=[],fetches=0,allowSend=true;
 const realNow=Date.now,realFetch=globalThis.fetch;
@@ -24,7 +24,7 @@ const rpc={resolveWorkflowKey:async checks=>{const x=identities.find(x=>sha(x.ke
 const bucket=(kind,value)=>kind+':'+mac(secret,kind==='verify-challenge'?'key-challenge':kind,value);
 const row=token=>db.prepare('SELECT * FROM portal_key_challenges WHERE id=?').get(mac(secret,'key-challenge',token));
 function binding(raw){return {prepare(sql){const make=(params=[])=>({bind(...p){return make(p)},first:async()=>raw.prepare(sql).get(...params)??null,run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return make()},async batch(stmts){raw.exec('BEGIN');try{const out=stmts.map(s=>s._run());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}}}
-const env={WORKFLOW_DB:binding(db),WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:secret,WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'fixture-key',WORKFLOW_COMPOSIO_USER_ID:'fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'fixture-connection',CONSOLE_SHARED:rpc};
+const env={WORKFLOW_OWNER_EMAIL:'owner@example.test',WORKFLOW_DB:binding(db),WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:secret,WORKFLOW_EMAIL_AUTH_ENABLED:'true',WORKFLOW_COMPOSIO_API_KEY:'fixture-key',WORKFLOW_COMPOSIO_USER_ID:'fixture-user',WORKFLOW_GMAIL_CONNECTION_ID:'fixture-connection',CONSOLE_SHARED:rpc};
 const request=(path,body,ip='192.0.2.1',headers={})=>portal.fetch(new Request(origin+'/api/auth/key/'+path,{method:'POST',headers:{origin,'content-type':'application/json','CF-Connecting-IP':ip,...headers},body:JSON.stringify(body)}),env);
 const resolve=(x,ip)=>request('resolve',{filename:'auth.subhajitkey',key:x.key},ip);
 const begin=async(x,ip)=>{const r=await resolve(x,ip);if(r.status!==200)return r;const b=await r.json();assert.equal(b.salt,x.salt);assert.equal(b.email,undefined);return request('start',{challenge:b.challenge,proof:x.proof},ip)};
@@ -57,7 +57,7 @@ try{
  const tenth=await check(latest.token,latest.code,'192.0.2.1');assert.equal(tenth.status,200);assert.match(tenth.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);
  assert.equal(row(latest.token),undefined,'consumed OTP deleted atomically');
  const account=db.prepare('SELECT id,email,drive_profile,status,access FROM portal_key_accounts WHERE email=?').get(first.email);
- assert.deepEqual({...account},{id:account.id,email:first.email,drive_profile:first.profile,status:'approved',access:'full'});
+ assert.deepEqual({...account},{id:account.id,email:first.email,drive_profile:first.profile,status:'pending',access:'none'});
  assert.equal(db.prepare('SELECT COUNT(*) n FROM portal_key_sessions WHERE account_id=?').get(account.id).n,1);
  await rejected(await check(latest.token,latest.code,'192.0.2.1'));
  // Ten attempts cross the ordinary fixed-window boundary; correct eleventh

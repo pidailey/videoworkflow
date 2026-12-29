@@ -4,7 +4,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {createHash,pbkdf2Sync} from 'node:crypto';
 import {applyRoster} from '../../console/worker/studio.js';
 import {readWorkflowKeyMetadata,privateDriveAccounts} from '../../console/worker/native-sync.js';
-import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant} from '../../console/worker/workflow-key-auth.js';
+import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowKeyRebind,portalSessionGrant,refreshWorkflowKeyMembership} from '../../console/worker/workflow-key-auth.js';
 const sha=x=>createHash('sha256').update(x).digest('hex'),md5=x=>createHash('md5').update(x).digest('hex');
 const raw=new DatabaseSync(':memory:'),p=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../../console/migrations/',import.meta.url)).sort())raw.exec(readFileSync(new URL('../../console/migrations/'+f,import.meta.url),'utf8'));
@@ -37,12 +37,29 @@ const checks=r=>({sha:sha(r.key),md5:md5(r.key),shaLF:sha(r.key+'\n'),md5LF:md5(
 const match=r=>resolveWorkflowKey(env,checks(r),(e,rs)=>readWorkflowKeyMetadata(e,rs,fetcher));
 const bind=r=>({profile:r.profile,email:r.email,keyCreated:r.keyCreated});
 const ownerRef=r=>sha(JSON.stringify(['workflow-run-creator-v1',r.folder_id,r.email]));
-const projection=r=>({...bind(r),ownerRef:ownerRef(r),access:r.access});
+const projection=r=>({...bind(r),ownerRef:ownerRef(r),access:r.access,scheme:'pbkdf2-sha256-600000-v1'});
 try{
  assert.equal((await privateDriveAccounts(env,fetcher)).length,2);
  let m=await match(one);assert.deepEqual(m,{status:'matched',...projection(one),salt:one.salt});assert.deepEqual(await verifyWorkflowKey(env,bind(one),one.proof),projection(one));
  assert.equal(await verifyWorkflowKey(env,bind(one),two.proof),null);assert.equal(await verifyWorkflowKey(env,bind(two),one.proof),null);
+ // V2 is explicitly marked on the exact new generation only. The old
+ // profile remains byte-for-byte legacy PBKDF2.
+ const v2proof=Buffer.from(sha('Pidailey Drive token v2:'+two.salt+'\0'+two.key),'hex').toString('base64url');
+ raw.prepare('INSERT INTO drive_key_proof_schemes VALUES(?,?,?,?)').run(two.email,two.folder_id,two.keyCreated,'sha256-token-v2');
+ raw.prepare('UPDATE drive_access_keys SET verifier=? WHERE profile=?').run(sha(v2proof),two.profile);
+ assert.equal((await match(two)).scheme,'sha256-token-v2');
+ assert.equal((await verifyWorkflowKey(env,bind(two),v2proof)).scheme,'sha256-token-v2');assert.equal(await verifyWorkflowKey(env,bind(two),two.proof),null);
+ assert.equal((await match(one)).scheme,'pbkdf2-sha256-600000-v1');
+
  assert.equal((await match({...one,key:'A'.repeat(43)})).status,'invalid');
+ // A private verified subset may omit disconnected legacy registrations.
+ // The connected profile still resolves; the absent profile never matches.
+ const subset=checks=>resolveWorkflowKey(env,checks,async(_,rows)=>rows.filter(r=>r.profile===one.profile).map(r=>({profile:r.profile,size:44,sha:sha(one.key+'\n'),md5:md5(one.key+'\n')})));
+ assert.equal((await subset(checks(one))).status,'matched');
+ assert.equal((await subset(checks(two))).status,'invalid');
+ assert.equal((await resolveWorkflowKey(env,checks(one),async()=>[])).status,'invalid');
+ assert.equal((await resolveWorkflowKey(env,checks(one),async()=>[{profile:'googledrive_unregistered',size:44,sha:sha(one.key+'\n')}])).status,'unavailable');
+
  assert(!JSON.stringify(m).includes(one.key));assert(!JSON.stringify(m).includes(one.proof));
  // Provider metadata only (including legacy file MIME/name compatibility).
  metadataTransform=x=>({...x,name:'key.subhajitkey',mimeType:'text/plain',sha256Checksum:undefined});assert.equal((await match(two)).status,'matched');
@@ -70,6 +87,25 @@ try{
  const auth={id,revision:1,sessionHash};
  assert.equal((await portalSessionGrant(env,auth)).access,'full');
  assert.equal((await portalSessionGrant(env,auth)).drive_profile,one.profile);
+ // A dedicated provider observation is separate from the old Console
+ // roster: a disconnected legacy profile retains its DB grant but cannot
+ // keep a Workflow token/session alive.
+ const bridgeEnv={...env,WORKFLOW_DRIVE_PROVIDER:{}};
+ assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'no verified dedicated membership yet');
+ const subsetMeta=async()=>[{profile:one.profile,size:44,sha:sha(one.key+'\n'),md5:md5(one.key+'\n')}];
+ assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
+ assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
+ assert.equal(await workflowKeyGrant(bridgeEnv,bind(two)),null,'legacy roster cannot authorize absent dedicated connection');
+ await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
+ assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'disconnection denies an existing Workflow session');
+ assert.equal(raw.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(one.profile).mode,'full','disconnection does not erase stored grant');
+ await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
+ raw.prepare('UPDATE workflow_drive_membership SET observed_at=? WHERE profile=?').run(Date.now()-36*60000,one.profile);
+ assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'stale dedicated observation cannot authorize');
+ await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
+
  assert.equal(await workflowKeyRebind(env,bind(one),two.profile,ownerRef(two)),false);
  assert.equal(await workflowKeyRebind(env,bind(one),one.profile,ownerRef(one)),false);
  assert.equal(await portalSessionGrant(env,{...auth,revision:2}),null);

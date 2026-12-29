@@ -65,10 +65,10 @@ for _view in sorted(VIEWS):
 ACCOUNT = {
     "workspace": ("workspace", "", "Show approved workspace and Video run summaries"),
     "resources": ("resources", "", "Show shared safe resource usage (Full)"),
-    "users": ("users", "[pending|all] [CURSOR]", "List portal accounts (Full)"),
-    "approve-user": ("approve-user", "ACCOUNT_ID REVISION ROLE", "Approve account (Full; confirmed)"),
-    "set-user-access": ("set-user-access", "ACCOUNT_ID REVISION ROLE", "Change account access (Full; confirmed)"),
-    "revoke-user": ("revoke-user", "ACCOUNT_ID REVISION", "Revoke account and its sessions (Full; confirmed)"),
+    "users": ("users", "[pending|all] [CURSOR]", "List portal accounts (Workflow owner)"),
+    "approve-user": ("approve-user", "ACCOUNT_ID REVISION ROLE", "Approve account (Workflow owner; confirmed)"),
+    "set-user-access": ("set-user-access", "ACCOUNT_ID REVISION ROLE", "Change account access (Workflow owner; confirmed)"),
+    "revoke-user": ("revoke-user", "ACCOUNT_ID REVISION", "Revoke account and its sessions (Workflow owner; confirmed)"),
 }
 INTERNAL_READS=frozenset(("pipeline-module-list","pipeline-module-definition"))
 
@@ -101,7 +101,7 @@ def top_help():
             "\n".join(f"  {id:<24} {label}" for id,label in MODULES.items()) +
             "\n\nUse pidailey MODULE or pidailey MODULE help for its commands.\n"
             "General: pidailey login | readiness | logout | account | help\n"
-            "Operational commands require successful sign-in and owner approval or Full administrator approval.\n"
+            "Operational commands require successful sign-in and owner approval.\n"
             "Help is local; it does not access runs or dispatch agents.\n"
             "Tip: run pidailey in a terminal for the guided menu, or pidailey version to see the installed version.\n"
             "Examples:\n  pidailey video\n  pidailey education help\n  pidailey audio\n")
@@ -115,8 +115,8 @@ def module_help(module):
             args += " [--definition-json JSON]"
         syntax="pidailey "+module+" "+name+(" "+args if args else "")
         out.append(f"  {syntax}")
-    out.extend(("","Sign-in and owner approval or Full administrator approval are required for operations.",
-                "Changes require Full access, explicit confirmation and reviewed revisions. Create/delete require verified account; delete is creator-only. No automatic dispatch."))
+    out.extend(("","Sign-in and owner approval are required for operations.",
+                "Workflow changes require Full access, explicit confirmation and reviewed revisions. Account administration is sole-owner only. Create/delete require verified account; delete is creator-only. No automatic dispatch."))
     return "\n".join(out)
 
 def route(parts):

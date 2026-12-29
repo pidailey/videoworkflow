@@ -247,9 +247,11 @@ def users_projection(payload, status, after):
                ".." not in email and not email.startswith(".") and not email.split("@")[0].endswith(".") and
                integer(rev, 1) and integer(row.get("created")) and integer(row.get("updated")) and
                (status != "pending" or state == "pending"))
+        _check(all(k not in row or type(row[k]) is bool for k in ("protected","awaiting_key")))
         seen.add(account)
         projected.append({"id": account, "email": email, "status": state, "access": access, "revision": rev,
-                          "created": row["created"], "updated": row["updated"]})
+                          "created": row["created"], "updated": row["updated"],
+                          **{k: row[k] for k in ("protected","awaiting_key") if k in row}})
     return {"accounts": projected, "next": cursor, "pendingCount": pending}
 
 
@@ -260,4 +262,6 @@ def user_mutation_projection(payload, action, access, revision):
     _account_state(state, role)
     _check((action == "revoke" and state == "revoked" and role == "none") or
            (action in ("approve", "access") and state == "approved" and role == access))
-    return {"ok": True, "status": state, "access": role, "revision": payload["revision"]}
+    _check("awaiting_key" not in payload or type(payload["awaiting_key"]) is bool)
+    return {"ok": True, "status": state, "access": role, "revision": payload["revision"],
+            **({"awaiting_key": payload["awaiting_key"]} if "awaiting_key" in payload else {})}

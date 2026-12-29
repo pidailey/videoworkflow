@@ -1,4 +1,4 @@
-import {driveRosterBounds,technicalGuard,technicalBindings,technicalAllowed} from './monitor.js';
+import {driveRosterBounds,technicalGuard,technicalBindings,technicalAllowed,managedDriveGuard} from './monitor.js';
 import {delegatedRequestGuard,delegatedPushGuard,cancelInvalidDelegatedRequests} from './console-roles.js';
 import {eventNoticeStatement,policyReady} from './discord-notifications.js';
 import {noticeStepLabel} from './discord-protocol.js';
@@ -46,12 +46,12 @@ async function applyRoster(db,{roster,drives=[]}){
  const seen=validateRoster(roster,drives),t=now(),batch=[];
  const ids=[...seen.keys()];
  // Only authoritative successful MCP enumerations reach this endpoint. An empty roster revokes all cached access.
- const clear='UPDATE drive_profiles SET active=0,payload=?,updated=? WHERE active=1'+(ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':'');
+ const clear="UPDATE drive_profiles SET active=0,payload=?,updated=? WHERE active=1 AND NOT EXISTS(SELECT 1 FROM workflow_drive_membership d WHERE d.profile=drive_profiles.id AND d.email=lower(drive_profiles.email) AND d.managed=1)"+(ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':'');
  batch.push(db.prepare(clear).bind(JSON.stringify({files:[],status:"disconnected"}),t,...ids));
  for(const p of roster){
    batch.push(db.prepare("UPDATE requests SET status='cancelled',result='MCP connection identity changed',updated=? WHERE status='pending' AND profile=? AND EXISTS(SELECT 1 FROM drive_profiles WHERE id=? AND email!=?)").bind(t,p.id,p.id,p.email));
    // Clear the old inventory if credentials are re-associated with a different email.
-   batch.push(db.prepare("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET payload=CASE WHEN drive_profiles.email!=excluded.email OR drive_profiles.active=0 THEN excluded.payload ELSE drive_profiles.payload END,updated=CASE WHEN drive_profiles.email!=excluded.email OR drive_profiles.active=0 THEN excluded.updated ELSE drive_profiles.updated END,email=excluded.email,label=excluded.label,active=1").bind(p.id,p.email,p.label,JSON.stringify({files:[],status:"pending"}),""));
+   batch.push(db.prepare("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET payload=CASE WHEN drive_profiles.email!=excluded.email OR drive_profiles.active=0 THEN excluded.payload ELSE drive_profiles.payload END,updated=CASE WHEN drive_profiles.email!=excluded.email OR drive_profiles.active=0 THEN excluded.updated ELSE drive_profiles.updated END,email=excluded.email,label=excluded.label,active=1 WHERE NOT EXISTS(SELECT 1 FROM workflow_drive_membership w WHERE w.profile=drive_profiles.id AND w.managed=1 AND w.email!=lower(excluded.email))").bind(p.id,p.email,p.label,JSON.stringify({files:[],status:"pending"}),""));
  }
  for(const p of drives)batch.push(db.prepare("UPDATE drive_profiles SET payload=?,updated=? WHERE id=? AND active=1 AND email=?").bind(JSON.stringify({files:visibleFiles(p.files),status:p.status||"ok"}),t,p.id,p.email));
  batch.push(db.prepare("UPDATE requests SET status='cancelled',result='Drive connection disconnected in MCP',updated=? WHERE status='pending' AND profile!='workspace' AND profile NOT IN (SELECT id FROM drive_profiles WHERE active=1)").bind(t));
@@ -185,7 +185,7 @@ async function driveDashboard(db,sessionId){
  // Revalidate the exact live session, registered key generation, and email
  // in the inventory SELECT itself. Never read a reassociated connection's
  // new inventory using a profile ID from an earlier authentication read.
- const p=await db.prepare("SELECT p.id,p.email,p.label,p.payload,p.updated,w.updated AS rosterUpdated,COALESCE(m.mode,'none') AS monitorAccess FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 JOIN workspace w ON w.id='drive_roster' AND julianday(w.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email WHERE s.id=? AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1").bind(...driveRosterBounds(),sessionId,Math.floor(Date.now()/1000)).first();
+ const p=await db.prepare("SELECT p.id,p.email,p.label,p.payload,p.updated,w.updated AS rosterUpdated,COALESCE(m.mode,'none') AS monitorAccess FROM drive_access_sessions s JOIN drive_access_keys k ON k.profile=s.profile AND k.email=s.email AND k.created=s.key_created JOIN drive_profiles p ON p.id=s.profile AND lower(p.email)=s.email AND p.active=1 AND "+managedDriveGuard('k')+" JOIN workspace w ON w.id='drive_roster' AND julianday(w.updated) BETWEEN julianday(?) AND julianday(?) LEFT JOIN monitor_permissions m ON m.profile=s.profile AND m.email=s.email WHERE s.id=? AND s.expires>? AND (SELECT COUNT(*) FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=s.email)=1").bind(...driveRosterBounds(),sessionId,Math.floor(Date.now()/1000)).first();
  if(!p)return null;
  const profileData={id:p.id,label:'Your connected account',updated:p.updated,connected:true,status:parse(p.payload,{}).status||'pending'};
  const w=await row(db);return {runFreshness:await runFreshness(db,w?.runs),access:'drive',role:p.monitorAccess,actorProfile:p.id,monitorAccess:p.monitorAccess,account:p.id,profiles:[profileData],roster:{count:1,syncedAt:p.rosterUpdated,accessState:'fresh'},history:[],workspace:w?{runs:w.runs.map(projectDashboardRun),qa:w.qa||{},syncedAt:w.syncedAt,syncNote:w.syncNote}:null,drive:{...cleanInventory(p.payload),updated:p.updated},events:[],requests:[]}

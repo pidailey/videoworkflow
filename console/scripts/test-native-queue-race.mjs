@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {queueNative} from '../worker/native-sync.js';
@@ -12,10 +12,11 @@ const now=()=>new Date().toISOString();
 raw.exec(`CREATE TABLE sync_inbox(id TEXT PRIMARY KEY,payload TEXT,status TEXT,created TEXT,updated TEXT,next_attempt TEXT,failure_kind TEXT);
 CREATE TABLE owner_sessions(id TEXT PRIMARY KEY,expires INTEGER);
 CREATE TABLE drive_access_sessions(id TEXT PRIMARY KEY,profile TEXT,email TEXT,key_created TEXT,expires INTEGER);
-CREATE TABLE drive_access_keys(profile TEXT PRIMARY KEY,email TEXT,created TEXT);
+CREATE TABLE drive_access_keys(profile TEXT PRIMARY KEY,email TEXT,created TEXT,folder_id TEXT);
 CREATE TABLE drive_profiles(id TEXT PRIMARY KEY,email TEXT,active INTEGER);
 CREATE TABLE monitor_permissions(profile TEXT PRIMARY KEY,email TEXT,mode TEXT,updated TEXT);
 CREATE TABLE workspace(id TEXT PRIMARY KEY,updated TEXT);`);
+raw.exec(readFileSync(new URL('../migrations/0021_workflow_drive_membership.sql',import.meta.url),'utf8'));
 const insert=(id,status,next=null,kind=null)=>raw.prepare('INSERT INTO sync_inbox VALUES(?,?,?,?,?,?,?)').run(id,'{}',status,now(),now(),next,kind);
 const reset=()=>raw.exec('DELETE FROM sync_inbox');
 const count=()=>raw.prepare('SELECT count(*) n FROM sync_inbox').get().n;
@@ -60,7 +61,7 @@ try{
  // not a fictitious already_requested success, and no row is produced.
  const t=now(),id='profile-fixture',email='fixture@example.test',session='session-fixture';
  raw.prepare('INSERT INTO drive_profiles VALUES(?,?,1)').run(id,email);
- raw.prepare('INSERT INTO drive_access_keys VALUES(?,?,?)').run(id,email,t);
+ raw.prepare('INSERT INTO drive_access_keys(profile,email,created) VALUES(?,?,?)').run(id,email,t);
  raw.prepare('INSERT INTO drive_access_sessions VALUES(?,?,?,?,?)').run(session,id,email,t,Math.floor(Date.now()/1000)+600);
  raw.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(id,email,'full',t);
  raw.prepare("INSERT INTO workspace VALUES('drive_roster',?)").run(t);
