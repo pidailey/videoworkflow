@@ -1,0 +1,90 @@
+{
+  "id": "e-commerce",
+  "label": "E-commerce",
+  "description": "Review e-commerce storefronts, including Shopify, and prepare verified draft improvements for owner approval. No store integration or external change is implied.",
+  "objectiveLabel": "Commerce goal",
+  "stages": [
+    {
+      "id": "scope",
+      "label": "Commerce scope",
+      "role": "Commerce Planner",
+      "deliverable": "Define store goal, authorized data, customer privacy, catalog and order constraints; identify Shopify review scope and note whether access is available",
+      "dependsOn": [],
+      "approvalRequired": false
+    },
+    {
+      "id": "audit",
+      "label": "Shopify store review",
+      "role": "Store Analyst",
+      "deliverable": "Review authorized read-only Shopify exports or evidence for storefront, product catalog, inventory, accessibility and order or conversion gaps; do not request unnecessary customer records or claim live connection",
+      "dependsOn": [
+        "scope"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "draft",
+      "label": "Draft improvements",
+      "role": "Commerce Designer",
+      "deliverable": "Prepare draft storefront, product listing, inventory or checkout improvement proposals with evidence, preview and estimated effects; no Shopify mutation, publication, order change, purchase or spending",
+      "dependsOn": [
+        "audit"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "qa",
+      "label": "Quality and risk review",
+      "role": "Commerce QA Reviewer",
+      "deliverable": "Check draft claims, accessibility, source accuracy, customer-data minimization, permissions, inventory and pricing consistency, and rollback or verification plan",
+      "dependsOn": [
+        "draft"
+      ],
+      "approvalRequired": false
+    },
+    {
+      "id": "approve",
+      "label": "Owner approval",
+      "role": "Owner Reviewer",
+      "deliverable": "Confirm exact proposals, scope and risks for separate authorized implementation. This framework records review only; no automatic live publishing, store edits, orders, payments or provider execution",
+      "dependsOn": [
+        "qa"
+      ],
+      "approvalRequired": true
+    }
+  ],
+  "metrics": [
+    {
+      "key": "runs",
+      "label": "Commerce objectives"
+    },
+    {
+      "key": "completed",
+      "label": "Reviewed improvements"
+    },
+    {
+      "key": "approvals",
+      "label": "Approved proposals"
+    }
+  ],
+  "inputFields": [
+    {
+      "id": "brief",
+      "label": "Store and objective",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "constraints",
+      "label": "Data, privacy and operating constraints",
+      "required": true,
+      "type": "textarea"
+    },
+    {
+      "id": "shopify-store",
+      "label": "Shopify store reference (public-safe; optional)",
+      "required": false,
+      "type": "text"
+    }
+  ]
+}

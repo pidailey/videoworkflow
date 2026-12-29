@@ -23,8 +23,12 @@ class NavigationTests(unittest.TestCase):
         for worker in ("console","portal"):
             self.assertEqual((ROOT/worker/"worker/pipeline-navigation.js").read_text(),canonical)
         self.assertEqual(views,list(RETAINED_VIEWS))
-        self.assertEqual(len(menus),20)
+        self.assertEqual(len(menus),15)
         self.assertEqual(set(menus),set(navigation.TERMS))
+        retired={"knowledge","business-intelligence","social-media","seo","localization","productivity"}
+        self.assertTrue(retired.isdisjoint(menus))
+        self.assertEqual(labels["e-commerce"],"E-commerce")
+        self.assertEqual([x["label"] for x in menus["e-commerce"]],["E-commerce dashboard","Handoffs","Assignments","Recovery","Store quality","Store review","Commerce analytics"])
         self.assertEqual(set(labels),set(menus))
         self.assertEqual(set(icons),set(menus))
         for domain, items in menus.items():
@@ -55,6 +59,6 @@ class NavigationTests(unittest.TestCase):
                     self.assertIn(node.tag,{"svg","g","path"})
                     self.assertFalse(any(k.lower().startswith("on") or "href" in k for k in node.attrib))
                 self.assertTrue(all(path.attrib.get("d") for path in paths))
-        self.assertEqual(len(set(flattened)),20*len(expected))
+        self.assertEqual(len(set(flattened)),15*len(expected))
 if __name__=="__main__":
     unittest.main()

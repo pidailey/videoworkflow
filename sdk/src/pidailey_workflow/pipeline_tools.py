@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 from .account_tools import HEAD, MANUAL_AGENTS, canonical_agent, integer, matches
 from .errors import ProtocolError
+from .pipeline_resolver import ALIASES
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 RUN = SLUG
@@ -15,7 +16,7 @@ MAX_STAGE_TEXT = 4000
 MAX_TEXT = 12000
 MAX_REPORT = 65536
 MAX_STAGES = 24
-IDS = frozenset("builder software research projects orchestration data-analysis security knowledge design business-intelligence marketing documents game-development support social-media audio education seo localization productivity".split())
+IDS = frozenset(ALIASES) - {"video"}
 
 
 def _check(ok):

@@ -163,14 +163,14 @@ export const pipelineCatalog = {
     {
       "id": "research",
       "label": "Deep Research",
-      "description": "Produce traceable findings with independent verification.",
+      "description": "Produce traceable findings, curated knowledge and independent verification.",
       "objectiveLabel": "Research question",
       "stages": [
         {
           "id": "scope",
           "label": "Research scope",
           "role": "Lead Researcher",
-          "deliverable": "Define questions, assumptions and evidence criteria",
+          "deliverable": "Define questions, source permissions, assumptions and evidence criteria; identify audience and access boundaries",
           "dependsOn": [],
           "approvalRequired": false
         },
@@ -178,7 +178,7 @@ export const pipelineCatalog = {
           "id": "collect",
           "label": "Collect sources",
           "role": "Researcher",
-          "deliverable": "Gather authorized sources and citations",
+          "deliverable": "Gather authorized documents and sources with citations; inventory provenance and source freshness",
           "dependsOn": [
             "scope"
           ],
@@ -188,7 +188,7 @@ export const pipelineCatalog = {
           "id": "analyze",
           "label": "Analyze evidence",
           "role": "Analyst",
-          "deliverable": "Compare findings, confidence and gaps",
+          "deliverable": "Compare findings, confidence and gaps; classify knowledge, define taxonomy and retrieval metadata, resolve duplicates",
           "dependsOn": [
             "collect"
           ],
@@ -198,7 +198,7 @@ export const pipelineCatalog = {
           "id": "verify",
           "label": "Independent verification",
           "role": "Fact Checker",
-          "deliverable": "Check sources, quotations and contradictions",
+          "deliverable": "Check sources, quotations, contradictions, citations, permissions and freshness",
           "dependsOn": [
             "analyze"
           ],
@@ -208,7 +208,7 @@ export const pipelineCatalog = {
           "id": "synthesize",
           "label": "Synthesize report",
           "role": "Editor",
-          "deliverable": "Produce evidence-linked report",
+          "deliverable": "Produce evidence-linked report or curated knowledge package with source provenance; no external sharing without explicit owner approval",
           "dependsOn": [
             "verify"
           ],
@@ -247,14 +247,14 @@ export const pipelineCatalog = {
     {
       "id": "projects",
       "label": "Project Management",
-      "description": "Manage a project from requirements to delivery review.",
+      "description": "Manage projects and personal task planning from requirements to delivery review.",
       "objectiveLabel": "Project goal",
       "stages": [
         {
           "id": "scope",
           "label": "Scope project",
           "role": "Project Manager",
-          "deliverable": "Define requirements, milestones and accountable owners",
+          "deliverable": "Define requirements, milestones, personal tasks, accountable owners and constraints without unnecessary personal data",
           "dependsOn": [],
           "approvalRequired": false
         },
@@ -262,7 +262,7 @@ export const pipelineCatalog = {
           "id": "plan",
           "label": "Plan work",
           "role": "Planner",
-          "deliverable": "Produce dependency chart, schedule and resources",
+          "deliverable": "Produce dependency chart, priorities, schedule, time blocks and resources",
           "dependsOn": [
             "scope"
           ],
@@ -272,7 +272,7 @@ export const pipelineCatalog = {
           "id": "execute",
           "label": "Coordinate delivery",
           "role": "Coordinator",
-          "deliverable": "Track actual progress and unresolved blockers",
+          "deliverable": "Track actual progress and blockers; prepare actionable steps, files or reminders; no external communications or irreversible action without separate explicit authorization",
           "dependsOn": [
             "plan"
           ],
@@ -282,7 +282,7 @@ export const pipelineCatalog = {
           "id": "review",
           "label": "Review evidence",
           "role": "QA Reviewer",
-          "deliverable": "Verify milestones and deliverables",
+          "deliverable": "Verify milestones, completed tasks and deliverables; document outstanding follow-up",
           "dependsOn": [
             "execute"
           ],
@@ -292,7 +292,7 @@ export const pipelineCatalog = {
           "id": "accept",
           "label": "Accept handoff",
           "role": "Owner Reviewer",
-          "deliverable": "Confirm acceptance and open follow-up work",
+          "deliverable": "Confirm acceptance, exact approved communications or action scope and follow-up work; no automatic external action",
           "dependsOn": [
             "review"
           ],
@@ -415,14 +415,14 @@ export const pipelineCatalog = {
     {
       "id": "data-analysis",
       "label": "Data Analysis",
-      "description": "Analyze authorized datasets with reproducible transformations.",
+      "description": "Analyze authorized datasets and business KPIs with reproducible transformations and decision-ready reporting.",
       "objectiveLabel": "Analysis question",
       "stages": [
         {
           "id": "inventory",
           "label": "Inventory data",
           "role": "Data Steward",
-          "deliverable": "Document authorized dataset schema, quality and privacy restrictions",
+          "deliverable": "Document authorized dataset schema, quality, privacy restrictions, KPI definitions, units and accountable owners",
           "dependsOn": [],
           "approvalRequired": false
         },
@@ -430,7 +430,7 @@ export const pipelineCatalog = {
           "id": "prepare",
           "label": "Prepare data",
           "role": "Data Engineer",
-          "deliverable": "Produce transformations and integrity checks",
+          "deliverable": "Produce reproducible transformations, authorized source joins, time-grain alignment and integrity checks",
           "dependsOn": [
             "inventory"
           ],
@@ -440,7 +440,7 @@ export const pipelineCatalog = {
           "id": "analyze",
           "label": "Analyze dataset",
           "role": "Data Analyst",
-          "deliverable": "Provide reproducible calculations and uncertainty",
+          "deliverable": "Provide reproducible calculations, KPI models, quality checks and uncertainty; prepare dashboard and filter specification",
           "dependsOn": [
             "prepare"
           ],
@@ -450,7 +450,7 @@ export const pipelineCatalog = {
           "id": "verify",
           "label": "Validate results",
           "role": "Statistical Reviewer",
-          "deliverable": "Review methodology, outliers and leakage",
+          "deliverable": "Review methodology, outliers and leakage; reconcile KPI values and dashboard figures against authorized source data",
           "dependsOn": [
             "analyze"
           ],
@@ -460,7 +460,7 @@ export const pipelineCatalog = {
           "id": "report",
           "label": "Report insights",
           "role": "Technical Writer",
-          "deliverable": "Deliver findings with reproducible scripts and charts",
+          "deliverable": "Deliver findings with reproducible scripts, charts, decision-ready dashboard or report, and documented gaps",
           "dependsOn": [
             "verify"
           ],
@@ -581,90 +581,6 @@ export const pipelineCatalog = {
       ]
     },
     {
-      "id": "knowledge",
-      "label": "Knowledge Management",
-      "description": "Curate authoritative knowledge and preserve source provenance.",
-      "objectiveLabel": "Knowledge collection",
-      "stages": [
-        {
-          "id": "inventory",
-          "label": "Inventory sources",
-          "role": "Librarian",
-          "deliverable": "Identify authorized source documents and access scope",
-          "dependsOn": [],
-          "approvalRequired": false
-        },
-        {
-          "id": "classify",
-          "label": "Classify knowledge",
-          "role": "Knowledge Architect",
-          "deliverable": "Define taxonomy, metadata and retrieval structure",
-          "dependsOn": [
-            "inventory"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "curate",
-          "label": "Curate entries",
-          "role": "Knowledge Editor",
-          "deliverable": "Produce source-linked summaries and resolve duplicates",
-          "dependsOn": [
-            "classify"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "verify",
-          "label": "Verify entries",
-          "role": "Reviewer",
-          "deliverable": "Check citation accuracy, permissions and freshness",
-          "dependsOn": [
-            "curate"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "publish",
-          "label": "Approve distribution",
-          "role": "Owner Reviewer",
-          "deliverable": "Review final audience and sharing boundaries; no external share without approval",
-          "dependsOn": [
-            "verify"
-          ],
-          "approvalRequired": true
-        }
-      ],
-      "metrics": [
-        {
-          "key": "runs",
-          "label": "Sources"
-        },
-        {
-          "key": "completed",
-          "label": "Verified entries"
-        },
-        {
-          "key": "approvals",
-          "label": "Reviewed collections"
-        }
-      ],
-      "inputFields": [
-        {
-          "id": "brief",
-          "label": "Content sources",
-          "required": true,
-          "type": "textarea"
-        },
-        {
-          "id": "constraints",
-          "label": "Audience and access scope",
-          "required": true,
-          "type": "textarea"
-        }
-      ]
-    },
-    {
       "id": "design",
       "label": "UI/UX Design",
       "description": "Design accessible interfaces and working prototypes.",
@@ -689,7 +605,7 @@ export const pipelineCatalog = {
           "approvalRequired": false
         },
         {
-          "id": "prototype",
+          "id": "prototype-design",
           "label": "Build prototype",
           "role": "UI Designer",
           "deliverable": "Produce interactive prototype and design tokens",
@@ -704,7 +620,7 @@ export const pipelineCatalog = {
           "role": "UX Tester",
           "deliverable": "Record keyboard, contrast and responsive checks",
           "dependsOn": [
-            "prototype"
+            "prototype-design"
           ],
           "approvalRequired": false
         },
@@ -749,100 +665,16 @@ export const pipelineCatalog = {
       ]
     },
     {
-      "id": "business-intelligence",
-      "label": "Business Intelligence",
-      "description": "Build trusted KPI definitions and decision-ready reporting.",
-      "objectiveLabel": "Business question",
-      "stages": [
-        {
-          "id": "define",
-          "label": "Define KPIs",
-          "role": "BI Analyst",
-          "deliverable": "Document metrics, owners, units and definitions",
-          "dependsOn": [],
-          "approvalRequired": false
-        },
-        {
-          "id": "prepare",
-          "label": "Prepare sources",
-          "role": "Data Engineer",
-          "deliverable": "Validate authorized source joins and time grain",
-          "dependsOn": [
-            "define"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "model",
-          "label": "Model KPIs",
-          "role": "Analytics Engineer",
-          "deliverable": "Create reproducible metric calculations and quality checks",
-          "dependsOn": [
-            "prepare"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "dashboard",
-          "label": "Build dashboard",
-          "role": "BI Developer",
-          "deliverable": "Prepare chart and filter specification or working dashboard",
-          "dependsOn": [
-            "model"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "verify",
-          "label": "Verify dashboard",
-          "role": "BI Reviewer",
-          "deliverable": "Reconcile numbers against source data and document gaps",
-          "dependsOn": [
-            "dashboard"
-          ],
-          "approvalRequired": false
-        }
-      ],
-      "metrics": [
-        {
-          "key": "runs",
-          "label": "Defined KPIs"
-        },
-        {
-          "key": "completed",
-          "label": "Reconciled metrics"
-        },
-        {
-          "key": "approvals",
-          "label": "Reports"
-        }
-      ],
-      "inputFields": [
-        {
-          "id": "brief",
-          "label": "Metric sources",
-          "required": true,
-          "type": "textarea"
-        },
-        {
-          "id": "constraints",
-          "label": "Reporting audience",
-          "required": true,
-          "type": "textarea"
-        }
-      ]
-    },
-    {
       "id": "marketing",
       "label": "Marketing Campaigns",
-      "description": "Plan evidence-based campaigns and reviewed creative assets.",
+      "description": "Plan evidence-based campaigns, social media and SEO optimization with reviewed creative assets.",
       "objectiveLabel": "Campaign goal",
       "stages": [
         {
           "id": "strategy",
           "label": "Develop strategy",
           "role": "Marketing Strategist",
-          "deliverable": "Document audience, objective and channels",
+          "deliverable": "Document audience, objective and channels; plan editorial calendar, authorized website baseline and sourced search intent",
           "dependsOn": [],
           "approvalRequired": false
         },
@@ -850,7 +682,7 @@ export const pipelineCatalog = {
           "id": "creative",
           "label": "Prepare creative",
           "role": "Copywriter",
-          "deliverable": "Draft assets, messaging and rights checks",
+          "deliverable": "Draft original approved-media assets, messaging, content or technical SEO proposals; check rights",
           "dependsOn": [
             "strategy"
           ],
@@ -860,7 +692,7 @@ export const pipelineCatalog = {
           "id": "measure",
           "label": "Design measurement",
           "role": "Marketing Analyst",
-          "deliverable": "Define metrics, baselines and tracking plan",
+          "deliverable": "Define metrics, baselines and tracking plan; report only genuine authorized campaign, social and search metrics or documented gaps",
           "dependsOn": [
             "creative"
           ],
@@ -870,7 +702,7 @@ export const pipelineCatalog = {
           "id": "review",
           "label": "Review campaign",
           "role": "Brand Reviewer",
-          "deliverable": "Check claims, permissions and brand consistency",
+          "deliverable": "Check claims, permissions, rights, brand and channel constraints, accessibility and measurement plan",
           "dependsOn": [
             "measure"
           ],
@@ -880,7 +712,7 @@ export const pipelineCatalog = {
           "id": "launch",
           "label": "Launch approval",
           "role": "Owner Reviewer",
-          "deliverable": "Approve exact publications/spend; no sending or paid action automatically",
+          "deliverable": "Approve exact publications, schedule, website changes or spend; no automatic publishing, sending, deployment or paid action",
           "dependsOn": [
             "review"
           ],
@@ -919,14 +751,14 @@ export const pipelineCatalog = {
     {
       "id": "documents",
       "label": "Document Generation",
-      "description": "Create polished, sourced documents and presentation packages.",
+      "description": "Create polished, sourced documents and presentation packages, with faithful translation and localization.",
       "objectiveLabel": "Document purpose",
       "stages": [
         {
           "id": "brief",
           "label": "Gather requirements",
           "role": "Document Planner",
-          "deliverable": "Identify audience, type and required sections",
+          "deliverable": "Identify audience, document type, required sections, source rights, target locale, tone and terminology",
           "dependsOn": [],
           "approvalRequired": false
         },
@@ -934,7 +766,7 @@ export const pipelineCatalog = {
           "id": "draft",
           "label": "Draft content",
           "role": "Writer",
-          "deliverable": "Produce source-linked draft and structured sections",
+          "deliverable": "Produce source-linked draft and structured sections or faithful translated draft",
           "dependsOn": [
             "brief"
           ],
@@ -944,7 +776,7 @@ export const pipelineCatalog = {
           "id": "format",
           "label": "Format deliverable",
           "role": "Designer",
-          "deliverable": "Produce requested document file or layout",
+          "deliverable": "Produce requested document or layout; adapt language and formatting for locale while preserving meaning",
           "dependsOn": [
             "draft"
           ],
@@ -954,7 +786,7 @@ export const pipelineCatalog = {
           "id": "review",
           "label": "Proofread and verify",
           "role": "Editor",
-          "deliverable": "Verify facts, style and accessibility",
+          "deliverable": "Verify facts, style, accessibility, terminology, numbers, links and localized context",
           "dependsOn": [
             "format"
           ],
@@ -964,7 +796,7 @@ export const pipelineCatalog = {
           "id": "approve",
           "label": "Approve distribution",
           "role": "Owner Reviewer",
-          "deliverable": "Review final document and explicit sharing scope",
+          "deliverable": "Review final document, localized deliverable and exact audience and sharing scope",
           "dependsOn": [
             "review"
           ],
@@ -1169,90 +1001,6 @@ export const pipelineCatalog = {
       ]
     },
     {
-      "id": "social-media",
-      "label": "Social Media",
-      "description": "Plan and review original social posts and scheduling proposals.",
-      "objectiveLabel": "Content campaign",
-      "stages": [
-        {
-          "id": "plan",
-          "label": "Plan content",
-          "role": "Social Strategist",
-          "deliverable": "Create editorial goals and calendar",
-          "dependsOn": [],
-          "approvalRequired": false
-        },
-        {
-          "id": "produce",
-          "label": "Produce content",
-          "role": "Content Creator",
-          "deliverable": "Prepare original approved-media drafts",
-          "dependsOn": [
-            "plan"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "review",
-          "label": "Review content",
-          "role": "Brand Reviewer",
-          "deliverable": "Verify claims, rights and channel constraints",
-          "dependsOn": [
-            "produce"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "approve",
-          "label": "Approve publication",
-          "role": "Owner Reviewer",
-          "deliverable": "Confirm exact posts/schedule; no automatic publishing",
-          "dependsOn": [
-            "review"
-          ],
-          "approvalRequired": true
-        },
-        {
-          "id": "measure",
-          "label": "Measure results",
-          "role": "Analyst",
-          "deliverable": "Report genuine metrics where authorized, or documented gaps",
-          "dependsOn": [
-            "approve"
-          ],
-          "approvalRequired": false
-        }
-      ],
-      "metrics": [
-        {
-          "key": "runs",
-          "label": "Planned posts"
-        },
-        {
-          "key": "completed",
-          "label": "Reviewed content"
-        },
-        {
-          "key": "approvals",
-          "label": "Approved posts"
-        }
-      ],
-      "inputFields": [
-        {
-          "id": "brief",
-          "label": "Channels and audience",
-          "required": true,
-          "type": "textarea"
-        },
-        {
-          "id": "constraints",
-          "label": "Publication and rights constraints",
-          "required": true,
-          "type": "textarea"
-        }
-      ]
-    },
-    {
       "id": "audio",
       "label": "Audio Production",
       "description": "Produce original or owner-authorized audio with artifact QA.",
@@ -1421,138 +1169,54 @@ export const pipelineCatalog = {
       ]
     },
     {
-      "id": "seo",
-      "label": "SEO Optimization",
-      "description": "Audit authorized websites and prepare evidence-based optimization proposals.",
-      "objectiveLabel": "SEO objective",
-      "stages": [
-        {
-          "id": "baseline",
-          "label": "Baseline audit",
-          "role": "SEO Analyst",
-          "deliverable": "Inspect authorized site data; identify gaps and baseline evidence",
-          "dependsOn": [],
-          "approvalRequired": false
-        },
-        {
-          "id": "keywords",
-          "label": "Research opportunities",
-          "role": "SEO Researcher",
-          "deliverable": "Provide sourced search intent and relevant phrases",
-          "dependsOn": [
-            "baseline"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "recommend",
-          "label": "Prepare recommendations",
-          "role": "SEO Strategist",
-          "deliverable": "Draft technical and content improvements",
-          "dependsOn": [
-            "keywords"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "validate",
-          "label": "Validate changes",
-          "role": "Technical Reviewer",
-          "deliverable": "Review accessibility, claims and measurement plan",
-          "dependsOn": [
-            "recommend"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "approve",
-          "label": "Approve implementation",
-          "role": "Owner Reviewer",
-          "deliverable": "Confirm changes to site scope; no external deployment automatically",
-          "dependsOn": [
-            "validate"
-          ],
-          "approvalRequired": true
-        }
-      ],
-      "metrics": [
-        {
-          "key": "runs",
-          "label": "Audited pages"
-        },
-        {
-          "key": "completed",
-          "label": "Verified recommendations"
-        },
-        {
-          "key": "approvals",
-          "label": "Approved changes"
-        }
-      ],
-      "inputFields": [
-        {
-          "id": "brief",
-          "label": "Authorized site",
-          "required": true,
-          "type": "textarea"
-        },
-        {
-          "id": "constraints",
-          "label": "Audience and search goals",
-          "required": true,
-          "type": "textarea"
-        }
-      ]
-    },
-    {
-      "id": "localization",
-      "label": "Translation & Localization",
-      "description": "Translate and adapt materials with terminology and QA.",
-      "objectiveLabel": "Localization objective",
+      "id": "e-commerce",
+      "label": "E-commerce",
+      "description": "Review e-commerce storefronts, including Shopify, and prepare verified draft improvements for owner approval. No store integration or external change is implied.",
+      "objectiveLabel": "Commerce goal",
       "stages": [
         {
           "id": "scope",
-          "label": "Define localization brief",
-          "role": "Localization Lead",
-          "deliverable": "Identify locales, terminology, audience and rights",
+          "label": "Commerce scope",
+          "role": "Commerce Planner",
+          "deliverable": "Define store goal, authorized data, customer privacy, catalog and order constraints; identify Shopify review scope and note whether access is available",
           "dependsOn": [],
           "approvalRequired": false
         },
         {
-          "id": "translate",
-          "label": "Translate content",
-          "role": "Translator",
-          "deliverable": "Produce faithful localized draft",
+          "id": "audit",
+          "label": "Shopify store review",
+          "role": "Store Analyst",
+          "deliverable": "Review authorized read-only Shopify exports or evidence for storefront, product catalog, inventory, accessibility and order or conversion gaps; do not request unnecessary customer records or claim live connection",
           "dependsOn": [
             "scope"
           ],
           "approvalRequired": false
         },
         {
-          "id": "adapt",
-          "label": "Review localization",
-          "role": "Localization Editor",
-          "deliverable": "Adapt language and formatting while preserving meaning",
+          "id": "draft",
+          "label": "Draft improvements",
+          "role": "Commerce Designer",
+          "deliverable": "Prepare draft storefront, product listing, inventory or checkout improvement proposals with evidence, preview and estimated effects; no Shopify mutation, publication, order change, purchase or spending",
           "dependsOn": [
-            "translate"
+            "audit"
           ],
           "approvalRequired": false
         },
         {
           "id": "qa",
-          "label": "Language QA",
-          "role": "Language Reviewer",
-          "deliverable": "Check terminology, numbers, links and context",
+          "label": "Quality and risk review",
+          "role": "Commerce QA Reviewer",
+          "deliverable": "Check draft claims, accessibility, source accuracy, customer-data minimization, permissions, inventory and pricing consistency, and rollback or verification plan",
           "dependsOn": [
-            "adapt"
+            "draft"
           ],
           "approvalRequired": false
         },
         {
           "id": "approve",
-          "label": "Approve localized deliverable",
+          "label": "Owner approval",
           "role": "Owner Reviewer",
-          "deliverable": "Confirm final audience and release scope",
+          "deliverable": "Confirm exact proposals, scope and risks for separate authorized implementation. This framework records review only; no automatic live publishing, store edits, orders, payments or provider execution",
           "dependsOn": [
             "qa"
           ],
@@ -1562,113 +1226,35 @@ export const pipelineCatalog = {
       "metrics": [
         {
           "key": "runs",
-          "label": "Locales"
+          "label": "Commerce objectives"
         },
         {
           "key": "completed",
-          "label": "Reviewed segments"
+          "label": "Reviewed improvements"
         },
         {
           "key": "approvals",
-          "label": "Approved versions"
+          "label": "Approved proposals"
         }
       ],
       "inputFields": [
         {
           "id": "brief",
-          "label": "Source material",
+          "label": "Store and objective",
           "required": true,
           "type": "textarea"
         },
         {
           "id": "constraints",
-          "label": "Target locale and tone",
-          "required": true,
-          "type": "textarea"
-        }
-      ]
-    },
-    {
-      "id": "productivity",
-      "label": "Personal Productivity",
-      "description": "Plan and coordinate personal tasks without unauthorized external effects.",
-      "objectiveLabel": "Productivity goal",
-      "stages": [
-        {
-          "id": "capture",
-          "label": "Capture work",
-          "role": "Task Coordinator",
-          "deliverable": "Identify tasks and constraints without unnecessary personal data",
-          "dependsOn": [],
-          "approvalRequired": false
-        },
-        {
-          "id": "prioritize",
-          "label": "Prioritize tasks",
-          "role": "Planner",
-          "deliverable": "Define priorities, dependencies and time blocks",
-          "dependsOn": [
-            "capture"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "prepare",
-          "label": "Prepare next actions",
-          "role": "Assistant",
-          "deliverable": "Draft actionable steps, files or reminders",
-          "dependsOn": [
-            "prioritize"
-          ],
-          "approvalRequired": false
-        },
-        {
-          "id": "approve",
-          "label": "Review external actions",
-          "role": "Owner Reviewer",
-          "deliverable": "Approve exact external communications or irreversible actions",
-          "dependsOn": [
-            "prepare"
-          ],
-          "approvalRequired": true
-        },
-        {
-          "id": "review",
-          "label": "Review progress",
-          "role": "Coordinator",
-          "deliverable": "Record verified completed tasks and follow-up needs",
-          "dependsOn": [
-            "approve"
-          ],
-          "approvalRequired": false
-        }
-      ],
-      "metrics": [
-        {
-          "key": "runs",
-          "label": "Tasks"
-        },
-        {
-          "key": "completed",
-          "label": "Prepared actions"
-        },
-        {
-          "key": "approvals",
-          "label": "Reviewed outcomes"
-        }
-      ],
-      "inputFields": [
-        {
-          "id": "brief",
-          "label": "Goals and tasks",
+          "label": "Data, privacy and operating constraints",
           "required": true,
           "type": "textarea"
         },
         {
-          "id": "constraints",
-          "label": "Time and privacy constraints",
-          "required": true,
-          "type": "textarea"
+          "id": "shopify-store",
+          "label": "Shopify store reference (public-safe; optional)",
+          "required": false,
+          "type": "text"
         }
       ]
     }

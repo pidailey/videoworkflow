@@ -66,6 +66,13 @@ assert.equal((await (await call(null,actor(null))).json()).available,false);
 assert.equal((await call(action('create','research','denied',0,generic(catalog.pipelines.find(x=>x.id==='research'))),actor('googledrive_a','read_only'))).status,403);
 assert.equal((await universalPipelines(env,'/api/pipelines/research/denied','POST',{action:'create'},{recheck:async()=>true},fetcher)).status,403);
 assert.equal(writes,0);
+for(const id of ['knowledge','business-intelligence','social-media','seo','localization','productivity']){
+ const before=graphCalls.length;
+ for(const [kind,revision,fields] of [['create',0,{objective:'Cannot create',inputs:{}}],['delete',1,{}],['repair-drive',0,{creation_instance:'a'.repeat(32)}]]){
+  assert.equal((await call(action(kind,id,'retired',revision,fields))).status,400);
+ }
+ assert.equal(graphCalls.length,before,'Retired lifecycle requests must not contact GitHub');assert.equal(writes,0);
+}
 for(const d of catalog.pipelines){
  const b=action('create',d.id,'demo',0,generic(d));assert.equal((await call({...b,quote:'unreviewed'})).status,400);
  const q=await call(b);assert.equal(q.status,200,await q.clone().text());const v=await q.json();assert.equal(v.revision,1);assert.equal(v.drive_pending,true);assert.equal(v.execution_authorized,false);
@@ -126,4 +133,4 @@ const lost=action('create','research','lost',0,generic(catalog.pipelines.find(x=
 assert.equal(db.prepare("SELECT status FROM run_ownership WHERE run='lost'").get().status,'pending');
 assert.equal((await call(action('delete','research','lost',1))).status,403);
 assert.equal((await (await call(null)).json()).runs.find(x=>x.run==='lost').can_delete,false);
-console.log('21 domains, six native intake variants verified by Python controller, creator-only deletion, immutable pending receipt on lost commit, exact-head stale refusal: PASS');
+console.log('16 domains, six native intake variants verified by Python controller, creator-only deletion, immutable pending receipt on lost commit, exact-head stale refusal: PASS');

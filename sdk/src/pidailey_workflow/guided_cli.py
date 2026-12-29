@@ -50,8 +50,22 @@ def launch():
 
 
 def _workflow_choice():
-    entries = [(label, module, module) for module, label in module_cli.MODULES.items()]
-    return _pick("Explore workflows", entries, hint="Choose a workflow. Back exits the selector.")
+    while True:
+        categories=[(label, "", key) for key,label in module_cli.CATEGORIES.items()]
+        category=_pick("Explore modules", categories, hint="Choose a module. Back exits the selector.")
+        if category is None:
+            return None
+        entries=( [(label,module,module) for module,label in module_cli.WORKFLOW_MODULES.items()]
+                  if category=="workflow" else [("Shopify", "Workflow planning", "e-commerce")] )
+        selected=_pick(module_cli.CATEGORIES[category], entries, hint="Choose a framework or feature. Back returns to modules.")
+        if selected is not None:
+            return selected
+
+
+def _commands(module):
+    # Retained guided internal routing is compatible; Shopify has only the
+    # explicit category/feature namespace and is never an implicit alias.
+    return module_cli.command_prefix(module) if module=="e-commerce" else [module]
 
 
 def _run_choice(rows, module):
@@ -158,7 +172,7 @@ class WorkspaceNavigation:
         if run is None:
             return []
         if assignment:
-            return ["video", "assignments", run] if self.module == "video" else [self.module, "agents", run]
+            return ["video", "assignments", run] if self.module == "video" else [*_commands(self.module), "agents", run]
         if workspace.get("access") == "full":
             eligible = bool(isinstance(reviewed,dict) and reviewed["available"] and run in matches and matches[run]["can_delete"])
             actions = [("Open run", "View current progress and details.", "open")]
@@ -167,10 +181,10 @@ class WorkspaceNavigation:
             action = _pick("Run: " + terminal_ui.line(run), actions,
                            hint="Back returns to your workflow.", default="open")
             if action == "delete":
-                return [self.module, "delete", run]
+                return [*_commands(self.module), "delete", run]
             if action is None:
                 return []
-        return [self.module, "run", run]
+        return [*_commands(self.module), "run", run]
 
     def _create(self, client, approved_workspace):
         workspace = approved_workspace(client)
@@ -244,7 +258,7 @@ class WorkspaceNavigation:
                 terminal_ui.message("Some inputs do not match the workflow requirements.", kind="error")
                 return []
             # Exact confirmation is requested after a fresh server review.
-            return [self.module, "create", name, objective, json.dumps(inputs), "--public-safe"]
+            return [*_commands(self.module), "create", name, objective, json.dumps(inputs), "--public-safe"]
         except EOFError:
             return []
 
@@ -268,7 +282,7 @@ class WorkspaceNavigation:
         if key == "5":
             return ["resources"]
         if key == "6":
-            return [self.module, "help"]
+            return [*module_cli.command_prefix(self.module), "help"]
         if key == "7":
             return ["logout"]
         if key == "0":

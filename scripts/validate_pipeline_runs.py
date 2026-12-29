@@ -154,14 +154,17 @@ def validate(root, head, before=None, all_runs=False):
         # Full deletion is allowed, but prior state and reports must be valid.
         old = verify_run(root, pipeline, run, previous.get((pipeline, run)))
         new = verify_run(root, pipeline, run, current.get((pipeline, run)))
+        # Current catalog gates all narrow mutations; historical replay remains valid.
+        if definitions is None:
+            data = exact_json(git(root, "show", head + ":pipelines/catalog.json"))
+            definitions = data if isinstance(data, list) else data["pipelines"]
+        if len([d for d in definitions if d["id"] == pipeline]) != 1:
+            raise PipelineError("Unknown or retired pipeline cannot be updated")
         if old is None:
             if new is None or new["revision"] != 1:
                 raise PipelineError("Creation must begin at revision 1")
             if new["definition"]["id"] == pipeline:
                 # The catalog is pinned to the exact immutable reviewed head.
-                if definitions is None:
-                    data = exact_json(git(root, "show", head + ":pipelines/catalog.json"))
-                    definitions = data if isinstance(data, list) else data["pipelines"]
                 matches = [d for d in definitions if d["id"] == pipeline]
                 if len(matches) != 1 or matches[0] != new["definition"]:
                     raise PipelineError("New built-in run must pin current catalog definition")

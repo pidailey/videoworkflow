@@ -20,7 +20,7 @@ def json_value(s):
 
 
 def register(sub):
-    sub.add_parser("pipelines", help="List 20 non-video pipeline definitions and recorded runs.")
+    sub.add_parser("pipelines", help="List non-video pipeline definitions and recorded runs.")
     p = sub.add_parser("pipeline-resolve", help="Resolve a single exact workflow starter request (no creation or dispatch).")
     p.add_argument("request", metavar="REQUEST")
     for cmd in ("pipeline-run", "pipeline-view", "pipeline-report", "pipeline-release", "pipeline-create", "pipeline-assign", "pipeline-claim", "pipeline-complete", "pipeline-approve"):

@@ -156,7 +156,7 @@ class TerminalUITests(unittest.TestCase):
             self.assertNotIn("\x1b", raw)
 
     def test_help_and_banner_use_entrypoint_without_network(self):
-        for args, text in (([], "Installation complete"), (["help"], "Universal Workflow Builder"),
+        for args, text in (([], "Installation complete"), (["help"], "Available modules"),
                            (["education", "help"], "pidailey education")):
             stream = TTY()
             with contextlib.redirect_stdout(stream), patch.object(cli,"WorkflowClient") as client:

@@ -23,7 +23,7 @@
       "approvalRequired": false
     },
     {
-      "id": "prototype",
+      "id": "prototype-design",
       "label": "Build prototype",
       "role": "UI Designer",
       "deliverable": "Produce interactive prototype and design tokens",
@@ -38,7 +38,7 @@
       "role": "UX Tester",
       "deliverable": "Record keyboard, contrast and responsive checks",
       "dependsOn": [
-        "prototype"
+        "prototype-design"
       ],
       "approvalRequired": false
     },

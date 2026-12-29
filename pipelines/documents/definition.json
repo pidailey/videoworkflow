@@ -1,14 +1,14 @@
 {
   "id": "documents",
   "label": "Document Generation",
-  "description": "Create polished, sourced documents and presentation packages.",
+  "description": "Create polished, sourced documents and presentation packages, with faithful translation and localization.",
   "objectiveLabel": "Document purpose",
   "stages": [
     {
       "id": "brief",
       "label": "Gather requirements",
       "role": "Document Planner",
-      "deliverable": "Identify audience, type and required sections",
+      "deliverable": "Identify audience, document type, required sections, source rights, target locale, tone and terminology",
       "dependsOn": [],
       "approvalRequired": false
     },
@@ -16,7 +16,7 @@
       "id": "draft",
       "label": "Draft content",
       "role": "Writer",
-      "deliverable": "Produce source-linked draft and structured sections",
+      "deliverable": "Produce source-linked draft and structured sections or faithful translated draft",
       "dependsOn": [
         "brief"
       ],
@@ -26,7 +26,7 @@
       "id": "format",
       "label": "Format deliverable",
       "role": "Designer",
-      "deliverable": "Produce requested document file or layout",
+      "deliverable": "Produce requested document or layout; adapt language and formatting for locale while preserving meaning",
       "dependsOn": [
         "draft"
       ],
@@ -36,7 +36,7 @@
       "id": "review",
       "label": "Proofread and verify",
       "role": "Editor",
-      "deliverable": "Verify facts, style and accessibility",
+      "deliverable": "Verify facts, style, accessibility, terminology, numbers, links and localized context",
       "dependsOn": [
         "format"
       ],
@@ -46,7 +46,7 @@
       "id": "approve",
       "label": "Approve distribution",
       "role": "Owner Reviewer",
-      "deliverable": "Review final document and explicit sharing scope",
+      "deliverable": "Review final document, localized deliverable and exact audience and sharing scope",
       "dependsOn": [
         "review"
       ],

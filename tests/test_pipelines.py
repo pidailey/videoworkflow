@@ -28,8 +28,8 @@ class UniversalWorkflowTests(unittest.TestCase):
     def action(self, s, action, **kw):
         return p.mutation(s, action, s["revision"], **kw)
 
-    def test_all_twenty_domains(self):
-        self.assertEqual(len(DEFS), 20)
+    def test_all_fifteen_domains(self):
+        self.assertEqual(len(DEFS), 15)
         for d in DEFS:
             with self.subTest(pipeline=d["id"]):
                 s = self.make(d)
@@ -244,7 +244,20 @@ class UniversalWorkflowTests(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, r.stderr)
                     return json.loads(r.stdout)
                 self.assertEqual(r.returncode, 2, r.stdout)
-            self.assertEqual(len(run("list")), 20)
+            self.assertEqual(len(run("list")), 15)
+            for retired in ("knowledge", "business-intelligence", "social-media", "seo", "localization", "productivity"):
+                # Synthetic historical state remains readable; cannot mutate or recreate it.
+                historic = copy.deepcopy(d); historic["id"] = retired
+                historic_state = p.initialize(historic, "fixture-run", "Historical record", sample(historic), "Owner confirmed")
+                historic_path = root / "pipeline-runs" / retired / "fixture-run" / "state.json"
+                p.save_json(historic_path, historic_state)
+                before = historic_path.read_bytes()
+                historic_scope = ["--pipeline", retired, "--run", "fixture-run"]
+                self.assertEqual(run("status", *historic_scope), historic_state)
+                run("assign", *historic_scope, "--expect-revision", "1", "--confirmed", "--changes", json.dumps([{"step": id, "agent": "ChatGPT"}]), ok=False)
+                self.assertEqual(historic_path.read_bytes(), before)
+                run("init", "--pipeline", retired, "--run", "new-run", "--objective", "Fixture", "--inputs", json.dumps(sample(historic)), "--quote", "Owner confirms", "--confirmed", "--public-safe", ok=False)
+                self.assertFalse((historic_path.parent.parent / "new-run").exists())
             run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", ok=False)
             run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", "--confirmed", ok=False)
             run("init", *scope, "--objective", "Fixture", "--inputs", json.dumps(sample(d)), "--quote", "Owner confirms", "--confirmed", "--public-safe")

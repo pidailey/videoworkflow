@@ -427,6 +427,8 @@ def local_action(root, args):
             fail("Run path mismatch")
         verify_reports(state, directory)
         return state
+    if args.pipeline not in definitions:
+        fail("Unknown or retired pipeline")
     if args.confirmed is not True:
         fail("Explicit --confirmed required")
     if args.command in ("init", "complete", "approve") and args.public_safe is not True:

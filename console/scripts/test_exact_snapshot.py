@@ -120,7 +120,7 @@ class ExactSnapshotTests(unittest.TestCase):
         result, payload = build(self.root, self.commit())
         generic = result["snapshot"]["generic"]
         self.assertEqual([r["pipeline"] for r in generic], sorted(expected))
-        self.assertEqual(len(generic),20)
+        self.assertEqual(len(generic),15)
         self.assertNotIn(b"PRIVATE",payload)
         self.assertNotIn(b"synthetic-private-run",payload)
         self.assertNotIn(b"synthetic-private-path",payload)
@@ -130,9 +130,66 @@ class ExactSnapshotTests(unittest.TestCase):
         bad=next((self.root / "pipeline-runs" / expected[0] / "synthetic-private-run" / "reports").glob("*.md"))
         bad.write_text("changed synthetic report")
         result,_=build(self.root,self.commit())
-        self.assertEqual(len(result["snapshot"]["generic"]),19)
+        self.assertEqual(len(result["snapshot"]["generic"]),14)
         self.assertIs(result["snapshot"]["genericComplete"],False)
         self.assertEqual(result["snapshot"]["runs"],[])
+
+    def test_retired_generic_runs_keep_exact_evidence_and_stop_active_projection(self):
+        import sys
+        source = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(source / "scripts"))
+        from pipelines import initialize, mutation
+        from validate_pipeline_runs import validate
+        data = json.loads((source / "pipelines/catalog.json").read_text())
+        retired = ("knowledge","business-intelligence","social-media","seo","localization","productivity")
+        expected = {"builder","software","research","projects","orchestration","data-analysis","security","design","marketing","documents","game-development","support","audio","education","e-commerce"}
+        self.assertEqual({d["id"] for d in data["pipelines"]}, expected)
+        base = next(d for d in data["pipelines"] if d["id"] == "research")
+        legacy = [copy.deepcopy(d) for d in data["pipelines"] if d["id"] != "e-commerce"]
+        journal_paths = {}
+        for index, pid in enumerate(retired):
+            definition = {**copy.deepcopy(base), "id": pid, "label": "Synthetic legacy " + pid}
+            legacy.append(definition)
+            inputs = {f["id"]: ("https://example.test/historic-private" if f["type"] == "url" else "Historic input")
+                      for f in definition["inputFields"] if f["required"]}
+            state = initialize(definition, "historic-private-run", "Historic objective", inputs,
+                               "Historic approval", creation_instance=f"{index+1:032x}")
+            step = next(s for s in definition["stages"] if not s["dependsOn"])
+            sid = step["id"]
+            state = mutation(state, "assign", state["revision"], changes=[{"step": sid, "agent": "Muse"}])
+            if step["approvalRequired"]:
+                state = mutation(state, "approve", state["revision"], step=sid, quote="Historic approval")
+            state = mutation(state, "claim", state["revision"], step=sid, agent="Muse")
+            report = "Historic private report"
+            state = mutation(state, "complete", state["revision"], step=sid, agent="Muse", report=report)
+            path = self.root / "pipeline-runs" / pid / "historic-private-run"
+            (path / "reports").mkdir(parents=True)
+            (path / "state.json").write_text(json.dumps(state))
+            (path / "reports" / (sid+".md")).write_text(report)
+            for evidence in (path/"state.json", path/"reports"/(sid+".md")):
+                journal_paths[evidence.relative_to(self.root).as_posix()] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+        (self.root / "pipelines").mkdir()
+        catalog_path = self.root / "pipelines/catalog.json"
+        catalog_path.write_text(json.dumps({"schemaVersion": 1, "pipelines": legacy}))
+        before = self.commit()
+        historical, historical_payload = build(self.root, before)
+        self.assertEqual({r["pipeline"] for r in historical["snapshot"]["generic"]}, set(retired))
+        self.assertNotIn(b"historic-private", historical_payload)
+        # Replace only the current catalog. Never edit, relabel or delete pinned
+        # run metadata, event history or report evidence.
+        catalog_path.write_text(json.dumps(data))
+        after = self.commit()
+        self.assertEqual(self.git("diff", "--name-only", before, after), "pipelines/catalog.json")
+        self.assertEqual(validate(self.root, after, all_runs=True), len(retired))
+        current, payload = build(self.root, after)
+        self.assertEqual(current["snapshot"]["generic"], [])
+        self.assertIs(current["snapshot"]["genericComplete"], False)
+        self.assertNotIn(b"historic-private", payload)
+        for evidence, digest in journal_paths.items():
+            self.assertEqual(hashlib.sha256((self.root / evidence).read_bytes()).hexdigest(), digest)
+            self.assertEqual(self.git("rev-parse", before + ":" + evidence),
+                             self.git("rev-parse", after + ":" + evidence))
+        self.assertEqual(build(self.root, before)[1], historical_payload)
 
     def test_verified_zero_requires_runs_tree(self):
         commit = self.commit()

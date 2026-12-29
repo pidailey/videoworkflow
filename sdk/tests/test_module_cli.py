@@ -1,6 +1,11 @@
 """Module help and command routing preserve auth and namespace isolation."""
 import contextlib
 import io
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 import unittest
 from unittest.mock import Mock,patch
 from pidailey_workflow import cli,module_cli
@@ -20,7 +25,7 @@ class ModuleCLI(unittest.TestCase):
 
     def test_all_module_help_local_and_scoped(self):
         self.assertEqual(set(module_cli.MODULES),set(ALIASES))
-        for module in module_cli.MODULES:
+        for module in module_cli.WORKFLOW_MODULES:
             for args in ([module],[module,"help"],[module,"framework"],[module+" framework","--help"]):
                 rc,out,err,factory,prompt=self.invoke(args)
                 self.assertEqual((rc,err),(0,""))
@@ -41,6 +46,90 @@ class ModuleCLI(unittest.TestCase):
         for args in (["educational"],["music","framework"],["game","development","framework"],["video framework"]):
             rc,out,err,factory,prompt=self.invoke(args)
             self.assertEqual((rc,err),(0,""));factory.assert_not_called();prompt.assert_not_called()
+
+    def test_category_help_is_local_and_separates_internal_features(self):
+        for args in (["module"],["module","list"],["module","help"]):
+            rc,out,err,factory,prompt=self.invoke(args)
+            self.assertEqual((rc,err),(0,""))
+            self.assertEqual([line.split()[0] for line in out.splitlines() if line.startswith("  ")],["workflow","e-commerce"])
+            factory.assert_not_called();prompt.assert_not_called()
+        rc,out,err,factory,prompt=self.invoke(["module","workflow"])
+        self.assertEqual((rc,err),(0,""))
+        self.assertEqual([line.split()[0] for line in out.splitlines() if line.startswith("  ")],list(module_cli.WORKFLOW_MODULES))
+        self.assertEqual(len(module_cli.WORKFLOW_MODULES),15)
+        factory.assert_not_called();prompt.assert_not_called()
+        rc,out,err,factory,prompt=self.invoke(["module","e-commerce"])
+        self.assertEqual((rc,err),(0,""))
+        self.assertEqual([line.split()[0] for line in out.splitlines() if line.startswith("  ")],["shopify"])
+        factory.assert_not_called();prompt.assert_not_called()
+        for module in module_cli.WORKFLOW_MODULES:
+            rc,out,err,factory,prompt=self.invoke(["module","workflow",module,"help"])
+            self.assertEqual((rc,err),(0,""))
+            self.assertIn("pidailey module workflow "+module+" ",out)
+            factory.assert_not_called();prompt.assert_not_called()
+        rc,out,err,factory,prompt=self.invoke(["module","e-commerce","shopify"])
+        self.assertEqual((rc,err),(0,""))
+        self.assertIn("pidailey module e-commerce shopify list-runs",out)
+        self.assertIn("no direct storefront, order, or payment operations",out)
+        factory.assert_not_called();prompt.assert_not_called()
+
+    def test_category_scoped_requests_and_retired_rejection(self):
+        for args,pipeline in [(["module","workflow","software","run","demo"],"software"),
+                              (["module","e-commerce","shopify","run","demo"],"e-commerce")]:
+            c=self.signed_in(APPROVED)
+            c.pipeline_run.return_value={"state":{"run":"demo","pipeline":pipeline}}
+            rc,out,err,*_=self.invoke(args,c,[EMAIL],[TOKEN,OTP])
+            self.assertEqual((rc,err),(0,""))
+            c.pipeline_run.assert_called_once_with(pipeline,"demo")
+        for retired in ("knowledge","business-intelligence","social-media","seo","localization","productivity"):
+            with patch.object(cli,"WorkflowClient") as factory, contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                cli.main([retired,"run","old-run"])
+            factory.assert_not_called()
+            rc,out,err,factory,prompt=self.invoke(["module","workflow",retired,"create","old-run"])
+            self.assertEqual(rc,1);self.assertIn("Unknown workflow",err)
+            factory.assert_not_called();prompt.assert_not_called()
+        for args in (["module","workflow","shopify"],["module","e-commerce","software"],["module","account"],["shopify","run","demo"],["e-commerce","run","demo"],["module","e-commerce","shopify","pipeline-run","research","demo"]):
+            rc,out,err,factory,prompt=self.invoke(args)
+            self.assertEqual(rc,1);factory.assert_not_called();prompt.assert_not_called()
+
+    @unittest.skipUnless(os.name=="posix", "PTY fixture requires POSIX")
+    def test_category_help_uses_mobile_width_real_pty(self):
+        import errno
+        import fcntl
+        import pty
+        import select
+        import struct
+        import termios
+        from pidailey_workflow.terminal_ui import _safe_len
+        for args,needle in [(["module","list"],"E-commerce"),(["module","workflow"],"Education"),
+                            (["module","e-commerce","shopify"],"Shopify Framework")]:
+            master,slave=pty.openpty()
+            fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",24,38,0,0))
+            env=dict(os.environ,NO_COLOR="1",TERM="xterm",PIDAILEY_REDUCED_MOTION="1",
+                     PYTHONPATH=str(Path(cli.__file__).resolve().parents[1]))
+            env.pop("PIDAILEY_OUTPUT",None)
+            proc=subprocess.Popen([sys.executable,"-B","-m","pidailey_workflow",*args],
+                                  stdin=slave,stdout=slave,stderr=slave,env=env)
+            os.close(slave);output=b"";deadline=time.monotonic()+45
+            try:
+                while time.monotonic()<deadline:
+                    if select.select([master],[],[],.1)[0]:
+                        try:
+                            chunk=os.read(master,8192)
+                        except OSError as exc:
+                            if exc.errno!=errno.EIO:raise
+                            break
+                        if not chunk:break
+                        output+=chunk
+                    elif proc.poll() is not None:break
+                self.assertEqual(proc.wait(timeout=45),0)
+                text=output.decode("utf-8")
+                self.assertIn(needle,text)
+                self.assertTrue(all(_safe_len(line)<=38 for line in text.splitlines()),text)
+                self.assertNotIn("Auth Key:",text)
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait()
+                os.close(master)
 
     def test_account_help_shows_restore_not_manual_acceptance(self):
         rc,out,err,factory,prompt=self.invoke(["account","help"])

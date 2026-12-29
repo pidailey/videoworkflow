@@ -1,14 +1,14 @@
 {
   "id": "marketing",
   "label": "Marketing Campaigns",
-  "description": "Plan evidence-based campaigns and reviewed creative assets.",
+  "description": "Plan evidence-based campaigns, social media and SEO optimization with reviewed creative assets.",
   "objectiveLabel": "Campaign goal",
   "stages": [
     {
       "id": "strategy",
       "label": "Develop strategy",
       "role": "Marketing Strategist",
-      "deliverable": "Document audience, objective and channels",
+      "deliverable": "Document audience, objective and channels; plan editorial calendar, authorized website baseline and sourced search intent",
       "dependsOn": [],
       "approvalRequired": false
     },
@@ -16,7 +16,7 @@
       "id": "creative",
       "label": "Prepare creative",
       "role": "Copywriter",
-      "deliverable": "Draft assets, messaging and rights checks",
+      "deliverable": "Draft original approved-media assets, messaging, content or technical SEO proposals; check rights",
       "dependsOn": [
         "strategy"
       ],
@@ -26,7 +26,7 @@
       "id": "measure",
       "label": "Design measurement",
       "role": "Marketing Analyst",
-      "deliverable": "Define metrics, baselines and tracking plan",
+      "deliverable": "Define metrics, baselines and tracking plan; report only genuine authorized campaign, social and search metrics or documented gaps",
       "dependsOn": [
         "creative"
       ],
@@ -36,7 +36,7 @@
       "id": "review",
       "label": "Review campaign",
       "role": "Brand Reviewer",
-      "deliverable": "Check claims, permissions and brand consistency",
+      "deliverable": "Check claims, permissions, rights, brand and channel constraints, accessibility and measurement plan",
       "dependsOn": [
         "measure"
       ],
@@ -46,7 +46,7 @@
       "id": "launch",
       "label": "Launch approval",
       "role": "Owner Reviewer",
-      "deliverable": "Approve exact publications/spend; no sending or paid action automatically",
+      "deliverable": "Approve exact publications, schedule, website changes or spend; no automatic publishing, sending, deployment or paid action",
       "dependsOn": [
         "review"
       ],

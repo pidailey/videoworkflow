@@ -1,14 +1,14 @@
 {
   "id": "research",
   "label": "Deep Research",
-  "description": "Produce traceable findings with independent verification.",
+  "description": "Produce traceable findings, curated knowledge and independent verification.",
   "objectiveLabel": "Research question",
   "stages": [
     {
       "id": "scope",
       "label": "Research scope",
       "role": "Lead Researcher",
-      "deliverable": "Define questions, assumptions and evidence criteria",
+      "deliverable": "Define questions, source permissions, assumptions and evidence criteria; identify audience and access boundaries",
       "dependsOn": [],
       "approvalRequired": false
     },
@@ -16,7 +16,7 @@
       "id": "collect",
       "label": "Collect sources",
       "role": "Researcher",
-      "deliverable": "Gather authorized sources and citations",
+      "deliverable": "Gather authorized documents and sources with citations; inventory provenance and source freshness",
       "dependsOn": [
         "scope"
       ],
@@ -26,7 +26,7 @@
       "id": "analyze",
       "label": "Analyze evidence",
       "role": "Analyst",
-      "deliverable": "Compare findings, confidence and gaps",
+      "deliverable": "Compare findings, confidence and gaps; classify knowledge, define taxonomy and retrieval metadata, resolve duplicates",
       "dependsOn": [
         "collect"
       ],
@@ -36,7 +36,7 @@
       "id": "verify",
       "label": "Independent verification",
       "role": "Fact Checker",
-      "deliverable": "Check sources, quotations and contradictions",
+      "deliverable": "Check sources, quotations, contradictions, citations, permissions and freshness",
       "dependsOn": [
         "analyze"
       ],
@@ -46,7 +46,7 @@
       "id": "synthesize",
       "label": "Synthesize report",
       "role": "Editor",
-      "deliverable": "Produce evidence-linked report",
+      "deliverable": "Produce evidence-linked report or curated knowledge package with source provenance; no external sharing without explicit owner approval",
       "dependsOn": [
         "verify"
       ],

@@ -349,14 +349,17 @@ assert.equal(landing.getAttribute('aria-labelledby'),'workflow-start-title');ass
 assert.equal(landingIcon.children[0].children[0].getAttribute('d'),'m7 10 5-5 5 5m-10 4 5 5 5-5');
 const landingList=find(landing,e=>e.tagName==='ul'&&e.getAttribute('aria-label')==='Available workflows');
 const landingRows=landingList.children.map(li=>li.children[0]);assert(landingList.children.every(li=>li.tagName==='li'));
-assert.equal(landingRows.length,21);assert(landingRows.every(row=>row.type==='button'&&row.classList.contains('workflow-start-row')));
+assert.equal(landingRows.length,16);assert(landingRows.every(row=>row.type==='button'&&row.classList.contains('workflow-start-row')));
 assert.deepEqual(landingRows.map(row=>[row.dataset.workflow,row.children[0].textContent]),[['video','Video'],...Object.entries(pipelineLabels)]);
+assert(landingRows.some(row=>row.dataset.workflow==='e-commerce'&&row.children[0].textContent==='E-commerce'));
+assert(!landingRows.some(row=>['knowledge','business-intelligence','social-media','seo','localization','productivity'].includes(row.dataset.workflow)));
+
 assert(n['video-pipeline-folder'].hidden&&n['universal-folders'].hidden&&n['nav-runs'].hidden&&n['nav-assignments'].hidden);
 assert(!n['workspace-content'].textContent.includes('sample-run'));
 assert(!h.requests.some(([path])=>path==='/api/pipelines'));
 await h.open('workflow-select-toggle');assert.equal(n['workflow-select-panel'].hidden,false);
 const workflowOptions=n['workflow-select-options'].children;
-assert.equal(workflowOptions.length,21);assert.equal(new Set(workflowOptions.map(x=>x.dataset.workflow)).size,21);
+assert.equal(workflowOptions.length,16);assert.equal(new Set(workflowOptions.map(x=>x.dataset.workflow)).size,16);
 assert(workflowOptions.every(x=>x.getAttribute('aria-pressed')==='false'));
 workflowOptions.find(x=>x.dataset.workflow==='video').onclick();
 assert(n['workflow-select-panel'].hidden);assert(!n['video-pipeline-folder'].hidden);assert(n['universal-folders'].hidden);assert.equal(n['workspace-heading'].hidden,false,'show heading after choosing Video');
@@ -527,7 +530,7 @@ assert(!staleProfile.nodes['menu-username'].textContent.includes('STALE_PROFILE'
  ui.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:account,runs:[{name:'landing-run',format:'short',steps:[]}]}});
  await ui.open('refresh');await flush();
  const list=find(area,x=>x.classList.contains('workflow-start-list'));assert.equal(ui.nodes['workspace-heading'].hidden,true);
- const rows=list.children.map(x=>x.children[0]);assert.equal(rows.length,21);
+ const rows=list.children.map(x=>x.children[0]);assert.equal(rows.length,16);
  assert(!ui.requests.some(([path])=>path==='/api/pipelines'));
  const before=ui.requests.length,software=rows.find(x=>x.dataset.workflow==='software');
  software.onclick();await flush();

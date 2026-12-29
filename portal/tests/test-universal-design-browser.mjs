@@ -14,6 +14,10 @@ const {chromium}=require('playwright');
 const mod=await import('../worker/page.js');
 const {agentIcon}=await import('../worker/agent-icons.js');
 const catalog=JSON.parse(fs.readFileSync(new URL('../../pipelines/catalog.json',import.meta.url),'utf8')).pipelines;
+assert.equal(catalog.length,15);
+const commerce=catalog.find(d=>d.id==='e-commerce');assert.equal(commerce?.label,'E-commerce');assert(commerce.stages.some(s=>s.label==='Shopify store review'));
+assert(!catalog.some(d=>['knowledge','business-intelligence','social-media','seo','localization','productivity','shopify'].includes(d.id)));
+
 const head='c'.repeat(40),creator={kind:'portal',username:'fixture_creator_long_name',profile_revision:1,avatar_url:null},longRun='fixture_'+('abcdefghij'.repeat(8)),videoRun={name:'fixture-video',format:'short',version:7,revision:3,steps:[{id:'01-reference',state:'done',agent:'ChatGPT'},{id:'02-voiceover',state:'claimed',agent:'Gemini',deps:['01-reference']},{id:'03-production',state:'pending',agent:null,deps:['02-voiceover']},{id:'04-upload',state:'pending',agent:null,deps:['03-production']}]};
 const runs=catalog.flatMap(def=>[{pipeline:def.id,run:'fixture-run-'+def.id,creator},{pipeline:def.id,run:longRun,creator:null}]);
 const states=new Map(catalog.map(d=>[d.id,Object.fromEntries(d.stages.map((s,i)=>[s.id,{state:i===0?'pending':i===1?'claimed':i===2?'done':'pending',agent:i===0?'ChatGPT':i===1?'Gemini':i===2?'Muse':null,...(i===2?{report_sha256:'a'.repeat(64)}:{})}]))]));
@@ -73,7 +77,7 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  const selected=catalog;
  for(const def of selected){
   await chooseFramework(def.id);await page.getByRole('button',{name:'fixture-run-'+def.id,exact:true}).waitFor();await bounds(def.id+' empty selection');
-  await page.getByRole('button',{name:longRun,exact:true}).evaluate(e=>e.click());await page.getByText(longRun+' · Revision 7',{exact:true}).waitFor();await bounds(def.id+' dashboard');if(def.id==='builder'){assert.equal(await page.locator('.universal-panel button').filter({hasText:/^Refresh$/}).count(),0,'single global refresh');await page.locator('#refresh').evaluate(e=>e.click());await page.waitForFunction(()=>!document.querySelector('#workspace-content')?.textContent.includes('Syncing…'));await page.getByText(longRun+' · Revision 7',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:longRun,exact:true}).getAttribute('aria-pressed'),'true');await bounds('global Refresh retained selected run');}
+  await page.getByRole('button',{name:longRun,exact:true}).evaluate(e=>e.click());await page.getByText(longRun+' · Revision 7',{exact:true}).waitFor();await bounds(def.id+' dashboard');if(def.id==='e-commerce'){assert.match(await page.locator('#workspace-content').textContent(),/Shopify store review/);assert.equal(await page.locator('#workflow-select-options [data-workflow="e-commerce"]').count(),1);assert.equal(await page.locator('#workflow-select-options [data-workflow="shopify"]').count(),0)}if(def.id==='builder'){assert.equal(await page.locator('.universal-panel button').filter({hasText:/^Refresh$/}).count(),0,'single global refresh');await page.locator('#refresh').evaluate(e=>e.click());await page.waitForFunction(()=>!document.querySelector('#workspace-content')?.textContent.includes('Syncing…'));await page.getByText(longRun+' · Revision 7',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:longRun,exact:true}).getAttribute('aria-pressed'),'true');await bounds('global Refresh retained selected run');}
   if(screenshotDir&&def.id==='builder')await page.screenshot({path:join(screenshotDir,'dashboard-'+width+'.png'),fullPage:true});
   for(const tab of ['handoffs','assignments','recovery','quality','review','analytics']){
    await chooseTab(tab,def.id);await page.waitForFunction(()=>!document.querySelector('#workspace-content')?.textContent.includes('Syncing…'));await bounds(def.id+' '+tab);

@@ -1,4 +1,4 @@
-// Actual Chromium geometry/UI fixture for the 20 generic Console workflows.
+// Actual Chromium geometry/UI fixture for the 15 generic Console workflows.
 // All catalog, run and revision responses are in-memory; no provider actions.
 // Run with PIPELINE_CHROMIUM=/path/to/chromium node scripts/test-pipeline-ui-browser.mjs.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import {page as studioPage} from '../worker/studio-page.js';
 import {client} from '../worker/studio-client.js';
 import {pipelineCatalog} from '../worker/pipeline-catalog.js';
 import {css} from '../worker/studio-style.js';
-assert.equal(pipelineCatalog.pipelines.length,20);
+assert.equal(pipelineCatalog.pipelines.length,15);
 assert(css.includes(pipelineDeskCss),'the deployed Console CSS must include the actual generic desk styles');
 const executablePath=process.env.PIPELINE_CHROMIUM;
 if(!executablePath){console.log('PASS deployed generic desk CSS and canonical catalog; set PIPELINE_CHROMIUM for the actual browser geometry test');process.exit(0)}
@@ -72,10 +72,10 @@ try{
     return [...new Set(errors)]
    }};
   },{source:createPipelineDesk.toString(),activity:renderActivityRow.toString(),badges:createCreatorBadges.toString(),adapters,catalog:pipelineCatalog});
-  const results=await p.evaluate(async ids=>{const {enter,settle,host,check,writes}=fixture,errors=[],views=['dashboard','handoffs','assignments','recovery','quality','review','analytics'];let checked=0;for(const id of ids){await enter(id,'dashboard');const record=host.querySelector('[data-universal-run="fixture-run-'+id+'"]');if(!record){errors.push(id+' missing selection');continue}record.click();await settle();for(const view of views){await enter(id,view);if(!host.querySelector('.pipeline-run-summary'))errors.push(id+'/'+view+' missing selected summary');if(view==='quality'){host.querySelector('button[data-universal-action="report"]')?.click();await settle();if(!host.querySelector('.universal-report-body'))errors.push(id+'/'+view+' missing report');}const found=check();if(found.length)errors.push(...found.map(e=>id+'/'+view+': '+e));checked++;}}
+  const results=await p.evaluate(async ids=>{const {enter,settle,host,check,writes}=fixture,errors=[],views=['dashboard','handoffs','assignments','recovery','quality','review','analytics'];let checked=0;for(const id of ids){await enter(id,'dashboard');const record=host.querySelector('[data-universal-run="fixture-run-'+id+'"]');if(!record){errors.push(id+' missing selection');continue}record.click();await settle();for(const view of views){await enter(id,view);if(!host.querySelector('.pipeline-run-summary'))errors.push(id+'/'+view+' missing selected summary');if(id==='e-commerce'&&view==='dashboard'&&!host.textContent.includes('Shopify store review'))errors.push('E-commerce dashboard is missing internal Shopify review');if(view==='quality'){host.querySelector('button[data-universal-action="report"]')?.click();await settle();if(!host.querySelector('.universal-report-body'))errors.push(id+'/'+view+' missing report');}const found=check();if(found.length)errors.push(...found.map(e=>id+'/'+view+': '+e));checked++;}}
    return {errors:errors.slice(0,40),errorCount:errors.length,checked,writes:writes.length}},pipelineCatalog.pipelines.map(p=>p.id));
-  assert.equal(results.checked,140);assert.equal(results.writes,0);assert.deepEqual(browserErrors,[]);assert.equal(results.errorCount,0,JSON.stringify(results.errors,null,2));
+  assert.equal(results.checked,105);assert.equal(results.writes,0);assert.deepEqual(browserErrors,[]);assert.equal(results.errorCount,0,JSON.stringify(results.errors,null,2));
   if(process.env.PIPELINE_SCREENSHOT_DIR){await p.evaluate(async()=>{await fixture.enter('research','dashboard');fixture.host.querySelector('[data-universal-run="fixture-run-research"]')?.click();await fixture.settle();document.getElementById('framework-heading').textContent='Deep Research';document.getElementById('heading').textContent='Dashboard';document.getElementById('sync').textContent='Offline layout fixture';});await p.screenshot({path:process.env.PIPELINE_SCREENSHOT_DIR+'/generic-dashboard-'+width+'.png',fullPage:true});}
-  console.log('PASS '+width+'px: 20 workflows × 7 selected generic views; canonical run picker, all report/action rows within pane, no overlap or horizontal overflow; zero writes.');await p.close();
+  console.log('PASS '+width+'px: 15 workflows × 7 selected generic views; canonical run picker, all report/action rows within pane, no overlap or horizontal overflow; zero writes.');await p.close();
  }
 }finally{await browser.close()}

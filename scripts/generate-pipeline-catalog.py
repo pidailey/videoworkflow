@@ -9,7 +9,7 @@ SOURCES = ROOT / "pipelines"
 CATALOG = SOURCES / "catalog.json"
 TARGET = ROOT / "console" / "worker" / "pipeline-catalog.js"
 # This is the display order, not a second source of workflow definitions.
-IDS = "builder software research projects orchestration data-analysis security knowledge design business-intelligence marketing documents game-development support social-media audio education seo localization productivity".split()
+IDS = "builder software research projects orchestration data-analysis security design marketing documents game-development support audio education e-commerce".split()
 HEADER = "// Generated from pipelines/*/definition.json by scripts/generate-pipeline-catalog.py. Do not edit manually.\n"
 
 

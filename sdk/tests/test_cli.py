@@ -50,9 +50,11 @@ class CLITests(unittest.TestCase):
     def test_help_lists_commands_and_examples_without_network(self):
         rc, out, err, factory, prompt = self.invoke(["help"])
         self.assertEqual(rc, 0)
-        from pidailey_workflow.module_cli import MODULES
-        for module in MODULES:
-            self.assertIn(module,out)
+        from pidailey_workflow.module_cli import WORKFLOW_MODULES
+        self.assertIn("workflow",out)
+        self.assertIn("e-commerce",out)
+        for module in WORKFLOW_MODULES:
+            self.assertNotIn("  "+module+" ",out)
         for flat in ("assign-live RUN","pipeline-create","approve-user ACCOUNT_ID","list-runs","status example-run"):
             self.assertNotIn(flat,out)
         self.assertIn("pidailey login | readiness | logout | account | help",out)
@@ -254,7 +256,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("AUTHORIZED\nTo get started, use command: pidailey help", out)
         self.assertIn("Signed out.", out)
-        self.assertEqual(out.count("Examples:"), 3)
+        self.assertEqual(out.count("Available modules:"), 3)
         self.assertEqual(out.count("AUTHORIZED"), 1)
         self.assertEqual(client.workspace.call_count, 4)
         client.list_runs.assert_not_called()

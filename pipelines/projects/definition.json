@@ -1,14 +1,14 @@
 {
   "id": "projects",
   "label": "Project Management",
-  "description": "Manage a project from requirements to delivery review.",
+  "description": "Manage projects and personal task planning from requirements to delivery review.",
   "objectiveLabel": "Project goal",
   "stages": [
     {
       "id": "scope",
       "label": "Scope project",
       "role": "Project Manager",
-      "deliverable": "Define requirements, milestones and accountable owners",
+      "deliverable": "Define requirements, milestones, personal tasks, accountable owners and constraints without unnecessary personal data",
       "dependsOn": [],
       "approvalRequired": false
     },
@@ -16,7 +16,7 @@
       "id": "plan",
       "label": "Plan work",
       "role": "Planner",
-      "deliverable": "Produce dependency chart, schedule and resources",
+      "deliverable": "Produce dependency chart, priorities, schedule, time blocks and resources",
       "dependsOn": [
         "scope"
       ],
@@ -26,7 +26,7 @@
       "id": "execute",
       "label": "Coordinate delivery",
       "role": "Coordinator",
-      "deliverable": "Track actual progress and unresolved blockers",
+      "deliverable": "Track actual progress and blockers; prepare actionable steps, files or reminders; no external communications or irreversible action without separate explicit authorization",
       "dependsOn": [
         "plan"
       ],
@@ -36,7 +36,7 @@
       "id": "review",
       "label": "Review evidence",
       "role": "QA Reviewer",
-      "deliverable": "Verify milestones and deliverables",
+      "deliverable": "Verify milestones, completed tasks and deliverables; document outstanding follow-up",
       "dependsOn": [
         "execute"
       ],
@@ -46,7 +46,7 @@
       "id": "accept",
       "label": "Accept handoff",
       "role": "Owner Reviewer",
-      "deliverable": "Confirm acceptance and open follow-up work",
+      "deliverable": "Confirm acceptance, exact approved communications or action scope and follow-up work; no automatic external action",
       "dependsOn": [
         "review"
       ],

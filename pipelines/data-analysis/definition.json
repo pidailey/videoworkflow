@@ -1,14 +1,14 @@
 {
   "id": "data-analysis",
   "label": "Data Analysis",
-  "description": "Analyze authorized datasets with reproducible transformations.",
+  "description": "Analyze authorized datasets and business KPIs with reproducible transformations and decision-ready reporting.",
   "objectiveLabel": "Analysis question",
   "stages": [
     {
       "id": "inventory",
       "label": "Inventory data",
       "role": "Data Steward",
-      "deliverable": "Document authorized dataset schema, quality and privacy restrictions",
+      "deliverable": "Document authorized dataset schema, quality, privacy restrictions, KPI definitions, units and accountable owners",
       "dependsOn": [],
       "approvalRequired": false
     },
@@ -16,7 +16,7 @@
       "id": "prepare",
       "label": "Prepare data",
       "role": "Data Engineer",
-      "deliverable": "Produce transformations and integrity checks",
+      "deliverable": "Produce reproducible transformations, authorized source joins, time-grain alignment and integrity checks",
       "dependsOn": [
         "inventory"
       ],
@@ -26,7 +26,7 @@
       "id": "analyze",
       "label": "Analyze dataset",
       "role": "Data Analyst",
-      "deliverable": "Provide reproducible calculations and uncertainty",
+      "deliverable": "Provide reproducible calculations, KPI models, quality checks and uncertainty; prepare dashboard and filter specification",
       "dependsOn": [
         "prepare"
       ],
@@ -36,7 +36,7 @@
       "id": "verify",
       "label": "Validate results",
       "role": "Statistical Reviewer",
-      "deliverable": "Review methodology, outliers and leakage",
+      "deliverable": "Review methodology, outliers and leakage; reconcile KPI values and dashboard figures against authorized source data",
       "dependsOn": [
         "analyze"
       ],
@@ -46,7 +46,7 @@
       "id": "report",
       "label": "Report insights",
       "role": "Technical Writer",
-      "deliverable": "Deliver findings with reproducible scripts and charts",
+      "deliverable": "Deliver findings with reproducible scripts, charts, decision-ready dashboard or report, and documented gaps",
       "dependsOn": [
         "verify"
       ],

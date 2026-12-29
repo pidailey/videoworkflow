@@ -1,12 +1,13 @@
 """SDK parity and offline resolver checks against exact authenticated contracts."""
 import hashlib
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 from pidailey_workflow import WorkflowClient, AccessDeniedError, ProtocolError
 from pidailey_workflow import cli, pipeline_cli
 from pidailey_workflow.pipeline_resolver import ALIASES, resolve_pipeline
-from pidailey_workflow.pipeline_tools import IDS, VIEWS
+from pidailey_workflow.pipeline_tools import IDS, VIEWS, _definition
 from test_client import MockOpener, Response, DEFAULT_ORIGIN
 from test_pipelines_sdk import HEAD,FULL,READ_ONLY,state
 
@@ -15,7 +16,7 @@ class Parity(unittest.TestCase):
         o=MockOpener(*responses)
         return WorkflowClient(_opener=o,timeout=10),o
 
-    def test_resolver_all_21_and_no_auth(self):
+    def test_resolver_all_16_and_no_auth(self):
         self.assertEqual(set(ALIASES),set(IDS)|{"video"})
         for domain,names in ALIASES.items():
             for request in ("start "+domain+" workflow",*names):
@@ -26,10 +27,25 @@ class Parity(unittest.TestCase):
         self.assertEqual(resolve_pipeline("Start educational workflow")["pipeline"],"education")
         self.assertEqual(resolve_pipeline("start music workflow")["pipeline"],"audio")
         self.assertEqual(resolve_pipeline("start video workflow")["route"],"native-video")
+        self.assertEqual(resolve_pipeline("start Shopify workflow")["pipeline"],"e-commerce")
+        for retired in ("knowledge", "business intelligence", "social media", "seo", "translation", "productivity"):
+            with self.assertRaisesRegex(ValueError, "Unknown or ambiguous workflow"):
+                resolve_pipeline("start "+retired+" workflow")
         for bad in ("start all workflows", "video or audio", "start games; delete everything",""):
             with self.assertRaises(ValueError):resolve_pipeline(bad)
         with patch.object(cli,"WorkflowClient",side_effect=AssertionError("No auth")):
             self.assertEqual(cli.main(["pipeline-resolve","start educational workflow"]),0)
+
+    def test_exact_repository_catalog_accepted_by_sdk(self):
+        catalog_path=Path(__file__).resolve().parents[2]/"pipelines"/"catalog.json"
+        if not catalog_path.is_file():
+            self.skipTest("Standalone SDK checkout has no repository catalog")
+        c=json.loads(catalog_path.read_text(encoding="utf-8"))
+        self.assertEqual({d["id"] for d in c["pipelines"]}, IDS)
+        self.assertEqual(len(c["pipelines"]),15)
+        for item in c["pipelines"]:
+            with self.subTest(pipeline=item["id"]):
+                self.assertEqual(_definition(item,item["id"]),item)
 
     def test_release_verified_and_required_confirmation(self):
         s=state(5,agent="ChatGPT")

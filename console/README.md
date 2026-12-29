@@ -376,7 +376,7 @@ Interactions endpoint, the exact public application ID and Ed25519 public key,
 the updated published privacy notice, and explicit server configuration of
 `DISCORD_NOTIFICATION_POLICY_READY=true` and `DISCORD_INTERACTIONS_READY=true`.
 The private bot Worker retains its secret and receives only bounded generic
-notification categories across all 21 workflows, plus a bounded event-time run summary only after a Full administrator opts in for that bound channel. Run notices never include reports, topics, credentials, emails or arbitrary text. Authentication success is independently opt-in; only separately enabled details may include verified sign-in email and coarse location.
+notification categories across all 16 active workflows, plus a bounded event-time run summary only after a Full administrator opts in for that bound channel. Run notices never include reports, topics, credentials, emails or arbitrary text. Authentication success is independently opt-in; only separately enabled details may include verified sign-in email and coarse location.
 
 The fixed public policy is served at
 https://console.pidailey.workers.dev/discord-privacy.html (GET/HEAD only; no

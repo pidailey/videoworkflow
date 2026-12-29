@@ -190,14 +190,15 @@ function checkedBody(b){
 export async function runLifecycle(env,method,body,auth,fetcher=fetch){
  try{
   if(!['GET','POST'].includes(method)||typeof auth?.actor!=='function'||!env.WORKFLOW_DB||!env.DB)fail(403);
-  const actor=await principal(env,auth,method==='POST'),{oid:h,name}=await head(env,fetcher);
+  const actor=await principal(env,auth,method==='POST');
+  if(method==='POST'&&!actor.owner)fail(403);
+  const b=method==='POST'?checkedBody(body):null,{oid:h,name}=await head(env,fetcher);
   if(method==='GET'){
    const rows=await listing(env,fetcher,h,actor),repairs=await repairable(env,actor,rows),fresh=await principal(env,auth,false);
    if(fresh.access!==actor.access||actor.owner&&!sameOwner(actor.owner,fresh.owner)||(await head(env,fetcher)).oid!==h)fail(409);
    return response({available:actor.access==='full'&&!!actor.owner,source_head:h,runs:rows,repairs})
   }
-  if(!actor.owner)fail(403);
-  const b=checkedBody(body),p=b.pipeline,r=b.run,base=prefix(p,r);
+  const p=b.pipeline,r=b.run,base=prefix(p,r);
   if(h!==b.expected_head)fail(409);
   const d=await details(env,fetcher,h,p,r);
   // Repair a deleted folder only from an immutable verified tombstone and

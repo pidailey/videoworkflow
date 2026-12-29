@@ -1,6 +1,6 @@
 # Unified pipelines
 
-Video retains its native controller and existing run/artifact paths. The other 20 domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has seven domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
+Video retains its native controller and existing run/artifact paths. The other 15 active domains share a versioned [catalog](../pipelines/catalog.json) and a small dependency-gated controller. Each framework has seven domain-specific views; account/resource/user controls remain global. Dashboard metrics and readiness come from recorded state, never presumed provider execution.
 
 ## Domains
 
@@ -8,28 +8,27 @@ Video retains its native controller and existing run/artifact paths. The other 2
 |---|---|
 | builder | Design, validate and review workflow definitions |
 | software | Requirements, implementation, testing and deployment review |
-| research | Research questions, evidence and synthesis |
-| projects | Scope, schedule, risks and status |
+| research | Research questions, evidence, knowledge inventory and synthesis |
+| projects | Scope, schedule, prioritization, risks and status |
 | orchestration | Task decomposition, assignments and integration |
-| data-analysis | Data provenance, analysis and verification |
+| data-analysis | Data provenance, analysis, business metrics and verification |
 | security | Authorized defensive review and remediation |
-| knowledge | Inventory, classification and retrieval |
 | design | Brief, alternatives, prototype and evaluation |
-| business-intelligence | Metric definition, data-quality checks and reports |
-| marketing | Audience, strategy, campaign assets and review |
-| documents | Brief, draft, factual review and delivery |
+| marketing | Audience, campaign assets, social media, search intent and review |
+| documents | Brief, draft, translation/localization, factual review and delivery |
 | game-development | Design, implementation, performance and QA |
 | support | Triage, proposed solution and reviewed response |
-| social-media | Calendar, drafts and publication review |
 | audio | Brief, original or authorized audio and QA |
 | education | Learning objectives, lesson, practice and assessment |
-| seo | Search intent, audit, recommendations and validation |
-| localization | Translation, terminology, adaptation and review |
-| productivity | Planning, prioritization, execution checks and review |
+| e-commerce | Shopify store/catalog work, reviewed proposals and QA |
+
+Retired IDs are not active routes or aliases: knowledge → research; business-intelligence → data-analysis; social-media and seo → marketing; localization → documents; productivity → projects. For new work choose the appropriate active ID explicitly. Historical Git evidence and opaque database records remain unchanged; no retired API access is implied.
+
+E-commerce is separate from the 15 Workflow frameworks, with Shopify as its internal feature: Commerce scope → Shopify store review → Draft improvements → Quality and risk review → Owner approval. Supply store/objective and data/privacy/operating constraints; a public-safe Shopify store reference is optional. Use verified authorized exports/evidence only. Provider integration and live commerce mutation are not connected or implied. Confirm actual store/account scope and obtain separate explicit approval for publishing, inventory/price changes, customer communications, purchases or refunds.
 
 ## Framework navigation
 
-Both Console and Workflow use the same seven-view structure for all 21 frameworks. On a fresh approved workspace entry without a selected framework, choose a workflow using the header selector or the getting-started list. Only that framework's links appear (Portal Video starts at Runs; other frameworks at Dashboard). Portal Video retains Runs and Assignments plus five supplementary views. A selected framework without a run still exposes its views with honest empty states. Generic views use the native Video dashboard visual conventions, with responsive run summaries, stage/assignment rows, detailed records, compact controls and directional navigation transitions. The separate Live and Agents tabs were removed because actual run activity, assigned agents and gated controls are available in the selected-run summary or Assignments. The existing scoped backend and CLI views, including Agents, remain compatible.
+Both Console and Workflow use the same seven-view structure for all 16 active frameworks. On a fresh approved workspace entry without a selected framework, choose a workflow using the header selector or the getting-started list. Only that framework's links appear (Portal Video starts at Runs; other frameworks at Dashboard). Portal Video retains Runs and Assignments plus five supplementary views. A selected framework without a run still exposes its views with honest empty states. Generic views use the native Video dashboard visual conventions, with responsive run summaries, stage/assignment rows, detailed records, compact controls and directional navigation transitions. The separate Live and Agents tabs were removed because actual run activity, assigned agents and gated controls are available in the selected-run summary or Assignments. The existing scoped backend and CLI views, including Agents, remain compatible.
 
 | Video equivalent | Other framework function |
 |---|---|
@@ -78,7 +77,7 @@ For a custom definition, use `python scripts/pipelines.py validate-definition --
 
 ## SDK
 
-Use `pidailey help` to list frameworks and `pidailey <framework> help` (or the framework name alone) for its scoped commands; see [SDK module help](../sdk/README.md#module-help). Use the matching SDK after authenticated sign-in, or the source controller above for isolated connector work. The GitHub run remains authoritative.
+Use `pidailey module` to list Workflow and E-commerce. `pidailey module workflow` lists the 15 Workflow frameworks; append the framework ID for scoped help. `pidailey module e-commerce` lists Shopify; append `shopify` for reviewed run commands. Existing direct active framework commands remain supported; retired names do not silently remap; see [SDK module help](../sdk/README.md#module-help). Use the matching SDK after authenticated sign-in, or the source controller above for isolated connector work. The GitHub run remains authoritative.
 
 ## Website API
 
@@ -91,7 +90,7 @@ For a selected run, GET `/api/pipelines/<pipeline>/<run>/<view>` supports `agent
 
 ## Owner run lifecycle
 
-Across all 21 frameworks, the authenticated human website/SDK lifecycle is the only supported Create/Delete route. GET `/api/run-lifecycle` returns availability, reviewed source head, actual runs, revisions, verified creator ID/label where available, and `can_delete`. The human confirms the exact action against that reviewed head/revision: `Create <pipeline>/<run>` or `Delete <pipeline>/<run>`; creation proves absence (revision zero), deletion reviews the existing revision. POST uses `action`, `pipeline`, `run`, `quote`, `confirmed:true`, `public_safe:true`, `expected_head` and `expected_revision`; create also supplies the actual objective/inputs or native format/brief. A Full principal must have a currently registered linked Drive identity in the selected dedicated Auth Config and a verified session; setup-pending, master-only or agent credentials do not authorize lifecycle actions. New verified dedicated connections default Full only after their private key and inbox-code verification; owner restrictions and revocation remain effective, and only the sole verified owner manages account access. Delete requires the exact creator's stable verified ID and matching canonical creation receipt; never infer ownership from email, display name, Git author or agent. Unverified ownership fails closed. Locally isolated test fixtures are not production authority.
+Across all 16 active frameworks, the authenticated human website/SDK lifecycle is the only supported Create/Delete route. GET `/api/run-lifecycle` returns availability, reviewed source head, actual runs, revisions, verified creator ID/label where available, and `can_delete`. The human confirms the exact action against that reviewed head/revision: `Create <pipeline>/<run>` or `Delete <pipeline>/<run>`; creation proves absence (revision zero), deletion reviews the existing revision. POST uses `action`, `pipeline`, `run`, `quote`, `confirmed:true`, `public_safe:true`, `expected_head` and `expected_revision`; create also supplies the actual objective/inputs or native format/brief. A Full principal must have a currently registered linked Drive identity in the selected dedicated Auth Config and a verified session; setup-pending, master-only or agent credentials do not authorize lifecycle actions. New verified dedicated connections default Full only after their private key and inbox-code verification; owner restrictions and revocation remain effective, and only the sole verified owner manages account access. Delete requires the exact creator's stable verified ID and matching canonical creation receipt; never infer ownership from email, display name, Git author or agent. Unverified ownership fails closed. Locally isolated test fixtures are not production authority.
 
 Canonical source and the private immutable ownership receipt bind the exact creation instance and genesis lineage; a separate immutable deletion receipt retains the exact creator, instance, revision and commit. The same verified creator may explicitly request `Repair Drive <pipeline>/<run>` at the reviewed head/revision. An absent-run repair also requires the previously verified creation instance and revision zero; no repair may guess the owner or remove a different instance. A pending reservation may mean the commit succeeded but its response was lost: never age-delete unresolved ownership receipts; require exact current-head/instance reconciliation. Verified ownership and deletion evidence remain durable. Run artifacts belong to the creator's linked Drive account; authorized individual artifacts may be shared anyone-with-link viewer. Never publish account details or share the Drive root/authentication file.
 
@@ -99,7 +98,7 @@ Canonical source and the private immutable ownership receipt bind the exact crea
 
 Do not interpret a run, assignment, approval or report as blanket authorization for external spending, sending, posting, deployments, provider operation or accessing private records. Every consequential action remains separately authorized. Defensive security reviews require explicit scope; do not operate on third-party targets without permission. Audio/media must be original, public domain or supplied/authorized for the intended use. Provider connections are not simulated.
 
-Before release: verify catalog schema and dependency DAGs, all 20 generic domain human lifecycle and existing assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 21 × 7 Console/Portal run-view routes (both empty and populated states), heading/label parity, Portal initial empty selection, switching, refresh/reload, desktop/mobile navigation, global role-filtered controls, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
+Before release: verify catalog schema and dependency DAGs, all 15 generic domain human lifecycle and existing assignment/claim/approval/completion paths, conflict and no-op behavior, cross-domain isolation, role/access boundaries, current Video regression suite, all 16 × 7 Console/Portal run-view routes (both empty and populated states), heading/label parity, Portal initial empty selection, switching, refresh/reload, desktop/mobile navigation, global role-filtered controls, source/package parity and linked documentation. Live provider execution requires real credentials/entitlements and an authorized task; synthetic test coverage is not proof of these capabilities.
 
 ### CI and isolation
 

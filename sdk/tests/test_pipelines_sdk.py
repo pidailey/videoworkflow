@@ -60,7 +60,7 @@ class PipelineSDKTests(unittest.TestCase):
                         Response({"catalog":{"schemaVersion":1,"pipelines":definitions},"runs":[{"pipeline":"research","run":"example","secret":"never"}],"source_head":HEAD}),
                         Response(READ_ONLY),Response({"state":state(),"source_head":HEAD}))
         rows=c.pipelines()
-        self.assertEqual(len(rows["catalog"]["pipelines"]),20)
+        self.assertEqual(len(rows["catalog"]["pipelines"]),15)
         self.assertEqual(rows["runs"],[{"pipeline":"research","run":"example"}])
         self.assertNotIn("quote",c.pipeline_run("research","example")["state"]["events"][0])
         self.assertEqual([r.full_url for r,_ in o.calls][-1],DEFAULT_ORIGIN+"/api/pipelines/research/example")

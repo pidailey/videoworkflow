@@ -81,6 +81,33 @@ class ValidatePipelineRunsTests(unittest.TestCase):
         self.assertEqual(len(catalog_reads), 1)
         self.assertEqual(validate(self.root, head, all_runs=True), 12)
 
+    def test_retired_catalog_does_not_remap_historic_state_or_allow_new_mutation(self):
+        old = dict(D, id="knowledge", label="Historical knowledge")
+        self.write("pipelines/catalog.json", json.dumps({"pipelines": [D, old]}))
+        self.commit()
+        self.run = "pipeline-runs/knowledge/run-a/"
+        self.state = initialize(old, "run-a", "Objective", {}, "Owner authorized")
+        self.save()
+        self.write("pipelines/catalog.json", json.dumps({"pipelines": [D]}))
+        retired = self.commit()
+        self.assertEqual(validate(self.root, retired, all_runs=True), 1)
+        self.mutate("assign", changes=[{"step":"research","agent":"ChatGPT"}])
+        changed = self.save()
+        with self.assertRaisesRegex(PipelineError, "Unknown or retired pipeline"):
+            validate(self.root, changed, retired)
+        self.git("reset", "--hard", retired)
+        new = initialize(old, "new-run", "Objective", {}, "Owner authorized")
+        self.write("pipeline-runs/knowledge/new-run/state.json", json.dumps(new))
+        created = self.commit()
+        with self.assertRaisesRegex(PipelineError, "Unknown or retired pipeline"):
+            validate(self.root, created, retired)
+
+        self.git("reset", "--hard", retired)
+        (self.root / (self.run + "state.json")).unlink()
+        removed = self.commit()
+        with self.assertRaisesRegex(PipelineError, "Unknown or retired pipeline"):
+            validate(self.root, removed, retired)
+
     def test_release_replay_and_scope_rejection(self):
         h = self.save()
         for action, fields in [

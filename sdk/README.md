@@ -33,12 +33,12 @@ Use `pidailey-workflow` where executable entry points are supported, or
 `python -m pidailey_workflow` (including on iPhone terminals).
 
 For an exact reviewed source checkout, use
-`python -m pip install ./sdk`. Source version 1.5.3 supports all 21 framework modules. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
+`python -m pip install ./sdk`. Source version 1.5.4 supports 15 Workflow frameworks and the E-commerce module. Use the public installation command after the matching release is verified; the live-manual assignment method remains explicit and revision-bound.
 
 ## A friendlier terminal
 
-Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Open the workspace and select one of the 21 workflows. Each workflow has a Runs menu,
-agent assignments, and its own command help. Verified Full-access creators can create reviewed runs in all 21 workflows and delete only their own runs after an exact source/revision review. Run lists show the creator label, or Unknown for historical runs without verified ownership. A private Video assignment draft is never a canonical run. Existing assignment and operational commands retain their
+Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Open the workspace and select Workflow or E-commerce, then a framework or feature. Each workflow has a Runs menu,
+agent assignments, and its own command help. Verified Full-access creators can create reviewed runs in all 16 current workflows and delete only their own runs after an exact source/revision review. Run lists show the creator label, or Unknown for historical runs without verified ownership. A private Video assignment draft is never a canonical run. Existing assignment and operational commands retain their
 revision and approval gates. Interactive cards show real progress and agents;
 animations indicate actual waiting, never fake processing. Redirected output
 retains the original JSON/CLI compatibility and emits no terminal escapes.
@@ -48,41 +48,50 @@ No graphical desktop or expensive terminal framework is required.
 
 ## Module help
 
-`pidailey help` lists the 21 framework IDs and shared account commands. Enter a framework alone or append `help` to inspect its commands without signing in:
+`pidailey module` or `pidailey module list` lists only Workflow and E-commerce.
+Inspect their scoped features and commands without signing in:
 
 ```sh
-pidailey video
-pidailey education help
-pidailey audio help
+pidailey module workflow
+pidailey module workflow video
+pidailey module workflow education help
+pidailey module e-commerce
+pidailey module e-commerce shopify help
 pidailey account help
 ```
 
-Protected operations require authenticated current account access. Help is local and does not start a run or dispatch an agent. Flat commands remain compatible with existing scripts.
+Shopify is the E-commerce planning workflow (canonical ID `e-commerce`). It does
+not authorize direct storefront, order or payment operations. Help, login,
+readiness, logout, account, resources and version remain global. Existing
+direct retained framework commands stay compatible. Retired domains do not
+resolve or reroute historical run IDs: choose Research for knowledge tasks,
+Data Analysis for BI, Marketing for social/SEO, Documents for localization,
+or Projects for productivity explicitly when starting a new run.
 
 ## Generic pipeline domains
 
-The universal client in this checkout supports the 20 non-video domains alongside the existing Video commands. Use the matching published SDK release when it is verified, or install the reviewed source with `python -m pip install ./sdk`. Installation does not grant access or permit automatic agent dispatch. See [generic agent work](../docs/pipelines.md#agent-work).
+The universal client in this checkout supports the 15 non-video domains (14 Workflow frameworks and Shopify under E-commerce), alongside native Video. Use the matching published SDK release when it is verified, or install the reviewed source with `python -m pip install ./sdk`. Installation does not grant access or permit automatic agent dispatch. See [generic agent work](../docs/pipelines.md#agent-work).
 
 ```text
-pidailey education list-runs
-pidailey education definition
-pidailey education run RUN
-pidailey education view RUN VIEW
-pidailey education report RUN STEP
-pidailey education release RUN REVISION STEP AGENT
-pidailey education create RUN OBJECTIVE INPUTS_JSON --public-safe
-pidailey education delete RUN
-pidailey video create RUN short TOPIC BRIEF --public-safe
-pidailey video delete RUN
-pidailey video repair-list
-pidailey video repair-drive RUN [--creation-instance ID]
-pidailey education assign RUN REVISION CHANGES_JSON
-pidailey education claim RUN REVISION STEP AGENT
-pidailey education complete RUN REVISION STEP AGENT REPORT --public-safe
-pidailey education approve RUN REVISION STEP QUOTE --public-safe
+pidailey module workflow education list-runs
+pidailey module workflow education definition
+pidailey module workflow education run RUN
+pidailey module workflow education view RUN VIEW
+pidailey module workflow education report RUN STEP
+pidailey module workflow education release RUN REVISION STEP AGENT
+pidailey module workflow education create RUN OBJECTIVE INPUTS_JSON --public-safe
+pidailey module workflow education delete RUN
+pidailey module workflow video create RUN short TOPIC BRIEF --public-safe
+pidailey module workflow video delete RUN
+pidailey module workflow video repair-list
+pidailey module workflow video repair-drive RUN [--creation-instance ID]
+pidailey module workflow education assign RUN REVISION CHANGES_JSON
+pidailey module workflow education claim RUN REVISION STEP AGENT
+pidailey module workflow education complete RUN REVISION STEP AGENT REPORT --public-safe
+pidailey module workflow education approve RUN REVISION STEP QUOTE --public-safe
 ```
 
-Replace `education` with the selected framework ID. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit confirmation. Create/deletion additionally require a verified linked Drive creator identity, current source head, reviewed revision and exact displayed phrase. Create/approve/complete require a public-safe acknowledgment. A committed change with pending Drive work must not be retried as a new Git change. Use the scoped repair-drive command with exact fresh review; if the run has already been deleted, provide the instance ID returned by deletion or listed by repair-list. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False), run_lifecycle(), delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
+Replace `education` with the selected Workflow framework ID, or use `pidailey module e-commerce shopify` for E-commerce. Only Builder accepts `--definition-json JSON` on create. SDK validation follows the server's dependency graph, UTF-8 byte bounds and inert public HTTP(S) URL rules; see [custom definitions](../docs/pipelines.md#builder-custom-definitions). Run protected commands using exact IDs and revisions. Read `view RUN VIEW` or the direct `VIEW RUN` alias for agents, recovery, quality, handoffs, review, analytics or reports. Report reads verify canonical SHA-256. Release is an explicit manual recovery action for an existing claim; it retains the selected agent and clears stale approval. The compatibility command `pipeline-resolve REQUEST` accepts exact case-insensitive domain names and documented synonyms, optionally with start/open/select/create and “workflow” or “pipeline”. It rejects ambiguity; “start educational workflow” resolves Education, “start music workflow” resolves Audio, and Video resolves its native route. Resolution returns creation_authorized:false and execution_authorized:false, never starts a run, calls authentication or dispatches an agent. Writes require Full access and explicit confirmation. Create/deletion additionally require a verified linked Drive creator identity, current source head, reviewed revision and exact displayed phrase. Create/approve/complete require a public-safe acknowledgment. A committed change with pending Drive work must not be retried as a new Git change. Use the scoped repair-drive command with exact fresh review; if the run has already been deleted, provide the instance ID returned by deletion or listed by repair-list. The Git repository is public: never send private records, credentials, PII, unpublished assets or raw private metrics. Use opaque safe references for authorized private evidence. Quotes must be the owner’s actual authorization. Client methods: `pipelines()`, `pipeline_run(pipeline,run)`, `create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False), run_lifecycle(), delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`, `assign_pipeline_agents(...,expected_revision=...,confirmed=False)`, `claim_pipeline_step`, `complete_pipeline_step`, and `approve_pipeline_step`. Create, approve and complete methods require `public_safe=True` and the same content restriction. Never set confirmation true without the actual reviewed authorization.
 
 ## Video and account commands
 

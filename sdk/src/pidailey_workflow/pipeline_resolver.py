@@ -9,19 +9,14 @@ ALIASES = {
     "orchestration": ("orchestration", "agent orchestration"),
     "data-analysis": ("data analysis", "data analytics"),
     "security": ("security", "defensive security", "defensive security audit", "security audit"),
-    "knowledge": ("knowledge", "knowledge management"),
     "design": ("design", "ui ux", "ui ux design", "ui design", "ux design"),
-    "business-intelligence": ("business intelligence", "bi"),
     "marketing": ("marketing", "marketing campaigns", "marketing campaign"),
     "documents": ("documents", "document", "document generation"),
     "game-development": ("game development", "game", "gaming"),
     "support": ("support", "customer support"),
-    "social-media": ("social media",),
     "audio": ("audio", "audio production", "music", "music production"),
     "education": ("education", "educational", "learning", "education pipeline"),
-    "seo": ("seo", "seo optimization"),
-    "localization": ("localization", "translation", "translation and localization"),
-    "productivity": ("productivity", "personal productivity"),
+    "e-commerce": ("e-commerce", "ecommerce", "e commerce", "shopify"),
 }
 
 def _normalize(value):
@@ -44,6 +39,6 @@ def resolve_pipeline(request):
     # First preserve aliases such as "workflow builder", then strip one suffix.
     pipeline=_LOOKUP.get(text) or _LOOKUP.get(re.sub(r" (?:workflow|pipeline)$","",text))
     if not pipeline:
-        raise ValueError("Unknown or ambiguous workflow; choose one of the 21 explicit names.")
+        raise ValueError("Unknown or ambiguous workflow; use pidailey module list.")
     return {"pipeline":pipeline,"route":"native-video" if pipeline=="video" else "universal",
             "creation_authorized":False,"execution_authorized":False}

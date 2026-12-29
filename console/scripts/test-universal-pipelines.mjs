@@ -6,6 +6,17 @@ import {keyPortalSchema,driveFixture,portalSessionFixture} from './key-auth-fixt
 const safe=['create','complete','approve'],rev=s=>s?.revision??0;
 const payload=(s,action,fields)=>({action,confirmed:true,expected_revision:rev(s),...(safe.includes(action)?{public_safe:true}:{}),...fields});
 const create=(p='research')=>payload(null,'create',{objective:'Public demo',inputs:Object.fromEntries(catalog.pipelines.find(x=>x.id===p).inputFields.filter(f=>f.required).map(f=>[f.id,f.type==='url'?'https://example.com':'Public input'])),quote:'Owner confirmed'});
+// Retired IDs cannot create, assign, or redirect even if historical state survives.
+const retired=['knowledge','business-intelligence','social-media','seo','localization','productivity'];
+assert.equal(catalog.pipelines.length,15);assert(catalog.pipelines.some(d=>d.id==='e-commerce'));
+for(const id of retired){
+ assert(!catalog.pipelines.some(d=>d.id===id));
+ await assert.rejects(()=>pipelineTransition(null,id,'retired',create()),e=>e.status===404);
+ await assert.rejects(()=>pipelineTransition({pipeline:id,run:'retired',revision:1},id,'retired',payload({revision:1},'assign',{changes:[{step:'demo',agent:'Muse'}]})),e=>e.status===404);
+ for(const [method,body,status] of [['GET',null,404],['POST',payload({revision:1},'assign',{changes:[{step:'demo',agent:'Muse'}]}),404],['POST',create(),403]]){
+  const q=await universalPipelines({},'/api/pipelines/'+id+'/retired',method,body,{recheck:async()=>true},async()=>{assert.fail('Retired request must not contact provider')});assert.equal(q.status,status);
+ }
+}
 // Opaque incarnation is trusted server metadata, not a browser field.
 const creationMarker='0123456789abcdef'.repeat(2),otherMarker='fedcba9876543210'.repeat(2);
 assert(!Object.hasOwn((await pipelineTransition(null,'research','legacy-incarnation',create())).state,'creation_instance'));
@@ -178,7 +189,7 @@ assert.equal((await call('/api/pipelines/research/creator-spoof','POST',{...crea
 assert.equal(ledgerRaw.prepare('SELECT COUNT(*) n FROM run_ownership').get().n,0);
 assert.equal(ledgerRaw.prepare('SELECT COUNT(*) n FROM portal_run_creators').get().n,0);
 console.log('Generic lifecycle blocked; historical reads/writes and unknown mutation/readback outcomes: pass');
-console.log('20 catalog pipelines, custom builder, ACL, single CAS, no-op/conflict, report hash and isolation: pass');
+console.log('15 catalog pipelines, custom builder, ACL, single CAS, no-op/conflict, report hash and isolation: pass');
 // Real named RPC and Portal HTTP auth gate (no live network).
 const {DatabaseSync}=await import('node:sqlite');
 const {WorkflowSharedRuns}=await import('../worker/workflow-portal.js');

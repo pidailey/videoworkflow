@@ -18,12 +18,13 @@ class GuidedMenuTests(unittest.TestCase):
 
     def test_workspace_enters_selector_then_scoped_dashboard(self):
         nav = guided_cli.WorkspaceNavigation()
-        with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", return_value="2"):
+        with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", side_effect=["1","2"]):
             self.assertTrue(nav.select())
         self.assertEqual(nav.module, "builder")
-        self.assertEqual(menu.call_args_list[0].args[0], "Explore workflows")
-        self.assertEqual(menu.call_args_list[1].args[0], "Universal Workflow Builder")
-        items = menu.call_args_list[1].args[1]
+        self.assertEqual(menu.call_args_list[0].args[0], "Explore modules")
+        self.assertEqual(menu.call_args_list[1].args[0], "Workflow")
+        self.assertEqual(menu.call_args_list[2].args[0], "Universal Workflow Builder")
+        items = menu.call_args_list[2].args[1]
         self.assertEqual([x[1] for x in items[:2]], ["Runs", "Create run"])
 
     def test_video_runs_picker_and_open_use_exact_id(self):
@@ -95,12 +96,20 @@ class GuidedMenuTests(unittest.TestCase):
     def test_switch_workflow_and_existing_unscoped_commands(self):
         nav=guided_cli.WorkspaceNavigation()
         nav.module="video"
-        with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",return_value="2"):
+        with patch.object(guided_cli.terminal_ui,"menu"), patch("builtins.input",side_effect=["1","2"]):
             self.assertEqual(nav.choose("4",Mock(),Mock()),[])
             self.assertEqual(nav.module,"builder")
         self.assertEqual(nav.choose("7",Mock(),Mock()),["logout"])
         self.assertEqual(nav.choose("0",Mock(),Mock()),["exit"])
         self.assertIsNone(nav.choose("pipeline-assign x",Mock(),Mock()))
+
+    def test_ecommerce_category_and_shopify_scoped_navigation(self):
+        nav=guided_cli.WorkspaceNavigation()
+        with patch.object(guided_cli.terminal_ui,"menu") as menu, patch("builtins.input",side_effect=["2","1"]):
+            self.assertTrue(nav.select())
+        self.assertEqual(nav.module,"e-commerce")
+        self.assertEqual([x.args[0] for x in menu.call_args_list],["Explore modules","E-commerce","Shopify"])
+        self.assertEqual(nav.choose("6",Mock(),Mock()),["module","e-commerce","shopify","help"])
 
     def test_menu_no_tty_preserves_script_mode(self):
         with patch.object(guided_cli.sys.stdin,"isatty",return_value=False),patch.object(guided_cli.terminal_ui,"is_interactive",return_value=True):

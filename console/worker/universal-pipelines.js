@@ -156,6 +156,8 @@ async function list(env,fetcher){
 }
 function to64(s){const bytes=enc.encode(s);let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(raw)}
 export async function pipelineTransition(state,pipeline,run,b,creationInstance=null){
+ if(!definitions.has(pipeline)||!runs(run))fail(404);
+ if(state&&(state.pipeline!==pipeline||state.run!==run))fail(409);
  if(!obj(b)||b.confirmed!==true||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<0)fail(400);
  const action=b.action,base=['action','confirmed','expected_revision'];
  // Fifth argument is trusted server creation metadata, never a request field.
