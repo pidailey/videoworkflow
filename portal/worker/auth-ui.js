@@ -1,6 +1,6 @@
 // The browser sends an email and six-digit code. Only the server verifies
 // the existing enrolled identity, delivers the code and issues sessions.
-export const authMarkup=`<main class="auth-shell" id="auth">
+export const authMarkup=`<main class="auth-shell" id="auth" hidden>
  <section class="auth-box" id="auth-card" aria-labelledby="form-title" data-step="1">
    <div class="auth-heading" id="auth-heading">
      <h1 id="form-title">Enter your email.</h1>

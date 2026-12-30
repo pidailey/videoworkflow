@@ -63,7 +63,7 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  await page.goto('http://localhost:9876/');
  await page.locator('#workspace').waitFor({state:'visible'});
  const glyph=await page.locator('.workflow-start-icon').evaluate(el=>({width:el.offsetWidth,height:el.offsetHeight,svg:el.firstElementChild.getBoundingClientRect().width}));
- assert.equal(glyph.width,34,'landing icon slot width unchanged');assert.equal(glyph.height,34,'landing icon slot height unchanged');assert(glyph.svg<34&&glyph.svg>28,'landing glyph slightly smaller');
+ assert.equal(glyph.width,34,'landing icon slot width unchanged');assert.equal(glyph.height,34,'landing icon slot height unchanged');const scale=width>760?.9:1;assert.equal(await page.locator('body').evaluate(el=>Number(getComputedStyle(el).zoom)),scale);assert(glyph.svg/scale<34&&glyph.svg/scale>28,'landing glyph slightly smaller');
  assert.equal(await page.locator('.intro').isVisible(),false,'intro cannot obscure authorized page');
  async function chooseFramework(id){await page.evaluate(id=>{document.getElementById('workflow-select-toggle').click();document.querySelector('#workflow-select-options [data-workflow="'+id+'"]').click()},id);await page.locator('#workflow-select-panel').waitFor({state:'hidden'});}
  async function chooseTab(tab,id){
@@ -88,12 +88,12 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  await chooseFramework('video');await page.locator('.card-runs').waitFor();await bounds('Video native Runs');
  const search=page.locator('.filter-bar .search input[aria-label="Search runs"]');
  await search.waitFor();
- const searchGap=await search.evaluate(el=>{const field=el.getBoundingClientRect(),icon=el.parentElement.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(el);return field.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft)-icon.right});
- assert(searchGap>=5,'search icon has a separate text inset: '+searchGap);
+ const searchGap=await search.evaluate(el=>{const field=el.getBoundingClientRect(),icon=el.parentElement.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(el);return field.left+(parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft))*Number(getComputedStyle(document.body).zoom)-icon.right});
+ assert(searchGap>=5*scale,'search icon has a separate text inset: '+searchGap);
  await search.fill('fixture-video');assert.equal(await search.inputValue(),'fixture-video');await search.fill('');
  await chooseTab('assignments','video');
  const labels=await page.locator('select[aria-label="Assignment run"] option').evaluateAll(els=>els.filter(e=>e.value.startsWith('draft-')).map(e=>e.textContent));
- assert.deepEqual(labels,['Short (Topic)','Short (Reference)','Long (Topic)','Long (Reference)','Clip']);
+ assert.deepEqual(labels,[],'only real runs can appear in the assignment picker');
  // Animation only on user navigation; reduced motion remains animation free.
  assert.equal(await page.locator('#workspace-content').evaluate(el=>el.getAnimations().length),0);
  await page.emulateMedia({reducedMotion:'no-preference'});

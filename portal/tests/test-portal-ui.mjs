@@ -22,6 +22,7 @@ const [lr,login]=await text('/login',/text\/html/);
 const [,home]=await text('/',/text\/html/);
 assert.equal(home,login,'one authentication page, no signup mode');
 assert.equal((await worker('/signup')).status,404);
+assert.match(login,/<main class="auth-shell" id="auth" hidden>/);assert.match(login,/<section id="session-check"/);
 assert.match(login,/<h1[^>]*id="form-title"[^>]*>Enter your email\.<\/h1>/);
 assert.match(login,/<title>Authenticate · Pidailey Workflow<\/title>/);
 assert.doesNotMatch(login,/Subhajit Workflow|id="(?:email|password|password-toggle|auth-switches|signup-tab|login-tab|header-switch|console-link|back)"|>Verify<\/button>|href="\/signup"/);
@@ -221,7 +222,7 @@ class Element {
  animate(frames,opts){this.motion={frames,opts};return {cancel(){}}}
  getAnimations(){return []}
 }
-function makeHarness(html,path,ready){
+function makeHarness(html,path,ready,initialWorkspace){
  const nodes=Object.create(null),buttons=[];
  for(const [,tag,raw] of html.matchAll(/<([a-z][\w-]*)\b([^<>]*)>/gi)){
   const attrs={};
@@ -232,7 +233,7 @@ function makeHarness(html,path,ready){
  }
  const nav=['nav-overview','nav-runs','nav-assignments','nav-resources','nav-api-monitor','nav-users','nav-account'].map(id=>nodes[id]);
  const ls={},events={},requests=[],body=new Element('body');
- let apiProviderOpen=true,apiProviderName='github',currentPath=new URL(path,origin),result={status:401,json:{error:'Sign in required'}};
+ let apiProviderOpen=true,apiProviderName='github',currentPath=new URL(path,origin),result=initialWorkspace??{status:401,json:{error:'Sign in required'}};
  const loc={get pathname(){return currentPath.pathname},get search(){return currentPath.search},get href(){return currentPath.href}};
  const updatePath=(p)=>currentPath=new URL(p,currentPath);
  const document={
@@ -278,6 +279,18 @@ function makeHarness(html,path,ready){
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
+{
+ let resolve;const delayed=new Promise(r=>resolve=r),ui=makeHarness(login,'/',{emailCode:true},delayed);
+ assert(ui.nodes.auth.hidden&&ui.nodes.workspace.hidden&&!ui.nodes['session-check'].hidden);
+ await flush();assert(ui.nodes.auth.hidden);assert(!ui.requests.some(([p])=>p==='/api/readiness'));
+ resolve({status:200,json:{status:'approved',access:'full',email:'fixture@example.test',runs:[]}});await flush();await flush();
+ assert(ui.nodes.auth.hidden&&!ui.nodes.workspace.hidden&&ui.nodes['session-check'].hidden);
+ const fail=makeHarness(login,'/',{emailCode:true},{status:503,json:{error:'Unavailable'}});await flush();
+ assert(fail.nodes.auth.hidden&&!fail.nodes['session-check-retry'].hidden);fail.setWorkspace({status:401,json:{error:'Sign in required'}});await fail.open('session-check-retry');await flush();
+ assert(!fail.nodes.auth.hidden&&fail.nodes.workspace.hidden&&fail.nodes['session-check'].hidden);
+}
+console.log('PASS remembered-session first paint: no auth flash, loading until verified, transient failure retries and definitive denial shows sign-in');
+
 {
  const apiNav=makeHarness(login,'/login',{emailCode:true});await flush();
  for(const [status,access,can_admin_users,visible] of [
@@ -707,14 +720,14 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
  const run={name:'verified-live-run',version:7,format:'short',revision:11,steps:[{id:'01-reference',state:'pending',agent:'Unassigned'},{id:'02-voiceover',state:'pending',agent:'Unassigned'}]};
  const snapshot={status:'approved',access:'full',email:'owner@example.test',runs:[run]};
  live.setWorkspace({status:200,json:snapshot});
- const plan=(agent,source=11,head='a',research=null)=>{let p={...planFixture(run.name,null,0,source),source_review:'b'.repeat(64),source_head:head.repeat(40),manual_available:true};p.layers[0].assignments[0].canonical_agent=agent;p.layers[1].assignments[0].canonical_agent=research;return p};
+ const plan=(agent,source=11,head='a',research=null)=>{let p={...planFixture(run.name,null,0,source),source_review:'b'.repeat(64),source_head:head.repeat(40),manual_available:true};p.layers[0].assignments[0].canonical_agent=agent;p.layers[0].assignments[0].eligible_agents=[{agent_id:'ChatGPT',availability:'unknown',capability_status:'unknown',selectable:true},{agent_id:'Claude',availability:'unknown',capability_status:'unknown',selectable:false},{agent_id:'Muse',availability:'unavailable',capability_status:'unknown',selectable:false}];p.layers[1].assignments[0].canonical_agent=research;return p};
  const proof=(changes,source,head)=>({ok:true,publication:'committed',changes:changes.map(x=>({assignment_id:x.assignment_id,canonical_agent:x.agent_id})),source_head:head.repeat(40),source_revision:source,execution_authorized:false});
  live.setAssignment({status:200,json:{...plan(null),fresh:false}});await live.open('refresh');await live.open('nav-assignments');await flush();
  const area=live.nodes['workspace-content'],button=label=>find(area,e=>e.tagName==='button'&&e.textContent===label);
  const select=(id,value)=>{let row=assignmentRow(area,id);const action=find(row,e=>e.classList.contains('assignment-action'));action.onclick();let picker=find(row,e=>e.tagName==='select');assert(picker&&!picker.disabled);picker.value=value;picker.onchange();return picker};
  assert(button('Commit').disabled);let count=live.requests.length;
- select('reference-analysis','ChatGPT');assert.equal(assignmentAgent(area),'ChatGPT (staged)');assert(!button('Commit').disabled);
- select('research','Gemini');assert.equal(assignmentAgent(area,'research'),'Gemini (staged)');assert.equal(live.requests.length,count);
+ const selectedPicker=select('reference-analysis','ChatGPT');assert.deepEqual(selectedPicker.children.map(o=>[o.value,o.textContent,!!o.disabled]),[['','Unassigned',false],['ChatGPT','ChatGPT',false],['Claude','Claude',true],['Muse','Muse (unavailable)',true],['Gemini','Gemini',true]]);assert.equal(assignmentAgent(area),'ChatGPT');assert(!button('Commit').disabled);
+ select('research','Gemini');assert.equal(assignmentAgent(area,'research'),'Gemini');assert.equal(live.requests.length,count);
  await live.pollAssignments();assert.equal(live.requests.length,count);
  const changes=[{assignment_id:'reference-analysis',agent_id:'ChatGPT'},{assignment_id:'research',agent_id:'Gemini'}];
  let finishPublish;live.setManualWrite(new Promise(r=>finishPublish=r));const publishing=button('Commit').onclick();await flush();assert.equal(live.timerStats().poll,null);
@@ -723,10 +736,10 @@ console.log('PASS: visible Workflow-only saved polling, 30s cadence, stale/held 
  assert.match(area.textContent,/Assignments committed/);assert.equal(assignmentAgent(area),'ChatGPT');assert.equal(assignmentAgent(area,'research'),'Gemini');assert(button('Commit').disabled);
  live.setAssignment({status:200,json:plan('ChatGPT',12,'c','Gemini')});await button('Refresh plan').onclick();await flush();count=live.requests.length;
  select('reference-analysis','');select('research','');assert.equal(live.requests.length,count);
- live.setManualWrite({status:409,json:{error:'stale'}});await button('Commit').onclick();await flush();assert.match(area.textContent,/Assignment source changed/);assert.match(assignmentAgent(area),/staged/);assert(button('Commit').disabled);
+ live.setManualWrite({status:409,json:{error:'stale'}});await button('Commit').onclick();await flush();assert.match(area.textContent,/Assignment source changed/);assert.equal(assignmentAgent(area),'Unassigned');assert.match(area.textContent,/2 staged/);assert(button('Commit').disabled);
  // Conflict and hidden/offline preserve staged choices, refresh must explicitly review.
- live.visibility('hidden');live.visibility('visible');await flush();assert.match(assignmentAgent(area),/staged/);assert(button('Commit').disabled);
- live.setAssignment({status:200,json:plan('ChatGPT',12,'c','Gemini')});await button('Refresh plan').onclick();await flush();assert.match(assignmentAgent(area),/staged/);assert(!button('Commit').disabled);
+ live.visibility('hidden');live.visibility('visible');await flush();assert.equal(assignmentAgent(area),'Unassigned');assert.match(area.textContent,/2 staged/);assert(button('Commit').disabled);
+ live.setAssignment({status:200,json:plan('ChatGPT',12,'c','Gemini')});await button('Refresh plan').onclick();await flush();assert.equal(assignmentAgent(area),'Unassigned');assert.match(area.textContent,/2 staged/);assert(!button('Commit').disabled);
  count=live.requests.length;button('Discard changes').onclick();assert.equal(live.requests.length,count);assert.equal(assignmentAgent(area),'ChatGPT');assert(button('Commit').disabled);
  live.setAssignment({status:200,json:plan('ChatGPT',12,'c','Gemini')});select('reference-analysis','');live.setManualWrite({status:200,json:proof([{assignment_id:'reference-analysis',agent_id:null}],13,'d')});await button('Commit').onclick();await flush();assert.equal(assignmentAgent(area),'Unassigned');assert.equal(assignmentAgent(area,'research'),'Gemini');
 }
@@ -828,7 +841,7 @@ for(const initial of [null,'ChatGPT']){
  picker.value=initial?'':'ChatGPT';picker.onchange();const apply=find(area,e=>e.tagName==='button'&&e.textContent==='Commit');assert(!apply.disabled);
  // A newer canonical revision is different: preserve the staged choice and prevent its old event handler from writing.
  qa.setWorkspace({status:200,json:{...snapshot,runs:[{...run,revision:12,steps:run.steps.map(s=>({...s,agent:s.id==='01-reference'?'ChatGPT':s.agent}))}]}});
- await qa.workflowPoll(true);assert.equal(assignmentAgent(area),initial?'Unassigned (staged)':'ChatGPT (staged)');assert(!assignmentPicker(area));let before=qa.requests.length;await apply.onclick();assert.equal(qa.requests.length,before,'detached stale control cannot POST');
+ await qa.workflowPoll(true);assert.equal(assignmentAgent(area),initial?'Unassigned':'ChatGPT');assert(!assignmentPicker(area));let before=qa.requests.length;await apply.onclick();assert.equal(qa.requests.length,before,'detached stale control cannot POST');
  // Canceling another in-flight review must not reopen it on late delivery.
  let late;qa.setAssignment(new Promise(r=>late=r));const pending=assignmentAction(area).onclick();await flush();
  const cancel=find(assignmentEditor(area),e=>e.tagName==='button'&&e.textContent==='Cancel');assert(cancel&&!cancel.disabled);cancel.onclick();
