@@ -1,1 +1,193 @@
-{"approvals":{"final":"pending","render":"pending","storyline":"pending","topic":"pending"},"assignment_log":[{"at":"2026-12-30T06:31:48+00:00","from":null,"policy":"manual-external-v5","quote":"Full Access confirmed manual handoff of 01-reference to ChatGPT at revision 1","receipt_sha256":"e82271b49c953a69caf34c11bc661a5bc4df5948fe3ecae878d152a51a49b059","source_revision":1,"step":"01-reference","to":"ChatGPT"},{"at":"2026-12-30T06:31:48+00:00","from":null,"policy":"manual-external-v5","quote":"Full Access confirmed manual handoff of 02-voiceover to Gemini at revision 1","receipt_sha256":"98e6f46e142b243c4eab05c0886eeaab1f55a03b3b2760dcdfbb854970394b86","source_revision":1,"step":"02-voiceover","to":"Gemini"},{"at":"2026-12-30T06:31:48+00:00","from":null,"policy":"manual-external-v5","quote":"Full Access confirmed manual handoff of 03-production to ChatGPT at revision 1","receipt_sha256":"1ba475a324a29b9885c21b7e449917f08296332f09b62a7ee1b781726debe16e","source_revision":1,"step":"03-production","to":"ChatGPT"},{"at":"2026-12-30T06:31:48+00:00","from":null,"policy":"manual-external-v5","quote":"Full Access confirmed manual handoff of 04-upload to Claude at revision 1","receipt_sha256":"460e32b4b5e9d56fe92cbae5a75b43025b59ae54d90afca4070538dccd1d29f0","source_revision":1,"step":"04-upload","to":"Claude"}],"brief":"","creation_instance":"b9a842fd4082ac1d59d93fdf7d25446f","creative":{"beatSeconds":1.967,"caption":null,"captionPreset":"brand","composition":{},"mode":"original","palette":["#172238","#195761","#E58560","#FFD677","#FFF9EA"],"pan":[-0.0361,-0.0297],"presets":{"motion":"motion-0708975ed38fb9b0","style":"style-8eac53b09642abad"},"transitions":{"cut":20,"flash":2,"jump":4},"zoom":0.0655},"format":"short","intake":{"direction_authorized":"Create video/walter-white-balls","source_kind":"topic","topic_confirmed":true,"topic_quote":"Create video/walter-white-balls","version":2},"manual_assignments":{"01-reference":{"agent":"ChatGPT","at":"2026-12-30T06:31:48+00:00","exp":1798612608,"iat":1798612308,"input_digest":"304b6c4c8ee68a639fcbe0e2b3eb605043b01137922c81d0062209196607b1fa","mode":"manual_external","owner_quote_sha256":"d1353804e222d3e6116a04af52307c0e4b78b0e692d01556026511ee647dae0f","receipt_sha256":"e82271b49c953a69caf34c11bc661a5bc4df5948fe3ecae878d152a51a49b059","selection_revision":2,"source_head":"9aa50770e999063f17b4762aceef117ad864dba3","source_revision":1},"02-voiceover":{"agent":"Gemini","at":"2026-12-30T06:31:48+00:00","exp":1798612608,"iat":1798612308,"input_digest":"69286ed62718f93daea7d7d75c6de51516c750cf3f97b2b9d042fc95af17c525","mode":"manual_external","owner_quote_sha256":"ad698eebd939a522144b51bae082c876b23956e738354240c2f37eec5dbdb316","receipt_sha256":"98e6f46e142b243c4eab05c0886eeaab1f55a03b3b2760dcdfbb854970394b86","selection_revision":2,"source_head":"9aa50770e999063f17b4762aceef117ad864dba3","source_revision":1},"03-production":{"agent":"ChatGPT","at":"2026-12-30T06:31:48+00:00","exp":1798612608,"iat":1798612308,"input_digest":"e9fd1aacd23832c11f62a05392f16ab8c4d26fcbba77847baceb31fa2610a6b9","mode":"manual_external","owner_quote_sha256":"353a560d4b42b5550650829d5f6ec86250ca6c833b033655457e4f4d263b825a","receipt_sha256":"1ba475a324a29b9885c21b7e449917f08296332f09b62a7ee1b781726debe16e","selection_revision":2,"source_head":"9aa50770e999063f17b4762aceef117ad864dba3","source_revision":1},"04-upload":{"agent":"Claude","at":"2026-12-30T06:31:48+00:00","exp":1798612608,"iat":1798612308,"input_digest":"686e7c88b0c79e9648771d2750c1ac416e567620e98942bc53d8eb3937c4e8e0","mode":"manual_external","owner_quote_sha256":"44ab9362a3bf9dd605ff6bbd2e19fc931c699676b4f5279f54f4dea51824a37e","receipt_sha256":"460e32b4b5e9d56fe92cbae5a75b43025b59ae54d90afca4070538dccd1d29f0","selection_revision":2,"source_head":"9aa50770e999063f17b4762aceef117ad864dba3","source_revision":1}},"minutes":null,"revision":2,"revision_log":[{"action":"init","artifacts_sha256":"bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b","at":"2026-12-30T05:43:32+00:00","revision":1,"state_sha256":"b6d994192512118b563729fd672c69c489d0027254bbd4c6826de9045dcee779"},{"action":"assign","artifacts_sha256":"bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b","at":"2026-12-30T06:31:48+00:00","revision":2,"state_sha256":"8add6707d97b082681570b8c797de063b1634f562ba7d672b354e20a25e816dc"}],"run":"walter-white-balls","short_review":{},"start_authorization":{"at":"2026-12-30T05:43:32+00:00","quote":"Create video/walter-white-balls"},"started_by":"Owner","steps":{"01-reference":{"state":"pending"},"02-voiceover":{"state":"pending"},"03-production":{"state":"pending"},"04-upload":{"state":"pending"}},"topic":"Walter White balls","version":7}
+{
+ "approvals": {
+  "final": "pending",
+  "render": "pending",
+  "storyline": "pending",
+  "topic": "pending"
+ },
+ "assignment_log": [
+  {
+   "at": "2026-12-30T06:31:48+00:00",
+   "from": null,
+   "policy": "manual-external-v5",
+   "quote": "Full Access confirmed manual handoff of 01-reference to ChatGPT at revision 1",
+   "receipt_sha256": "e82271b49c953a69caf34c11bc661a5bc4df5948fe3ecae878d152a51a49b059",
+   "source_revision": 1,
+   "step": "01-reference",
+   "to": "ChatGPT"
+  },
+  {
+   "at": "2026-12-30T06:31:48+00:00",
+   "from": null,
+   "policy": "manual-external-v5",
+   "quote": "Full Access confirmed manual handoff of 02-voiceover to Gemini at revision 1",
+   "receipt_sha256": "98e6f46e142b243c4eab05c0886eeaab1f55a03b3b2760dcdfbb854970394b86",
+   "source_revision": 1,
+   "step": "02-voiceover",
+   "to": "Gemini"
+  },
+  {
+   "at": "2026-12-30T06:31:48+00:00",
+   "from": null,
+   "policy": "manual-external-v5",
+   "quote": "Full Access confirmed manual handoff of 03-production to ChatGPT at revision 1",
+   "receipt_sha256": "1ba475a324a29b9885c21b7e449917f08296332f09b62a7ee1b781726debe16e",
+   "source_revision": 1,
+   "step": "03-production",
+   "to": "ChatGPT"
+  },
+  {
+   "at": "2026-12-30T06:31:48+00:00",
+   "from": null,
+   "policy": "manual-external-v5",
+   "quote": "Full Access confirmed manual handoff of 04-upload to Claude at revision 1",
+   "receipt_sha256": "460e32b4b5e9d56fe92cbae5a75b43025b59ae54d90afca4070538dccd1d29f0",
+   "source_revision": 1,
+   "step": "04-upload",
+   "to": "Claude"
+  }
+ ],
+ "brief": "",
+ "creation_instance": "b9a842fd4082ac1d59d93fdf7d25446f",
+ "creative": {
+  "beatSeconds": 1.967,
+  "caption": null,
+  "captionPreset": "brand",
+  "composition": {},
+  "mode": "original",
+  "palette": [
+   "#172238",
+   "#195761",
+   "#E58560",
+   "#FFD677",
+   "#FFF9EA"
+  ],
+  "pan": [
+   -0.0361,
+   -0.0297
+  ],
+  "presets": {
+   "motion": "motion-0708975ed38fb9b0",
+   "style": "style-8eac53b09642abad"
+  },
+  "transitions": {
+   "cut": 20,
+   "flash": 2,
+   "jump": 4
+  },
+  "zoom": 0.0655
+ },
+ "format": "short",
+ "intake": {
+  "direction_authorized": "Create video/walter-white-balls",
+  "source_kind": "topic",
+  "topic_confirmed": true,
+  "topic_quote": "Create video/walter-white-balls",
+  "version": 2
+ },
+ "manual_assignments": {
+  "01-reference": {
+   "agent": "ChatGPT",
+   "at": "2026-12-30T06:31:48+00:00",
+   "exp": 1798612608,
+   "iat": 1798612308,
+   "input_digest": "304b6c4c8ee68a639fcbe0e2b3eb605043b01137922c81d0062209196607b1fa",
+   "mode": "manual_external",
+   "owner_quote_sha256": "d1353804e222d3e6116a04af52307c0e4b78b0e692d01556026511ee647dae0f",
+   "receipt_sha256": "e82271b49c953a69caf34c11bc661a5bc4df5948fe3ecae878d152a51a49b059",
+   "selection_revision": 2,
+   "source_head": "9aa50770e999063f17b4762aceef117ad864dba3",
+   "source_revision": 1
+  },
+  "02-voiceover": {
+   "agent": "Gemini",
+   "at": "2026-12-30T06:31:48+00:00",
+   "exp": 1798612608,
+   "iat": 1798612308,
+   "input_digest": "69286ed62718f93daea7d7d75c6de51516c750cf3f97b2b9d042fc95af17c525",
+   "mode": "manual_external",
+   "owner_quote_sha256": "ad698eebd939a522144b51bae082c876b23956e738354240c2f37eec5dbdb316",
+   "receipt_sha256": "98e6f46e142b243c4eab05c0886eeaab1f55a03b3b2760dcdfbb854970394b86",
+   "selection_revision": 2,
+   "source_head": "9aa50770e999063f17b4762aceef117ad864dba3",
+   "source_revision": 1
+  },
+  "03-production": {
+   "agent": "ChatGPT",
+   "at": "2026-12-30T06:31:48+00:00",
+   "exp": 1798612608,
+   "iat": 1798612308,
+   "input_digest": "e9fd1aacd23832c11f62a05392f16ab8c4d26fcbba77847baceb31fa2610a6b9",
+   "mode": "manual_external",
+   "owner_quote_sha256": "353a560d4b42b5550650829d5f6ec86250ca6c833b033655457e4f4d263b825a",
+   "receipt_sha256": "1ba475a324a29b9885c21b7e449917f08296332f09b62a7ee1b781726debe16e",
+   "selection_revision": 2,
+   "source_head": "9aa50770e999063f17b4762aceef117ad864dba3",
+   "source_revision": 1
+  },
+  "04-upload": {
+   "agent": "Claude",
+   "at": "2026-12-30T06:31:48+00:00",
+   "exp": 1798612608,
+   "iat": 1798612308,
+   "input_digest": "686e7c88b0c79e9648771d2750c1ac416e567620e98942bc53d8eb3937c4e8e0",
+   "mode": "manual_external",
+   "owner_quote_sha256": "44ab9362a3bf9dd605ff6bbd2e19fc931c699676b4f5279f54f4dea51824a37e",
+   "receipt_sha256": "460e32b4b5e9d56fe92cbae5a75b43025b59ae54d90afca4070538dccd1d29f0",
+   "selection_revision": 2,
+   "source_head": "9aa50770e999063f17b4762aceef117ad864dba3",
+   "source_revision": 1
+  }
+ },
+ "minutes": null,
+ "revision": 3,
+ "revision_log": [
+  {
+   "action": "init",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b",
+   "at": "2026-12-30T05:43:32+00:00",
+   "revision": 1,
+   "state_sha256": "b6d994192512118b563729fd672c69c489d0027254bbd4c6826de9045dcee779"
+  },
+  {
+   "action": "assign",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b",
+   "at": "2026-12-30T06:31:48+00:00",
+   "revision": 2,
+   "state_sha256": "8add6707d97b082681570b8c797de063b1634f562ba7d672b354e20a25e816dc"
+  },
+  {
+   "revision": 3,
+   "action": "claim",
+   "at": "2026-12-30T06:40:05+00:00",
+   "state_sha256": "efed92af06df8ef792a0e447b332d6037a421638b0e8170a78bd9227b49129e0",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  }
+ ],
+ "run": "walter-white-balls",
+ "short_review": {},
+ "start_authorization": {
+  "at": "2026-12-30T05:43:32+00:00",
+  "quote": "Create video/walter-white-balls"
+ },
+ "started_by": "Owner",
+ "steps": {
+  "01-reference": {
+   "state": "claimed",
+   "agent": "ChatGPT",
+   "claimed_at": "2026-12-30T06:40:05+00:00",
+   "updated": "2026-12-30T06:40:05+00:00"
+  },
+  "02-voiceover": {
+   "state": "pending"
+  },
+  "03-production": {
+   "state": "pending"
+  },
+  "04-upload": {
+   "state": "pending"
+  }
+ },
+ "topic": "Walter White balls",
+ "version": 7
+}
