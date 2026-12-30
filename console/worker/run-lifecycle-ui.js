@@ -2,7 +2,7 @@
 // resolves the creator; browser flags are presentation only, never authority.
 export const runLifecycleCss=`
 .run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
-.run-server-indicator{display:inline-flex;align-items:center;gap:6px;color:#ddd;font-size:12px;font-weight:550;white-space:nowrap}.run-server-indicator::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#64cf93;flex:none}.run-server-indicator.pending::after{background:#e9bb56;animation:server-pulse 1.4s ease-in-out infinite}@keyframes server-pulse{50%{opacity:.35}}
+.run-server-indicator{display:inline-flex;align-items:center;gap:6px;color:#ddd;font-size:12px;font-weight:550;white-space:nowrap}.run-server-indicator::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#64cf93;flex:none}.run-server-indicator.pending::after{background:#e4b24f;animation:server-pulse 1.4s ease-in-out infinite}@keyframes server-pulse{50%{opacity:.35}}
 .run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
  .run-lifecycle-dialog{width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:min(84dvh,640px);min-height:0;box-sizing:border-box;overflow:hidden;padding:0;margin:auto;border:1px solid #333;border-radius:12px;background:#080808;color:#f4f4f4;box-shadow:0 16px 48px #0009}
 .run-lifecycle-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:lifecycle-in .18s cubic-bezier(.2,.8,.25,1) both}
