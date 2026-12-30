@@ -409,10 +409,10 @@ class Run:
         return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
-        if self.state.get("run")!=self.name:raise Err("workflow run identity mismatch")
         version=self.state.get("version")
         if type(version) is not int or version not in SUPPORTED_SCHEMAS:
             raise Err("unsupported or retired native run integrity schema")
+        if self.state.get("run")!=self.name:raise Err("workflow run identity mismatch")
         formats={SHORT_SCHEMA:"short",native_formats.VIDEO:"video",native_formats.CLIP:"clip"}
         if version in formats and self.state.get("format")!=formats[version]: raise Err("native integrity schema requires exact format")
         if version==native_formats.VIDEO and (self.state.get("route") not in ("topic","reference") or (self.state.get("reference") is not None)!=(self.state["route"]=="reference")):
