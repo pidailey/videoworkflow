@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {nativeGenesis,readUploadCandidateSnapshot} from '../worker/run-lifecycle.js';
+import {nativeGenesis,readUploadCandidateSnapshot,resolveUploadDriveMedia,verifyNativeMediaHistorical,verifiedVideoDurationMs} from '../worker/run-lifecycle.js';
 import {uploadMetadata,decodeUploadMetadata} from '../worker/upload-metadata.js';
 import {uploadDriveMedia,uploadDriveMediaGrantFence} from '../worker/upload-drive-media.js';
 import {execFileSync} from 'node:child_process';
@@ -133,6 +133,29 @@ const crcTamper=Uint8Array.from(packageBytes);crcTamper[14]^=1;await assert.reje
 accounts.exec(readFileSync(new URL('../migrations/0033_upload_drive_readers.sql',import.meta.url),'utf8'));
 const session={id:'A'.repeat(22),revision:1,sessionHash:'a'.repeat(64)};
 const grantAuth=(profile='googledrive_a',access='full')=>({session,identity:async()=>revoked?null:{...session,status:'approved',access,drive_profile:profile,key_created:'generation-1',email:profile==='googledrive_b'?'b@example.test':'a@example.test',owner_ref:profile==='googledrive_b'?ownerB:ownerA}});
+// Current creator selection and an independent historic producer source
+// prove the exact final native journal scope. The artifact was earlier
+// assigned to its producer under a canonical non-external capability.
+env.NATIVE_FINAL_MEDIA_SCOPE_ENABLED='1';
+const selectedNative=await resolveUploadDriveMedia(env,req,grantAuth(),fetcher);
+const measured=(version,seconds,extra={})=>({type:'final_video',verified:true,accessible:true,sha256:'d'.repeat(64),[version===7?'short_contract':'format_contract']:{video_sha256:'d'.repeat(64),actual_video_duration_seconds:seconds,technical_timing_status:'measured',...extra}});
+assert.equal(verifiedVideoDurationMs(7,measured(7,40.123456)),40123);
+assert.equal(verifiedVideoDurationMs(8,measured(8,1200.456789)),1200457);
+assert.equal(verifiedVideoDurationMs(9,measured(9,45.0005)),45001);
+for(const [version,artifact] of [['7',measured('7',40)],[6,measured(6,40)],[7,measured(7,20)],[8,measured(8,1501)],[9,measured(9,51)],[7,measured(7,'40')],[8,measured(8,NaN)],[9,measured(9,40,{technical_timing_status:'estimated'})],[7,measured(7,40,{video_sha256:'a'.repeat(64)})],[7,measured(7,undefined)]])assert.equal(verifiedVideoDurationMs(version,artifact),null);
+assert.equal(selectedNative.nativeMediaDurationMs,45000);
+
+assert.equal(selectedNative.nativeMediaScope.creator_id,ownerA);assert.equal(selectedNative.nativeMediaScope.artifact_sha256,media.sha256);assert.equal(selectedNative.nativeMediaScope.approval_scope_sha256,approval.scope_sha256);
+const producerHead='9'.repeat(40),producerFixture=currentRun({run:'mine',format:'clip',revision:2,approvals:{topic:'approved'}}),{artifacts:producerArtifacts,draft_handoff:producerDraft,...producerState}=producerFixture;
+producerState.creation_instance=ci;const producerRegistry={artifacts:producerArtifacts,handoff_packages:[]};
+const producerJournal={...producerState,revision_log:[{revision:2,state_sha256:sha(canonical(producerState)),artifacts_sha256:sha(canonical(producerRegistry))}]};
+snapshots.set(producerHead,{'runs/mine/state.json':canonical(producerJournal)+'\n','runs/mine/artifacts.json':canonical(producerRegistry)+'\n'});
+const assignedProducer=producerState.manual_assignments['01-autoclip'];
+const historicLease={upload_id:'a'.repeat(64),job_id:'b'.repeat(32),account_id:'portal-'+'P'.repeat(22),run_id:'mine',step_id:'01-autoclip',agent:assignedProducer.agent,generation:2,selection_revision:assignedProducer.selection_revision,lease_epoch:1,claimed_at:assignedProducer.iat+1,source_head:producerHead,source_revision:2,input_digest:assignedProducer.input_digest,creation_instance:ci,creator_id:ownerA};
+assert.equal(await verifyNativeMediaHistorical(env,req,grantAuth(),selectedNative.nativeMediaScope,historicLease,fetcher),true);
+for(const altered of [{agent:assignedProducer.agent==='Gemini'?'Claude':'Gemini'},{source_head:'7'.repeat(40)},{step_id:'02-upload'},{input_digest:'8'.repeat(64)},{selection_revision:99},{claimed_at:assignedProducer.exp},{creator_id:ownerB},{account_id:'console-master-'+'a'.repeat(64)}])assert.equal(await verifyNativeMediaHistorical(env,req,grantAuth(),selectedNative.nativeMediaScope,{...historicLease,...altered},fetcher),false);
+assert.equal(await verifyNativeMediaHistorical(env,req,grantAuth('googledrive_b'),selectedNative.nativeMediaScope,historicLease,fetcher),false);
+assert.equal(await verifyNativeMediaHistorical(env,req,grantAuth(),{...selectedNative.nativeMediaScope,artifact_sha256:'a'.repeat(64)},historicLease,fetcher),false);
 let driveState='grant_required',driveFile='selected-final-private-id',driveReads=0,driveWrites=0,loseGrant=false,staleFence=false,badResult=false;
 // Metadata-only manual preview supports a 600 MiB long output without buffering its bytes.
 assert(media.size>512*1024*1024);

@@ -137,6 +137,22 @@ jobs:
           node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-upload-metadata.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-upload-gateway.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-account-link.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-oauth-provider.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-oauth-attempt.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-managed-oauth.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-link-workspace.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-upload-workspace.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-meta-workspace.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-tiktok-workspace.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-youtube-workspace.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-identity-youtube.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-identity-meta.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-identity-tiktok.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-youtube-publication.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-tiktok-publication.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-tiktok-capability.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-private-stage.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs orchestrator/tests/test-native-final-media-journal.mjs
           node portal/tests/test-social-upload-journal.mjs
           node portal/tests/test-social-youtube.mjs
           node portal/tests/test-social-tiktok.mjs
@@ -145,6 +161,7 @@ jobs:
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-media-provider.mjs
           node portal/tests/test-server-upload-view.mjs
           node portal/tests/test-upload-ui-browser.mjs
+          node portal/tests/test-social-oauth-ui-browser.mjs
       - name: Universal canonical backend lifecycle and access isolation
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
         run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-universal-pipelines.mjs

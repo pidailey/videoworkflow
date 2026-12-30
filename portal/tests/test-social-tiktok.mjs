@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {tiktokCreator,tiktokDraftRequest,tiktokDraftStatus} from '../worker/social-tiktok.js';
+import {tiktokCreator,tiktokDraftPreview,tiktokDraftRequest,tiktokDraftStatus} from '../worker/social-tiktok.js';
 const binding={toolkit:'tiktok',projectId:'pr_valid',authConfigId:'ac_tiktok_users',accountId:'ca_verified',userId:'verified-entity',ownerId:'a'.repeat(64),providerId:'tiktok-open-id'};
 const source={artifactId:'final-video',creationInstance:'a'.repeat(32),mime:'video/mp4',size:1000,sha256:'b'.repeat(64)};
 const request={mode:'draft',confirmed:true,targetId:binding.providerId,source};
@@ -13,17 +13,28 @@ const deps={get draftEnabled(){return draftEnabled},lookupIdentity:async b=>{loo
  if(slug==='TIKTOK_UPLOAD_VIDEO'){
   mutationCount++;assert.deepEqual(args,{file_to_upload:{name:'render.mp4',mimetype:'video/mp4',s3key:'1234/googledrive/verified.mp4'},publish:false});
   if(behavior==='lost-ack')throw Error('provider network response lost');
-  return {successful:true,error:null,data:{publish_id:behavior==='missing-id'?undefined:'draft-id-1',published:behavior==='mislabeled'}};
+  return {successful:true,error:null,data:{publish_id:behavior==='missing-id'?undefined:'draft-id-1',published:behavior==='mislabeled',upload_completed:behavior!=='incomplete',upload_url:'https://private.test/never-disclose'}};
  }
  assert.equal(slug,'TIKTOK_FETCH_PUBLISH_STATUS');assert.deepEqual(args,{publish_id:'draft-id-1'});queryCount++;
  return {successful:true,data:{data:{status},error:{code:'ok'}}};
 }};
 assert.deepEqual(await tiktokCreator(binding,deps),{displayName:'Test creator',username:'test.creator'});
+const preview={mode:'draft',targetId:binding.providerId,source};
+let previewReads=0;
+const previewDeps={...deps,verifyPreview:async (b,s,c)=>{previewReads++;assert.deepEqual(b,binding);assert.deepEqual(s,source);return c.username==='test.creator'}};
+assert.deepEqual(await tiktokDraftPreview(binding,preview,previewDeps),{mode:'draft',creator:{displayName:'Test creator',username:'test.creator'},media:{mime:'video/mp4',size:1000},finishInTikTok:true});assert.equal(previewReads,2);
+await assert.rejects(()=>tiktokDraftPreview(binding,{...preview,mode:'direct'},previewDeps));
+await assert.rejects(()=>tiktokDraftPreview(binding,{...preview,targetId:'wrong'},previewDeps));
+await assert.rejects(()=>tiktokDraftPreview(binding,preview,{...previewDeps,verifyPreview:async()=>false}));
+await assert.rejects(()=>tiktokDraftPreview(binding,preview,deps));
+assert.equal(stageCount,0);assert.equal(mutationCount,0);
+
 for(const invalid of [{...request,mode:'direct'},{...request,confirmed:false},{...request,targetId:'wrong'},{...request,source:{...source,sha256:'0'.repeat(63)}},{...request,source:{...source,artifactId:undefined}},{...request,source:{...source,mime:'image/png'}},{...request,source:{...source,size:4_000_000_001}},{...request,source:{...source,url:'https://drive.google.com/anything'}}])await assert.rejects(()=>tiktokDraftRequest(binding,invalid,deps));
 assert.equal(stageCount,0);assert.equal(mutationCount,0);
 for(const patch of [{verified:false},{private:false},{projectId:'pr_other'},{ownerId:'c'.repeat(64)},{sha256:'c'.repeat(64)},{size:2000},{mime:'video/webm'},{name:'render.webm'},{name:'../render.mp4'},{s3key:'https://untrusted.test/foo'},{s3key:'bucket/../file'},{expiresAt:Date.now()-1},{durationSec:601}]){stagedPatch=patch;await assert.rejects(()=>tiktokDraftRequest(binding,request,deps));}
 stagedPatch={};
 for(const [set,reset] of [[()=>active=false,()=>active=true],[()=>owner='c'.repeat(64),()=>owner=binding.ownerId],[()=>provider='wrong',()=>provider=binding.providerId],[()=>account='ca_wrong',()=>account=binding.accountId],[()=>consent=false,()=>consent=true],[()=>draftEnabled=false,()=>draftEnabled=true],[()=>scope=['user.info.basic'],()=>scope=['user.info.basic','video.upload']]]){set();await assert.rejects(()=>tiktokDraftRequest(binding,request,deps));reset();}
+scope=['user.info.basic','video.upload','video.publish'];await assert.rejects(()=>tiktokDraftRequest(binding,request,deps));scope=['user.info.basic','video.upload'];
 assert.equal(receipts.size,0);assert.equal(mutationCount,0);
 const attempts=await Promise.all(Array.from({length:20},()=>tiktokDraftRequest(binding,request,deps)));assert.equal(mutationCount,1);assert.equal(new Set(attempts.map(a=>a.uploadId)).size,1);
 const result=await tiktokDraftRequest(binding,request,deps);assert.equal(result.state,'processing');assert.equal(mutationCount,1);assert.deepEqual(Object.keys(result).sort(),['state','uploadId']);assert.match(result.uploadId,/^[a-f0-9]{64}$/);

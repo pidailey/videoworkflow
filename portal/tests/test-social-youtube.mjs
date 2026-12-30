@@ -134,4 +134,17 @@ const data=bytes.slice(0,YOUTUBE_CHUNK_BYTES);
 await proxy({op:'chunk',link,endpoint:session,headers:{'Content-Type':'video/mp4','Content-Length':String(data.length),'Content-Range':'bytes 0-'+(data.length-1)+'/'+bytes.length},bytes:data});
 assert.equal(proxyCalls.length,3);
 assert.equal(Buffer.from(proxyCalls[2].binary_body.base64,'base64').compare(Buffer.from(data)),0);
+// Upstream proxy status is nested; only the pinned nonredirected JSON
+// envelope can authorize an acknowledgment. Never return binary or raw errors.
+for(const response of [
+ new Response('sensitive',{status:401}),
+ new Response('sensitive',{status:200,headers:{'content-type':'text/html'}}),
+ new Response('{}',{status:200,headers:{'content-type':'application/json','content-length':'999999'}}),
+ Response.json({status:200,data:{},error:'sensitive'}),
+ Response.json({status:200,data:{},binary_data:{base64:'sensitive'}}),
+ Response.json({status:700}),
+]){
+ const invalid=createYouTubeProxyTransport({enabled:true,link,apiKey:'test-private-api-key-123',fetcher:async()=>response});
+ await assert.rejects(()=>invalid({op:'probe',link,endpoint:session,headers:{'Content-Length':'0','Content-Range':'bytes */'+bytes.length},bytes:new Uint8Array()}),/youtube_(transport_uncertain|upstream_invalid)/);
+}
 console.log('YouTube isolated upload protocol: exact identity/consent and immutable source, chunk cap, durable offsets, lost initialization/chunk acknowledgement, hostile URLs, and exact Composio route verified.');

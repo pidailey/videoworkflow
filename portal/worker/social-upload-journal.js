@@ -8,7 +8,7 @@ import {validateYouTubeSession} from './social-youtube.js';
 const SCOPE=['account_id','account_revision','owner_ref','platform','project','config','connection','user_id','subject','target','link_receipt','run','creation_instance','source_head','source_revision','final_review_sha256','approval_scope_sha256','storage_identity','artifact_id','file_id','artifact_generation','artifact_sha256','artifact_size','mime_type','metadata_sha256','mode'];
 const MODES={youtube:['private','unlisted','public'],tiktok:['draft'],instagram:['published'],facebook:['draft','published']};
 const TERMINAL=new Set(['published','failed','cancelled']);
-const WORK=new Set(['reserved','ready','uploading','processing']);
+const WORK=new Set(['reserved','ready','uploading']);
 const RECONCILE=new Set(['uncertain','uploading','processing','submitted','draft','inbox-delivered']);
 const ERRORS=new Set(['interrupted_write','provider_unconfirmed','provider_rejected','session_expired','source_changed','consent_expired','cancelled']);
 const NEXT={
@@ -68,7 +68,9 @@ function authPredicate(){
 async function get(db,jobId,scopeHash,sessionHash,now){
  selector(jobId,scopeHash);sessionValue(sessionHash);timeValue(now);
  const row=await db.prepare('SELECT j.* FROM portal_social_upload_jobs j WHERE j.job_id=? AND j.scope_hash=? AND '+authPredicate()).bind(jobId,scopeHash,sessionHash,now).first();
- need(obj(row),'social_upload_scope_changed');return row;
+ need(obj(row),'social_upload_scope_changed');
+ const proof=prepareSocialPublication(select(row,SCOPE));
+ need(proof.job_id===row.job_id&&proof.scope_hash===row.scope_hash&&proof.consent_hash===row.consent_hash,'social_upload_scope_changed');return row;
 }
 // Evidence and consent supplied by trusted server, never browser/client input.
 // Live session and linked account are rechecked in the same atomic INSERT.
@@ -103,7 +105,7 @@ export async function acquireSocialPublicationLease(db,input){
  // Preserve any known receipt/session for read-only reconciliation.
  const interrupted=await db.prepare("UPDATE portal_social_upload_jobs AS j SET phase='uncertain',last_error='interrupted_write',lease_token_hash=NULL,lease_mode=NULL,lease_until=0,version=version+1,updated=? WHERE j.job_id=? AND j.scope_hash=? AND j.phase='writing' AND j.lease_until<=? AND "+authPredicate()).bind(x.now,x.jobId,x.scopeHash,x.now,x.sessionHash,x.now).run();
  need(interrupted?.success===true);
- const allowed=[...(x.mode==='work'?WORK:RECONCILE)],known=x.mode==='reconcile'?" AND (j.provider_operation_id IS NOT NULL OR j.provider_media_id IS NOT NULL OR j.encrypted_session IS NOT NULL)":" AND j.consent_expires>?";
+ const allowed=[...(x.mode==='work'?WORK:RECONCILE)],known=x.mode==='reconcile'?" AND (j.provider_operation_id IS NOT NULL OR j.provider_media_id IS NOT NULL OR j.encrypted_session IS NOT NULL)":" AND j.consent_expires>? AND (j.phase!='uploading' OR (j.platform='youtube' AND j.encrypted_session IS NOT NULL)) AND (j.provider_operation_id IS NULL AND j.provider_media_id IS NULL OR (j.platform='instagram' AND j.phase='ready' AND j.provider_operation_id IS NOT NULL AND j.provider_media_id IS NULL))";
  const result=await db.prepare("UPDATE portal_social_upload_jobs AS j SET lease_token_hash=?,lease_mode=?,lease_until=?,lease_epoch=lease_epoch+1,version=version+1,updated=? WHERE j.job_id=? AND j.scope_hash=? AND j.lease_until<=? AND j.phase IN ("+allowed.map(()=>'?').join(',')+")"+known+" AND "+authPredicate()).bind(x.leaseTokenHash,x.mode,x.now+LEASE_SECONDS,x.now,x.jobId,x.scopeHash,x.now,...allowed,...(x.mode==='work'?[x.now]:[]),x.sessionHash,x.now).run();
  need(changes(result),'social_upload_lease_unavailable');
  const j=await get(db,x.jobId,x.scopeHash,x.sessionHash,x.now);
@@ -144,7 +146,12 @@ export async function checkpointSocialPublication(db,input){
  need(!TERMINAL.has(j.phase)&&(NEXT[j.phase]||[]).includes(p.phase),'social_upload_phase_invalid');
  // A non-idempotent operation must be durably marked writing; read-only
  // reconciliation may record observed outcomes but cannot enter writing.
- if(p.phase==='writing')need(j.lease_mode==='work'&&j.consent_expires>x.now&&!p.release,'social_upload_consent_required');
+ if(p.phase==='writing'){
+  need(j.lease_mode==='work'&&j.consent_expires>x.now&&!p.release&&WORK.has(j.phase),'social_upload_consent_required');
+  // Only an Instagram ready container can authorize a second non-idempotent
+  // operation (publish). TikTok/Facebook cannot repeat a known draft/write.
+  need(j.provider_operation_id===null&&j.provider_media_id===null||j.platform==='instagram'&&j.phase==='ready'&&j.provider_operation_id!==null&&j.provider_media_id===null,'social_upload_phase_invalid');
+ }
  if(j.lease_mode==='reconcile')need(RECONCILE.has(j.phase),'social_upload_phase_invalid');
  if(j.phase==='uncertain'&&p.phase==='uploading')need(j.platform==='youtube'&&j.encrypted_session!==null&&j.lease_mode==='reconcile','social_upload_phase_invalid');
  const offset=p.offset??j.offset,operation=p.provider_operation_id??j.provider_operation_id,media=p.provider_media_id??j.provider_media_id;
@@ -157,13 +164,20 @@ export async function checkpointSocialPublication(db,input){
  if(['submitted','draft','inbox-delivered','published'].includes(p.phase))need(operation!==null||media!==null,'social_upload_receipt_missing');
  if(j.phase==='writing'&&['ready','processing'].includes(p.phase))need(operation!==null||media!==null,'social_upload_receipt_missing');
  if(j.platform==='youtube'){
+  // A known resumable session is immutable until finished/expired; replacing
+  // it by another initiation could duplicate an accepted upload.
+  if(j.encrypted_session!==null&&envelope!==null)need(envelope===j.encrypted_session,'social_upload_session_invalid');
   if(media!==null)need(re(media,/^[A-Za-z0-9_-]{11}$/),'social_upload_checkpoint_invalid');
-  if(['submitted','published'].includes(p.phase))need(media!==null,'social_upload_receipt_missing');
+  if(['submitted','published'].includes(p.phase))need(media!==null&&offset===j.artifact_size,'social_upload_receipt_missing');
   if(p.phase==='uploading')need(envelope!==null,'social_upload_session_invalid');
  }
  if(['instagram','facebook'].includes(j.platform))need((operation===null||re(operation,/^\d{1,30}$/))&&(media===null||re(media,/^\d{1,30}$/)),'social_upload_checkpoint_invalid');
  if(j.platform==='tiktok'&&operation!==null)need(re(operation,/^[A-Za-z0-9_~.:-]{1,64}$/),'social_upload_checkpoint_invalid');
- if(j.platform==='tiktok')need(p.phase!=='submitted'&&(p.phase!=='ready'||j.phase==='reserved')&&p.phase!=='uploading','social_upload_phase_invalid');
+ if(j.platform==='tiktok')need(p.phase!=='submitted'&&(p.phase!=='ready'||j.phase==='reserved')&&p.phase!=='uploading'&&(p.phase!=='published'||j.lease_mode==='reconcile'),'social_upload_phase_invalid');
+ // Known Instagram container publication cannot roll back to ready/processing
+ // after the write fence; loss leaves uncertain, never another publish.
+ if(j.platform==='instagram'&&j.phase==='writing'&&j.provider_operation_id!==null)need(!['ready','processing'].includes(p.phase),'social_upload_phase_invalid');
+ if(j.platform==='facebook'&&j.mode==='draft')need(!['submitted','published'].includes(p.phase)||j.lease_mode==='reconcile','social_upload_phase_invalid');
  if(envelope!==null){
   need(j.platform==='youtube','social_upload_session_invalid');
   if(envelope!==j.encrypted_session){

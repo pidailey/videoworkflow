@@ -1,0 +1,28 @@
+# Private social file staging
+
+This internal adapter is **disabled until its real provider prerequisites are verified**. It does not add a browser route, public upload URL, provider connection, ACL change, or automated social post.
+
+The official [Composio Files API](https://docs.composio.dev/reference/api-reference/files/postFilesUploadRequest) allocates a new storage key and file ID for every upload request. A tool-specific file reference is usable only after the actual bytes have been uploaded and integrity verified. Pidailey currently implements the bounded, one-shot protocol in `portal/worker/social-private-stage.js` and durable per-job journal migration `0028_social_stage.sql`.
+
+## Server contract
+
+`stagePrivateSocialMedia({db,lease,scope,readVerifiedSource,recheckSource,verifyLinkedAccount,verifyStoragePolicy,now,fetcher})` requires:
+
+- An active **work** lease on the creator's unchanged, explicitly consented `reserved` publication job; exact current session, account revision, registration, link receipt and provider target are checked against the shared journal in D1.
+- Separate server scope containing the exact project, Auth Config, project API key, verified AWS S3 bucket hostname/region, bucket owner and project-specific key prefix. The API key needs the relevant Auth Config read and file-upload write capabilities. The adapter reads the exact enabled `instagram_users`, `facebook_users`, or `tiktok_users` Auth Config with that key before allocation. It never accepts these settings from browser JSON.
+- A trusted `verifyLinkedAccount(job)` returning the current exact active, private, normalized OAuth connection. The linked connection, owner, project and config must match the job, not an alias.
+- A fresh actual `verifyStoragePolicy(job,scope)` observation of that exact Composio-managed storage configuration: verified private transport, public access blocked, source ACL unchanged, exact bucket owner, region, key prefix and minimum retention. Configured flags or a provider response merely saying `storage_backend:s3` are not such a proof. BYOB is not accepted by this adapter.
+- A trusted `recheckSource(job)` reporting the exact job, scope and consent hashes, source and linked-account binding, verified private source, unchanged ACL and approved delivery. `readVerifiedSource(job)` additionally supplies immutable binary `ReadableStream`, canonical MP4 basename, actual independent MD5 and measured duration in milliseconds. It must not read arbitrary URLs or return raw Drive location credentials.
+- The current size bound is **4 MiB**, and duration at most 600 seconds. This deliberately limits in-memory SHA-256/MD5/size verification and Cloudflare task budgets. The native private range broker verifies bounded chunks; it does not yet provide a production whole-file stream and independently verified duration for this staging operation. Larger media must use the unchanged manual Drive path until a reviewed streaming or multipart protocol is implemented.
+
+## Transfer and failure behavior
+
+The exact immutable source is hashed before sending any provider request. The adapter makes one Composio presign call using the platform-specific tool, basename, MIME type and MD5, and requires matching response file ID/key and an HTTPS SigV4 presign for the pinned bucket/project prefix. It rejects untrusted hosts, alternate paths, ACL/multipart query arguments, duplicate or unknown parameters, expired/oversized TTL, unsigned content type or absent signed integrity commitment. It sends one exact binary S3 PUT, without the project API key or a public ACL.
+
+Successful transfer requires the verified signed SHA-256 checksum returned by S3, or a signed Content-MD5 and the exact nonmultipart MD5 ETag with explicit SSE-S3 encryption on the single PutObject response. A bare ETag, KMS/multipart ETag, HTTP status alone, or a newly allocated key is not publication or storage evidence. See [S3 PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html) and [AWS integrity checks](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html). When the real provider's presign cannot satisfy these requirements, the adapter fails closed; it does not weaken verification.
+
+A reservation is committed before presign, the exact allocated key is committed before PUT, and the PUT-in-flight checkpoint is committed before binary dispatch. A lost or conflicting response leaves the one-attempt journal blocked; no automatic allocation, overwrite or re-upload. A verified receipt can be reused only within the same current publication job/consent, policy and receipt expiry. Only the trusted TikTok/Meta broker receives the file reference; no presigned URL or API secret is retained. A staged file is not a submitted or published social post.
+
+Local stage use is capped at 15 minutes and also bounded by actual verified minimum retention and consent expiry. Composio [documents](https://docs.composio.dev/docs/security/data-retention) one-hour default presigned URL validity and 24-hour managed temporary object retention; URL expiry is **not** object deletion. No automatic object deletion, public sharing or provider cleanup is claimed. The journal retains small dedupe tombstones.
+
+Live enablement requires the whole-source broker, project-scoped permission, actual private transport policy evidence, matching real response signing/checksum contract, and a separate explicitly approved disposable transfer canary. Current SQLite tests use synthetic provider/storage responses; they prove the local trust boundaries and state machine, not live cloud storage or social publication.

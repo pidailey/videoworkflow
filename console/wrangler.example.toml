@@ -55,3 +55,6 @@ service = "workflow"
 entrypoint = "WorkflowDriveProvider"
 # Private explicit sole owner identity, same value as Portal:
 # WORKFLOW_OWNER_EMAIL. Missing/malformed authorization fails closed.
+
+# Future private native media source RPC; enable only with exact creator and immutable journal proof.
+# NATIVE_FINAL_MEDIA_SCOPE_ENABLED="0"

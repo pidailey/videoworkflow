@@ -83,10 +83,24 @@ export function createUploadUI(deps){
  let host=null,scope=null,epoch=0,controller=null,loaded=false,candidates=[],providers={},selection='',state='idle';
  let metaController=null,metaEpoch=0,metaState='idle',metaResult=null;
  let mediaController=null,mediaEpoch=0,mediaState='idle',mediaResult=null,grantOpen=false;
+ let socialEnabled=false,socialUI=null,socialHost=null;
+ function socialSelection(){
+  const c=candidates.find(x=>x.key===selection);
+  if(!c?.reviewVerified||!c.finalApproved||!c.outputRecorded||mediaState!=='ready'||mediaResult?.key!==c.key)return null;
+  return {run:c.run,creation_instance:c.creationInstance,source_head:c.sourceHead,revision:c.revision,review_verified:true,final_approved:true,media_available:true};
+ }
+ function resetSocial(){socialEnabled=false;socialUI?.reset();socialUI=null;socialHost?.remove();socialHost=null}
+ function paintSocial(){
+  if(!socialEnabled||typeof deps.createSocialUI!=='function')return;
+  if(!socialUI)socialUI=deps.createSocialUI({document:doc,logos:deps.logos,identity:deps.identity,active:()=>socialEnabled&&deps.active(),canRead:deps.canRead,selection:socialSelection,authLost:deps.authLost});
+  if(!socialHost){socialHost=el('section',undefined,'upload-panel');host.append(socialHost)}
+  else if(socialHost.parentNode!==host)host.append(socialHost);
+  socialUI.mount(socialHost);
+ }
  const live=()=>deps.active()&&deps.canRead()?deps.identity():null;
  function clearMetadata(){metaEpoch++;metaController?.abort();metaController=null;metaResult=null;metaState='idle'}
  function clearMedia(){mediaEpoch++;mediaController?.abort();mediaController=null;mediaState='idle';mediaResult=null;grantOpen=false}
- function invalidate(){epoch++;controller?.abort();controller=null;clearMetadata();clearMedia();host?.replaceChildren();host=null;scope=null;loaded=false;candidates=[];providers={};selection='';state='idle'}
+ function invalidate(){epoch++;controller?.abort();controller=null;clearMetadata();clearMedia();resetSocial();host?.replaceChildren();host=null;scope=null;loaded=false;candidates=[];providers={};selection='';state='idle'}
  function sync(){if(live()!==scope)invalidate()}
  function owns(at,ownScope){return at===epoch&&scope!==null&&scope===ownScope&&scope===live()}
  function normalize(x){
@@ -127,7 +141,7 @@ export function createUploadUI(deps){
   // Keep an already opened Drive iframe mounted when unrelated metadata
   // readback re-renders; do not restart playback or repeat Google auth loads.
   const preserve=!!(currentReady&&oldSection&&oldGrid&&oldFrame?.getAttribute('src')===currentReady.preview);
-  if(!preserve)host.replaceChildren();
+  if(!preserve){if(socialEnabled&&socialHost?.parentNode===host){for(const child of Array.from(host.children))if(child!==socialHost)child.remove()}else host.replaceChildren()}
   host.classList.add('upload-view');
   const section=el('section',undefined,'upload-panel');
   section.append(el('h2','Verified outputs'));
@@ -201,8 +215,9 @@ export function createUploadUI(deps){
    }
    metadata.append(rows);(preserve?oldSection:section).append(metadata);
   }
-  if(preserve)return;
-  host.append(section);
+  if(preserve){if(socialEnabled)paintSocial();return}
+  if(socialEnabled&&socialHost?.parentNode===host)host.insertBefore(section,socialHost);else host.append(section);
+  if(socialEnabled&&typeof deps.createSocialUI==='function'){paintSocial();return}
   const destinations=el('section',undefined,'upload-panel');
   destinations.append(el('h2','Publish to'),el('p','Only accounts verified for your signed-in identity may publish.','upload-label'));
   const social=el('div',undefined,'upload-provider-list');for(const id of Object.keys(names))social.append(card(id));
@@ -278,6 +293,7 @@ export function createUploadUI(deps){
    if(!candidates.some(x=>x.key===selection))selection=candidates[0]?.key||'';
    providers=Object.create(null);
    for(const id of Object.keys(names))providers[id]=normalizedProvider(j.providers?.[id]);
+   socialEnabled=j.social_link_enabled===true&&typeof deps.createSocialUI==='function';
    state='ready';loaded=true;
   }catch{if(owns(at,ownScope)){state='error';loaded=true}}
   finally{clearTimeout(timer);if(controller===abort){controller=null;if(owns(at,ownScope))paint()}}

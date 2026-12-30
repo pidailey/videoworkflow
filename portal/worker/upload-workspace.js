@@ -2,6 +2,7 @@
 // independently verified; any reader grant requires explicit confirmation.
 // This does not activate direct social publishing.
 import {currentAccount,readCookie,sessionHash} from './auth.js';
+import {socialLinkConfigured} from './social-link-workspace.js';
 const path='/api/upload',metadataPath='/api/upload/metadata',mediaPath='/api/upload/media';
 const response=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
 const error=status=>response({error:status===400?'Invalid output selection.':status===401?'Sign in required.':status===403?'Verified creator access required.':status===409?'Current output changed; refresh.':status===405?'Method not allowed.':status===404?'Not found.':'Upload workspace unavailable.'},status);
@@ -84,6 +85,6 @@ export async function uploadWorkspace(req,env){
   const b=await currentAccount(req,env);
   if(!ready(b)||['id','revision','email','drive_profile','owner_ref','key_created'].some(k=>a[k]!==b[k]))return error(403);
   if(r?.status!==200)return error([400,403,409,503].includes(r?.status)?r.status:503);
-  return response(media?projectUploadDriveMedia(r.body,body):metadata?projectUploadMetadata(r.body,body):projectUploadWorkspace(r.body))
+  return response(media?projectUploadDriveMedia(r.body,body):metadata?projectUploadMetadata(r.body,body):{...projectUploadWorkspace(r.body),...(socialLinkConfigured(env)?{social_link_enabled:true}:{})})
  }catch{return error(503)}
 }

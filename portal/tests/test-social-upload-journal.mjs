@@ -72,6 +72,9 @@ const projection=await readSocialPublication(db,base(prep,now+2));assert.deepEqu
 j=await acquireSocialPublicationLease(db,{...base(prep,now+3),leaseTokenHash:leases[1],mode:'work'});token=leases[1];
 j=await checkpointSocialPublication(db,{...lease(j,token,now+4),patch:{phase:'writing',offset:100,release:false}});
 assert.equal(j.offset,100);
+const replacement=await sealSocialPublicationSession(key,j,'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=unexpectedreplacement');
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+5),patch:{phase:'uploading',release:true,encrypted_session:replacement},encryptionKey:key}),/session_invalid/);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+5),patch:{phase:'submitted',provider_media_id:'abcdefghijk',release:true}}),/receipt_missing/);
 await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+5),patch:{phase:'uploading',offset:99,release:false}}),/checkpoint_invalid/);
 // A worker crashes after final request; no duplicate work is acquired.
 await assert.rejects(acquireSocialPublicationLease(db,{...base(prep,now+200),leaseTokenHash:leases[2],mode:'work'}),/lease_unavailable/);
@@ -121,10 +124,27 @@ j=await acquireSocialPublicationLease(db,{...base(pt),leaseTokenHash:leases[0],m
 j=await checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'writing',release:false}});
 await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'processing',release:true}}),/receipt_missing/);
 j=await checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'processing',release:true,provider_operation_id:'v_pub_file~abc123'}});
+await assert.rejects(acquireSocialPublicationLease(db,{...base(pt,now+2),leaseTokenHash:leases[1],mode:'work'}),/lease_unavailable/,'known TikTok draft cannot be initiated again');
 j=await acquireSocialPublicationLease(db,{...base(pt,now+2),leaseTokenHash:leases[1],mode:'reconcile'});token=leases[1];
 await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+2,pt),patch:{phase:'writing',release:false}}),/consent_required/);
 j=await checkpointSocialPublication(db,{...lease(j,token,now+2,pt),patch:{phase:'inbox-delivered',release:true}});
 assert.equal(j.phase,'inbox-delivered');await assert.rejects(acquireSocialPublicationLease(db,{...base(pt,now+3),leaseTokenHash:leases[2],mode:'work'}),/lease_unavailable/);
+// Instagram create and publish are distinct. The known container is polled by
+// reconciliation, then a single ready->writing publication may be attempted.
+const ig={...scope,platform:'instagram',config:'ac_ig',connection:'ca_ig',subject:'123456789',target:'123456789',link_receipt:'8'.repeat(64),mode:'published',run:'instagram-run'};
+raw.prepare('INSERT INTO portal_social_links(account_id,account_revision,owner_ref,platform,project,config,connection,user_id,subject,target,label,email_matched,callback_verified_at,link_attempt_hash,callback_receipt,linked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(ig.account_id,ig.account_revision,ig.owner_ref,ig.platform,ig.project,ig.config,ig.connection,ig.user_id,ig.subject,ig.target,'Instagram',0,now,'5'.repeat(64),ig.link_receipt,now);
+const pi=prepareSocialPublication(ig);await reserve(ig);
+j=await acquireSocialPublicationLease(db,{...base(pi),leaseTokenHash:leases[0],mode:'work'});token=leases[0];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1,pi),patch:{phase:'writing',release:false}});
+j=await checkpointSocialPublication(db,{...lease(j,token,now+2,pi),patch:{phase:'processing',provider_operation_id:'222222',release:true}});
+await assert.rejects(acquireSocialPublicationLease(db,{...base(pi,now+3),leaseTokenHash:leases[1],mode:'work'}),/lease_unavailable/);
+j=await acquireSocialPublicationLease(db,{...base(pi,now+3),leaseTokenHash:leases[1],mode:'reconcile'});token=leases[1];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+4,pi),patch:{phase:'ready',release:true}});
+j=await acquireSocialPublicationLease(db,{...base(pi,now+5),leaseTokenHash:leases[2],mode:'work'});token=leases[2];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+6,pi),patch:{phase:'writing',release:false}});
+for(const phase of ['processing','ready'])await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+7,pi),patch:{phase,release:true}}),/phase_invalid/);
+j=await checkpointSocialPublication(db,{...lease(j,token,now+7,pi),patch:{phase:'submitted',provider_media_id:'333333',release:true}});
+assert.equal(j.phase,'submitted');await assert.rejects(acquireSocialPublicationLease(db,{...base(pi,now+8),leaseTokenHash:leases[3],mode:'work'}),/lease_unavailable/);
 const fifth={...scope,run:'fifth-run'},p5=prepareSocialPublication(fifth);
 await reserve(fifth);
 j=await acquireSocialPublicationLease(db,{...base(p5),leaseTokenHash:leases[0],mode:'work'});token=leases[0];

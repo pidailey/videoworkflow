@@ -10,6 +10,7 @@ WORKFLOW_EMAIL_AUTH_ENABLED = "false"
 # Social publishing transports are staged, never auto-enabled by config labels.
 SOCIAL_ACCOUNT_LINK_ENABLED = "false"
 SOCIAL_CALLBACK_VERIFIER_ENABLED = "false"
+SOCIAL_MANAGED_OAUTH_READY = "false"
 SERVER_DRIVE_SOCIAL_MEDIA_READ_ENABLED = "0"
 [[d1_databases]]
 binding = "WORKFLOW_DB"
@@ -50,4 +51,21 @@ crons = ["0 0 * * *"]
 # Future social runtime pins (private values; activation checklist in docs/social-upload.md):
 # SOCIAL_COMPOSIO_API_KEY, SOCIAL_COMPOSIO_PROJECT_ID, SOCIAL_YOUTUBE_AUTH_CONFIG_ID,
 # SOCIAL_TIKTOK_AUTH_CONFIG_ID, SOCIAL_INSTAGRAM_AUTH_CONFIG_ID, SOCIAL_FACEBOOK_AUTH_CONFIG_ID,
-# SOCIAL_CALLBACK_VERIFIER_URL. A separate publication-session encryption key is required.
+# SOCIAL_CALLBACK_VERIFIER_URL, SOCIAL_OAUTH_STATE_SECRET (32 random bytes, hex; distinct
+# from WORKFLOW_AUTH_SECRET and MANAGED_ENROLLMENT_SECRET). A separate publication-session
+# encryption key is also required. Do not configure SOCIAL_VERIFIER_READBACK until a trusted
+# private service can independently read and verify the exact project callback setting.
+# Keep the managed OAuth readiness gate off until invitation/service onboarding is proven.
+
+# Future direct publishing remains disabled until actual provider proofs are independently verified.
+# SOCIAL_UPLOAD_ENABLED="false"
+# NATIVE_FINAL_MEDIA_BROKER_ENABLED="0"
+# SERVER_DRIVE_SOCIAL_MEDIA_READ_ENABLED="0"
+# SOCIAL_STAGE_ENABLED="0"
+# SOCIAL_YOUTUBE_PROXY_VERIFIED="false"
+# Pin actual approved exact stage host/region/key prefix/bucket owner only after signed checksum and private ACL validation.
+# SOCIAL_STAGE_HOST, SOCIAL_STAGE_REGION, SOCIAL_STAGE_PREFIX, SOCIAL_STAGE_BUCKET_OWNER
+# Encrypted secrets: distinct SOCIAL_COMPOSIO_API_KEY, SOCIAL_OAUTH_STATE_SECRET, SOCIAL_YOUTUBE_SESSION_KEY.
+# Required private bindings: SOCIAL_VERIFIER_READBACK, SOCIAL_UPLOAD_POLICY_VERIFIER, NATIVE_FINAL_MEDIA_JOURNAL.
+# No production implementation or credential for the verifier/policy readback is asserted by this example.
+# Do not turn on a project-wide verifier while dashboard Google/Gmail/Drive connection flows are still needed.

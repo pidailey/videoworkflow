@@ -34,7 +34,7 @@ const item={run:'owner-video-'+('long-'.repeat(12)),format:'video',revision:7,cr
 const second={...item,run:'fixture-reviewed-output',review_verified:true,final_approved:true,format:'clip',reason:'verified_media_receipt_missing'};
 try{
  for(const width of [1280,390,320]){
-  let uploadRequests=0,role='full',owner='fixture@example.invalid',hold=null,release=null,mode='pending',mutationCount=0,metadataRequests=[],holdMeta=false,releaseMeta=null,metadataMode='valid',mediaRequests=[],mediaMode='bad-url',holdMedia=false,releaseMedia=null,previewRequests=0;
+  let uploadRequests=0,role='full',owner='fixture@example.invalid',hold=null,release=null,mode='pending',mutationCount=0,metadataRequests=[],holdMeta=false,releaseMeta=null,metadataMode='valid',mediaRequests=[],mediaMode='bad-url',holdMedia=false,releaseMedia=null,previewRequests=0,socialEnabled=false,socialRequests=0;
   const page=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:1,reducedMotion:'reduce',isMobile:width<761,hasTouch:width<761});
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
@@ -76,9 +76,10 @@ try{
    if(p==='/api/workspace')return fill({status:'approved',email:owner,access:role,runs:nativeRuns,runFreshness:{verified:true,source_head:head}});
    if(p==='/api/assignment-plan'){const run=nativeRuns.find(r=>r.name===url.searchParams.get('run'));if(run)return fill(assignmentPlan(run));}
    if(p==='/api/profile')return fill({username:'fixture',hasAvatar:false});
+   if(p==='/api/social-link/status'){socialRequests++;return fill({available:true,providers:{youtube:{state:'linked',label:'Verified channel',email_matched:true,upload_available:true,modes:['private']},tiktok:{state:'unlinked'},instagram:{state:'unavailable'},facebook:{state:'unavailable'}}})}
    if(p==='/api/upload'){
     uploadRequests++;
-    const data={available:true,candidates:mode==='empty'?[]:mode==='reviewed'?[item,second]:[item],providers:{youtube:{status:'verified',account_label:'Verified channel'},tiktok:{status:'unlinked'}}};
+    const data={available:true,social_link_enabled:socialEnabled,candidates:mode==='empty'?[]:mode==='reviewed'?[item,second]:[item],providers:{youtube:{status:'verified',account_label:'Verified channel'},tiktok:{status:'unlinked'}}};
     if(hold)await new Promise(r=>{release=r});
     if(mode==='deny')return fill({},'application/json',403);
     try{return await fill(data)}catch{return}
@@ -225,6 +226,33 @@ try{
   mode='empty';await open();await page.getByText('No verified outputs available.',{exact:true}).waitFor();
   assert.equal(await page.locator('.upload-output-select').count(),0);
   assert.equal(await page.locator('.upload-view .upload-provider button:disabled').count(),4);
+  assert.equal(socialRequests,0,'disabled gate makes no OAuth request');
+  socialEnabled=true;mode='reviewed';mediaMode='ready';
+  await page.locator('#refresh').evaluate(e=>e.click());
+  await page.getByText('Publishing accounts',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Connect TikTok'}).waitFor();
+  assert.equal(socialRequests,1);
+  assert.equal(await page.locator('.upload-provider').count(),0,'no duplicate manual destination cards when OAuth enabled');
+  assert.equal(await page.locator('.social-oauth-card').count(),4);
+  assert.equal(await page.getByRole('combobox',{name:'Upload mode for YouTube'}).count(),0);
+  const previousPreviews=previewRequests;
+  await page.getByRole('button',{name:'Prepare Drive preview'}).click();
+  await page.frameLocator('.upload-view iframe').getByText('Provider preview fixture.').waitFor();
+  const uploadMode=page.getByRole('combobox',{name:'Upload mode for YouTube'});await uploadMode.waitFor();
+  assert.equal(await uploadMode.inputValue(),'','no default publish mode');
+  await uploadMode.selectOption('private');assert.equal(await page.getByRole('button',{name:'Review upload'}).isEnabled(),true);
+  await page.getByRole('button',{name:'View reviewed metadata'}).click();
+  await page.getByText('Fixture reviewed title',{exact:true}).waitFor();
+  assert.equal(previewRequests,previousPreviews+1,'OAuth integration preserves Drive iframe');
+  assert.equal(socialRequests,1,'metadata changes must not request account status again');
+  await page.locator('.upload-output-select').selectOption(pendingOption);
+  assert.equal(await uploadMode.count(),0,'changing selected run clears direct upload control');
+  await go('#nav-runs');
+  assert.equal(await page.locator('.social-oauth').count(),0,'scope exit clears linked account view');
+  socialEnabled=false;mode='empty';await open();
+  await page.getByText('No verified outputs available.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.upload-provider').count(),4);
+  assert.equal(socialRequests,1,'disabled return does not read account connections');
   role='read_only';owner='second@example.invalid';
   const requestCount=uploadRequests;
   await page.locator('#refresh').evaluate(e=>e.click());await page.locator('.workflow-start-row[data-workflow="video"]').waitFor();

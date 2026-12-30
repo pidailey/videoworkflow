@@ -8,9 +8,9 @@ import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {universalPipelines} from './universal-pipelines.js';
-import {runLifecycle,runHandoff,creatorRunAvatar,visualQualityRequest,visualStyleEligible} from './run-lifecycle.js';
+import {runLifecycle,runHandoff,creatorRunAvatar,visualQualityRequest,visualStyleEligible,resolveUploadDriveMedia,readUploadMetadataPackage,verifyNativeMediaHistorical} from './run-lifecycle.js';
 import {uploadCandidates} from './upload-candidates.js';
-import {uploadMetadata} from './upload-metadata.js';
+import {uploadMetadata,decodeUploadMetadata} from './upload-metadata.js';
 import {uploadDriveMedia,uploadDriveMediaGrantFence} from './upload-drive-media.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
@@ -114,6 +114,29 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
   const actor=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null};
   const r=await uploadCandidates(this.env,{actor});return {status:r.status,body:await r.json()}
+ }
+ // Private exact proof, not an HTTP route. Only selected authenticated
+ // creator and a fresh canonical review can obtain a broker scope.
+ async nativeMediaScope(body,auth,verifyMetadata=false){
+  try{
+   if(this.env.NATIVE_FINAL_MEDIA_SCOPE_ENABLED!=='1'||typeof verifyMetadata!=='boolean')return null;
+   if(verifyMetadata)return (await this.nativeMediaPublicationScope(body,auth))?.scope??null;
+   const identity=()=>portalSessionGrant(this.env,auth),selected=await resolveUploadDriveMedia(this.env,body,{identity,session:auth});
+   await selected.recheck();return selected.nativeMediaScope;
+  }catch{return null}
+ }
+ async nativeMediaPublicationScope(body,auth){
+  try{
+   if(this.env.NATIVE_FINAL_MEDIA_SCOPE_ENABLED!=='1')return null;
+   const identity=()=>portalSessionGrant(this.env,auth),selected=await resolveUploadDriveMedia(this.env,body,{identity,session:auth});
+   if(!Number.isSafeInteger(selected.nativeMediaDurationMs)||selected.nativeMediaDurationMs<1||selected.nativeMediaDurationMs>1500000)return null;
+   const p=await readUploadMetadataPackage(this.env,body,{actor:async()=>{const a=await identity();return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null}});
+   const metadata=await decodeUploadMetadata(p.bytes,p.metadata_sha256);await p.recheck();await selected.recheck();
+   return {scope:selected.nativeMediaScope,metadata,metadata_sha256:p.metadata_sha256,duration_ms:selected.nativeMediaDurationMs};
+  }catch{return null}
+ }
+ async nativeMediaHistorical(body,auth,scope,lease){
+  return verifyNativeMediaHistorical(this.env,body,{identity:()=>portalSessionGrant(this.env,auth),session:auth},scope,lease);
  }
  async uploadDriveMediaGrantFence(scope,args){
   const a=args?.authorization;

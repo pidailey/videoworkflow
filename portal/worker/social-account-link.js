@@ -75,12 +75,12 @@ export async function recordSocialCallbackCompletion(db,input){
  const {attempt:a,now,completion}=input;
  requireLink(a.callback_verified_at===null&&a.callback_session_hash===null&&a.callback_receipt===null&&completion?.source==='composio_complete_auth'&&completion.httpStatus===200&&completion.project===a.project&&completion.userId===a.user_id&&completion.response?.connected_account_id===a.connection&&completion.response?.toolkit_slug===a.platform&&sha(completion.sessionUriHash));
  const receipt=await completionDigest(a,completion.sessionUriHash,now);
- const result=await db.prepare("UPDATE portal_social_link_attempts SET callback_verified_at=?,callback_session_hash=?,callback_receipt=? WHERE "+attemptFields.map(k=>'portal_social_link_attempts.'+k+'=?').join(' AND ')+" AND callback_receipt IS NULL AND callback_verified_at IS NULL AND callback_session_hash IS NULL AND EXISTS (SELECT 1 FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=portal_social_link_attempts.session_hash AND s.expires>? AND a.id=portal_social_link_attempts.account_id AND a.revision=portal_social_link_attempts.account_revision AND a.owner_ref=portal_social_link_attempts.owner_ref AND a.status='approved' AND a.access='full')").bind(now,completion.sessionUriHash,receipt,...attemptFields.map(k=>a[k]),now).run();
+ const result=await db.prepare("UPDATE portal_social_link_attempts SET callback_verified_at=?,callback_session_hash=?,callback_receipt=? WHERE "+attemptFields.map(k=>'portal_social_link_attempts.'+k+'=?').join(' AND ')+" AND callback_receipt IS NULL AND callback_verified_at IS NULL AND callback_session_hash IS NULL AND EXISTS (SELECT 1 FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=portal_social_link_attempts.session_hash AND s.expires>? AND a.id=portal_social_link_attempts.account_id AND a.revision=portal_social_link_attempts.account_revision AND a.owner_ref=portal_social_link_attempts.owner_ref AND a.email=? AND a.status='approved' AND a.access='full')").bind(now,completion.sessionUriHash,receipt,...attemptFields.map(k=>a[k]),now,input.actor.email).run();
  requireLink(result?.meta?.changes===1);
  return {...a,callback_verified_at:now,callback_session_hash:completion.sessionUriHash,callback_receipt:receipt};
 }
-export async function validateSocialLink(input){
- const {actor,scope,attempt,account,identity,now,consent}=input;
+async function validatedSocialIdentity(input){
+ const {actor,scope,attempt,account,identity,now}=input;
  await matchAttempt(input);await verifiedReceipt(attempt);
  requireLink(attempt.callback_verified_at<=now);
  // Exact current provider account and scope, not browser callback.
@@ -97,8 +97,30 @@ export async function validateSocialLink(input){
  if(scope.platform==='instagram')requireLink(['BUSINESS','CREATOR','MEDIA_CREATOR'].includes(identity.account_type));
  if(scope.platform==='facebook')requireLink(identity.page_authorized===true);
  const confirmation=await socialConfirmationDigest({actor,scope,attempt,identity,emailMatched});
- requireLink(consent?.confirmed===true&&consent.digest===confirmation);
- return {account_id:actor.id,account_revision:actor.revision,owner_ref:actor.owner_ref,platform:scope.platform,project:scope.project,config:scope.config,connection:attempt.connection,user_id:attempt.user_id,subject:identity.subject,target:identity.target,label:identity.label,email_matched:emailMatched,callback_verified_at:attempt.callback_verified_at,callback_receipt:attempt.callback_receipt,link_attempt_hash:attempt.state_hash,linked_at:now};
+ return {confirmation,link:{account_id:actor.id,account_revision:actor.revision,owner_ref:actor.owner_ref,platform:scope.platform,project:scope.project,config:scope.config,connection:attempt.connection,user_id:attempt.user_id,subject:identity.subject,target:identity.target,label:identity.label,email_matched:emailMatched,callback_verified_at:attempt.callback_verified_at,callback_receipt:attempt.callback_receipt,link_attempt_hash:attempt.state_hash,linked_at:now}};
+}
+// Exact provider identity validation is identical for preview and consent.
+// A raw digest alone is not evidence that a target is linkable.
+export async function reviewSocialLink(input){
+ const {link,confirmation}=await validatedSocialIdentity(input);
+ return {state:'review',platform:link.platform,target:link.target,label:link.label,email_matched:link.email_matched,digest:confirmation};
+}
+export async function validateSocialLink(input){
+ const {link,confirmation}=await validatedSocialIdentity(input);
+ requireLink(input.consent?.confirmed===true&&input.consent.digest===confirmation);
+ return link;
+}
+// Private link read for a trusted provider re-verification. Never expose a
+// database row/connection or treat this receipt alone as active OAuth proof.
+export async function readSocialLinkedAccount(db,{actor,sessionHash,scope,now}){
+ requireLink(principal(actor)&&sha(sessionHash)&&timelike(now)&&platforms.includes(scope?.platform)&&projectId(scope.project)&&configId(scope.config));
+ const l=await db.prepare("SELECT l.* FROM portal_social_links l JOIN portal_key_accounts a ON a.id=l.account_id JOIN portal_key_sessions s ON s.account_id=a.id WHERE l.account_id=? AND l.platform=? AND l.project=? AND l.config=? AND l.account_revision=? AND l.owner_ref=? AND a.revision=l.account_revision AND a.owner_ref=l.owner_ref AND a.email=? AND a.status='approved' AND a.access='full' AND s.id=? AND s.expires>?").bind(actor.id,scope.platform,scope.project,scope.config,actor.revision,actor.owner_ref,actor.email,sessionHash,now).first();
+ if(!l)return null;
+ requireLink(connectionId(l.connection)&&l.user_id===socialUserId(actor.id)&&providerId(l.subject)&&providerId(l.target)&&cleanLabel(l.label)&&sha(l.callback_receipt)&&sha(l.link_attempt_hash)&&timelike(l.linked_at)&&timelike(l.callback_verified_at)&&l.linked_at>=l.callback_verified_at&&l.linked_at<=now&&[0,1].includes(l.email_matched)&&(['instagram','tiktok'].includes(l.platform)||l.email_matched===1));
+ if(l.platform==='youtube')requireLink(/^UC[A-Za-z0-9_-]{22}$/.test(l.target));
+ if(['instagram','facebook'].includes(l.platform))requireLink(/^\d{1,32}$/.test(l.target));
+ if(['instagram','tiktok'].includes(l.platform))requireLink(l.subject===l.target);
+ return l;
 }
 // User review before positive confirmation: a valid callback receipt alone
 // is not consent. Recalculate against the actual current provider profile.
@@ -121,7 +143,7 @@ export async function commitSocialLink(db,input){
  // target. Insert+consume are one transaction. Only the original completed
  // attempt can authorize this link; a failed insert cannot consume another.
  const result=await db.batch([
-  db.prepare("INSERT INTO portal_social_links("+linkFields.join(',')+") SELECT "+linkFields.map(()=>'?').join(',')+" WHERE EXISTS (SELECT 1 FROM portal_social_link_attempts p JOIN portal_key_sessions s ON s.id=p.session_hash AND s.account_id=p.account_id JOIN portal_key_accounts a ON a.id=p.account_id WHERE "+[...attemptFields,...receiptFields].map(k=>'p.'+k+'=?').join(' AND ')+" AND p.expires>? AND s.expires>? AND a.revision=p.account_revision AND a.owner_ref=p.owner_ref AND a.status='approved' AND a.access='full') ON CONFLICT DO NOTHING").bind(...linkFields.map(k=>k==='email_matched'?Number(link[k]):link[k]),...[...attemptFields,...receiptFields].map(k=>a[k]),now,now),
+  db.prepare("INSERT INTO portal_social_links("+linkFields.join(',')+") SELECT "+linkFields.map(()=>'?').join(',')+" WHERE EXISTS (SELECT 1 FROM portal_social_link_attempts p JOIN portal_key_sessions s ON s.id=p.session_hash AND s.account_id=p.account_id JOIN portal_key_accounts a ON a.id=p.account_id WHERE "+[...attemptFields,...receiptFields].map(k=>'p.'+k+'=?').join(' AND ')+" AND p.expires>? AND s.expires>? AND a.revision=p.account_revision AND a.owner_ref=p.owner_ref AND a.email=? AND a.status='approved' AND a.access='full') ON CONFLICT DO NOTHING").bind(...linkFields.map(k=>k==='email_matched'?Number(link[k]):link[k]),...[...attemptFields,...receiptFields].map(k=>a[k]),now,now,input.actor.email),
   db.prepare("DELETE FROM portal_social_link_attempts WHERE state_hash=? AND EXISTS (SELECT 1 FROM portal_social_links WHERE account_id=? AND platform=? AND connection=? AND link_attempt_hash=? AND callback_receipt=?)").bind(a.state_hash,link.account_id,link.platform,link.connection,a.state_hash,a.callback_receipt)
  ]);
  requireLink(result[0]?.meta?.changes===1&&result[1]?.meta?.changes===1);

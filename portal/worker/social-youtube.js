@@ -46,6 +46,7 @@ function metadataValue(x){
  need(exact(x,META)&&text(x.title,100)&&!/[<>]/.test(x.title)&&typeof x.description==='string'&&Buffer.byteLength(x.description,'utf8')<=5000&&!/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x.description)&&Array.isArray(x.tags)&&x.tags.length<=64&&x.tags.every(t=>text(t,100)&&!/[<>]/.test(t))&&new Set(x.tags).size===x.tags.length&&x.tags.reduce((n,t)=>n+t.length+3,0)<=500&&typeof x.categoryId==='string'&&/^[1-9]\d{0,3}$/.test(x.categoryId)&&['private','unlisted','public'].includes(x.privacyStatus)&&typeof x.madeForKids==='boolean'&&typeof x.containsSyntheticMedia==='boolean','youtube_metadata_invalid');
  return {...fields(x,META),tags:[...x.tags]};
 }
+export const youtubePublicationMetadataHash=metadata=>digest(['youtube-publication-metadata-v1',metadataValue(metadata)]);
 // Deterministic, explicit payload fingerprint. Approval must be recorded by a
 // trusted coordinator after showing the exact channel, artifact and metadata.
 export function prepareYouTubeUpload({link,artifact,metadata}){
@@ -75,10 +76,10 @@ const providerPayload=(m)=>({snippet:{title:m.title,description:m.description,ta
 function verifyConsent(c,p,j,now){
  need(exact(c,['jobId','ownerId','fingerprint','confirmed','confirmedAt','expiresAt'])&&c.confirmed===true&&c.jobId===j.id&&c.ownerId===p.link.ownerId&&c.fingerprint===p.fingerprint&&Number.isSafeInteger(c.confirmedAt)&&Number.isSafeInteger(c.expiresAt)&&c.confirmedAt<=now&&c.expiresAt>now&&c.expiresAt-c.confirmedAt<=MAX_CONSENT_AGE,'youtube_consent_required');
 }
-function verifyIdentity(i,l){
+function verifyIdentity(i,l,write=true){
  // Trusted server resolver must check exact active, private Platform account and
  // same-token Google OIDC email_verified + stable subject + channels.list(mine).
- need(equalFields(i,l,LINK)&&i.active===true&&i.private===true&&i.emailVerified===true&&i.provider==='youtube'&&i.oauthScopesVerified===true,'youtube_identity_unverified');
+ need(equalFields(i,l,LINK)&&i.active===true&&i.private===true&&i.emailVerified===true&&i.provider==='youtube'&&(!write||i.oauthScopesVerified===true),'youtube_identity_unverified');
 }
 function verifyArtifact(a,p){
  // Reader is not a URL loader. Trusted coordinator must pin Drive's immutable
@@ -151,11 +152,22 @@ export async function youtubeUploadStep({prepared,job,consent,resolveIdentity,ve
  const next=resultState(res,resumed,p,end);
  return summary(await commit(resumed,next));
 }
+// Explicit read-only resumable status reconciliation. Never initializes or
+// sends media bytes; a lost write can be resolved only by this exact known
+// session. Consent expiry does not itself authorize a new write.
+export async function youtubeUploadProbe({prepared,job,resolveIdentity,verifySource,transport}){
+ const p=prepareYouTubeUpload(prepared),j=stateValue(job,p);
+ need(prepared.fingerprint===p.fingerprint&&j.state==='uploading'&&typeof resolveIdentity==='function'&&typeof verifySource==='function'&&typeof transport==='function','youtube_state_invalid');
+ verifyIdentity(await resolveIdentity(p.link),p.link,false);
+ verifyArtifact(await verifySource(p.artifact),p.artifact);
+ const probe=await transport({op:'probe',link:p.link,endpoint:validateYouTubeSession(j.session),headers:{'Content-Length':'0','Content-Range':'bytes */'+p.artifact.size},bytes:new Uint8Array()});
+ return resultState(probe,j,p,p.artifact.size);
+}
 // Optional narrow transport. It cannot execute arbitrary tools, domains or
 // connected accounts. The provider contract still needs a real controlled
 // upload canary before enabled=true is ever accepted in production.
 export function createYouTubeProxyTransport({enabled,apiKey,link,fetcher=fetch}){
- need(enabled===true&&typeof apiKey==='string'&&apiKey.length>16&&apiKey.length<=1000&&typeof fetcher==='function','youtube_not_configured');
+ need(enabled===true&&typeof apiKey==='string'&&/^[!-~]{17,1000}$/.test(apiKey)&&typeof fetcher==='function','youtube_not_configured');
  const pinned=linkValue(link);
  return async r=>{
   need(equalFields(r?.link,pinned,LINK)&&['init','probe','chunk'].includes(r.op),'youtube_route_mismatch');
@@ -176,11 +188,12 @@ export function createYouTubeProxyTransport({enabled,apiKey,link,fetcher=fetch})
   }
   const parameters=Object.entries(r.headers).map(([name,value])=>({type:'header',name,value}));
   const request={connected_account_id:pinned.connectionId,user_id:pinned.connectionUserId,method:init?'POST':'PUT',endpoint:r.endpoint,parameters,...(init?{body:r.body}:{binary_body:{base64:Buffer.from(r.bytes).toString('base64'),content_type:r.headers['Content-Type']||'application/octet-stream'}})};
-  let response;try{response=await fetcher(ORIGIN+'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(request),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)})}catch{throw err('youtube_transport_uncertain')}
-  need(response?.ok&&response.body,'youtube_transport_uncertain');
+  let response;try{response=await fetcher(ORIGIN+'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'accept':'application/json','content-type':'application/json','x-api-key':apiKey},body:JSON.stringify(request),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)})}catch{throw err('youtube_transport_uncertain')}
+  need(response instanceof Response&&response.status===200&&!response.redirected&&(!response.url||response.url===ORIGIN+'/api/v3.1/tools/execute/proxy')&&response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/json'&&response.body,'youtube_transport_uncertain');
+  const length=response.headers.get('content-length');need(length===null||/^\d{1,9}$/.test(length)&&Number(length)<=256000,'youtube_upstream_invalid');
   const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let text='',size=0;
-  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;need(size<=256000,'youtube_upstream_invalid');text+=decoder.decode(value,{stream:true})}text+=decoder.decode()}finally{await reader.cancel().catch(()=>{})}
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;need(size<=256000,'youtube_upstream_invalid');text+=decoder.decode(value,{stream:true})}text+=decoder.decode();need(length===null||response.headers.has('content-encoding')||size===Number(length),'youtube_upstream_invalid')}catch{throw err('youtube_upstream_invalid')}finally{await reader.cancel().catch(()=>{})}
   let data;try{data=JSON.parse(text)}catch{throw err('youtube_upstream_invalid')}
-  need(obj(data)&&Number.isInteger(data.status),'youtube_upstream_invalid');return {status:data.status,headers:data.headers,data:data.data};
+  need(obj(data)&&Number.isInteger(data.status)&&data.status>=100&&data.status<=599&&!data.error&&(data.binary_data===undefined||data.binary_data===null),'youtube_upstream_invalid');return {status:data.status,headers:data.headers,data:data.data};
  };
 }

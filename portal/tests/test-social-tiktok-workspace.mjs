@@ -1,0 +1,81 @@
+// Actual root HTTP controller, private social-link context, OAuth identity,
+// capability proof, publication journal, and private staging adapter. Only
+// source bytes and provider HTTP are injected synthetic fixtures; no real calls.
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {readFileSync,readdirSync} from 'node:fs';
+import {createSocialUploadWorkspace} from '../worker/social-upload-workspace.js';
+import {tiktokToolSchemaDigest,tiktokAuthAppDigest} from '../worker/social-tiktok-capability.js';
+import {sessionHash,cookie} from '../worker/auth.js';
+const raw=new DatabaseSync(':memory:');raw.exec('PRAGMA foreign_keys=ON');for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+const db={prepare(sql){const p=(params=[])=>({bind(...a){return p(a)},first:async()=>raw.prepare(sql).get(...params)??null,all:async()=>({results:raw.prepare(sql).all(...params)}),run:async()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}}),_run:()=>({success:true,meta:{changes:Number(raw.prepare(sql).run(...params).changes)}})});return p()},async batch(stmts){raw.exec('BEGIN');try{const result=stmts.map(s=>s._run());raw.exec('COMMIT');return result}catch(e){raw.exec('ROLLBACK');throw e}}};
+const origin='https://workflow.example.test',project='pr_fixture',config='ac_tiktok',connection='ca_tiktok',account='U'.repeat(22),email='u@example.test',owner_ref='a'.repeat(64),profile='googledrive_fixture',generation='g1',token=Buffer.alloc(32,71).toString('base64url'),version='20261228_00',key='test-social-project-key-123456789',subject='verified_tiktok_open_id';
+const at=Math.floor(Date.now()/1000),clock=()=>at*1000,verifierUrl=origin+'/api/social-link/callback',granted_scopes=['user.info.basic','video.upload'];
+const link={account_id:account,account_revision:1,owner_ref,platform:'tiktok',project,config,connection,user_id:'pidailey-upload-'+account,subject,target:subject,callback_receipt:'b'.repeat(64)};
+const scope={platform:'tiktok',project,config,key};
+const bytes=Buffer.from('synthetic private approved final bytes'),hash=(alg,encoding='hex')=>createHash(alg).update(bytes).digest(encoding);
+const host='fixture-bucket.s3.us-east-1.amazonaws.com',storageKey=()=> 'project-scope/private-'+row().job_id,bucketOwner='111122223333';
+const string={type:'string'},bool={type:'boolean'};
+const schema=(properties,required=Object.keys(properties),extra={})=>({type:'object',properties,required,...extra});
+const wrap=(dataName,defs)=>schema({data:{$ref:'#/$defs/'+dataName},successful:bool,error:string},['data','successful'],{$defs:defs});
+const metadata=(slug,input,output)=>({slug,toolkit:{slug:'tiktok'},version,no_auth:false,is_deprecated:false,input_parameters:input,output_parameters:output});
+const uploadTool=metadata('TIKTOK_UPLOAD_VIDEO',schema({file_to_upload:schema({name:string,mimetype:string,s3key:string},['name','mimetype','s3key'],{file_uploadable:true,additionalProperties:false}),publish:{...bool,default:false},caption:string},['file_to_upload']),wrap('Result',{Result:schema({publish_id:string,upload_url:string,upload_completed:bool,published:bool})}));
+const statusTool=metadata('TIKTOK_FETCH_PUBLISH_STATUS',schema({publish_id:string}),wrap('Response',{Response:schema({data:{$ref:'#/$defs/Data'},error:{$ref:'#/$defs/Error'}},['error']),Data:schema({status:string}),Error:schema({code:string,message:string,log_id:string})}));
+const authConfig={id:config,name:'tiktok_users',toolkit:{slug:'tiktok'},project_id:project,status:'ENABLED',auth_scheme:'OAUTH2',is_composio_managed:true,managed_app_id:'fixture-approved-app',last_updated_at:new Date(clock()).toISOString()};
+const approval={source:'operator-reviewed-provider-evidence',project,config,app_digest:tiktokAuthAppDigest(authConfig,scope),version,upload_schema_digest:tiktokToolSchemaDigest(uploadTool,uploadTool.slug,version),status_schema_digest:tiktokToolSchemaDigest(statusTool,statusTool.slug,version),product_approval_receipt:'1'.repeat(64),private_staging_receipt:'2'.repeat(64),product:'content-posting-api',mode:'draft',granted_scopes,private_staging:'composio-managed-private-confirmed',observed_at:at-1,expires_at:at+100};
+const connected={id:connection,user_id:link.user_id,auth_config:{id:config,auth_scheme:'OAUTH2',is_disabled:false},toolkit:{slug:'tiktok'},status:'ACTIVE',account_type:'PRIVATE',is_disabled:false,authScheme:'OAUTH2',state:{authScheme:'OAUTH2',val:{status:'ACTIVE',open_id:subject,scope:granted_scopes.join(','),access_token:'private-fixture-token'}}};
+let live=true,approvalLive=true,policyLive=true,changed=false,pinMismatch=false,providerStatus='PROCESSING_UPLOAD',loseAck=false,presigns=0,puts=0,uploads=0,queries=0,reads=0;
+const LINK=['account_id','account_revision','owner_ref','platform','project','config','connection','user_id','subject','target'];
+const linkScope=Object.fromEntries(LINK.map(k=>[k,link[k]]));
+const env={WORKFLOW_DB:db,WORKFLOW_ORIGIN:origin,WORKFLOW_AUTH_SECRET:'1'.repeat(64),WORKFLOW_COMPOSIO_PROJECT_ID:project,WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID:project,SERVER_DRIVE_COMPOSIO_PROJECT_ID:project,CONSOLE_SHARED:{workflowKeyGrant:async()=>live?{email,profile,keyCreated:generation,ownerRef:owner_ref,access:'full'}:null,nativeMediaPublicationScope:async()=>null},SOCIAL_ACCOUNT_LINK_ENABLED:'true',SOCIAL_CALLBACK_VERIFIER_ENABLED:'true',SOCIAL_MANAGED_OAUTH_READY:'true',SOCIAL_OAUTH_STATE_SECRET:'2'.repeat(64),SOCIAL_COMPOSIO_PROJECT_ID:project,SOCIAL_COMPOSIO_API_KEY:key,SOCIAL_TIKTOK_AUTH_CONFIG_ID:config,SOCIAL_CALLBACK_VERIFIER_URL:verifierUrl,SOCIAL_VERIFIER_READBACK:{readProjectVerifier:async(p,u)=>{assert.equal(p,project);assert.equal(u,verifierUrl);return {source:'provider_project_readback',mode:'composio_deferred_oauth',enabled:true,project,url:verifierUrl,observedAt:at}}},SOCIAL_UPLOAD_ENABLED:'true',NATIVE_FINAL_MEDIA_BROKER_ENABLED:'1',SERVER_DRIVE_SOCIAL_MEDIA_READ_ENABLED:'1',SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED:'1',NATIVE_FINAL_MEDIA_JOURNAL:{resolveNativeMediaJournal:async()=>null},SOCIAL_STAGE_ENABLED:'1',SOCIAL_STAGE_HOST:host,SOCIAL_STAGE_REGION:'us-east-1',SOCIAL_STAGE_PREFIX:'project-scope/',SOCIAL_STAGE_BUCKET_OWNER:bucketOwner,SOCIAL_UPLOAD_POLICY_VERIFIER:{
+ readPublicationPolicy:async l=>{assert.deepEqual(l,linkScope);return {source:'provider_publication_readback',...linkScope,observed_at:at,product_approved:policyLive,transport_verified:true,private_staging_verified:true,modes:['draft'],granted_scopes,tool_schema_verified:true,tool_version:version}},
+ readTikTokApproval:async(p,c)=>{assert.equal(p,project);assert.equal(c,config);return approvalLive?approval:null},
+ readStoragePolicy:async l=>{assert.deepEqual(l,linkScope);return {source:'verified_provider_storage_policy',storageMode:'composio-managed',project,config,storageHost:host,region:'us-east-1',keyPrefix:'project-scope/',bucketOwner,private:true,publicAccessBlocked:true,toolTransportPrivate:true,sourceAclUnchanged:true,observedAt:clock(),minimumRetentionMs:86400000,verified:true}}
+}};
+const sid=sessionHash(env,token);
+raw.prepare("INSERT INTO portal_key_accounts VALUES(?,?,?,?, 'approved','full',1,?,?)").run(account,email,profile,owner_ref,at,at);
+raw.prepare('INSERT INTO portal_key_sessions VALUES(?,?,?,?,?)').run(sid,account,generation,at+7200,at);
+raw.prepare('INSERT INTO portal_social_links(account_id,account_revision,owner_ref,platform,project,config,connection,user_id,subject,target,label,email_matched,callback_verified_at,link_attempt_hash,callback_receipt,linked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(account,1,owner_ref,link.platform,project,config,connection,link.user_id,subject,subject,'Verified TikTok',0,at,'c'.repeat(64),link.callback_receipt,at);
+const input={platform:'tiktok',run:'run-fixture',creation_instance:'d'.repeat(32),expected_head:'e'.repeat(40),expected_revision:21,mode:'draft'};
+const source=s=>({source:{account_id:account,account_revision:1,owner_ref,run:s.run,creation_instance:s.creation_instance,source_head:s.expected_head,source_revision:s.expected_revision,final_review_sha256:'1'.repeat(64),approval_scope_sha256:'2'.repeat(64),storage_identity:'3'.repeat(64),artifact_id:'4'.repeat(64),file_id:'file_fixture',artifact_generation:'generation_fixture',artifact_sha256:changed?'6'.repeat(64):hash('sha256'),artifact_size:bytes.length,mime_type:'video/mp4',metadata_sha256:'7'.repeat(64)},metadata:{title:'Video',description:'Reviewed description',tags:['test'],summary:'Summary'},filename:'final.mp4',md5:hash('md5'),duration_ms:40000,proof:'journal_and_review_verified',physical_verified:false});
+const sourceFactory=async(ev,s,auth)=>{assert.equal(ev,env);assert.deepEqual(auth,{id:account,revision:1,sessionHash:sid});return source(s)};
+const readMedia=async(ev,s,auth,range,opts)=>{reads++;assert.equal(ev,env);assert.deepEqual(auth,{id:account,revision:1,sessionHash:sid});assert.equal(range,'bytes=0-'+(bytes.length-1));assert.deepEqual(opts.expectedSource,source(s).source);return {start:0,end:bytes.length-1,size:bytes.length,bytes:new Uint8Array(bytes),mime:'video/mp4',sourcePin:pinMismatch?{...source(s).source,file_id:'wrong_file'}:source(s).source}};
+const date=new Date(clock()).toISOString().replace(/[-:]/g,'').replace('.000Z','Z');
+const q=new URLSearchParams({'X-Amz-Algorithm':'AWS4-HMAC-SHA256','X-Amz-Credential':'AKIA1234567890123456/'+date.slice(0,8)+'/us-east-1/s3/aws4_request','X-Amz-Date':date,'X-Amz-Expires':'600','X-Amz-SignedHeaders':'content-md5;content-type;host;x-amz-checksum-sha256','X-Amz-Signature':'a'.repeat(64),'x-id':'PutObject'});
+const presign=()=> 'https://'+host+'/'+storageKey()+'?'+q;
+const row=()=>raw.prepare('SELECT * FROM portal_social_upload_jobs ORDER BY rowid DESC LIMIT 1').get();
+const stageRow=()=>raw.prepare('SELECT * FROM portal_social_stage WHERE job_id=?').get(row().job_id);
+const fetcher=async(url,o)=>{
+ const u=new URL(url);
+ if(u.origin==='https://'+host){assert.equal(url,presign());assert.equal(o.method,'PUT');assert.equal(stageRow().state,'putting');assert.equal(o.redirect,'error');assert(!o.headers['x-api-key']);assert(!o.headers['x-amz-acl']);assert.deepEqual(Buffer.from(o.body),bytes);puts++;return new Response(null,{status:200,headers:{'x-amz-checksum-sha256':hash('sha256','base64'),'x-amz-checksum-type':'FULL_OBJECT'}})}
+ assert.equal(u.origin,'https://backend.composio.dev');assert.equal(o.headers['x-api-key'],key);assert.equal(o.redirect,'error');
+ if(u.pathname==='/api/v3.1/auth_configs/'+config){assert.equal(o.method,'GET');return Response.json(authConfig)}
+ if(u.pathname==='/api/v3.1/connected_accounts/'+connection){assert.equal(o.method,'GET');return Response.json(connected)}
+ if(u.pathname==='/api/v3.1/connected_accounts'){assert.equal(o.method,'GET');assert.equal(u.searchParams.get('connected_account_ids'),connection);assert.equal(u.searchParams.get('user_ids'),link.user_id);assert.equal(u.searchParams.get('auth_config_ids'),config);return Response.json({items:[connected],total_items:1,total_pages:1,next_cursor:null})}
+ if(u.pathname==='/api/v3.1/tools/execute/proxy'){assert.equal(o.method,'POST');assert.deepEqual(JSON.parse(o.body),{connected_account_id:connection,user_id:link.user_id,endpoint:'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name',method:'GET'});return Response.json({status:200,data:{data:{user:{open_id:subject,display_name:'Verified TikTok'}},error:{code:'ok'}}})}
+ if(u.pathname==='/api/v3.1/tools/TIKTOK_UPLOAD_VIDEO'||u.pathname==='/api/v3.1/tools/TIKTOK_FETCH_PUBLISH_STATUS'){assert.equal(o.method,'GET');assert.equal(u.searchParams.get('version'),version);return Response.json(u.pathname.endsWith('TIKTOK_UPLOAD_VIDEO')?uploadTool:statusTool)}
+ if(u.pathname==='/api/v3.1/files/upload/request'){assert.equal(o.method,'POST');assert.equal(stageRow().state,'reserved');assert.deepEqual(JSON.parse(o.body),{toolkit_slug:'tiktok',tool_slug:'TIKTOK_UPLOAD_VIDEO',filename:'final.mp4',mimetype:'video/mp4',md5:hash('md5')});presigns++;return Response.json({id:'fixture_'+row().job_id,key:storageKey(),new_presigned_url:presign(),newPresignedUrl:presign(),type:'new',metadata:{storage_backend:'s3'}})}
+ if(u.pathname==='/api/v3.1/tools/execute/TIKTOK_UPLOAD_VIDEO'){assert.equal(o.method,'POST');assert.equal(row().phase,'writing');assert.equal(stageRow().state,'verified');assert.deepEqual(JSON.parse(o.body),{connected_account_id:connection,user_id:link.user_id,arguments:{file_to_upload:{name:'final.mp4',mimetype:'video/mp4',s3key:storageKey()},publish:false},version});uploads++;if(loseAck)throw Error('synthetic lost response');return Response.json({successful:true,data:{publish_id:'draft-operation',published:false,upload_completed:true,upload_url:'https://private.test/upload'}})}
+ if(u.pathname==='/api/v3.1/tools/execute/TIKTOK_FETCH_PUBLISH_STATUS'){assert.equal(o.method,'POST');assert.equal(row().provider_operation_id,'draft-operation');assert.deepEqual(JSON.parse(o.body),{connected_account_id:connection,user_id:link.user_id,arguments:{publish_id:'draft-operation'},version});queries++;return Response.json({successful:true,data:{data:{status:providerStatus},error:{code:'ok'}}})}
+ throw Error('unexpected fixture request '+u.pathname);
+};
+const ws=createSocialUploadWorkspace({clock,fetcher,sourceFactory,readMedia});
+const request=(path,b)=>new Request(origin+'/api/social-upload/'+path,{method:'POST',headers:{origin,cookie:cookie(token).split(';')[0],'content-type':'application/json'},body:JSON.stringify(b)});
+async function call(path,b,expected=200){const r=await ws(request(path,b),env),j=await r.json();assert.equal(r.status,expected,JSON.stringify(j));for(const privateValue of [key,'project-scope/private-','X-Amz','private-fixture-token','https://private.test/upload',connection])assert(!JSON.stringify(j).includes(privateValue));return j}
+try{
+ const reviewed=(await call('review',input)).review;assert.equal(reviewed.mode,'draft');assert.equal(reviewed.target_label,'Verified TikTok');assert.equal(uploads,0);
+ await call('review',{...input,mode:'direct'},400);await call('confirm',{...input,digest:'9'.repeat(64),confirmed:true},409);assert.equal(presigns,0);
+ changed=true;await call('confirm',{...input,digest:reviewed.digest,confirmed:true},409);changed=false;
+ policyLive=false;await call('review',input,503);policyLive=true;
+ pinMismatch=true;await call('review',input,409);pinMismatch=false;assert.equal(presigns,0);
+ const j=await call('confirm',{...input,digest:reviewed.digest,confirmed:true});assert.equal(j.phase,'processing');assert.equal(uploads,1);assert.equal(puts,1);assert(reads>=3);assert.equal(presigns,1);assert.equal(stageRow().integrity,'s3-sha256');
+ const another=(await call('review',input)).review;assert.equal((await call('confirm',{...input,digest:another.digest,confirmed:true})).job_id,j.job_id);assert.equal(uploads,1);
+ assert.equal((await call('status',{job_id:j.job_id})).phase,'processing');assert.equal(queries,0);
+ providerStatus='SEND_TO_USER_INBOX';assert.equal((await call('continue',{job_id:j.job_id})).phase,'inbox-delivered');assert.equal(uploads,1);assert.equal(queries,1);
+ providerStatus='PUBLISH_COMPLETE';assert.equal((await call('continue',{job_id:j.job_id})).phase,'published');assert.equal(queries,2);assert.equal(uploads,1);
+ const rejected={...input,run:'approval-missing'};approvalLive=false;await call('review',rejected,503);approvalLive=true;assert.equal(presigns,1);
+ const lost={...input,run:'lost-ack'},lostReview=(await call('review',lost)).review;loseAck=true;const unknown=await call('confirm',{...lost,digest:lostReview.digest,confirmed:true});assert.equal(unknown.phase,'uncertain');assert.equal(uploads,2);
+ const retryReview=(await call('review',lost)).review;assert.equal((await call('confirm',{...lost,digest:retryReview.digest,confirmed:true})).phase,'uncertain');assert.equal(uploads,2);assert.equal(queries,2);
+ console.log('PASS real TikTok workspace: creator OAuth+scopes, capability/policy and native-source fixtures, real stage+journal/adapter, exact pinned draft only, inbox and publish status, dedupe/lost ACK, no provider live calls.');
+}finally{raw.close()}

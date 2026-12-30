@@ -677,6 +677,20 @@ export async function readUploadMetadataPackage(env,b,auth,fetcher=fetch){
  await recheck();return {bytes:result.bytes,metadata_sha256:q.metadata_sha256,recheck};
 }
 
+// All three native producer contracts record the measured encoded MP4
+// duration, independently of narration, draft/source estimates or a user
+// supplied duration. Convert that measured scalar to nearest millisecond.
+// Long permits up to 1500 s; e.g. the staging provider independently caps
+// its own transport at 600 s, not the manual or YouTube source path.
+export function verifiedVideoDurationMs(version,artifact){
+ const limits=[7,8,9].includes(version)?{7:[30,45],8:[.001,1500],9:[30,50]}[version]:null;
+ const c=version===7?artifact?.short_contract:artifact?.format_contract;
+ const d=c?.actual_video_duration_seconds;
+ if(!limits||artifact?.type!=='final_video'||artifact.verified!==true||artifact.accessible!==true||!hex(artifact.sha256,64)||/^0+$/.test(artifact.sha256)||c?.video_sha256!==artifact.sha256||c.technical_timing_status!=='measured'||typeof d!=='number'||!Number.isFinite(d)||d<limits[0]||d>limits[1])return null;
+ const ms=Math.round(d*1000);
+ return Number.isSafeInteger(ms)&&ms>=1&&ms<=1500000?ms:null;
+}
+
 // Selected creator-only final media resolver. Caller sends only the current
 // candidate scope; canonical artifact.file is a basename, never the registry's
 // arbitrary location or an identifier supplied by a browser. Internal return
@@ -723,7 +737,28 @@ export async function resolveUploadDriveMedia(env,b,auth,fetcher=fetch){
   if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
  };
  await recheck();
- return {scope,params:{...route,filename:v.file,sha256:v.sha256,size:v.size,email:a.email},authorization:{id:a.id,revision:a.revision,sessionHash:session.sessionHash,creator_id:proof.creator_id,creation_commit:proof.creation_commit},recheck};
+ const nativeMediaScope={pipeline:'video',run:b.run,creation_instance:b.creation_instance,creator_id:proof.creator_id,source_head:b.expected_head,source_revision:b.expected_revision,final_review_sha256:await hash(styleCanonical(q)),approval_scope_sha256:q.approval_scope_sha256,storage_identity:route.expectedIdentity,folder_id:route.folderId,container_id:route.containerId,artifact_sha256:v.sha256,artifact_size:v.size,artifact_filename:v.file};
+ return {scope,params:{...route,filename:v.file,sha256:v.sha256,size:v.size,email:a.email},authorization:{id:a.id,revision:a.revision,sessionHash:session.sessionHash,creator_id:proof.creator_id,creation_commit:proof.creation_commit},nativeMediaScope,nativeMediaDurationMs:verifiedVideoDurationMs(d.state.version,v),recheck};
+}
+
+// Historical private native-upload proof is a durable exact assigned lease
+// receipt minted at ready, not an arbitrary job ID or the mutable current
+// orchestrator assignment. Verify the pinned historic Git state and genesis.
+export async function verifyNativeMediaHistorical(env,b,auth,expected,lease,fetcher=fetch){
+ try{
+  if(env.NATIVE_FINAL_MEDIA_SCOPE_ENABLED!=='1'||!obj(lease)||Object.keys(lease).sort().join(',')!=='account_id,agent,claimed_at,creation_instance,creator_id,generation,input_digest,job_id,lease_epoch,run_id,selection_revision,source_head,source_revision,step_id,upload_id'||!hex(lease.upload_id,64)||!hex(lease.job_id,32)||!hex(lease.source_head,40)||!hex(lease.input_digest,64)||!['source_revision','generation','selection_revision','lease_epoch','claimed_at'].every(k=>Number.isSafeInteger(lease[k])&&lease[k]>0)||typeof lease.account_id!=='string'||!/^(?:portal-[A-Za-z0-9_-]{22}|console-drive-[a-f0-9]{64})$/.test(lease.account_id))return false;
+  const selected=await resolveUploadDriveMedia(env,b,auth,fetcher),scope=selected.nativeMediaScope;
+  if(!obj(expected)||styleCanonical(expected)!==styleCanonical(scope)||lease.run_id!==scope.run||lease.creation_instance!==scope.creation_instance||lease.creator_id!==scope.creator_id||lease.source_revision>=scope.source_revision||lease.source_head===scope.source_head)return false;
+  const historic=await details(env,fetcher,lease.source_head,'video',lease.run_id),s=historic?.state;
+  if(!s||s.revision!==lease.source_revision||s.creation_instance!==scope.creation_instance)return false;
+  const origin=await receipt(env,'video',lease.run_id,s,fetcher,historic.text);
+  if(origin?.creator_id!==scope.creator_id||origin.creation_commit!==selected.authorization.creation_commit)return false;
+  const producer=workflowGraph(s.format,s.version,s.route).at(-2)?.id,assignment=manualAssignment(s,producer);
+  // The final stage is review, not a producer. Only the exact canonical
+  // native assignment and selection receipt can certify this historical job.
+  if(!producer||lease.step_id!==producer||!assignment||assignment.mode==='manual_external'||assignment.agent!==lease.agent||assignment.selection_revision!==lease.selection_revision||assignment.input_digest!==lease.input_digest||s.steps?.[producer]?.state!=='pending'||lease.claimed_at<assignment.iat||lease.claimed_at>=assignment.exp)return false;
+  await selected.recheck();return true;
+ }catch{return false}
 }
 
 // Private artifact resolver: verifies immutable current-state and genesis blobs
