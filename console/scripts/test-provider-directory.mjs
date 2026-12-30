@@ -15,7 +15,7 @@ const expected=[
  [
   "Oracle Cloud",
   "https://cloud.oracle.com/",
-  null
+  "22b4f5f7c419e6facf05a31fdb04f47aa89f10a0e64f18fdbe9269abd2446ad0"
  ],
  [
   "Neon",
@@ -23,9 +23,24 @@ const expected=[
   "04cb959e68c9555ab3dd9ad60bffb6f3cb6948a8034c88ae03f4b4124b69c8ee"
  ],
  [
+  "Google Drive",
+  "https://drive.google.com/drive/my-drive",
+  "01200d5ee6382845141d3ce92df3f6d18423e90a6fe6024d719c44a702a308d3"
+ ],
+ [
+  "Auth0",
+  "https://manage.auth0.com/",
+  "51d55826e18694bb0b65083171a7ded9ad2a74b124a87d30c1c50e6ee749584d"
+ ],
+ [
   "GitHub",
   "https://github.com/settings/developers",
   "99f4edb33272b70febb8d210ee7d5244cff4fcc40c179b0baee58f56c0f7bef8"
+ ],
+ [
+  "GitLab",
+  "https://gitlab.com/dashboard/projects",
+  "6ee2ff1c431b17055d2e4b95324539a5f6a9622d4db455dccc5c68e63858ff57"
  ],
  [
   "PyPI",
@@ -43,6 +58,11 @@ const expected=[
   "d7bd51f3352606c0576282087389be1f87e4dd948769c596914211899d31f853"
  ],
  [
+  "Hugging Face",
+  "https://huggingface.co/settings/tokens",
+  "6d7e1a4b67f7e13a68b206732b5f2fb4ffc0df0c15e208e9cc7ab1adca827a53"
+ ],
+ [
   "YouTube",
   "https://studio.youtube.com/",
   "fb522efdff2f65a647c64368defa49e970418db88cce632fa5fde28be96f56f8"
@@ -51,6 +71,16 @@ const expected=[
   "vidIQ",
   "https://app.vidiq.com/",
   "5bebd7b22fcba358473d28a11c47056f34068c34f07956b94ee94b80dfec526a"
+ ],
+ [
+  "Instagram",
+  "https://developers.facebook.com/apps/",
+  "607f253768100dc0e6b4d1308016cf14062fdfc42406077ecb0063e4468f9df2"
+ ],
+ [
+  "TikTok",
+  "https://developers.tiktok.com/apps/",
+  "cf85a069182d2b83930d85b764cd7603b47d6710d9017a39c7c4c38fd51aa866"
  ],
  [
   "GoatCounter",
@@ -63,9 +93,24 @@ const expected=[
   "5e341d07a368b4665648d21733d5d8ac2dace57ff5abd7f70624df0cbfc5d310"
  ],
  [
+  "Google Analytics",
+  "https://analytics.google.com/analytics/web/",
+  "ce585db82f26dec741483d55bdc08b94dd8da45e797f298b8c6434102f64a52a"
+ ],
+ [
+  "Sentry",
+  "https://sentry.io/organizations/",
+  "8e3b6ea964bad48d97ee8dbed5c7a12a3c0293c0f49b50a9056b87b2c6058c51"
+ ],
+ [
   "Discord",
   "https://discord.com/developers/applications",
   "092c8111301c1a9a6bbf8a247bbb3b862d17ccf0ed04dc77ab930e9e87d76b5e"
+ ],
+ [
+  "Gmail",
+  "https://mail.google.com/",
+  "bf381a49c66a8826594b580f623d71248e04b21563412683ceee9c529e656e93"
  ]
 ];
 const source=providerDirectory.toString();
@@ -75,8 +120,8 @@ const html=runInNewContext('('+source+')()');
 assert.equal(html,providerDirectory());
 assert.match(html,/<section class="provider-directory span12" aria-labelledby="provider-directory-title"><h2 id="provider-directory-title">APIs<\/h2><p class="provider-directory-label">Providers<\/p>/);
 const categories=[...html.matchAll(/<div class="provider-directory-group" role="group" aria-labelledby="provider-category-(\d+)"><h3 class="provider-directory-category" id="provider-category-\1">([^<]+)<\/h3><div class="provider-directory-grid">([\s\S]*?)<\/div><\/div>/g)];
-assert.deepEqual(categories.map(x=>x[2]),['Infrastructure','Database','Development','APIs &amp; automation','Content','Monitoring','Communications']);
-assert.deepEqual(categories.map(x=>[...x[3].matchAll(/class="provider-directory-name">([^<]+)<\/span>/g)].map(m=>m[1])),[['Cloudflare','Oracle Cloud'],['Neon'],['GitHub','PyPI'],['Composio','Google Cloud APIs'],['YouTube','vidIQ'],['GoatCounter','UptimeRobot'],['Discord']]);
+assert.deepEqual(categories.map(x=>x[2]),['Infrastructure','Database &amp; storage','Identity','Development','APIs &amp; automation','AI models','Content','Monitoring','Communications']);
+assert.deepEqual(categories.map(x=>[...x[3].matchAll(/class="provider-directory-name">([^<]+)<\/span>/g)].map(m=>m[1])),[["Cloudflare", "Oracle Cloud"], ["Neon", "Google Drive"], ["Auth0"], ["GitHub", "GitLab", "PyPI"], ["Composio", "Google Cloud APIs"], ["Hugging Face"], ["YouTube", "vidIQ", "Instagram", "TikTok"], ["GoatCounter", "UptimeRobot", "Google Analytics", "Sentry"], ["Discord", "Gmail"]]);
 const cards=[...html.matchAll(/<details class="provider-directory-item" data-api-provider="([^"]+)"><summary class="provider-directory-tile">([\s\S]*?)<\/summary><div class="provider-directory-panel monitor-card">([\s\S]*?)<a class="cf-link provider-directory-dashboard" href="([^"]+)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open dashboard[\s\S]*?<\/details>/g)];
 const links=cards.map(c=>[c[0],c[4],c[2]]);
 assert.equal(links.length,expected.length);
@@ -96,11 +141,11 @@ for(let i=0;i<expected.length;i++){
 assert.doesNotMatch(html,/Drive · Gmail · Sheets · Calendar · Docs/);
 const expanded=providerDirectory({github:'<p>Synthetic metric</p>'},['github']);assert.match(expanded,/data-api-provider="github" open><summary/);assert.match(expanded,/data-api-provider="github"[\s\S]*?Synthetic metric[\s\S]*?Open dashboard/);assert.equal((expanded.match(/ open><summary/g)||[]).length,1);
 assert.equal(new Set(links.map(x=>x[1])).size,expected.length);
-assert.equal((html.match(/<img/g)||[]).length,11);
+assert.equal((html.match(/<img/g)||[]).length,21);
 assert.doesNotMatch(html,/<(?:script|iframe|form|input|button)|(?:src|href)="(?!data:image\/png;base64,|https:\/\/)/i);
-assert.doesNotMatch(html,/Sentry|CodeRabbit|BigQuery|Auth0|Shopify|NVIDIA|OpenRouter|connected|active|status|usage/i);
+assert.doesNotMatch(html,/CodeRabbit|BigQuery|Shopify|NVIDIA|OpenRouter|connected|active|status|usage/i);
 assert(css.includes(providerDirectoryCss));
 assert.match(providerDirectoryCss,/grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,158px\),1fr\)\)/);
 assert.match(providerDirectoryCss,/height:54px/);
 assert.match(providerDirectoryCss,/:focus-visible/);
-console.log('PASS provider directory: 12 native disclosure cards with fixed dashboard links, 11 official PNG hashes, seven categorized groups, no external asset calls, Oracle text-only, emitted client serialization, safe link attributes, responsive grid.');
+console.log('PASS provider directory: 21 native disclosure cards with fixed dashboard links, 21 official PNG hashes, nine categorized groups, no external asset calls, emitted client serialization, safe link attributes, responsive grid.');

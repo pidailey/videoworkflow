@@ -77,12 +77,13 @@ function driveProviderQuota(){
  }
  function providerPanels(discord=''){
   if(!monitorAccess())return {};
-  const metrics={'cloudflare':cloudflareApiUsage(),'github':ownerProviderObservations('github'),'composio':'<h3>Composio usage &amp; billing</h3>'+composioAccounts(),'google-cloud':driveProviderQuota(),'vidiq':ownerProviderObservations('vidiq'),'discord':discord};
+  const metrics={'cloudflare':cloudflareApiUsage(),'github':ownerProviderObservations('github'),'composio':'<h3>Composio usage &amp; billing</h3>'+composioAccounts(),'google-drive':driveProviderQuota(),'vidiq':ownerProviderObservations('vidiq'),'discord':discord};
   const out={};
-  for(const id of ['cloudflare','oracle-cloud','neon','github','pypi','composio','google-cloud','youtube','vidiq','goatcounter','uptimerobot','discord']){
+  for(const id of ['cloudflare','oracle-cloud','neon','github','gitlab','pypi','composio','google-cloud','google-drive','gmail','google-analytics','hugging-face','instagram','sentry','tiktok','youtube','vidiq','goatcounter','uptimerobot','discord','auth0']){
    let detail=providerCapability(id),sub='';
-   if(id==='google-cloud')for(const [k,label] of [['google-drive','Google Drive'],['gmail','Gmail'],['google-sheets','Google Sheets'],['google-calendar','Google Calendar'],['google-docs','Google Docs']])sub+=providerCapability(k,label);
+   if(id==='google-cloud')for(const [k,label] of [['google-sheets','Google Sheets'],['google-calendar','Google Calendar'],['google-docs','Google Docs']])sub+=providerCapability(k,label);
    if(id==='vidiq')sub+=providerCapability('vidiq-mcp','vidIQ MCP');
+   if(id==='discord')sub+=providerCapability('discord-user','Discord user');
    out[id]=detail+sub+(metrics[id]||(!detail&&!sub?'<p class="meta">No verified observation available.</p>':''));
   }
   return out

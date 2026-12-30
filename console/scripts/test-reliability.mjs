@@ -139,6 +139,24 @@ try{
  assert(!JSON.stringify(reliability.providerRegistry).includes('private@example.test'));
  assert(!JSON.stringify(reliability.providerRegistry).includes('private-account'));
  assert(!JSON.stringify(reliability.providerRegistry).includes('malicious'));
+ // Reliability and API capability cards use one exact registry parser;
+ // neither an inconsistent timestamp nor oversized/ambiguous registry may
+ // report a real connection. A valid old observation stays labelled stale.
+ const registryUpdate=raw.prepare("UPDATE workspace SET payload=?,updated=? WHERE id='provider_registry'");
+ registryUpdate.run(JSON.stringify(metadata),new Date(Date.parse(metadata.observedAt)-1000).toISOString());
+ reliability=await(await req('/api/reliability','GET',null,ownerHeaders())).json();
+ assert.equal(reliability.providerRegistry.observedAt,null);assert(reliability.providerRegistry.stale);assert(reliability.providerRegistry.items.every(i=>i.status==='unknown'));
+ const oldRegistry={...metadata,observedAt:new Date(Date.now()-27*3600000).toISOString()};
+ registryUpdate.run(JSON.stringify(oldRegistry),oldRegistry.observedAt);
+ reliability=await(await req('/api/reliability','GET',null,ownerHeaders())).json();
+ assert(reliability.providerRegistry.stale);assert.equal(reliability.providerRegistry.items.find(i=>i.toolkit==='github').status,'connected');
+ for(const invalid of ['{',JSON.stringify({...metadata,items:Array(101).fill(metadata.items[0])}),JSON.stringify({...metadata,extra:'x'.repeat(17000)})]){
+  registryUpdate.run(invalid,metadata.observedAt);
+  reliability=await(await req('/api/reliability','GET',null,ownerHeaders())).json();
+  assert(reliability.providerRegistry.stale);assert(reliability.providerRegistry.items.every(i=>i.status==='unknown'));
+ }
+ registryUpdate.run(JSON.stringify(metadata),metadata.observedAt);
+
  assert.equal(reliability.mailDelivery.available,true);
  assert.equal(reliability.mailDelivery.totals.sent,0);
  assert.deepEqual(reliability.mailDelivery.loginSecurity,{accepted:0,lastAccepted:null,unresolved:{pending:0,sending:0,uncertain:0}});

@@ -26,7 +26,7 @@ import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
 import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
 import {projectProviderObservations,PROVIDER_OBSERVATIONS_ROW,PROVIDER_OBSERVATIONS_MAX_BYTES} from './provider-observations.js';
-import {projectProviderCapabilities,readProviderCapabilitySupplement} from './provider-capabilities.js';
+import {projectProviderCapabilities,readProviderCapabilitySupplement,projectProviderRegistry,REGISTRY_TOOLKITS} from './provider-capabilities.js';
 import {readDriveStorageObservation,readPortalDriveStorageObservation} from './drive-storage-observations.js';
 import {getUptimeMonitor} from './uptime-monitor.js';
 import {registrationView,registerCommand} from './discord-command-registration.js';
@@ -830,18 +830,9 @@ async function quotaStatus(db){
 }
 // Only bounded connected-account metadata, never account IDs, labels, emails
 // or credential material. A connector connection does not prove API health.
-const REGISTRY_TOOLKITS={github:'GitHub',googledrive:'Google Drive',cloudflare:'Cloudflare',youtube:'YouTube',gmail:'Gmail',googlesheets:'Google Sheets',googlecalendar:'Google Calendar',googledocs:'Google Docs',discordbot:'Discord Bot',vidiq_mcp:'vidIQ MCP',uptimerobot:'UptimeRobot'};
 async function providerConnectionRegistry(db){
- const row=await db.prepare("SELECT payload FROM workspace WHERE id='provider_registry'").first(),snap=parse(row?.payload,{});
- const valid=snap?.schema===1&&isTime(snap.observedAt)&&Date.parse(snap.observedAt)<=Date.now()+5000&&Array.isArray(snap.items);
- const observedAt=valid?snap.observedAt:null,stale=!valid||Date.now()-Date.parse(observedAt)>26*3600000;
- const items=Object.entries(REGISTRY_TOOLKITS).map(([toolkit,label])=>{
-  const matches=valid?snap.items.filter(x=>x?.toolkit===toolkit):[],x=matches.length===1?matches[0]:null;
-  const count=Number.isInteger(x?.privateAccounts)&&x.privateAccounts>=0&&x.privateAccounts<=100?x.privateAccounts:null;
-  const status=x?.status==='connected'&&count>0?'connected':x?.status==='not_connected'&&count===0?'not_connected':'unknown';
-  return {toolkit,label,status,privateAccounts:status==='unknown'?null:count};
- });
- return {observedAt,stale,source:'Composio connected-account metadata (not a provider health or billing check)',items};
+ const row=await db.prepare("SELECT payload,updated FROM workspace WHERE id='provider_registry' AND length(payload)<=16384").first();
+ return projectProviderRegistry({registryPayload:row?.payload,registryUpdated:row?.updated})
 }
 // Owner-only aggregate journal view; never select recipient, profile, message
 // ID, event reference, body or provider response. A failed migration must not

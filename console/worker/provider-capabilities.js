@@ -13,16 +13,24 @@ const anyNumbers=(v,fields)=>!!v&&fields.some(k=>validMetric(v[k]));
 const providers=[
  ['cloudflare','cloudflare','Verified Workers and D1 observations are not available.'],
  ['oracle-cloud',null,'No authorized OCI tenancy-monitoring source is configured.'],
- ['neon',null,'The staged database writer does not provide Neon management API usage.'],
+ ['auth0','auth0','No verified Auth0 management API usage or health observation is available.'],
+ ['neon','neon','The configured database integration does not provide verified Neon management API usage.'],
  ['github','github','No verified GitHub OAuth rate-limit observation is available.'],
+ ['gitlab','gitlab','No verified GitLab project API usage or health observation is available.'],
  ['pypi',null,'No verified PyPI release or download observation is saved.'],
  ['composio',null,'No verified Composio dashboard usage observation is available.'],
  ['google-cloud',null,'Project-scoped Google Cloud API quota telemetry is not configured.'],
+ ['google-analytics','google_analytics','No verified Google Analytics reporting or API usage observation is available.'],
+ ['hugging-face','hugging_face','No verified Hugging Face API usage or inference observation is available.'],
+ ['instagram','instagram','No verified Instagram API usage or content analytics observation is available.'],
+ ['sentry','sentry','No verified Sentry project usage or error observation is available.'],
+ ['tiktok','tiktok','No verified TikTok API usage or content analytics observation is available.'],
  ['youtube','youtube','No verified project-scoped YouTube API quota source is configured.'],
  ['vidiq',null,'No verified vidIQ credit-balance observation is available.'],
  ['goatcounter',null,'Pageview collection is not a verified authenticated analytics read.'],
  ['uptimerobot','uptimerobot','No verified UptimeRobot monitor or account usage observation is saved.'],
  ['discord','discordbot','No verified Discord project delivery activity or API quota observation is available.'],
+ ['discord-user','discord','No verified Discord user API usage observation is available.'],
  ['google-drive','googledrive','No verified Drive storage-quota observation is available.'],
  ['gmail','gmail','No verified project mail delivery observation or Gmail API quota source is available.'],
  ['google-sheets','googlesheets','Project quota telemetry is not configured for Google Sheets.'],
@@ -30,7 +38,10 @@ const providers=[
  ['google-docs','googledocs','Project quota telemetry is not configured for Google Docs.'],
  ['vidiq-mcp','vidiq_mcp','No independent vidIQ MCP usage observation is saved.']
 ];
-const registryKeys=new Set(providers.map(x=>x[1]).filter(Boolean));
+// Single fixed registry allowlist, shared by saved capability cards,
+// Composio's independently verified usage breakdown and reliability.
+export const REGISTRY_TOOLKITS=Object.freeze({github:'GitHub',googledrive:'Google Drive',cloudflare:'Cloudflare',youtube:'YouTube',gmail:'Gmail',googlesheets:'Google Sheets',googlecalendar:'Google Calendar',googledocs:'Google Docs',discordbot:'Discord Bot',vidiq_mcp:'vidIQ MCP',uptimerobot:'UptimeRobot',auth0:'Auth0',gitlab:'GitLab',google_analytics:'Google Analytics',hugging_face:'Hugging Face',instagram:'Instagram',neon:'Neon',sentry:'Sentry',tiktok:'TikTok',discord:'Discord'});
+const registryKeys=new Set(Object.keys(REGISTRY_TOOLKITS));
 function registry(row,now){
  try{
   if(typeof row?.registryPayload!=='string'||row.registryPayload.length>REGISTRY_MAX)return null;
@@ -39,12 +50,19 @@ function registry(row,now){
   const items=new Map();
   for(const x of v.items){
    if(!registryKeys.has(x?.toolkit))continue;
-   if(items.has(x.toolkit)){items.set(x.toolkit,'unknown');continue}
+   if(items.has(x.toolkit)){items.set(x.toolkit,{status:'unknown',privateAccounts:null});continue}
    const n=count(x.privateAccounts),s=x.status;
-   items.set(x.toolkit,s==='connected'&&n>0&&n<=100?'connected':s==='not_connected'&&n===0?'not_connected':'unknown');
+   const status=s==='connected'&&n>0&&n<=100?'connected':s==='not_connected'&&n===0?'not_connected':'unknown';
+   items.set(x.toolkit,{status,privateAccounts:status==='unknown'?null:n});
   }
   return {at,stale:now-Date.parse(at)>REGISTRY_AGE,items};
  }catch{return null}
+}
+// Same validation used by the owner-only reliability projection, retaining
+// only exact known toolkit labels and bounded private-account counts.
+export function projectProviderRegistry(row,now=Date.now()){
+ const r=registry(row,now);
+ return {observedAt:r?.at||null,stale:!r||r.stale,source:'Composio connected-account metadata (not a provider health or billing check)',items:Object.entries(REGISTRY_TOOLKITS).map(([toolkit,label])=>({toolkit,label,...(r?.items.get(toolkit)||{status:'unknown',privateAccounts:null})}))}
 }
 function activity(source,period,at,metrics){
  if(!Object.values(metrics).every(validMetric))return null;
@@ -82,14 +100,14 @@ export function projectProviderCapabilities(projections={},row=null,now=Date.now
  // A successful empty local journal is meaningful only with independently
  // observed connection/configuration. Otherwise do not imply provider usage.
  const mail=localMetrics(row,'mail',mailFields);
- if(Object.values(mail).every(validMetric)&&(total(mail)>0||reg?.items.get('gmail')==='connected'&&!reg.stale))local.mail=activity('pidailey_mail_delivery_journal','last_30_days',stamp,mail);
+ if(Object.values(mail).every(validMetric)&&(total(mail)>0||reg?.items.get('gmail')?.status==='connected'&&!reg.stale))local.mail=activity('pidailey_mail_delivery_journal','last_30_days',stamp,mail);
  const discord=localMetrics(row,'discord',discordFields);
  if(Object.values(discord).every(validMetric)&&(total(discord)>0||row?.discordConfigured===1))local.discord=activity('pidailey_discord_delivery_journal','last_30_days',stamp,discord);
  const yAt=canonicalTime(row?.youtubeUpdated,now),views=count(row?.youtubeViews),videosObserved=count(row?.youtubeVideos);
  if(yAt&&row?.youtubeStatus==='ok'&&views!==null&&videosObserved!==null&&videosObserved>0&&videosObserved<=10000)local.youtube=activity('saved_youtube_analytics','saved_content_observation',yAt,{views,videosObserved});
  return {schema:1,items:providers.map(([id,toolkit,reason])=>{
   const metric=coverage(id,projections,local,now);
-  const connectionStatus=toolkit&&reg?(reg.items.get(toolkit)||'unknown'):'unknown';
+  const connectionStatus=toolkit&&reg?(reg.items.get(toolkit)?.status||'unknown'):'unknown';
   return {id,status:metric?.status||'unavailable',reason:metric?.reason||reason,observedAt:metric?.observedAt||null,
    connectionStatus,connectionObservedAt:toolkit&&reg?reg.at:null,connectionStale:!!(toolkit&&reg&&reg.stale),
    ...(metric?.activity?{activity:metric.activity}:{})};

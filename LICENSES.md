@@ -32,7 +32,7 @@ The ChatGPT, Gemini, Claude and Meta product favicons are provider-owned marks u
 
 ## API provider directory icons
 
-Provider-owned official site icons identify external dashboard links in the authenticated Console, not affiliation or integration status. The eleven local PNGs were prepared on December 29, 2026, from the sources below; no external asset host is contacted at runtime. All marks remain their respective owners’ property, outside this repository’s software license. Oracle Cloud is a text link only, not a reproduced mark.
+Provider-owned official marks identify external dashboard links in the authenticated Console and Workflow, not affiliation or integration status. Local PNGs were prepared December 29–30, 2026, from the sources below; no external asset host is contacted at runtime. All marks remain their respective owners’ property, outside this repository’s software license.
 
 - [Cloudflare](https://dash.cloudflare.com/favicon.ico) — 64×62 embedded PNG; source SHA-256 `5414bc6e4b3f6e10f99b5d37abf4420da4dcaece66f8f2c08e090e87267adbc5`, PNG SHA-256 `69b9c2942d7183475f509180e2bc20e134303c65de0fa1745368e9d769d73b9b`.
 - [GitHub](https://github.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `2ee43237d196100210f1786e7b73b57cd140f6013c072c70dbdffd9e9bc695f8`, PNG SHA-256 `99f4edb33272b70febb8d210ee7d5244cff4fcc40c179b0baee58f56c0f7bef8`.
@@ -45,6 +45,18 @@ Provider-owned official site icons identify external dashboard links in the auth
 - [vidIQ](https://vidiq.com/favicon.ico) — 32×32 embedded PNG; source SHA-256 `49c3c1783d5063c0cf762c005d3bd5e421b15bfff882f709410fa8621c75b33a`, PNG SHA-256 `5bebd7b22fcba358473d28a11c47056f34068c34f07956b94ee94b80dfec526a`.
 - [UptimeRobot](https://uptimerobot.com/favicon.ico) — 48×48 embedded PNG; source SHA-256 `af10e266ea144e654575fe9feed8c40532390ae154da8c7c5bc0b93e5822445d`, PNG SHA-256 `5e341d07a368b4665648d21733d5d8ac2dace57ff5abd7f70624df0cbfc5d310`.
 - [Neon](https://neon.com/brand/neon-logomark-dark-color.svg) — official dark-background color logomark from the [brand guidelines](https://neon.com/brand), locally rasterized at its original 64×64 dimensions without recoloring/cropping; PNG SHA-256 `04cb959e68c9555ab3dd9ad60bffb6f3cb6948a8034c88ae03f4b4124b69c8ee`.
+
+- [Oracle Cloud](https://avatars.githubusercontent.com/u/42632225?v=4&s=64) — 64×64 official Oracle mark from [Oracle Quick Start](https://github.com/oracle-quickstart), the verified oracle.com organization for automated Oracle Cloud Infrastructure deployments; unmodified PNG SHA-256 `22b4f5f7c419e6facf05a31fdb04f47aa89f10a0e64f18fdbe9269abd2446ad0`.
+- [Auth0](https://cdn.auth0.com/website/website/favicons/auth0-favicon-48.png) — 48×48 official favicon linked by the [Auth0 homepage](https://auth0.com/), unmodified PNG SHA-256 `51d55826e18694bb0b65083171a7ded9ad2a74b124a87d30c1c50e6ee749584d`.
+
+- [GitLab](https://gitlab.com/favicon.ico) — 32×32 embedded official icon PNG; source SHA-256 `72a2cad5025aa931d6ea56c3201d1f18e68a8cd39788c7c80d5b2b82aa5143ef`, PNG SHA-256 `6ee2ff1c431b17055d2e4b95324539a5f6a9622d4db455dccc5c68e63858ff57`.
+- [Gmail](https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg) — latest official 2026 mark linked by [Google Workspace](https://workspace.google.com/products/gmail/), rasterized to 64×64 PNG; source SHA-256 `0a242131424b796a26247a8edd41d66fa294da6d177897526a19b7e81aedfdb8`, PNG SHA-256 `bf381a49c66a8826594b580f623d71248e04b21563412683ceee9c529e656e93`.
+- [Google Analytics](https://www.gstatic.com/analytics-suite/header/suite/v2/ic_analytics.svg) — 64×64 embedded official icon PNG; source SHA-256 `aa7d39ae684b9dc29b319257ad078f97fd90350aa6ace71fc9cfb66eb316c045`, PNG SHA-256 `ce585db82f26dec741483d55bdc08b94dd8da45e797f298b8c6434102f64a52a`.
+- [Google Drive](https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web/192px.svg) — latest official 2026 mark linked by [Google Workspace](https://workspace.google.com/products/drive/), rasterized to 64×64 PNG; source SHA-256 `60a6496d705d8bf010ce126469be89889db331622b14d8ae1645a38c2aaa23f5`, PNG SHA-256 `01200d5ee6382845141d3ce92df3f6d18423e90a6fe6024d719c44a702a308d3`.
+- [Hugging Face](https://huggingface.co/favicon.ico) — 64×64 embedded official icon PNG; source SHA-256 `7266292a5073388702cfca169d26766460cb90ba978bacc95c914ad7a5c611cb`, PNG SHA-256 `6d7e1a4b67f7e13a68b206732b5f2fb4ffc0df0c15e208e9cc7ab1adca827a53`.
+- [Instagram](https://static.cdninstagram.com/rsrc.php/yr/r/rzWiSjZRxk5.webp) — 32×32 embedded official icon PNG (favicon linked by official Instagram site); source SHA-256 `5ea73220ab5bda046e21d3f0cba26eafadeb3cc2bbd07a91978774048c84b6ee`, PNG SHA-256 `607f253768100dc0e6b4d1308016cf14062fdfc42406077ecb0063e4468f9df2`.
+- [Sentry](https://sentry.io/favicon.ico) — 48×48 embedded official icon PNG; source SHA-256 `49a1d2db07116397feff5454872ecec134df7cad81aa366c0ced3a2940f13355`, PNG SHA-256 `8e3b6ea964bad48d97ee8dbed5c7a12a3c0293c0f49b50a9056b87b2c6058c51`.
+- [TikTok](https://www.tiktok.com/favicon.ico) — 32×32 embedded official icon PNG; source SHA-256 `d0d48654b83875f95e62ef0744e31de50aa9913c031eeee4a20f407485be3595`, PNG SHA-256 `cf85a069182d2b83930d85b764cd7603b47d6710d9017a39c7c4c38fd51aa866`.
 
 ## HEIF avatar decoder
 
