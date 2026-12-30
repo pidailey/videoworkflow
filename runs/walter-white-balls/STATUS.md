@@ -8,9 +8,10 @@
 - Target minutes: suggest
 - Brief: 
 - Direction: original
-- Approvals: topic=pending storyline=pending render=pending final=pending
+- Approvals: topic=approved storyline=pending render=pending final=pending
 - Render backend: not recorded
-- Revision: 3
+- Revision: 5
+- Owner on topic: "A. yes"
 
 | Step | Agent | State | Updated | Note |
 |---|---|---|---|---|

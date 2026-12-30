@@ -3,7 +3,7 @@
   "final": "pending",
   "render": "pending",
   "storyline": "pending",
-  "topic": "pending"
+  "topic": "approved"
  },
  "assignment_log": [
   {
@@ -140,7 +140,7 @@
   }
  },
  "minutes": null,
- "revision": 3,
+ "revision": 5,
  "revision_log": [
   {
    "action": "init",
@@ -162,10 +162,29 @@
    "at": "2026-12-30T06:40:05+00:00",
    "state_sha256": "efed92af06df8ef792a0e447b332d6037a421638b0e8170a78bd9227b49129e0",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 4,
+   "action": "short-reference",
+   "at": "2026-12-30T06:41:00+00:00",
+   "state_sha256": "e251c17874f688627e07f25f34fb38e7b835c85a558d7b73a95b5654ede1d10f",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 5,
+   "action": "approve",
+   "at": "2026-12-30T06:41:00+00:00",
+   "state_sha256": "7a5e1a4ddebb1973ca2cdacddf33c0b1f01327f4b2dcbb77a95d008c1e9ff665",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "walter-white-balls",
- "short_review": {},
+ "short_review": {
+  "reference": {
+   "report_sha256": "6dde0372daa67fb263dd2a5be87758cdeeecf5ec0251d5e91275a728720f1fc7",
+   "analysis_sha256": null
+  }
+ },
  "start_authorization": {
   "at": "2026-12-30T05:43:32+00:00",
   "quote": "Create video/walter-white-balls"
@@ -189,5 +208,14 @@
   }
  },
  "topic": "Walter White balls",
- "version": 7
+ "version": 7,
+ "approval_log": [
+  {
+   "gate": "topic",
+   "quote": "A. yes",
+   "at": "2026-12-30T06:41:00+00:00",
+   "revision": 4,
+   "scope_sha256": "af84e42b43eac59f1fdfa8f23bf04549ae982dd27e8fb0416566d1c4d9f48f4b"
+  }
+ ]
 }
