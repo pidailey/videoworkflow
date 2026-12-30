@@ -17,6 +17,15 @@ const observed=(v,now)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{
 const unavailable=()=>({status:'unavailable',observedAt:null,stale:true,monitors:[]});
 const isoEpoch=(v,now)=>{const n=numeric(v,Math.floor((now+5000)/1000));return Number.isSafeInteger(n)&&n>0?new Date(n*1000).toISOString():null};
 async function allowed(authorize){try{return await authorize()===true}catch{return false}}
+// Explicit, independent bindings. Activating this monitor must never activate
+// the legacy native Drive/Cloudflare account scanner in a shared project.
+function credentials(env){
+ const key=env.UPTIMEROBOT_COMPOSIO_API_KEY,user=env.UPTIMEROBOT_COMPOSIO_USER_ID,config=env.UPTIMEROBOT_COMPOSIO_AUTH_CONFIG_ID,account=env.UPTIMEROBOT_COMPOSIO_CONNECTION_ID;
+ if(typeof key!=='string'||!/^\S{17,4096}$/.test(key)||typeof user!=='string'||!/^\S{1,200}$/.test(user)||typeof config!=='string'||!/^ac_[A-Za-z0-9_-]{1,128}$/.test(config)||typeof account!=='string'||!/^ca_[A-Za-z0-9_-]{1,128}$/.test(account))return null;
+ return {key,user,config,account};
+}
+const accountDigest=async c=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['uptime-account-v1',c.user,c.config,c.account])))),v=>v.toString(16).padStart(2,'0')).join('');
+class AccountMismatch extends Error{constructor(){super('provider unavailable')}}
 
 async function json(url,init,fetcher,limit){
  const r=await fetcher(url,{...init,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -28,19 +37,22 @@ async function json(url,init,fetcher,limit){
  const decoder=new TextDecoder('utf-8',{fatal:true});let text='',size=0;
  try{for(;;){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>limit)throw Error('provider unavailable');text+=decoder.decode(chunk.value,{stream:true})}text+=decoder.decode();return JSON.parse(text)}finally{try{await reader.cancel()}catch{}}
 }
-async function account(env,authorize,fetcher){
- const q=new URLSearchParams({toolkit_slugs:'uptimerobot',user_ids:env.COMPOSIO_USER_ID,account_type:'PRIVATE',limit:'100'});
- const d=await json(ORIGIN+'/api/v3/connected_accounts?'+q,{headers:{'x-api-key':env.COMPOSIO_API_KEY}},fetcher,262144);
+async function account(c,authorize,fetcher){
+ const q=new URLSearchParams({toolkit_slugs:'uptimerobot',user_ids:c.user,auth_config_ids:c.config,account_type:'PRIVATE',limit:'100'});
+ const d=await json(ORIGIN+'/api/v3/connected_accounts?'+q,{headers:{'x-api-key':c.key}},fetcher,262144);
  if(!await allowed(authorize))return null;
- // No extra pages/calls (ambiguous or truncated listing fails closed).
- if(!Array.isArray(d?.items)||d.items.length>100||d.next_cursor)throw Error('provider unavailable');
- const active=[];
+ // Require the exact configured account, not the first or newest connection.
+ // The PRIVATE query is authoritative; reject contradictory account metadata.
+ // No additional page/call or fallback account on unavailable metadata.
+ if(!Array.isArray(d?.items)||d.items.length>100||d.next_cursor)throw new AccountMismatch();
+ const seen=new Set();let matched=null;
  for(const x of d.items){
-  if(!x||x.user_id!==env.COMPOSIO_USER_ID||x.toolkit?.slug!=='uptimerobot'||x.account_type!==undefined&&String(x.account_type).toUpperCase()!=='PRIVATE')throw Error('provider unavailable');
-  if(String(x.status).toLowerCase()==='active'&&x.is_disabled!==true){if(typeof x.id!=='string'||!x.id.trim()||x.id.length>200)throw Error('provider unavailable');active.push(x.id)}
+  if(!x||x.user_id!==c.user||x.toolkit?.slug!=='uptimerobot'||x.auth_config?.id!==c.config||Object.hasOwn(x.auth_config,'is_disabled')&&x.auth_config.is_disabled!==false||[x.account_type,x.experimental?.account_type].some(v=>v!==undefined&&String(v).toUpperCase()!=='PRIVATE')||typeof x.id!=='string'||!/^ca_[A-Za-z0-9_-]{1,128}$/.test(x.id)||seen.has(x.id))throw new AccountMismatch();
+  seen.add(x.id);
+  if(x.id===c.account&&String(x.status).toLowerCase()==='active'&&(x.is_disabled===undefined||x.is_disabled===false))matched=x.id;
  }
- if(active.length!==1)throw Error('provider unavailable');
- return active[0];
+ if(!matched)throw new AccountMismatch();
+ return matched;
 }
 function project(d,now){
  if(d?.stat!=='ok'||!Array.isArray(d.monitors)||d.monitors.length>100||!d.pagination||d.pagination.offset!==0||d.pagination.total!==d.monitors.length)throw Error('provider unavailable');
@@ -68,10 +80,12 @@ function project(d,now){
  if(!monitors.length)throw Error('provider unavailable');
  return {status:'ok',observedAt:new Date(now).toISOString(),stale:false,monitors};
 }
-function saved(row,now){
+function saved(row,now,binding){
  try{
   if(typeof row?.payload!=='string'||row.payload.length>4096)return null;
-  const d=JSON.parse(row.payload),at=observed(row.updated,now);
+  const envelope=JSON.parse(row.payload),at=observed(row.updated,now);
+  if(!exact(envelope,['binding','observation'])||envelope.binding!==binding)return null;
+  const d=envelope.observation;
   if(!exact(d,['status','observedAt','stale','monitors'])||d.status!=='ok'||!at||d.observedAt!==at||d.stale!==false||!Array.isArray(d.monitors)||!d.monitors.length||d.monitors.length>3)return null;
   const seen=new Set();
   for(const m of d.monitors){
@@ -86,29 +100,36 @@ function saved(row,now){
 const read=(db,key)=>db.prepare('SELECT payload,updated FROM workspace WHERE id=? AND length(payload)<=4096').bind(key).first();
 export async function getUptimeMonitor(env,authorize,{fetcher=fetch,now=Date.now}={}){
  if(!await allowed(authorize))return null;
- const db=env.DB,t=now();
+ const db=env.DB,t=now(),c=credentials(env);
  const deliver=async v=>await allowed(authorize)?v:null;
- if(!db)return deliver(unavailable());
- let prior=null;
- try{prior=saved(await read(db,CACHE),t)}catch{return deliver(unavailable())}
+ if(!db||!c)return deliver(unavailable());
+ let prior=null,priorRow=null,binding;
+ try{binding=await accountDigest(c);priorRow=await read(db,CACHE);prior=saved(priorRow,t,binding)}catch{return deliver(unavailable())}
  if(prior&&!prior.stale)return deliver(prior);
- if(typeof env.COMPOSIO_API_KEY!=='string'||env.COMPOSIO_API_KEY.length<17||typeof env.COMPOSIO_USER_ID!=='string'||!env.COMPOSIO_USER_ID.trim())return deliver(prior||unavailable());
  try{
   // Persist cooldown before any external call, atomically across isolates.
   if(!await allowed(authorize))return null;
   const token=crypto.randomUUID(),stamp=new Date(t).toISOString(),cutoff=new Date(t-COOLDOWN).toISOString();
   const got=await db.prepare("INSERT INTO workspace(id,payload,updated) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated WHERE workspace.updated<=?").bind(LEASE,token,stamp,cutoff).run();
-  if(got?.meta?.changes!==1){const current=saved(await read(db,CACHE),now());return deliver(current||prior||unavailable())}
+  if(got?.meta?.changes!==1){const current=saved(await read(db,CACHE),now(),binding);return deliver(current||prior||unavailable())}
   if(!await allowed(authorize))return null;
-  const chosen=await account(env,authorize,fetcher);
+  let chosen;
+  try{chosen=await account(c,authorize,fetcher)}catch(e){
+   if(!(e instanceof AccountMismatch))throw e;
+   if(!await allowed(authorize))return null;
+   // A provider-confirmed identity mismatch invalidates the same-source cache.
+   // An unrelated new account or stale worker cannot delete a newer snapshot.
+   if(prior)try{await db.prepare('DELETE FROM workspace WHERE id=? AND payload=? AND updated=? AND EXISTS(SELECT 1 FROM workspace WHERE id=? AND payload=? AND updated=?)').bind(CACHE,priorRow.payload,priorRow.updated,LEASE,token,stamp).run()}catch{}
+   return deliver(unavailable());
+  }
   if(!chosen||!await allowed(authorize))return null;
-  const wrapper=await json(ORIGIN+'/api/v3.1/tools/execute/'+TOOL,{method:'POST',headers:{'x-api-key':env.COMPOSIO_API_KEY,'content-type':'application/json'},body:JSON.stringify({connected_account_id:chosen,user_id:env.COMPOSIO_USER_ID,arguments:{limit:50,offset:0,logs:1,alert_contacts:0,response_times:1,response_times_limit:1,custom_uptime_ratios:'7-30'}})},fetcher,262144);
+  const wrapper=await json(ORIGIN+'/api/v3.1/tools/execute/'+TOOL,{method:'POST',headers:{'x-api-key':c.key,'content-type':'application/json'},body:JSON.stringify({connected_account_id:chosen,user_id:c.user,arguments:{limit:50,offset:0,logs:1,alert_contacts:0,response_times:1,response_times_limit:1,custom_uptime_ratios:'7-30'}})},fetcher,262144);
   if(!await allowed(authorize))return null;
   if(wrapper?.successful!==true)throw Error('provider unavailable');
   const current=project(wrapper.data,now());
   if(!await allowed(authorize))return null;
-  const result=await db.prepare("INSERT INTO workspace(id,payload,updated) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM workspace WHERE id=? AND payload=? AND updated=?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated WHERE workspace.updated<=excluded.updated").bind(CACHE,JSON.stringify(current),current.observedAt,LEASE,token,stamp).run();
-  if(result?.meta?.changes!==1)return deliver(saved(await read(db,CACHE),now())||prior||unavailable());
+  const result=await db.prepare("INSERT INTO workspace(id,payload,updated) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM workspace WHERE id=? AND payload=? AND updated=?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated WHERE workspace.updated<=excluded.updated").bind(CACHE,JSON.stringify({binding,observation:current}),current.observedAt,LEASE,token,stamp).run();
+  if(result?.meta?.changes!==1)return deliver(saved(await read(db,CACHE),now(),binding)||prior||unavailable());
   return deliver(current);
  }catch{return deliver(prior||unavailable())}
 }

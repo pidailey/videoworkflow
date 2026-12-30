@@ -34,14 +34,39 @@ const isId=x=>typeof x==='string'&&ID.test(x);
 const clean=(v,max=200)=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v);
 const num=v=>typeof v==='string'&&/^\d{1,20}$/.test(v)&&Number.isSafeInteger(Number(v))?Number(v):typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null;
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),v=>v.toString(16).padStart(2,'0')).join('');
+const routeFields=['project','auth','account','user'];
+const physicalFields=['owner','root','run','assets','temp'];
+const routeValid=r=>exact(r,'account,auth,project,user')&&typeof r.project==='string'&&PROJECT.test(r.project)&&typeof r.auth==='string'&&CONFIG.test(r.auth)&&typeof r.account==='string'&&CONNECTION.test(r.account)&&clean(r.user);
+const sameFields=(a,b,fields)=>fields.every(k=>a[k]===b[k]);
+const identityFor=(route,physical)=>digest(['pidailey-server-drive-v1',...routeFields.map(k=>route[k]),...physicalFields.map(k=>physical[k])]);
+// The only project-sharing exception is an operator-pinned relocation of the
+// existing namespace. Credentials and tool calls still use the active route.
+function lineage(e,c){
+ const raw=e.SERVER_DRIVE_IDENTITY_LINEAGE;
+ if(raw===undefined)return null;
+ if(typeof raw!=='string'||raw.length>4096||e.SERVER_DRIVE_BOOTSTRAP_ENABLED==='true'||!e.WORKFLOW_DB)throw denied();
+ let l;try{l=JSON.parse(raw)}catch{throw denied()}
+ if(!exact(l,'active,bootstrapBindingHash,legacy,legacyIdentity,physical,version')||l.version!==1||!routeValid(l.active)||!routeValid(l.legacy)||!sameFields(l.active,c,routeFields)||l.active.project===l.legacy.project||l.active.auth===l.legacy.auth||l.active.account===l.legacy.account||!exact(l.physical,'assets,owner,root,run,temp')||!sameFields(l.physical,c,physicalFields)||typeof l.legacyIdentity!=='string'||!SHA.test(l.legacyIdentity)||typeof l.bootstrapBindingHash!=='string'||!SHA.test(l.bootstrapBindingHash))throw denied();
+ // In the consolidated project, prove role-specific credentials/configs rather
+ // than merely removing the previous project separation guard. Shared user IDs
+ // are possible at Composio, but membership and storage must not share a config,
+ // connection or credential. Do not activate lineage with only legacy fallback
+ // aliases or missing role pins.
+ const memberKey=e.WORKFLOW_DRIVE_COMPOSIO_API_KEY,mailKey=e.WORKFLOW_COMPOSIO_API_KEY,memberAuth=e.WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID,mailAccount=e.WORKFLOW_GMAIL_CONNECTION_ID;
+ if(e.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID!==c.project||e.WORKFLOW_COMPOSIO_PROJECT_ID!==c.project||!clean(memberKey,1000)||memberKey.length<=16||!clean(mailKey,1000)||mailKey.length<=16||new Set([c.key,memberKey,mailKey]).size!==3||typeof memberAuth!=='string'||!CONFIG.test(memberAuth)||typeof mailAccount!=='string'||!CONNECTION.test(mailAccount)||[memberAuth,e.WORKFLOW_GMAIL_AUTH_CONFIG_ID,e.WORKFLOW_COMPOSIO_AUTH_CONFIG_ID].includes(c.auth)||[mailAccount,e.WORKFLOW_DRIVE_COMPOSIO_CONNECTION_ID,e.COMPOSIO_DRIVE_CONNECTION_ID,e.DRIVE_COMPOSIO_CONNECTION_ID].includes(c.account))throw denied();
+ return l;
+}
 function config(e){
  const c={key:e.SERVER_DRIVE_COMPOSIO_API_KEY,user:e.SERVER_DRIVE_COMPOSIO_USER_ID,project:e.SERVER_DRIVE_COMPOSIO_PROJECT_ID,auth:e.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,account:e.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,owner:e.SERVER_DRIVE_OWNER_PERMISSION_ID,root:e.SERVER_DRIVE_ROOT_ID,run:e.SERVER_DRIVE_RUN_ROOT_ID,assets:e.SERVER_DRIVE_USER_ASSETS_ROOT_ID,temp:e.SERVER_DRIVE_TEMP_ROOT_ID,stagingHost:e.SERVER_DRIVE_COMPOSIO_STAGING_HOST};
  if(!clean(c.key,1000)||c.key.length<=16||!clean(c.user)||typeof c.project!=='string'||!PROJECT.test(c.project)||typeof c.auth!=='string'||!CONFIG.test(c.auth)||typeof c.account!=='string'||!CONNECTION.test(c.account)||!isId(c.owner)||[c.root,c.run,c.assets,c.temp].some(x=>!isId(x))||new Set([c.root,c.run,c.assets,c.temp]).size!==4)throw denied();
  // Composio Files can return an S3-compatible R2 presigned URL. Only the
  // exact operator-pinned host is accepted; never trust a generic R2 suffix.
  if(c.stagingHost!==undefined&&(typeof c.stagingHost!=='string'||!R2_STAGING_HOST.test(c.stagingHost)))throw denied();
- // Never accidentally alias the existing auth provider's project or user.
- if([e.WORKFLOW_DRIVE_COMPOSIO_API_KEY,e.WORKFLOW_COMPOSIO_API_KEY,e.COMPOSIO_DRIVE_API_KEY,e.COMPOSIO_API_KEY].includes(c.key)||[e.WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID,e.COMPOSIO_DRIVE_AUTH_CONFIG_ID,e.DRIVE_COMPOSIO_AUTH_CONFIG_ID].includes(c.auth)||[e.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID,e.WORKFLOW_COMPOSIO_PROJECT_ID].includes(c.project))throw denied();
+ // Credential and config aliases remain forbidden even in lineage mode.
+ if([e.WORKFLOW_DRIVE_COMPOSIO_API_KEY,e.WORKFLOW_COMPOSIO_API_KEY,e.COMPOSIO_DRIVE_API_KEY,e.COMPOSIO_API_KEY].includes(c.key)||[e.WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID,e.COMPOSIO_DRIVE_AUTH_CONFIG_ID,e.DRIVE_COMPOSIO_AUTH_CONFIG_ID].includes(c.auth))throw denied();
+ c.lineage=lineage(e,c);
+ if(!c.lineage&&[e.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID,e.WORKFLOW_COMPOSIO_PROJECT_ID].includes(c.project))throw denied();
+ c.db=c.lineage?e.WORKFLOW_DB:null;
  return c;
 }
 function runScope(s){
@@ -76,7 +101,7 @@ async function account(c,fetcher){
  const limit=num(about.storageQuota?.limit),usage=num(about.storageQuota?.usage);
  if(limit===null||usage===null||limit<=0)throw denied();
  const ceiling=Math.min(limit,MAX_FREE_BYTES);
- return {identity:await digest(['pidailey-server-drive-v1',c.project,c.auth,c.account,c.user,c.owner,c.root,c.run,c.assets,c.temp]),limitBytes:ceiling,usageBytes:usage,availableBytes:Math.max(0,ceiling-usage-HEADROOM)};
+ return {limitBytes:ceiling,usageBytes:usage,availableBytes:Math.max(0,ceiling-usage-HEADROOM)};
 }
 async function metadata(c,id,fetcher){return (await upstream(c,'GET','/files/'+id+q({fields:FIELDS}),null,fetcher,[200,404]));}
 async function privateACL(c,id,fetcher){
@@ -93,8 +118,20 @@ async function roots(c,fetcher){
  for(const [id,name,parent] of [[c.root,'pidailey-server',my.id],[c.run,'run',c.root],[c.assets,'user_assets',c.root],[c.temp,'temporary',c.root]]){
   const m=await metadata(c,id,fetcher);if(m.status!==200)throw denied();folder(m.data,id,name,parent,'Pidailey dedicated server storage v1: '+name);await privateACL(c,id,fetcher);
  }
+ if(c.lineage){
+  // The old completed bootstrap journal establishes physical lineage; it must
+  // not be reset, rebound, recreated or modified during transport consolidation.
+  const r=await c.db.prepare('SELECT state,binding_hash,my_root_id,root_id,run_id,assets_id,temp_id,lease_token,lease_until FROM server_drive_bootstrap WHERE id=1').first();
+  if(!r||r.state!=='ready'||r.binding_hash!==c.lineage.bootstrapBindingHash||r.my_root_id!==my.id||r.root_id!==c.root||r.run_id!==c.run||r.assets_id!==c.assets||r.temp_id!==c.temp||r.lease_token!==null||r.lease_until!==0)throw denied();
+ }
 }
-async function verified(c,fetcher){const a=await account(c,fetcher);await roots(c,fetcher);return a;}
+async function verified(c,fetcher){
+ // An operator pin is a consistency check, not a caller-controlled identity
+ // override. Derive it from the historical tuple and pinned physical namespace.
+ const identity=await identityFor(c.lineage?c.lineage.legacy:c,c);
+ if(c.lineage&&identity!==c.lineage.legacyIdentity)throw denied();
+ const a=await account(c,fetcher);await roots(c,fetcher);return {identity,...a};
+}
 export async function serverStorageIdentity(env,fetcher=fetch){
  try{return {ready:true,...await verified(config(env),fetcher)}}catch{return {ready:false}}
 }

@@ -13,10 +13,11 @@ const sessions=new Map();let sessionSeq=0,uploadedChunks=0,hostileLocation=false
 const hash=(x,k)=>createHash(k).update(x).digest('hex');
 const r2Host='temp.'+'1'.repeat(32)+'.r2.cloudflarestorage.com',otherR2='temp.'+'2'.repeat(32)+'.r2.cloudflarestorage.com';
 let signedHost='bucket.s3.amazonaws.com',stageRedirect=false,downloadRedirect=false,presignedCalls=0;
-let parsedMedia=null;
+let parsedMedia=null,providerCalls=0,accountStatus='ACTIVE',accountWrong=false;
 const signed=key=>'https://'+signedHost+'/'+key+'?X-Amz-Date='+new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')+'&X-Amz-Expires='+(signedHost.endsWith('.r2.cloudflarestorage.com')?3600:900)+'&X-Amz-Signature='+'a'.repeat(64);
 const result=(status,data)=>Response.json({status,data});
 async function fetcher(url,opts){
+ providerCalls++;
  if(new URL(url).hostname==='www.googleapis.com'){
   assert.equal(opts.method,'PUT');assert.equal(opts.redirect,'manual');assert.equal(opts.headers['x-api-key'],undefined);assert.equal(opts.headers.Authorization,undefined);
   const session=sessions.get(new URL(url).searchParams.get('upload_id'));assert.ok(session);const h=opts.headers['Content-Range'];
@@ -28,10 +29,13 @@ async function fetcher(url,opts){
  }
  if(['bucket.s3.amazonaws.com',r2Host,otherR2].includes(new URL(url).hostname)){presignedCalls++;const key=new URL(url).pathname.slice(1);assert.equal(opts.headers?.['x-api-key'],undefined);assert.equal(opts.headers?.Authorization,undefined);assert.equal(opts.redirect,'error');if(opts.method==='PUT'){if(stageRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});staged.set(key,opts.body instanceof ReadableStream?new Uint8Array(await new Response(opts.body).arrayBuffer()):new Uint8Array(opts.body));return new Response(null,{status:200});}if(downloadRedirect)return new Response(null,{status:302,headers:{Location:'https://untrusted.test/'}});return new Response(contents.get(key.split('/').at(-1)));}
  assert.equal(new URL(url).hostname,'backend.composio.dev');assert.equal(opts.headers['x-api-key'],env.SERVER_DRIVE_COMPOSIO_API_KEY);
- if(url.includes('connected_accounts'))return Response.json({items:[{id:'ca_test',user_id:'server',toolkit:{slug:'googledrive'},auth_config:{id:'ac_test'},account_type:'PRIVATE',status:'ACTIVE'}]});
+ if(url.includes('connected_accounts')){
+  const u=new URL(url);assert.equal(u.searchParams.get('user_ids'),env.SERVER_DRIVE_COMPOSIO_USER_ID);assert.equal(u.searchParams.get('auth_config_ids'),env.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID);assert.equal(u.searchParams.get('account_type'),'PRIVATE');
+  return Response.json({items:[{id:env.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,user_id:env.SERVER_DRIVE_COMPOSIO_USER_ID,toolkit:{slug:'googledrive'},auth_config:{id:env.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,project_id:accountWrong?'pr_wrong':env.SERVER_DRIVE_COMPOSIO_PROJECT_ID},account_type:'PRIVATE',status:accountStatus}]});
+ }
  if(url.includes('/files/upload/request')){const b=JSON.parse(opts.body);assert.equal(b.tool_slug,'GOOGLEDRIVE_RESUMABLE_UPLOAD');assert.match(b.md5,/^[a-f0-9]{32}$/);const key='stage/'+(++stageSeq);return Response.json({key,type:'new',metadata:{storage_backend:'s3'},new_presigned_url:signed(key)});}
- if(url.endsWith('/GOOGLEDRIVE_RESUMABLE_UPLOAD')){const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');const x=b.arguments.metadata,bytes=staged.get(b.arguments.file_to_upload.s3key);assert.ok(bytes);mutations++;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(bytes.length),sha256Checksum:wrongHash?'0'.repeat(64):hash(bytes,'sha256'),md5Checksum:hash(bytes,'md5')});contents.set(x.id,bytes);return Response.json({successful:true,data:{id:x.id}});}
- const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');assert.equal(b.user_id,'server');const u=new URL(b.endpoint);assert.equal(u.hostname,'www.googleapis.com');const path=u.pathname;
+ if(url.endsWith('/GOOGLEDRIVE_RESUMABLE_UPLOAD')){const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,env.SERVER_DRIVE_COMPOSIO_CONNECTION_ID);const x=b.arguments.metadata,bytes=staged.get(b.arguments.file_to_upload.s3key);assert.ok(bytes);mutations++;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(bytes.length),sha256Checksum:wrongHash?'0'.repeat(64):hash(bytes,'sha256'),md5Checksum:hash(bytes,'md5')});contents.set(x.id,bytes);return Response.json({successful:true,data:{id:x.id}});}
+ const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,env.SERVER_DRIVE_COMPOSIO_CONNECTION_ID);assert.equal(b.user_id,env.SERVER_DRIVE_COMPOSIO_USER_ID);const u=new URL(b.endpoint);assert.equal(u.hostname,'www.googleapis.com');const path=u.pathname;
  if(path==='/upload/drive/v3/files'){assert.equal(b.method,'POST');assert.equal(u.searchParams.get('uploadType'),'resumable');const headers=Object.fromEntries(b.parameters.map(x=>[x.name,x.value]));assert.equal(headers['Content-Type'],'application/json; charset=UTF-8');assert.equal(headers['X-Upload-Content-Type'],b.body.mimeType);const size=Number(headers['X-Upload-Content-Length']);const id='upload_id_'+(++sessionSeq);sessions.set(id,{size,offset:0,bytes:new Uint8Array(size),metadata:b.body});return Response.json({status:200,headers:{location:hostileLocation?'https://malicious.example/upload_id='+id:'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id='+id}});}
  if(path.endsWith('/about'))return result(200,{user:{permissionId:owner},storageQuota:{...(quotaMissing?{}:{limit}),usage}});
  if(path.endsWith('/generateIds')){const n=Number(u.searchParams.get('count'));return result(200,{ids:Array.from({length:n},()=>++seq===1?'fresh':'id'+seq)});}
@@ -136,3 +140,55 @@ env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=otherR2;await assert.rejects(()=>relay('c
 assert.equal(mutations,beforeRelay);const rel=await relay('commit',ra);assert.equal(rel.state,'ready');assert.equal(rel.fileId,relayId);assert.equal(rel.viewLink,undefined);assert.equal(files.get(relayId).shared,false);assert.equal(mutations,beforeRelay+1);
 assert.deepEqual(await relay('inspect',ra),rel);assert.equal(mutations,beforeRelay+1);
 console.log('Default-off trusted relay exact scope/host, length and two streamed hashes, sealed stage receipt, one private commit and read-only reconciliation verified synthetically.');
+
+// Transport consolidation retains exactly the old receipt identity only on the
+// new exact current provider route and existing physical namespace.
+const legacy={project:env.SERVER_DRIVE_COMPOSIO_PROJECT_ID,auth:env.SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID,account:env.SERVER_DRIVE_COMPOSIO_CONNECTION_ID,user:env.SERVER_DRIVE_COMPOSIO_USER_ID};
+const active={project:'pr_consolidated',auth:'ac_storage',account:'ca_storage',user:'new-transport'};
+const physical={owner:'owner',root:'top',run:'runs',assets:'assets',temp:'temps'};
+const pin={version:1,legacy,active,physical,legacyIdentity:identity.identity,bootstrapBindingHash:'1'.repeat(64)};
+assert.equal(pin.legacyIdentity,hash(JSON.stringify(['pidailey-server-drive-v1',legacy.project,legacy.auth,legacy.account,legacy.user,physical.owner,physical.root,physical.run,physical.assets,physical.temp]),'sha256'));
+let journal={state:'ready',binding_hash:pin.bootstrapBindingHash,my_root_id:'myroot',root_id:'top',run_id:'runs',assets_id:'assets',temp_id:'temps',lease_token:null,lease_until:0},journalReads=0;
+Object.assign(env,{SERVER_DRIVE_COMPOSIO_PROJECT_ID:active.project,SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:active.auth,SERVER_DRIVE_COMPOSIO_CONNECTION_ID:active.account,SERVER_DRIVE_COMPOSIO_USER_ID:active.user,SERVER_DRIVE_COMPOSIO_API_KEY:'new-distinct-storage-key-only',WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID:active.project,WORKFLOW_COMPOSIO_PROJECT_ID:active.project,WORKFLOW_DRIVE_COMPOSIO_API_KEY:'new-distinct-membership-key',WORKFLOW_COMPOSIO_API_KEY:'new-distinct-gmail-key-only',WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_members',WORKFLOW_GMAIL_CONNECTION_ID:'ca_mail',WORKFLOW_DB:{prepare(sql){assert.match(sql,/^SELECT state,binding_hash,my_root_id,root_id,run_id,assets_id,temp_id,lease_token,lease_until FROM server_drive_bootstrap WHERE id=1$/);return {first:async()=>{journalReads++;return journal}}}}});
+const beforeLineage=mutations,denyBefore=async()=>{const before=providerCalls;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});assert.equal(providerCalls,before,'invalid pins rejected before provider calls');};
+await denyBefore(); // No operator pin: ordinary project-isolation guard.
+const setPin=x=>{env.SERVER_DRIVE_IDENTITY_LINEAGE=JSON.stringify(x);};
+setPin(pin);
+assert.equal((await serverStorageIdentity(env,fetcher)).identity,identity.identity);
+assert.equal(journalReads,1);
+assert.equal((await run('inspect',{folderId:second})).state,'ready','old run receipt still resolves');
+assert.equal((await profile('inspect',{folderId})).state,'ready','old profile receipt still resolves');
+assert.deepEqual((await profile('get-object',{...obj,fileId})).bytes,bytes,'old content still resolves');
+const newStorageIdentity=hash(JSON.stringify(['pidailey-server-drive-v1',active.project,active.auth,active.account,active.user,physical.owner,physical.root,physical.run,physical.assets,physical.temp]),'sha256');
+await assert.rejects(()=>run('inspect',{folderId:second,expectedIdentity:newStorageIdentity}));
+// Never try the old credential or decode a previous sealed session/relay
+// through the relocated binding: old encryption is intentionally unsupported.
+const uploadedBefore=uploadedChunks,sessionsBefore=sessionSeq,presignedBefore=presignedCalls;
+await assert.rejects(()=>artifact('inspect',{receipt}));
+await assert.rejects(()=>relay('commit',ra));
+assert.equal(uploadedChunks,uploadedBefore);assert.equal(sessionSeq,sessionsBefore);assert.equal(presignedCalls,presignedBefore);
+assert.equal(mutations,beforeLineage);
+for(const bad of [
+ {...pin,legacyIdentity:'0'.repeat(64)}, {...pin,legacy:{...legacy,project:'pr_typo'}}, {...pin,legacy:{...legacy,user:'another'}}, {...pin,active:{...active,auth:'ac_wrong'}}, {...pin,physical:{...physical,root:'wrong'}}, {...pin,physical:{...physical,owner:'wrong'}}, {...pin,legacy:active}, {...pin,override:identity.identity}, {...pin,active:{...active,secret:'not-a-pin'}}, {...pin,version:2}
+]){setPin(bad);await denyBefore();}
+setPin(pin);
+for(const [key,value] of [
+ ['WORKFLOW_DRIVE_COMPOSIO_API_KEY',env.SERVER_DRIVE_COMPOSIO_API_KEY],['WORKFLOW_COMPOSIO_API_KEY',env.SERVER_DRIVE_COMPOSIO_API_KEY],['WORKFLOW_COMPOSIO_API_KEY',env.WORKFLOW_DRIVE_COMPOSIO_API_KEY],['WORKFLOW_DRIVE_COMPOSIO_AUTH_CONFIG_ID',active.auth],['WORKFLOW_DRIVE_COMPOSIO_CONNECTION_ID',active.account],['WORKFLOW_GMAIL_CONNECTION_ID',active.account],['WORKFLOW_GMAIL_AUTH_CONFIG_ID',active.auth],['WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID','pr_wrong'],['WORKFLOW_COMPOSIO_PROJECT_ID',undefined],['WORKFLOW_DB',undefined],['SERVER_DRIVE_BOOTSTRAP_ENABLED','true']
+]){const old=env[key];env[key]=value;await denyBefore();if(old===undefined)delete env[key];else env[key]=old;}
+for(const bad of [null,'',{},'{"legacyIdentity":"'+identity.identity+'"}']){env.SERVER_DRIVE_IDENTITY_LINEAGE=bad;await denyBefore();}
+setPin(pin);
+const goodJournal=journal;
+for(const bad of [null,{...journal,state:'pending'},{...journal,binding_hash:'2'.repeat(64)},{...journal,my_root_id:'other'},{...journal,run_id:'other'},{...journal,lease_token:'leased',lease_until:1}]){journal=bad;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});}
+journal=goodJournal;
+for(const bad of ['DROPPED','INITIATED']){accountStatus=bad;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});}
+accountStatus='ACTIVE';accountWrong=true;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});accountWrong=false;
+owner='wrong';assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});owner='owner';
+extraACL=true;assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});extraACL=false;
+files.get('assets').description='replacement';assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});files.get('assets').description=rootMarker('user_assets');
+assert.equal(mutations,beforeLineage);
+assert.equal((await serverStorageIdentity(env,fetcher)).identity,identity.identity);
+// Ordinary isolated-project mode still derives its own active digest; an
+// unrelated raw digest env var is not an identity override.
+delete env.SERVER_DRIVE_IDENTITY_LINEAGE;delete env.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID;delete env.WORKFLOW_COMPOSIO_PROJECT_ID;env.SERVER_DRIVE_STORAGE_IDENTITY_OVERRIDE=identity.identity;
+assert.equal((await serverStorageIdentity(env,fetcher)).identity,newStorageIdentity);
+console.log('PASS pinned transport lineage: exact legacy-derived identity, active route only, old run/profile content, read-only completed bootstrap, no old encrypted receipt replay, invalid pins/alias/provider/ACL denied.');

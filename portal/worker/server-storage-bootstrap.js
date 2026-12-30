@@ -55,7 +55,7 @@ async function preflight(c,f){
 // from the Portal auth roster. Verify independent account scope first, then
 // return only the exact Google identity and quota for private operator review.
 export async function probeServerStorageIdentity(env,fetcher=fetch){
- if(env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
+ if(env?.SERVER_DRIVE_IDENTITY_LINEAGE!==undefined||env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
  try{
   fetcher=boundedFetch(fetcher);const c=config(env,true);await verifyAccount(c,fetcher);
   const about=(await drive(c,'GET','/about'+q({fields:'user(emailAddress,permissionId),storageQuota(limit,usage)'}),null,fetcher)).data;
@@ -76,7 +76,7 @@ const rootConfig=ids=>Object.fromEntries(rootKeys.map((k,i)=>[k,ids[i]]));
 export async function bootstrapServerStorage(env,fetcher=fetch){
  // Explicit operator setup intent is required even for the first read. No
  // scheduled action and no public endpoint calls this function.
- if(env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
+ if(env?.SERVER_DRIVE_IDENTITY_LINEAGE!==undefined||env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
  let c,my,hash,lease,db=env.WORKFLOW_DB;
  try{
   fetcher=boundedFetch(fetcher);

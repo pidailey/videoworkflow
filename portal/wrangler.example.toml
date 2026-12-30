@@ -33,3 +33,12 @@ crons = ["0 0 * * *"]
 # Set key, user scope and Auth Config together, or none.
 # Private explicit sole owner identity (host-supplied, no source default):
 # WORKFLOW_OWNER_EMAIL. Both Workers must use the same verified canonical email.
+
+# Existing central Drive namespace relocation only (private string, never commit
+# real pins): SERVER_DRIVE_IDENTITY_LINEAGE, as documented in docs/server-drive.md.
+# With relocation, pin WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID and
+# WORKFLOW_COMPOSIO_PROJECT_ID to the active SERVER_DRIVE_COMPOSIO_PROJECT_ID.
+# Keep the membership, Gmail and server Drive keys/configs/connections separate.
+# Keep SERVER_DRIVE_BOOTSTRAP_ENABLED=false; never rebootstrap or alter historical
+# receipts. Drain old encrypted resumable/relay operations before key cutover;
+# matching the historical identity cannot decrypt receipts sealed under old keys.

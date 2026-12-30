@@ -10,6 +10,17 @@ The global authenticated API Monitor presents twelve uniformly sized provider lo
 
 The existing owner-scoped private Composio account supplies read-only monitor observations for the three registered public service URLs: Console and Workflow `/healthz` (GET/HEAD edge reachability only), and House's public page. The health endpoints return no account data and do not call databases or providers. The 300-second external monitor cadence is independent of dashboard requests. The existing UptimeRobot card and Resource Monitor use `GET /api/uptime-monitor` only while the relevant view is visible and authorized; shared server cache and durable five-minute cooldown avoid duplicate reads across viewers. Console Full and Read-only retain existing monitor privileges; Workflow requires Full. A private named RPC rechecks the Portal session. Only the three service names, state, verified uptime, response time, incident state/timestamp and observed time are projected, never raw monitor IDs, credentials, personal fields or provider reasons. Missing, pending, stale or unavailable values are identified rather than inferred. No autonomous cron refresh, paid plan or new Worker is required. The external service's dashboard remains available through Open dashboard.
 
+Configure these four **Console Worker** bindings together using the selected private Platform UptimeRobot Auth Config and its verified connected account:
+
+- `UPTIMEROBOT_COMPOSIO_API_KEY` — private project-scoped execution key (Connected accounts: Read only; Tool execution (Legacy): Write only).
+- `UPTIMEROBOT_COMPOSIO_USER_ID` — exact Composio runtime user ID.
+- `UPTIMEROBOT_COMPOSIO_AUTH_CONFIG_ID` — exact `ac_…` Auth Config ID.
+- `UPTIMEROBOT_COMPOSIO_CONNECTION_ID` — exact `ca_…` connected-account ID, not its display name or legacy word ID.
+
+The request verifies the complete private toolkit/config/user scope, unique pinned active account and enabled configuration before executing only `UPTIMEROBOT_GET_MONITORS`. Other connections cannot be selected automatically. There is no fallback to generic `COMPOSIO_API_KEY`, `COMPOSIO_USER_ID`, `CLOUDFLARE_CONNECTION_ID` or For You connections; do not configure those legacy bindings for UptimeRobot. In a consolidated project, they can enable an unrelated legacy all-Drive account scan. Leave the monitor unavailable until all four bindings and the intended monitor identities are verified. Existing health endpoints and other Cloudflare metadata monitors do not require these bindings.
+
+The cache keeps its fixed bounded workspace record and lease. It includes only an opaque digest of the configured user/config/account, not the actual IDs or key. Old unscoped snapshots and observations from another configuration are unavailable, even during the existing five-minute cooldown. The selected account's last verified public metrics may be shown as stale during transient provider errors; provider-confirmed identity mismatch invalidates the matching cache. Values remain private in Cloudflare secret configuration, not Git, browser storage, documentation, or logs.
+
 ## Optional Composio dashboard observation
 
 The existing authenticated, monitor-authorized `GET /api/cloudflare-stats` response has an additive

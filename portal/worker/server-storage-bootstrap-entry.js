@@ -7,7 +7,7 @@ import {bootstrapServerStorage,probeServerStorageIdentity} from './server-storag
 const nonce=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const maxWindow=900,epoch=()=>Math.floor(Date.now()/1000);
 async function authorized(env,authorization,operation){
-  if(env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
+  if(env?.SERVER_DRIVE_IDENTITY_LINEAGE!==undefined||env?.SERVER_DRIVE_BOOTSTRAP_ENABLED!=='true'||!env.WORKFLOW_DB)return {status:'disabled'};
   const secret=env.SERVER_DRIVE_BOOTSTRAP_OPERATOR_TOKEN,expires=env.SERVER_DRIVE_BOOTSTRAP_EXPIRES_AT,t=epoch();
   if(!nonce(secret)||!nonce(authorization)||typeof expires!=='string'||!/^\d{10}$/.test(expires)||Number(expires)<=t||Number(expires)>t+maxWindow||!timingSafeEqual(Buffer.from(secret,'hex'),Buffer.from(authorization,'hex')))return {status:'denied'};
   // A token is for exactly one invocation (including a failed or ambiguous

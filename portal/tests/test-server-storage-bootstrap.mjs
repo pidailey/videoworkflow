@@ -139,3 +139,18 @@ f=fixture();try{
  }finally{globalThis.fetch=realFetch}
 }finally{f.raw.close()}
 console.log('PASS private identity probe: exact scoped account + fixed About only, no configured owner required, no roots, cross-method replay denied, wrong project/owner/auth alias fail closed.');
+
+// Any lineage setting disables bootstrap and probe, including the admission
+// receipt. An existing journal is never rebound or reinitialized by lineage.
+f=fixture();try{
+ const operator=new ServerStorageBootstrap({},f.env),token='d8'.repeat(32),now=Math.floor(Date.now()/1000),realFetch=globalThis.fetch;
+ f.env.SERVER_DRIVE_IDENTITY_LINEAGE='{}';f.env.SERVER_DRIVE_BOOTSTRAP_OPERATOR_TOKEN=token;f.env.SERVER_DRIVE_BOOTSTRAP_EXPIRES_AT=String(now+600);globalThis.fetch=f.fetcher;
+ try{
+  assert.deepEqual(await f.run(),{status:'disabled'});
+  assert.deepEqual(await operator.bootstrap(token),{status:'disabled'});
+  assert.deepEqual(await operator.probeIdentity(token),{status:'disabled'});
+  assert.equal(f.stats.calls,0);assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM server_drive_bootstrap').get().n,0);
+  assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM server_drive_bootstrap_operator').get().n,0);
+ }finally{globalThis.fetch=realFetch}
+}finally{f.raw.close()}
+console.log('PASS lineage cannot reinitialize bootstrap, probe, or consume operator admission.');
