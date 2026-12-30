@@ -198,9 +198,16 @@ async function layoutRun(c,raw,s,verb,args,identity,availableBytes,fetcher){
  const folderId=args.folderId;if(await inspect(c,s,folderId,fetcher)!=='ready')throw denied();
  if(verb==='reserveLayout'){const ids=await generated(c,LAYOUT.length,fetcher);if(ids.includes(folderId))throw denied();return {identity,folderId,layout:Object.fromEntries(LAYOUT.map((k,i)=>[k,ids[i]]))};}
  const layout=args.layout;if(!exact(layout,[...LAYOUT].sort().join(','))||Object.values(layout).some(x=>forbidden(c,x)||x===folderId)||new Set(Object.values(layout)).size!==LAYOUT.length)throw denied();
- let done=0;for(const k of LAYOUT.slice(0,-1))if(await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,verb==='createLayout'))done++;
+ // Keep each invocation within the Workers Free external request budget.
+ // Verify the exact fixed IDs before any create; never allocate replacements.
+ let done=0,created=0;
+ for(const k of LAYOUT.slice(0,-1)){
+  if(await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,false)){done++;continue}
+  if(verb==='createLayout'&&created<2){await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,true);created++;done++}
+ }
  const {bytes,o}=manifestObject(raw,s,folderId,layout.manifest);
- if(verb==='createLayout'){if(!await objectReadback(c,o,fetcher,false,true)){if(availableBytes<bytes.length)throw denied();await putSmall(c,o,bytes,fetcher);}done++;}else if(await objectReadback(c,o,fetcher,false,true))done++;
+ if(await objectReadback(c,o,fetcher,false,true))done++;
+ else if(verb==='createLayout'&&done===LAYOUT.length-1&&created===0){if(availableBytes<bytes.length)throw denied();await putSmall(c,o,bytes,fetcher);done++}
  return {identity,folderId,layout,state:done===LAYOUT.length?'ready':done?'partial':'missing'};
 }
 async function readSmall(c,o,fetcher){

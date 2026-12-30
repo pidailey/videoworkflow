@@ -5,7 +5,7 @@ import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAva
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
 import {supportedWorkflow,workflowGraph} from './creative-projection.js';
-import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,creatorRunStorageConnection,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
+import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,creatorRunStorageConnection,pinCentralRunCreation,healthyDriveContinuation,connectExistingServer} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','prototype','__proto__'].includes(s);
@@ -118,7 +118,7 @@ async function listing(env,f,h,actor){
   const d=await details(env,f,h,p,r);if(!d)fail(503);
   const s=d.state,row=await receipt(env,p,r,s,f,d.text),own=!!(row&&actor.access==='full'&&row.creator_id===actor.owner?.id);
   const storage=own?await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:row.creation_instance,creator_id:row.creator_id}):null;
-  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active'}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
+  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active',...(storage?.centralPending?{server_pending:true,server_retry_after_seconds:storage.retryAfter}:{})}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
  })));
  return runs
 }
@@ -178,6 +178,10 @@ async function enumerate(env,f,h,path,out,depth=0){
 async function reserve(env,p,r,ci,owner,h,text){const result=await env.WORKFLOW_DB.prepare("INSERT INTO run_ownership(pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,created,status) VALUES(?,?,?,?,?,?,?,?,'pending')").bind(p,r,ci,owner.id,owner.profile,h,await hash(text),now()).run();if(result?.meta?.changes!==1)fail(503)}
 async function finalize(env,p,r,ci,commit){const result=await env.WORKFLOW_DB.prepare("UPDATE run_ownership SET status='verified',creation_commit=?,verified=? WHERE pipeline=? AND run=? AND creation_instance=? AND status='pending'").bind(commit,now(),p,r,ci).run();if(result?.meta?.changes!==1)fail(503)}
 function checkedBody(b){
+ if(b?.action==='connect-server'){
+  if(!obj(b)||Object.keys(b).sort().join(',')!=='action,creation_instance,expected_head,expected_revision,pipeline,run'||!valid(b.pipeline,b.run)||!hex(b.creation_instance,32)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1)fail(400);
+  return b
+ }
  if(!obj(b)||!['create','delete','repair-drive'].includes(b.action)||!valid(b.pipeline,b.run)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<0||b.confirmed!==true||b.public_safe!==true)fail(400);
  const cap=b.action==='create'?'Create':b.action==='delete'?'Delete':'Repair Drive';
  if(b.quote!==cap+' '+b.pipeline+'/'+b.run)fail(400);
@@ -224,10 +228,14 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
   }else{
    const row=await receipt(env,p,r,d.state,fetcher,d.text);if(!row||row.creator_id!==actor.owner.id)fail(403);
    ci=row.creation_instance;revision=d.state.revision;
-   if(b.action==='repair-drive'){
+   if(b.action==='repair-drive'||b.action==='connect-server'){
     if(b.creation_instance!==undefined&&b.creation_instance!==ci)fail(409);
+    if(b.action==='connect-server'){
+     const storage=await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:ci,creator_id:actor.owner.id});
+     if(!storage.centralPending&&!storage.serverConnected)fail(403)
+    }
     if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==h)fail(409);
-    let pending=false,continuation={};try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher,true);if(q?.ready!==true)pending=true;continuation=healthyDriveContinuation(q,p,r,ci,h,revision)}catch{pending=true;continuation={}}
+    let pending=false,continuation={};try{const storageScope={pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h};const q=b.action==='connect-server'?await connectExistingServer(env,storageScope,fetcher):await ensureCreatorRunFolder(env,storageScope,fetcher,true);if(q?.ready!==true)pending=true;continuation=healthyDriveContinuation(q,p,r,ci,h,revision)}catch{pending=true;continuation={}}
     const storage=await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:ci,creator_id:actor.owner.id});
     const pendingInfo=pending&&!continuation.drive_pending_reason?{drive_pending_reason:storage.retryAfter?'storage_busy':'storage_unverified',...(storage.retryAfter?{retry_after_seconds:storage.retryAfter}:{})}:{};
     return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending,...(storage.serverConnected&&!pending?{server_connected:true}:{}),...pendingInfo,...continuation})
@@ -295,4 +303,22 @@ export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
   if(scope.pipeline!=='video'&&!await canonical())return legacyCreatorRunAvatar(env,scope,async()=>await recheck()&&!await canonical(),fetcher);
   return readRunCreatorAvatar(env.WORKFLOW_DB,scope,recheck,(p,r)=>currentOwnershipMember(env,p,r,fetcher),env.WORKFLOW_DRIVE_PROVIDER,(m,bytes)=>ownershipCreatorRow(env,m,bytes));
  }catch{return {status:503}}
+}
+
+// An existing human-created run authorizes completion of its own reserved
+// central layout, not a new run, a deletion, or another account's storage.
+// Drain only one due row per existing scheduler wake; no provider calls idle.
+export async function resumePendingServer(env,fetcher=fetch){
+ if(env.SERVER_DRIVE_STORAGE_ENABLED!=='true')return;
+ const row=await env.DB.prepare("SELECT pipeline,run,creation_instance,creator_id,source_head FROM server_run_drive WHERE status='pending' AND lease_until<=? AND updated<=? ORDER BY updated LIMIT 1").bind(now(),now()-10).first();
+ if(!row||!valid(row.pipeline,row.run)||!hex(row.creation_instance,32)||!hex(row.creator_id,64))return;
+ try{
+  const {oid:h}=await head(env,fetcher),d=await details(env,fetcher,h,row.pipeline,row.run);
+  if(!d||d.state.creation_instance!==row.creation_instance)return;
+  const proof=await receipt(env,row.pipeline,row.run,d.state,fetcher,d.text);
+  if(!proof||proof.creator_id!==row.creator_id||proof.creation_commit!==row.source_head)return;
+  const k=await env.DB.prepare("SELECT created FROM drive_access_keys WHERE profile=?").bind(proof.drive_profile).first();
+  if(!k?.created||(await head(env,fetcher)).oid!==h)return;
+  await connectExistingServer(env,{pipeline:row.pipeline,run:row.run,creation_instance:row.creation_instance,creator_id:row.creator_id,source_head:h,profile:proof.drive_profile,key_created:k.created},fetcher)
+ }catch{console.warn('Automatic server connection pending; exact storage verification did not complete.')}
 }

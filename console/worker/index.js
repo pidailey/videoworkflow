@@ -20,7 +20,7 @@ export {WorkflowSharedRuns} from './workflow-portal.js';
 export {ArtifactRunResolver} from './artifact-run-resolver.js';
 import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake,installApiMonitorReader} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
-import {runLifecycle,creatorRunAvatar} from './run-lifecycle.js';
+import {runLifecycle,creatorRunAvatar,resumePendingServer} from './run-lifecycle.js';
 import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run-creators-read.js';
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
 import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
@@ -1238,6 +1238,6 @@ async function handleRequest(req,env,ctx){
 
 export default {
  async fetch(req,env,ctx){return monitoredFetch(handleRequest,req,env,ctx)},
- async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){try{await refreshWorkflowKeyMembership(env)}catch{}try{await reconcileRegisteredWorkflowOwnerRoles(env)}catch{}try{await pruneRetiredWorkflowGenerations(env.DB,env.WORKFLOW_DB)}catch{}const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await runDriveEnrollmentSchedule(env,t.getTime())}catch{}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){try{await refreshWorkflowKeyMembership(env)}catch{}try{await reconcileRegisteredWorkflowOwnerRoles(env)}catch{}try{await pruneRetiredWorkflowGenerations(env.DB,env.WORKFLOW_DB)}catch{}const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await resumePendingServer(env)}catch{}try{await runDriveEnrollmentSchedule(env,t.getTime())}catch{}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};

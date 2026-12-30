@@ -64,7 +64,7 @@ usage='100';const second=(await run('reserve')).folderId;await run('create',{fol
 const layout=(await run('reserveLayout',{folderId:second})).layout;
 assert.deepEqual(Object.keys(layout),['thumbnails','captions','packages','videos','temporary','manifest']);
 assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'missing');
-assert.equal((await run('createLayout',{folderId:second,layout})).state,'ready');assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'ready');
+for(let i=0;i<4;i++){const before=providerCalls;const result=await run('createLayout',{folderId:second,layout});assert.equal(result.state,i===3?'ready':'partial');assert(providerCalls-before<35,'layout request budget: '+(providerCalls-before));}assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'ready');
 const saved=mutations;await run('createLayout',{folderId:second,layout});assert.equal(mutations,saved);
 const manifest=JSON.parse(new TextDecoder().decode(contents.get(layout.manifest)));assert.equal(manifest.creation_instance,scope.creation_instance);assert.equal(manifest.run,scope.run);
 const accountId='a'.repeat(22),profile=(verb,more={})=>serverStorageProfile(env,{accountId},verb,{...args,...more},fetcher);

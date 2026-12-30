@@ -2,7 +2,7 @@
 // resolves the creator; browser flags are presentation only, never authority.
 export const runLifecycleCss=`
 .run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
-.run-server-indicator{display:inline-flex;align-items:center;gap:6px;color:#ddd;font-size:12px;font-weight:550;white-space:nowrap}.run-server-indicator::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#64cf93;flex:none}
+.run-server-indicator{display:inline-flex;align-items:center;gap:6px;color:#ddd;font-size:12px;font-weight:550;white-space:nowrap}.run-server-indicator::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#64cf93;flex:none}.run-server-indicator.pending::after{background:#e9bb56;animation:server-pulse 1.4s ease-in-out infinite}@keyframes server-pulse{50%{opacity:.35}}
 .run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
  .run-lifecycle-dialog{width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:min(84dvh,640px);min-height:0;box-sizing:border-box;overflow:hidden;padding:0;margin:auto;border:1px solid #333;border-radius:12px;background:#080808;color:#f4f4f4;box-shadow:0 16px 48px #0009}
 .run-lifecycle-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:lifecycle-in .18s cubic-bezier(.2,.8,.25,1) both}
@@ -37,14 +37,15 @@ export const runLifecycleCss=`
 `;
 export function createRunLifecycleDialog(deps){
  const doc=deps.document||document,path='/api/run-lifecycle',headPattern=/^[a-f0-9]{40}$/,pipelinePattern=/^[a-z0-9][a-z0-9-]{0,63}$/,validRun=(pipeline,run)=>typeof run==='string'&&(pipeline==='video'?/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/:/^[a-z0-9][a-z0-9-]{0,63}$/).test(run)&&(pipeline!=='video'||!run.startsWith('draft-'))&&!['__proto__','constructor','prototype'].includes(run);
- let scope=null,snapshot=null,seq=0,dialog=null;
+ let scope=null,snapshot=null,seq=0,dialog=null,autoTimer=null,autoRunning=false;
  const el=(tag,txt,cls)=>{const n=doc.createElement(tag);if(txt!==undefined)n.textContent=String(txt);if(cls)n.className=cls;return n};
  function current(key=deps.scope()){return key!==null&&scope===key&&deps.canRead()?snapshot:null}
  function row(pipeline,run,revision){const result=current()?.runs.find(r=>r.pipeline===pipeline&&r.run===run);return result&&(!Number.isSafeInteger(revision)||result.revision===revision)?result:null}
  function mayCreate(){return deps.canWrite()&&current()?.available===true}
  function mayDelete(pipeline,run,revision){return mayCreate()&&row(pipeline,run,revision)?.can_delete===true}
  function serverConnected(pipeline,run,revision,sourceHead){return Number.isSafeInteger(revision)&&(!sourceHead||current()?.source_head===sourceHead)&&row(pipeline,run,revision)?.server_connected===true}
- function repairs(pipeline){return mayCreate()?(current()?.repairs||[]).filter(r=>r.pipeline===pipeline).map(({run,revision,creation_instance})=>({run,revision,creationInstance:creation_instance})):[]}
+ function serverConnecting(pipeline,run,revision){return row(pipeline,run,revision)?.server_pending===true}
+ function repairs(pipeline){return mayCreate()?(current()?.repairs||[]).filter(r=>r.pipeline===pipeline&&!serverConnecting(r.pipeline,r.run,r.revision)).map(({run,revision,creation_instance})=>({run,revision,creationInstance:creation_instance})):[]}
  function repairRow(plan,pipeline,run,revision,creationInstance){return plan?.available?plan.repairs.find(r=>r.pipeline===pipeline&&r.run===run&&r.revision===revision&&r.creation_instance===creationInstance):null}
  function normalize(j){
   if(!j||typeof j.available!=='boolean'||typeof j.source_head!=='string'||!headPattern.test(j.source_head)||!Array.isArray(j.runs)||j.runs.length>4000)throw Error('Run controls unavailable. Refresh before retrying.');
@@ -63,7 +64,7 @@ export function createRunLifecycleDialog(deps){
    const avatar=c?.avatar_url,avatarPrefix='/api/run-creator/'+r.pipeline+'/'+r.run+'/'+displayInstance+'/avatar?v=';
    const avatarVersion=typeof avatar==='string'&&displayInstance&&avatar.startsWith(avatarPrefix)?avatar.slice(avatarPrefix.length):null;
    const display=creator&&displayInstance&&(!creation_instance||creation_instance===displayInstance)&&c.kind==='portal'&&(c.username===null||typeof c.username==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(c.username))&&Number.isSafeInteger(c.profile_revision)&&c.profile_revision>0&&(avatar===null||typeof avatarVersion==='string'&&/^[1-9][0-9]{0,15}$/.test(avatarVersion)&&Number.isSafeInteger(Number(avatarVersion)))?{kind:'portal',username:c.username,avatar_url:avatar,profile_revision:c.profile_revision}:null;
-   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,display,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance,drive_pending:r.drive_pending===true,server_connected:r.server_connected===true&&r.drive_pending!==true});
+   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,display,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance,drive_pending:r.drive_pending===true,server_connected:r.server_connected===true&&r.drive_pending!==true,server_pending:r.server_pending===true&&r.drive_pending===true&&creation_instance!==null,server_retry_after_seconds:Number.isInteger(r.server_retry_after_seconds)?Math.max(0,Math.min(180,r.server_retry_after_seconds)):0});
   }
   const repairs=[],repairKeys=new Set();
   if(j.repairs!==undefined){if(!Array.isArray(j.repairs)||j.repairs.length>500)throw Error('Drive repair listing unavailable.');for(const r of j.repairs){
@@ -80,15 +81,35 @@ export function createRunLifecycleDialog(deps){
   return j;
  }
  function dismiss(){if(dialog){const d=dialog;dialog=null;try{if(d.open)d.close()}finally{d.remove()}}}
- function reset(){seq++;scope=null;snapshot=null;dismiss()}
+ function reset(){seq++;scope=null;snapshot=null;clearTimeout(autoTimer);autoTimer=null;dismiss()}
+ // Continue only a server-projected central reservation from the current
+ // authenticated creator. No confirmation text is synthesized, no new run
+ // is made and no deleted or legacy folder is touched by this operation.
+ function autoConnect(){
+  clearTimeout(autoTimer);autoTimer=null;
+  const key=scope,at=seq,p=current(),r=p?.available&&deps.canWrite()?p.runs.find(x=>x.server_pending):null;
+  if(!r||autoRunning)return;
+  const live=()=>at===seq&&key===scope&&key===deps.scope()&&deps.canRead()&&deps.canWrite();
+  autoTimer=setTimeout(async()=>{
+   if(!live()||autoRunning)return;autoRunning=true;let failed=false;
+   try{
+    const result=await request({action:'connect-server',pipeline:r.pipeline,run:r.run,creation_instance:r.creation_instance,expected_head:p.source_head,expected_revision:r.revision},AbortSignal.timeout(90000));
+    if(result?.action!=='connect-server'||result.pipeline!==r.pipeline||result.run!==r.run||result.creation_instance!==r.creation_instance||result.revision!==r.revision||result.source_head!==p.source_head||result.publication!=='unchanged'||result.execution_authorized!==false)throw Error('Server state changed');
+    if(result.drive_pending&&result.drive_pending_reason!=='continuation_required')failed=true;
+   }catch{failed=true}
+   try{if(live()){const plan=normalize(await request(undefined,AbortSignal.timeout(30000)));if(live()){snapshot=plan;deps.changed?.()}}}catch{failed=true}
+   autoRunning=false;
+   if(live()){if(failed)autoTimer=setTimeout(autoConnect,30000);else autoConnect()}else autoConnect()
+  },Math.max(500,r.server_retry_after_seconds*1000+250));
+ }
  function sync(){
   const key=deps.canRead()?deps.scope():null;
   if(key===null){if(scope!==null||dialog)reset();return}
   if(scope===key)return;
   if(dialog)dismiss();scope=key;snapshot=null;const at=++seq;
-  void (async()=>{try{const plan=normalize(await request());if(at===seq&&scope===key&&deps.scope()===key&&deps.canRead()){snapshot=plan;deps.changed?.()}}catch{if(at===seq&&scope===key&&deps.scope()===key){snapshot=null;deps.changed?.()}}})();
+  void (async()=>{try{const plan=normalize(await request());if(at===seq&&scope===key&&deps.scope()===key&&deps.canRead()){snapshot=plan;deps.changed?.();autoConnect()}}catch{if(at===seq&&scope===key&&deps.scope()===key){snapshot=null;deps.changed?.()}}})();
  }
- function invalidate(){scope=null;snapshot=null;++seq;dismiss();sync()}
+ function invalidate(){clearTimeout(autoTimer);autoTimer=null;scope=null;snapshot=null;++seq;dismiss();sync()}
  function creatorLabel(pipeline,run,revision){return row(pipeline,run,revision)?.creator?.label||'Unknown'}
  function creatorRecord(pipeline,run,revision,sourceHead){const display=Number.isSafeInteger(revision)&&headPattern.test(sourceHead||'')&&current()?.source_head===sourceHead&&row(pipeline,run,revision)?.display;return display?{creator:display}:null}
  function open(target){
@@ -217,5 +238,5 @@ export function createRunLifecycleDialog(deps){
   void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
   return true;
  }
- return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,serverConnected,repairs,open};
+ return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,serverConnected,serverConnecting,repairs,open};
 }

@@ -159,6 +159,13 @@ assert.equal(central.status,200,await central.clone().text());
 const centralResult=await central.json();
 assert.equal(centralResult.drive_pending,true);
 assert.equal(centralChecks,4);
+const auto={action:'connect-server',pipeline:'research',run:'central-revoked',creation_instance:centralResult.creation_instance,expected_revision:1,expected_head:h};
+const beforeAuto=writes;
+assert.equal((await call(auto,actor('googledrive_b'))).status,403);
+assert.equal((await call({...auto,expected_revision:2})).status,409);
+assert.equal((await call({...auto,confirmed:true})).status,400);
+const automatic=await call(auto);assert.equal(automatic.status,200);assert.equal((await automatic.json()).drive_pending,true);assert.equal(writes,beforeAuto);
+
 env.SERVER_DRIVE_STORAGE_ENABLED='false';
 const repairCentral=await call(action('repair-drive','research','central-revoked',1,{creation_instance:centralResult.creation_instance}));
 assert.equal(repairCentral.status,200,await repairCentral.clone().text());

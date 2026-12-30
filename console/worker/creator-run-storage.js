@@ -180,7 +180,7 @@ export async function creatorRunStorageConnection(env,s){
   if(central&&centralEnabled(env)&&central.status==='active'&&HEX64.test(central.storage_identity||'')&&DRIVE_ID.test(central.folder_id||'')&&central.layout_attempted===1){
    try{serverConnected=!!exactLayout(JSON.parse(central.layout_json),central.folder_id)}catch{}
   }
-  return {status:r.status,serverConnected,retryAfter:Math.min(180,Math.max(0,(r.lease_until||0)-epoch()))};
+  return {status:r.status,serverConnected,centralPending:!!central&&central.status==='pending'&&centralEnabled(env),retryAfter:Math.min(180,Math.max(0,(r.lease_until||0)-epoch()))};
  }catch{return {status:null,serverConnected:false,retryAfter:0}}
 }
 export async function creatorRunStorageStatus(env,s){return (await creatorRunStorageConnection(env,s)).status}
@@ -228,12 +228,17 @@ async function centralOperate(env,s,trash,dependency={}){
  const current=async()=>{const x=await centralSnapshot(env,s,trash),live=x.reg,r=x.row;if(live.creator!==reg.creator||live.root!==reg.root||live.key!==reg.key||x.source!==source||!same(r)||r.lease_token!==lease||r.lease_until<=epoch())throw err();return r};
  let uncertain=false;
  try{
-  const identity=await rpc.serverStorageIdentity();
-  if(identity?.ready!==true||!HEX64.test(identity.identity||'')||!Number.isSafeInteger(identity.availableBytes)||identity.availableBytes<0)throw err();
+  // Once the immutable layout reservation exists, the provider verifies
+  // account, lineage, roots, folder and every child itself. A second identity
+  // probe and a separate layout inspection would exhaust the free-tier limit.
+  const layoutPhase=!trash&&row?.layout_json&&HEX64.test(row.storage_identity||'');
+  const pinned=HEX64.test(row?.storage_identity||'');
+  const identity=pinned?{ready:true,identity:row.storage_identity}:await rpc.serverStorageIdentity();
+  if(identity?.ready!==true||!HEX64.test(identity.identity||'')||!pinned&&(!Number.isSafeInteger(identity.availableBytes)||identity.availableBytes<0))throw err();
   const id=identity.identity;
   row=await current();if(row.storage_identity&&row.storage_identity!==id)throw err();
   if(!row.storage_identity){const q=await db.prepare("UPDATE server_run_drive SET storage_identity=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=? AND lease_until>? AND storage_identity IS NULL RETURNING creation_instance").bind(id,epoch(),...params,lease,epoch()).first();if(!q)throw err()}
-  const invoke=async(verb,args={})=>{const r=await current();if(r.storage_identity!==id)throw err();const value=await rpc.serverStorageRun(remoteScope,verb,{...args,expectedIdentity:id});if(value?.identity!==id)throw err();return value};
+  const invoke=async(verb,args={})=>{const r=await current();if(r.storage_identity!==id)throw err();let value;try{value=await rpc.serverStorageRun(remoteScope,verb,{...args,expectedIdentity:id})}catch{console.warn('Server storage phase failed:',verb);throw err()}if(value?.identity!==id)throw err();return value};
   const ready=(v,state,folder)=>v?.state===state&&v.folderId===folder;
   const persist=async(status)=>{const r=await current();if(r.storage_identity!==id)throw err();const q=await db.prepare("UPDATE server_run_drive SET status=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND source_head=? AND storage_identity=? AND lease_token=? AND lease_until>? RETURNING creation_instance").bind(status,epoch(),...params,reg.creator,source,id,lease,epoch()).first();if(!q)throw err();if(r.status!==status)await flushPointerOutbox(env,db,'console')};
   // Exactly one bounded durable creation phase per invocation. The existing
@@ -246,6 +251,16 @@ async function centralOperate(env,s,trash,dependency={}){
    if(identity.availableBytes===0)throw err();
    const reserved=await invoke('reserve');if(!DRIVE_ID.test(reserved?.folderId||''))throw err();folder=reserved.folderId;
    await current();const q=await db.prepare("UPDATE server_run_drive SET folder_id=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND lease_token=? AND lease_until>? AND folder_id IS NULL RETURNING creation_instance").bind(folder,epoch(),...params,id,lease,epoch()).first();if(!q)throw err();
+   return healthyPending();
+  }
+  if(layoutPhase){
+   const layout=exactLayout(JSON.parse(row.layout_json),folder);if(!layout)throw err();
+   if(!row.layout_attempted){const q=await db.prepare("UPDATE server_run_drive SET layout_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND layout_json=? AND layout_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch(),JSON.stringify(layout)).first();if(!q)throw err()}
+   uncertain=true;
+   const result=await invoke('createLayout',{folderId:folder,layout});
+   if(result?.folderId!==folder||JSON.stringify(exactLayout(result.layout,folder))!==JSON.stringify(layout)||!['ready','partial','missing'].includes(result.state))throw err();
+   await current();uncertain=false;
+   if(result.state==='ready'){await persist('active');return {ready:true}}
    return healthyPending();
   }
   const observed=await invoke('inspect',{folderId:folder});
@@ -264,7 +279,7 @@ async function centralOperate(env,s,trash,dependency={}){
    // file); the provider still checks the exact marker, parent and private ACL.
    // Never allocate another ID, automatically retry ambiguity, or replay a
    // legacy creator-account folder operation.
-   if(row.create_attempted){if(dependency.explicitRepair!==true)throw err();const checked=await current();if(checked.folder_id!==folder||checked.storage_identity!==id||checked.create_attempted!==1)throw err()}
+   if(row.create_attempted){if(dependency.explicitRepair!==true&&dependency.automaticConnection!==true)throw err();const checked=await current();if(checked.folder_id!==folder||checked.storage_identity!==id||checked.create_attempted!==1)throw err()}
    else{await current();const q=await db.prepare("UPDATE server_run_drive SET create_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND create_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err()}
    uncertain=true;const created=await invoke('create',{folderId:folder});if(!ready(created,'ready',folder))throw err();
    await current();uncertain=false;return healthyPending(); // exact provider readback already verified, next repair observes again
@@ -279,19 +294,7 @@ async function centralOperate(env,s,trash,dependency={}){
    await current();const q=await db.prepare("UPDATE server_run_drive SET layout_json=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND layout_json IS NULL RETURNING creation_instance").bind(JSON.stringify(layout),epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err();
    return healthyPending();
   }
-  const layoutArgs={folderId:folder,layout},layoutCheck=v=>v?.folderId===folder&&JSON.stringify(exactLayout(v.layout,folder))===JSON.stringify(layout);
-  let layoutState=await invoke('inspectLayout',layoutArgs);if(!layoutCheck(layoutState))throw err();
-  if(layoutState.state!=='ready'){
-   if(!['missing','partial'].includes(layoutState.state)||identity.availableBytes===0)throw err();
-   row=await current();
-   if(!row.layout_attempted){const q=await db.prepare("UPDATE server_run_drive SET layout_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND layout_json=? AND layout_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch(),JSON.stringify(layout)).first();if(!q)throw err()}
-   // Layout repair is idempotent only on these immutable IDs. Provider
-   // reads each exact child first and creates only a verified missing ID;
-   // a conflict must read back the same marker/content, not allocate another.
-   uncertain=true;const result=await invoke('createLayout',layoutArgs);if(!layoutCheck(result)||result.state!=='ready')throw err();
-   await current();uncertain=false;return healthyPending();
-  }
-  await persist('active');uncertain=false;return {ready:true}; // private folder, no public link
+  throw err(); // reserved layout requires an exact pinned identity
  }finally{await db.prepare("UPDATE server_run_drive SET lease_token=NULL,lease_until=? WHERE pipeline=? AND run=? AND creation_instance=? AND lease_token=?").bind(uncertain?epoch()+180:0,...params,lease).run()}
 }
 async function operateStorage(env,raw,trash,fetcher=fetch,dep={}){
@@ -300,6 +303,7 @@ async function operateStorage(env,raw,trash,fetcher=fetch,dep={}){
  return operate(env,s,trash,fetcher,dep)
 }
 export const ensureCreatorRunFolder=(env,s,fetcher=fetch,explicitRepair=false)=>operateStorage(env,s,false,fetcher,{explicitRepair:explicitRepair===true});
+export const connectExistingServer=async(env,raw,fetcher=fetch)=>{const s=scope(raw),{central}=await storageReceipt(env,s);if(!central||central.creator_id!==s.creator_id)throw err();if(central.status==='active')return {ready:true};if(central.status!=='pending')throw err();return centralOperate(env,s,false,{automaticConnection:true})};
 export const trashCreatorRunFolder=(env,s,fetcher=fetch)=>operateStorage(env,s,true,fetcher);
 // Dependency injection is available only to module-level isolated tests.
 export const creatorRunStorageTest=(env,s,trash,dep)=>operateStorage(env,s,trash,fetch,dep);
