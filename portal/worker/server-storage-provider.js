@@ -234,7 +234,7 @@ function profileObject(scope,args){
 export async function serverStorageProfile(env,scope,verb,args,fetcher=fetch){
  if(!exact(scope,'accountId')||typeof scope.accountId!=='string'||!ACCOUNT.test(scope.accountId))throw denied();
  const c=config(env),s={name:scope.accountId,marker:'Pidailey server user '+scope.accountId};
- const objectVerb=['reserve-object','put-object','get-object'].includes(verb);
+ const objectVerb=['reserve-object','put-object','get-object','inspect-object'].includes(verb);
  if(!objectVerb&&!['prepare','reserve','create','inspect'].includes(verb))throw denied();
  const keys=objectVerb?'expectedIdentity,folderId,kind,mime,revision,sha256,size'+(verb==='reserve-object'?'':',fileId')+(verb==='put-object'?',bytes':''):'expectedIdentity'+(['create','inspect'].includes(verb)?',folderId':'');
  if(!exact(args,keys.split(',').sort().join(',')))throw denied();
@@ -251,6 +251,7 @@ export async function serverStorageProfile(env,scope,verb,args,fetcher=fetch){
  if(!await child(c,folderId,s.name,c.assets,s.marker,fetcher))throw denied();
  const o=profileObject(scope,args);
  if(verb==='reserve-object'){if(a.availableBytes<o.size)throw denied();const [fileId]=await generated(c,1,fetcher);if(fileId===folderId)throw denied();return {identity,fileId};}
+ if(verb==='inspect-object')return {identity,fileId:o.id,state:await objectReadback(c,o,fetcher,false,true)?'ready':'missing'};
  if(verb==='get-object')return {identity,fileId:o.id,bytes:await readSmall(c,o,fetcher)};
  if(!(args.bytes instanceof Uint8Array)||args.bytes.length!==o.size)throw denied();const h=hashes(args.bytes);if(h.sha256!==o.sha256)throw denied();o.md5=h.md5;
  if(!await objectReadback(c,o,fetcher,false,true)){if(a.availableBytes<o.size)throw denied();await putSmall(c,o,args.bytes,fetcher);}

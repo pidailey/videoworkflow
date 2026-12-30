@@ -6,7 +6,7 @@ const FOLDER='application/vnd.google-apps.folder';
 const fm=(id,name,parent,description='')=>({id,name,mimeType:FOLDER,parents:[parent],description,ownedByMe:true,shared:false,trashed:false});
 const rootMarker=name=>'Pidailey dedicated server storage v1: '+name;
 const files=new Map([['root',fm('myroot','root','none')],['top',fm('top','pidailey-server','myroot',rootMarker('pidailey-server'))],['runs',fm('runs','run','top',rootMarker('run'))],['assets',fm('assets','user_assets','top',rootMarker('user_assets'))],['temps',fm('temps','temporary','top',rootMarker('temporary'))]]);
-let owner='owner',usage='100',limit='15000000000',extraACL=false,mutations=0,quotaMissing=false,seq=0,stageSeq=0,wrongHash=false;
+let owner='owner',usage='100',limit='15000000000',extraACL=false,mutations=0,quotaMissing=false,seq=0,stageSeq=0,wrongHash=false,failFolderCreate=false,failObjectPut=false;
 const staged=new Map(),contents=new Map();
 const hash=(x,k)=>createHash(k).update(x).digest('hex');
 const signed=key=>'https://bucket.s3.amazonaws.com/'+key+'?X-Amz-Date='+new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')+'&X-Amz-Expires=900&X-Amz-Signature=fake';
@@ -18,13 +18,13 @@ async function fetcher(url,opts){
  assert.equal(new URL(url).hostname,'backend.composio.dev');assert.equal(opts.headers['x-api-key'],env.SERVER_DRIVE_COMPOSIO_API_KEY);
  if(url.includes('connected_accounts'))return Response.json({items:[{id:'ca_test',user_id:'server',toolkit:{slug:'googledrive'},auth_config:{id:'ac_test'},account_type:'PRIVATE',status:'ACTIVE'}]});
  if(url.includes('/files/upload/request')){const b=JSON.parse(opts.body);assert.equal(b.tool_slug,'GOOGLEDRIVE_RESUMABLE_UPLOAD');assert.match(b.md5,/^[a-f0-9]{32}$/);const key='stage/'+(++stageSeq);return Response.json({key,type:'new',metadata:{storage_backend:'s3'},new_presigned_url:signed(key)});}
- if(url.endsWith('/GOOGLEDRIVE_RESUMABLE_UPLOAD')){const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');const x=b.arguments.metadata,bytes=staged.get(b.arguments.file_to_upload.s3key);assert.ok(bytes);mutations++;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(bytes.length),sha256Checksum:wrongHash?'0'.repeat(64):hash(bytes,'sha256'),md5Checksum:hash(bytes,'md5')});contents.set(x.id,bytes);return Response.json({successful:true,data:{id:x.id}});}
+ if(url.endsWith('/GOOGLEDRIVE_RESUMABLE_UPLOAD')){const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');const x=b.arguments.metadata,bytes=staged.get(b.arguments.file_to_upload.s3key);assert.ok(bytes);if(failObjectPut){failObjectPut=false;return Response.json({successful:false,error:'synthetic timeout before creation'},{status:503})}mutations++;files.set(x.id,{...fm(x.id,x.name,x.parents[0],x.description),mimeType:x.mimeType,size:String(bytes.length),sha256Checksum:wrongHash?'0'.repeat(64):hash(bytes,'sha256'),md5Checksum:hash(bytes,'md5')});contents.set(x.id,bytes);return Response.json({successful:true,data:{id:x.id}});}
  const b=JSON.parse(opts.body);assert.equal(b.connected_account_id,'ca_test');assert.equal(b.user_id,'server');const u=new URL(b.endpoint);assert.equal(u.hostname,'www.googleapis.com');const path=u.pathname;
  if(path.endsWith('/about'))return result(200,{user:{permissionId:owner},storageQuota:{...(quotaMissing?{}:{limit}),usage}});
  if(path.endsWith('/generateIds')){const n=Number(u.searchParams.get('count'));return result(200,{ids:Array.from({length:n},()=>++seq===1?'fresh':'id'+seq)});}
  if(path.endsWith('/permissions')){const f=files.get(path.split('/').at(-2));if(b.method==='POST'){assert.deepEqual(b.body,{type:'anyone',role:'reader',allowFileDiscovery:false});f.shared=true;return result(200,{id:'public'});}return result(200,{permissions:[{id:'owner',type:'user',role:'owner'},...(extraACL?[{id:'public',type:'anyone',role:'reader'}]:f?.shared?[{id:'public',type:'anyone',role:'reader',allowFileDiscovery:false}]:[])]});}
  if(path==='/drive/v3/files'&&b.method==='GET'){const query=u.searchParams.get('q');return result(200,{files:[...files.values()].filter(x=>query.includes("'"+x.parents[0]+"' in parents")&&query.includes("name = '"+x.name+"'")&&!x.trashed)});}
- if(path==='/drive/v3/files'&&b.method==='POST'){mutations++;const x=b.body;if(files.has(x.id))return result(409,{error:{code:409}});files.set(x.id,fm(x.id,x.name,x.parents[0],x.description));return result(200,{id:x.id});}
+ if(path==='/drive/v3/files'&&b.method==='POST'){if(failFolderCreate){failFolderCreate=false;return result(503,{error:{code:503}})}mutations++;const x=b.body;if(files.has(x.id))return result(409,{error:{code:409}});files.set(x.id,fm(x.id,x.name,x.parents[0],x.description));return result(200,{id:x.id});}
  const id=path.split('/').at(-1),f=files.get(id);if(!f)return result(404,{error:{code:404}});
  if(u.searchParams.get('alt')==='media')return Response.json({status:200,binary_data:{size:contents.get(id).length,url:signed('download/'+id)}});
  if(b.method==='PATCH'){mutations++;assert.deepEqual(b.body,{trashed:true});f.trashed=true;return result(200,{id,trashed:true});}return result(200,f);
@@ -142,4 +142,32 @@ const beforeRace={external,mutations};afterQuery=sql=>{
 assert.equal((await setName(a,'GenerationRace',t)).status,403);assert.equal(afterQuery,null);
 assert.deepEqual({external,mutations},beforeRace);
 assert.equal(raw.prepare('SELECT username FROM portal_server_profiles WHERE account_id=?').get(a.id).username,'UpdatedUser');
+// Real provider-route regression: the failed folder write left the exact
+// attempted flag set and ID reserved, matching the reported stuck profile.
+async function failOperation(fn){
+ let t=null;for(let i=0;i<15;i++){const res=await fn(t);if(res.status===503)return;
+  assert.equal(res.status,202);t=(await res.json()).continuation}
+ throw Error('Expected deliberately unavailable provider phase');
+}
+const g=account('G');
+failFolderCreate=true;await failOperation(t=>setName(g,'RecoveredUser',t));
+const stuck=raw.prepare('SELECT * FROM portal_server_profiles WHERE account_id=?').get(g.id);
+assert.equal(stuck.folder_attempted,1);assert.equal(stuck.manifest_id,null);assert.equal(stuck.operation_phase,null);
+assert(!files.has(stuck.folder_id));
+const oldUnusedId='stale-unused-profile-reservation';
+raw.prepare("INSERT INTO portal_server_profile_objects(account_id,kind,revision,sha256,size,mime,file_id) VALUES(?,?,?,?,?,?,?)").run(g.id,'profile',1,'1'.repeat(64),128,'application/json',oldUnusedId);
+await measure('recover attempted absent folder',t=>setName(g,'RecoveredUser',t));
+assert.equal(raw.prepare('SELECT folder_id FROM portal_server_profiles WHERE account_id=?').get(g.id).folder_id,stuck.folder_id);
+assert.equal(raw.prepare('SELECT file_id FROM portal_server_profile_objects WHERE file_id=?').get(oldUnusedId),undefined,'superseded unused reservation removed');
+failObjectPut=true;await failOperation(t=>setPhoto(g,t));
+const unmet=raw.prepare("SELECT * FROM portal_server_profile_objects WHERE account_id=? AND kind='avatar'").get(g.id);
+assert.equal(unmet.attempted,1);assert.equal(unmet.verified,0);assert(!files.has(unmet.file_id));
+await measure('recover attempted absent avatar',t=>setPhoto(g,t));
+assert.equal(raw.prepare('SELECT avatar_id FROM portal_server_profiles WHERE account_id=?').get(g.id).avatar_id,unmet.file_id);
+const h=account('H');files.set('existing-user-assets-folder',fm('existing-user-assets-folder',h.id,'assets','Pidailey server user '+h.id));
+await measure('adopt exact existing private folder',t=>setName(h,'ExistingFolder',t));
+assert.equal(raw.prepare('SELECT folder_id FROM portal_server_profiles WHERE account_id=?').get(h.id).folder_id,'existing-user-assets-folder');
+const committedFolder=files.get(stuck.folder_id);files.delete(stuck.folder_id);
+const noRecreate=mutations;await failOperation(t=>setName(g,'CannotRecreate',t));
+assert.equal(mutations,noRecreate,'never recreate a missing committed profile folder');files.set(stuck.folder_id,committedFolder);
 console.log('PASS bounded actual routes, strict per-phase budget, no wrong-token side effect, single-use rotation and exact authenticated continuation.');

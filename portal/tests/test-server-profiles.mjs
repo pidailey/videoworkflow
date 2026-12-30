@@ -21,7 +21,7 @@ const a=account(id,'approved','full'),b=account(other,'pending','none');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMUmhTAwMDAxMDAwMDAAAALXAD4Bv47zwAAAABJRU5ErkJggg==','base64');
 raw.prepare('INSERT INTO portal_key_account_profiles(account_id,username,avatar_mime,avatar_bytes,updated) VALUES(?,?,?,?,?)').run(id,'Legacy','image/png',png,now());
 const original=raw.prepare('SELECT * FROM portal_key_account_profiles WHERE account_id=?').get(id);
-const folders=new Map(),files=new Map(),calls=[];let serial=0,failRead=false,losePut=false,corruptBytes=false,afterGet=null;
+const folders=new Map(),files=new Map(),calls=[];let serial=0,failRead=false,losePut=false,loseBeforePut=false,loseBeforeFolder=false,inspectFailure=false,corruptBytes=false,afterGet=null;
 const mock={
  async serverStorageIdentity(){return {ready:true,identity,availableBytes:10485760}},
  async serverStorageProfile(scope,verb,args){
@@ -30,10 +30,16 @@ const mock={
   if(verb==='prepare')return folder?{...r,state:'ready',folderId:folder}:{...r,state:'missing'};
   if(verb==='reserve')return {...r,folderId:'folder-'+(++serial)};
   if(verb==='inspect')return {...r,folderId:args.folderId,state:folder===args.folderId?'ready':'missing'};
-  if(verb==='create'){assert(!folder);folders.set(scope.accountId,args.folderId);return {...r,folderId:args.folderId,state:'ready'}}
+  if(verb==='create'){assert(!folder);if(loseBeforeFolder){loseBeforeFolder=false;throw Error('before create')}folders.set(scope.accountId,args.folderId);return {...r,folderId:args.folderId,state:'ready'}}
   assert.equal(folder,args.folderId);
   if(verb==='reserve-object')return {...r,fileId:'file-'+(++serial)};
+  if(verb==='inspect-object'){
+   if(inspectFailure)throw Error('unknown missing state');const file=files.get(args.fileId);
+   if(file){assert.equal(file.account,scope.accountId);for(const k of ['sha256','size','kind','revision','mime','folderId'])assert.equal(file.args[k],args[k])}
+   return {...r,fileId:args.fileId,state:file?'ready':'missing'};
+  }
   if(verb==='put-object'){
+   if(loseBeforePut){loseBeforePut=false;throw Error('before put')}
    assert(!files.has(args.fileId));assert.equal(sha(args.bytes),args.sha256);assert.equal(args.bytes.length,args.size);
    files.set(args.fileId,{account:scope.accountId,args:{...args,bytes:undefined},bytes:Uint8Array.from(args.bytes)});
    if(losePut){losePut=false;throw Error('lost ack')}
@@ -62,7 +68,11 @@ const manifest=JSON.parse(Buffer.from(files.get(row.manifest_id).bytes).toString
 assert.equal(manifest.accountId,id);assert.equal(manifest.username,'Current');assert.equal(manifest.avatar.sha256,row.avatar_sha256);
 const count=calls.length;
 assert.deepEqual(await put(a,{username:'Current'}),{username:'Current',hasAvatar:true});assert.equal(calls.length,count,'same value no provider writes or reads');
+loseBeforeFolder=true;await assert.rejects(put(b,{username:'PendingUser'}));
+const reservedFolder=(await serverProfileRow(db,other)).folder_id;
+assert(reservedFolder);assert.equal((await serverProfileRow(db,other)).folder_attempted,1);assert(!folders.has(other));
 assert.deepEqual(await put(b,{username:'PendingUser'}),{username:'PendingUser',hasAvatar:false});
+assert.equal((await serverProfileRow(db,other)).folder_id,reservedFolder,'recovery uses the exact reserved ID');
 assert.notEqual((await serverProfileRow(db,other)).folder_id,row.folder_id);
 const request=(who,m='GET',data)=>new Request(origin+'/api/profile',{method:m,headers:{cookie:who.cookie,...(m==='POST'?{origin,'content-type':'application/json'}:{})},body:data?JSON.stringify(data):undefined});
 assert.deepEqual(await (await profile(request(a),env)).json(),{username:'Current',hasAvatar:true});
@@ -101,8 +111,17 @@ raw.prepare("UPDATE portal_key_accounts SET access='full',revision=revision+1 WH
 losePut=true;await assert.rejects(put(a,{username:'LostAck'}));assert.equal((await serverProfileRow(db,id)).username,'Current');
 let puts=calls.filter(x=>x[1]==='put-object').length;
 assert.deepEqual(await put(a,{username:'LostAck'}),{username:'LostAck',hasAvatar:true});assert.equal(calls.filter(x=>x[1]==='put-object').length,puts,'ambiguous acknowledgement only read back');
-failRead=true;await assert.rejects(put(a,{username:'ReadFail'}));failRead=false;assert.equal((await serverProfileRow(db,id)).username,'LostAck');
-let allowed=true;afterGet=()=>{allowed=false};await assert.rejects(put(a,{username:'NoGrant'},async()=>allowed));afterGet=null;assert.equal((await serverProfileRow(db,id)).username,'LostAck');
+loseBeforePut=true;await assert.rejects(put(a,{username:'MissingBeforePut'}));
+const absent=raw.prepare("SELECT file_id,attempted,verified FROM portal_server_profile_objects WHERE account_id=? AND kind='profile' AND revision=?").get(id,(await serverProfileRow(db,id)).profile_revision+1);
+assert.equal(absent.attempted,1);assert.equal(absent.verified,0);assert(!files.has(absent.file_id));
+puts=calls.filter(x=>x[1]==='put-object').length;
+inspectFailure=true;await assert.rejects(put(a,{username:'MissingBeforePut'}));inspectFailure=false;
+assert.equal(calls.filter(x=>x[1]==='put-object').length,puts,'untrusted missing response must not permit a write');
+assert.deepEqual(await put(a,{username:'MissingBeforePut'}),{username:'MissingBeforePut',hasAvatar:true});
+assert.equal((await serverProfileRow(db,id)).manifest_id,absent.file_id,'exact object ID recovered');
+assert.equal(calls.filter(x=>x[1]==='put-object').length,puts+1);
+failRead=true;await assert.rejects(put(a,{username:'ReadFail'}));failRead=false;assert.equal((await serverProfileRow(db,id)).username,'MissingBeforePut');
+let allowed=true;afterGet=()=>{allowed=false};await assert.rejects(put(a,{username:'NoGrant'},async()=>allowed));afterGet=null;assert.equal((await serverProfileRow(db,id)).username,'MissingBeforePut');
 afterGet=()=>{raw.prepare('DELETE FROM portal_key_sessions WHERE account_id=?').run(other)};
 await assert.rejects(put(b,{username:'SessionGone'}));afterGet=null;
 assert.equal((await serverProfileRow(db,other)).username,'PendingUser');

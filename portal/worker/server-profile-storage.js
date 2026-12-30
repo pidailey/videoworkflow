@@ -43,9 +43,10 @@ export async function readServerProfileAvatar(env,r,dep){
  if(v?.identity!==p.storage_identity||v?.fileId!==a.fileId||!bytes||bytes.length!==a.size||await digest(bytes)!==a.sha256||!validAvatar(a.mime,bytes))throw invalid();
  return {mime:a.mime,bytes};
 }
-// Every user mutation has a single account-scoped CAS publication; no
-// ambiguous external operation is replayed. Only verified readback can
-// resume a previous attempt. Old unreferenced blobs remain private.
+// Every user mutation has a single account-scoped CAS publication. Exact
+// generated-ID readback permits recovery of an uncommitted reservation; an
+// explicit matching retry may create the same ID only after proven absence.
+// Committed objects never get recreated. Old unreferenced blobs stay private.
 export async function writeServerProfile(env,a,change,recheck,session,dep,continuation=null){
  if(!serverProfileEnabled(env)||!accountID.test(a?.id||'')||!positive(a.revision)||typeof a.email!=='string'||typeof a.drive_profile!=='string'||!hex(a.owner_ref)||!hex(session)||typeof a.key_created!=='string'||!a.key_created||a.key_created.length>100||typeof recheck!=='function'||continuation!==null&&!hex(continuation)||!await recheck())throw invalid();
  const db=env.WORKFLOW_DB,account=a.id,api=storage(env,dep),lease=crypto.randomUUID(),begin=epoch();
@@ -118,7 +119,9 @@ export async function writeServerProfile(env,a,change,recheck,session,dep,contin
   const needsAvatar=!!nextPhoto&&(!prior||photoChanged);
   const nextObject=needsAvatar?'avatar-select':'profile-select';
   if(phase==='folder-prepare'){
-   if(folderId)throw invalid();const ready=await invoke('prepare');if(ready.state!=='missing'||ready.folderId!==undefined)throw invalid();return await pending('folder-reserve');
+   if(folderId)throw invalid();const ready=await invoke('prepare');
+   if(ready.state==='ready'&&id(ready.folderId))return await pending('folder-inspect','folder_id=?,folder_attempted=1',[ready.folderId]);
+   if(ready.state!=='missing'||ready.folderId!==undefined)throw invalid();return await pending('folder-reserve');
   }
   if(phase==='folder-reserve'){
    if(folderId)throw invalid();const reserved=await invoke('reserve');if(!id(reserved.folderId))throw invalid();return await pending('folder-inspect','folder_id=?',[reserved.folderId]);
@@ -127,12 +130,12 @@ export async function writeServerProfile(env,a,change,recheck,session,dep,contin
   if(phase==='folder-inspect'||phase==='folder-verify'){
    const observed=await invoke('inspect',{folderId});
    if(observed.state==='ready'&&observed.folderId===folderId)return await pending(nextObject);
-   if(phase==='folder-verify'||observed.state!=='missing'||observed.folderId!==undefined&&observed.folderId!==folderId||row.folder_attempted)throw invalid();
+   if(phase==='folder-verify'||observed.state!=='missing'||observed.folderId!==undefined&&observed.folderId!==folderId||prior)throw invalid();
    return await pending('folder-create');
   }
   if(phase==='folder-create'){
-   if(row.folder_attempted)throw invalid();
-   await set('folder_attempted=1',[]);
+   if(prior)throw invalid();
+   if(!row.folder_attempted)await set('folder_attempted=1',[]);
    const made=await invoke('create',{folderId});if(made.state!=='ready'||made.folderId!==folderId)throw invalid();
    return await pending('folder-verify');
   }
@@ -146,7 +149,19 @@ export async function writeServerProfile(env,a,change,recheck,session,dep,contin
   async function objectPhase(kind,plan,next){
    const {base,params,o,bytes}=plan;
    if(phase===kind+'-select'){
-    if(o)return await pending(kind+(o.attempted?'-read':'-put'));
+    // A new explicit intent can replace obsolete, never-attempted ID
+    // reservations for this same uncommitted revision. No external object
+    // could have been created under these flags; attempted/verified rows and
+    // different revisions remain untouched. The account lease fences peers.
+    await current();
+    await db.prepare("DELETE FROM portal_server_profile_objects WHERE file_id IN (SELECT file_id FROM portal_server_profile_objects WHERE account_id=? AND kind=? AND revision=? AND sha256<>? AND attempted=0 AND verified=0 LIMIT 32) AND EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=? AND lease_token=? AND lease_until>?) AND "+matches()).bind(...params,account,lease,epoch(),...guard()).run();
+    if(o){
+     if(o.verified)return await pending(kind+'-read');
+     if(!o.attempted)return await pending(kind+'-put');
+     const observed=await invoke('inspect-object',{...base,fileId:o.file_id});
+     if(observed.fileId!==o.file_id||!['ready','missing'].includes(observed.state))throw invalid();
+     return await pending(kind+(observed.state==='ready'?'-read':'-put'));
+    }
     const reserved=await invoke('reserve-object',base);if(!id(reserved.fileId))throw invalid();
     await current();
     const q=await db.prepare("INSERT INTO portal_server_profile_objects(account_id,kind,revision,sha256,size,mime,file_id) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=? AND lease_token=? AND lease_until>?) AND "+matches()+" RETURNING file_id").bind(...params,base.size,base.mime,reserved.fileId,account,lease,epoch(),...guard()).first();
@@ -154,9 +169,9 @@ export async function writeServerProfile(env,a,change,recheck,session,dep,contin
    }
    if(!o)throw invalid();const args={...base,fileId:o.file_id};
    if(phase===kind+'-put'){
-    if(o.attempted)throw invalid();
+    if(o.verified)throw invalid();
     await current();
-    const q=await db.prepare("UPDATE portal_server_profile_objects SET attempted=1 WHERE account_id=? AND kind=? AND revision=? AND sha256=? AND attempted=0 AND EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=? AND lease_token=? AND lease_until>?) AND "+matches()+" RETURNING file_id").bind(...params,account,lease,epoch(),...guard()).first();if(!q)throw invalid();
+    const q=await db.prepare("UPDATE portal_server_profile_objects SET attempted=1 WHERE account_id=? AND kind=? AND revision=? AND sha256=? AND verified=0 AND EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=? AND lease_token=? AND lease_until>?) AND "+matches()+" RETURNING file_id").bind(...params,account,lease,epoch(),...guard()).first();if(!q)throw invalid();
     const put=await invoke('put-object',{...args,bytes});if(put.state!=='ready'||put.fileId!==o.file_id)throw invalid();
     return await pending(kind+'-read');
    }
@@ -197,8 +212,8 @@ export async function writeServerProfile(env,a,change,recheck,session,dep,contin
   if(!await recheck())throw invalid();
   return {username:nextUsername,hasAvatar:!!avatar};
  }catch(e){
-  // Explicit restart can recover exact reserved IDs by readback only. Never
-  // erase another action or attempt an ambiguous provider write a second time.
+  // Explicit restart rechecks the exact reservation, not another action. An
+  // uncommitted generated ID can be retried only after exact absence.
   if(operationStarted)await db.prepare('UPDATE portal_server_profiles SET operation_token_hash=NULL,operation_hash=NULL,operation_phase=NULL,operation_expires=0 WHERE account_id=? AND lease_token=?').bind(account,lease).run();
   throw e;
  }finally{await db.prepare('UPDATE portal_server_profiles SET lease_token=NULL,lease_until=0 WHERE account_id=? AND lease_token=?').bind(account,lease).run()}
