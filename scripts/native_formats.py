@@ -210,12 +210,15 @@ def blockers(r,s):
         if not current_art(r,k):out.append("verified "+k+" missing or stale")
     if video(r) and ((topic_route(r) and sid=="05-render") or sid==upload_id(r)) and not voice_current(r):out.append("independently reviewed actual narration/alignment missing or stale")
     if sid==upload_id(r) and (not qa_current(r) or video(r) and not gate(r,"render")):out.append("independent current QA/render proof required")
-    return out+r.handoff_blockers(s)
+    block=r.final_review_blocker(s)
+    return out+([block] if block else [])+r.handoff_blockers(s)
 
 def handoff(W,r):
     u=r.st(upload_id(r))
-    if u["state"]=="done":return "Run complete." if qa_current(r) and gate(r,"final") else "Publication recorded; reconcile actual channel result, never post again."
-    if u.get("claimed_at"):return "Upload in progress or requires verified receipt reconciliation; never repeat uncertain publication."
+    if u["state"]=="done":
+        if r.final_review_mode():return "Final review recorded; ready for verified human Upload tab check." if r.final_review_eligible() else "Final review stale; publishing blocked."
+        return "Run complete." if qa_current(r) and gate(r,"final") else "Publication recorded; reconcile actual channel result, never post again."
+    if u.get("claimed_at"):return "Final review in progress; never publish from an agent." if r.final_review_mode() else "Historical upload requires verified receipt reconciliation; never repeat uncertain publication."
     active=r.st(first_id(r))
     if active["state"]=="claimed":
         if ref_route(r) and not ref_current(r):return "Verify actual authorized reference and pinned evidence before topic approval."
@@ -242,7 +245,7 @@ def recover(W,r,sid,stamp,quote,reason):
         if assembly_id(r) in affected:q.pop("voice",None)
         if render_id(r) in affected:r.state["approvals"]["render"]="pending";r.state.pop("render_backend",None)
     if render_id(r) in affected:q.pop("qa",None)
-    r.state["approvals"]["final"]="pending";r.state.pop("publication",None)
+    r.state["approvals"]["final"]="pending";r.state.pop("publication",None);r.state.pop("final_review",None)
     r.arts["artifacts"]=[a for a in r.arts["artifacts"] if a["type"] not in kinds]
     W.drop_handoffs(r,affected)
     r.state.setdefault("recovery_log",[]).append({"step":sid,"from_revision":r.state["revision"],"reset":affected,"quote":quote,"reason":reason,"at":stamp})
@@ -334,6 +337,8 @@ def clip_source(W,r,x):
 
 def publication(W,r,x):
     quote=x.quote.strip()
+    if W.approve_final_review(r,x):return {"mode":"review"}
+    if r.state.get("creation_instance") or getattr(r,"head",None) or W.production_checkout(r.root):raise ValueError("agent publication retired; exact owner instruction approve upload review required")
     if x.publish_at:
         try:when=dt.datetime.fromisoformat(x.publish_at.replace("Z","+00:00"))
         except ValueError:raise ValueError("schedule requires exact ISO date/time with timezone") from None
@@ -486,7 +491,10 @@ def complete(W,r,x,stamp):
         if ref_route(r):require(ref_current(r),"verified current reference proof required")
     if video(r) and sid==assembly_id(r):require(voice_current(r),"actual independently reviewed master/align required before assembly completion")
     if sid==render_id(r):require(qa_current(r) and report_sha(r,sid)==sha(src) and gate(r,"topic"),"current actual independent QA requires exact reviewed safe production report")
-    if sid==upload_id(r):check_publication(W,r,body,x.publication_evidence)
+    if getattr(x,"review_evidence",None) and (sid!=upload_id(r) or not r.final_review_mode()):raise ValueError("final review evidence requires the current final review mode")
+    if sid==upload_id(r):
+        if r.final_review_mode():W.check_final_review(W,r,x,body,stamp)
+        else:check_publication(W,r,body,x.publication_evidence)
     if src.resolve()!=p.resolve():W.write(p,body)
     v.update(state="done",updated=stamp,note=x.note,report_sha256=sha(p));r.save()
 
@@ -505,7 +513,7 @@ def handle(W,r,x,stamp,rev,verifier):
         s=r.step(x.step);sid=s["id"];v=r.st(sid);W.check_agent(s,x.agent)
         require(v["state"] in ("pending","blocked") and not blockers(r,s),"stage blocked or stale")
         if sid==upload_id(r):
-            require(not v.get("claimed_at"),"uncertain upload claim; reconcile receipt, never retry")
+            require((not (r.state.get("creation_instance") or getattr(r,"head",None) or W.production_checkout(r.root)) or r.final_review_mode()) and (not v.get("claimed_at") or r.final_review_mode()),"agent publication retired or uncertain historical upload claim; reconcile only")
             pub=r.state.get("publication",{})
             if pub.get("mode")=="schedule":require(dt.datetime.fromisoformat(pub["at"].replace("Z","+00:00"))>W.now(),"approved schedule passed; fresh owner approval required")
         r.state["steps"][sid]=W.claim_entry(r,s,stamp);r.save()
@@ -514,7 +522,7 @@ def handle(W,r,x,stamp,rev,verifier):
         v.update(state="blocked",note=x.reason,updated=stamp);r.save()
     elif action=="release":
         s=r.step(x.step);sid=s["id"];v=r.st(sid);require(x.owner_authorized and v["state"] in ("claimed","blocked"),"owner release of claimed/blocked stage required")
-        require(sid!=upload_id(r) or not v.get("claimed_at"),"uncertain upload; receipt-only reconciliation required")
+        require(sid!=upload_id(r) or not v.get("claimed_at") or r.final_review_mode(),"uncertain upload; receipt-only reconciliation required")
         if v["state"]=="claimed" and not x.force:require(W.now()-dt.datetime.fromisoformat(v.get("updated") or v["claimed_at"])>=dt.timedelta(hours=r.wf["stale_claim_hours"]),"claim not stale")
         W.require_no_stage_artifacts_for_release(r,s)
         if video(r) and sid==assembly_id(r) and review(r).get("voice"):
@@ -544,4 +552,5 @@ def validate_done(r,sid):
     if video(r) and sid==draft_id(r) and not(gate(r,"topic") and gate(r,"storyline") and review(r).get("draft")):return False
     if video(r) and sid==assembly_id(r) and not voice_current(r):return False
     if sid==render_id(r) and not qa_current(r):return False
+    if sid==upload_id(r) and r.final_review_mode() and not r.final_review_eligible():return False
     return True

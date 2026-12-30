@@ -24,10 +24,10 @@ Production assets: [requirements](docs/production.md) · [manifest](references/a
 
 | Format | Recommended sequence (all start Unassigned) | Output |
 |---|---|---|
-| [Short v7](orchestrator/SHORT_MASTER.md) | ChatGPT reference/script → Gemini voiceover → ChatGPT production → Claude upload | 9:16, 30–45 s (38–42 preferred) |
-| [Video v8 topic](orchestrator/VIDEO_MASTER.md) | Gemini research → ChatGPT storyboard → Gemini chapter voiceover → ChatGPT assembly/render → Claude upload | 1920×1080, ≤25 min including tail |
-| [Video v8 reference](orchestrator/VIDEO_MASTER.md) | ChatGPT reference/script → Gemini chapter voiceover → ChatGPT production → Claude upload | Same long-form limit |
-| [Clip v9](orchestrator/CLIP_MASTER.md) | Muse authorized AutoClip edit → Claude upload | 9:16, 30–50 s |
+| [Short v7](orchestrator/SHORT_MASTER.md) | ChatGPT reference/script → Gemini voiceover → ChatGPT production → Claude final review | 9:16, 30–45 s (38–42 preferred) |
+| [Video v8 topic](orchestrator/VIDEO_MASTER.md) | Gemini research → ChatGPT storyboard → Gemini chapter voiceover → ChatGPT assembly/render → Claude final review | 1920×1080, ≤25 min including tail |
+| [Video v8 reference](orchestrator/VIDEO_MASTER.md) | ChatGPT reference/script → Gemini chapter voiceover → ChatGPT production → Claude final review | Same long-form limit |
+| [Clip v9](orchestrator/CLIP_MASTER.md) | Muse authorized AutoClip edit → Claude final review | 9:16, 30–50 s |
 
 Follow [intake](orchestrator/INTAKE.md), actual assignments and applicable owner topic/storyline/render/final gates. Independent audiovisual/rights QA and explicit final approval precede upload. Short/Video render requires explicit Internal Hardware approval; Clip uses verified local AutoClip. No paid or automatic dispatch fallback.
 

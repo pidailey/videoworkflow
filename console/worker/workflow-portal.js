@@ -9,6 +9,8 @@ import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {universalPipelines} from './universal-pipelines.js';
 import {runLifecycle,runHandoff,creatorRunAvatar,visualQualityRequest,visualStyleEligible} from './run-lifecycle.js';
+import {uploadCandidates} from './upload-candidates.js';
+import {uploadMetadata} from './upload-metadata.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
@@ -22,7 +24,7 @@ const response=(body,status=200)=>new Response(JSON.stringify(body),{status,head
 // has no public/shared-runs route. Return deliberately limited run status.
 function projectRuns(data){
  if(!Array.isArray(data?.runs)||data.runs.length>100)return null;
- const runs=[];for(let r of data.runs){try{r=projectRunCreative(r)}catch{return null}if(!safeName(r.run))return null;const steps=Object.entries(r.steps).map(([id,s])=>({id,state:s.state,...assignedAgent(r,id),...(r.version>=7?{required_agent:fixedStepAgent(r.version,id,r.route),deps:workflowGraph(r.format,r.version,r.route).find(x=>x.id===id).deps}:{})}));runs.push({name:r.run,format:r.format,version:r.version,...(r.version===8?{route:r.route}:{}),revision:r.revision,...(r.visual_quality?{visual_quality:r.visual_quality}:{}),...(r.draft_handoff!==undefined?{draft_handoff:r.draft_handoff}:{}),visual_style_eligible:visualStyleEligible(r),steps})}
+ const runs=[];for(let r of data.runs){try{r=projectRunCreative(r)}catch{return null}if(!safeName(r.run))return null;const steps=Object.entries(r.steps).map(([id,s])=>({id,state:s.state,...assignedAgent(r,id),...(r.version>=7?{required_agent:fixedStepAgent(r.version,id,r.route),deps:workflowGraph(r.format,r.version,r.route).find(x=>x.id===id).deps}:{})}));runs.push({name:r.run,format:r.format,version:r.version,...(r.version===8?{route:r.route}:{}),revision:r.revision,...(r.visual_quality?{visual_quality:r.visual_quality}:{}),...(r.draft_handoff!==undefined?{draft_handoff:r.draft_handoff}:{}),...(r.publication?{publication:r.publication}:{}),...(r.final_review?{final_review:r.final_review}:{}),visual_style_eligible:visualStyleEligible(r),steps})}
  return {runs};
 }
 export function projectSharedRuns(payload){
@@ -105,6 +107,16 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
   const actor=async write=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&(write?a.access==='full':['full','read_only'].includes(a.access))?{profile:a.drive_profile,access:a.access}:null};
   const r=await runLifecycle(this.env,method,body,{actor});return {status:r.status,body:await r.json()}
+ }
+ async uploadCandidatesRequest(auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
+  const actor=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null};
+  const r=await uploadCandidates(this.env,{actor});return {status:r.status,body:await r.json()}
+ }
+ async uploadMetadataRequest(body,auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
+  const actor=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null};
+  const r=await uploadMetadata(this.env,body,{actor});return {status:r.status,body:await r.json()}
  }
  async visualQualityRequest(method,body,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};

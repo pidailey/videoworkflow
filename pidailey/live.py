@@ -555,7 +555,7 @@ class Session:
             return {"handoff":message,"handoff_verified":True,"handoff_head":run.head,
                     "handoff_revision":run.state["revision"]}
 
-    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None, handoff_inputs=()):
+    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None, handoff_inputs=(), review_evidence=None):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
         if not isinstance(self.source, (Git, Composio)):
             raise ValueError("atomic writes require a trusted expected-head transport")
@@ -576,7 +576,7 @@ class Session:
             if handoff_inputs and report is not None:raise ValueError("Private handoff inputs apply only to a claim")
             if artifacts and report is None:
                 raise ValueError("artifacts require completion")
-            if (publication_evidence is not None or analysis_evidence is not None) and report is None:
+            if (publication_evidence is not None or analysis_evidence is not None or review_evidence is not None) and report is None:
                 raise ValueError("Publication evidence requires completion, not a claim")
             changed = [run.dir / "state.json"]
 
@@ -651,6 +651,10 @@ class Session:
                     evidence=_private(publication_evidence,Path(self.source.repo))
                     extra=["--publication-evidence",str(evidence)]
                 else:extra=[]
+                if review_evidence is not None:
+                    if s["id"]!=run.upload_step()["id"] or not run.final_review_mode():raise ValueError("Review evidence requires the current final review stage")
+                    from .short_runtime import _private
+                    extra.extend(["--review-evidence",str(_private(review_evidence,Path(self.source.repo))),"--expect-head",run.head])
                 if analysis_evidence is not None:
                     if not (run.new_format() and run.state.get("version")==8 and run.state.get("route")=="topic" and s["id"]=="01-research"):
                         raise ValueError("Research evidence requires current original-topic video research")

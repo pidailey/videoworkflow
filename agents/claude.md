@@ -4,7 +4,7 @@
 
 ## Every time
 1. Follow the authoritative [AGENTS.md](../AGENTS.md). Resolve the exact framework/run (video → native Video; educational → Education; music → Audio). Ask only for missing task decisions. Never create/delete a production run.
-2. Refresh canonical main; use the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work). Read only your assigned role, current governing evidence and required skills. Voice/upload do not need unrelated master sections or raw reference.
+2. Refresh canonical main; use the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work). Read only your assigned role, current governing evidence and required skills. Voice and final-review agents read only their role packet; final review verifies necessary source and output evidence without posting.
 3. Verify assignment, dependencies, approvals and current revision. Native Video: `workflow.py claim --run R --step S --agent Claude --expect-revision N`. Generic: [assigned-stage controller](../docs/pipelines.md#agent-work). Already claimed by you: resume after fresh verification only. Block if unready.
 4. Follow [claim/publication](../AGENTS.md#video-production-runs), [verified storage](../docs/server-drive.md) and [output policy](../AGENTS.md#how-to-talk). Verify exact-head result and handoff; stop after your stage.
 
@@ -13,9 +13,9 @@ Fresh install only: [README.md](../README.md#fresh-install). GitHub connector an
 
 ## Assigned role
 The actual packet and independent review rules govern. Registry recommendations only—not eligibility, assignment or capability:
-- Short v7: `04-upload`
-- Video v8 topic: `06-upload`
-- Video v8 reference: `04-upload`
-- Clip v9: `02-upload`
+- Short v7: `04-upload` (Final Review)
+- Video v8 topic: `06-upload` (Final Review)
+- Video v8 reference: `04-upload` (Final Review)
+- Clip v9: `02-upload` (Final Review)
 
 For a separately requested standalone reference study, use [study policy](../AGENTS.md#reference-studies); no production claim or auto-run.

@@ -130,6 +130,20 @@ jobs:
         run: node --test console/scripts/test-scoped-poll.mjs
       - run: node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-portal.mjs
         if: ${{ !contains(fromJSON('["run","universal_run","docs"]'), needs.classify.outputs.scope) }}
+      - name: Social Upload account, media and publication boundaries
+        if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
+        run: |
+          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-upload-candidates.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-upload-metadata.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-upload-gateway.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-account-link.mjs
+          node portal/tests/test-social-upload-journal.mjs
+          node portal/tests/test-social-youtube.mjs
+          node portal/tests/test-social-tiktok.mjs
+          node --test portal/tests/test-social-meta.mjs
+          node portal/tests/test-social-media-source.mjs
+          node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-media-provider.mjs
+          node portal/tests/test-upload-ui-browser.mjs
       - name: Universal canonical backend lifecycle and access isolation
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
         run: node --import ./console/scripts/test-workers-runtime.mjs console/scripts/test-universal-pipelines.mjs

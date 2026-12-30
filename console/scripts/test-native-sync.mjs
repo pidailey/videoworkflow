@@ -31,7 +31,7 @@ const gh=async url=>{
 };
 const snap=await githubReconcile(DB,githubSnapshot,gh);assert.equal(snap.runs[0].revision,2);assert.equal(snap.runs[0].minutes,8);assert.equal(githubCalls,6);
 assert.equal(snap.nativeEvidence.schema,1);assert.equal(snap.nativeEvidence.runsTree,runsTree);assert.match(snap.nativeEvidence.projectionSha256,/^[a-f0-9]{64}$/);
-assert.equal(snap.nativeEvidence.creativeProjection,3);
+assert.equal(snap.nativeEvidence.creativeProjection,4);
 assert.deepEqual(snap.runs[0].creative.presets,data.creative.presets);
 const creative=fixtureCreative;
 const creativeState=currentRun({run:'example',topic:'Test',format:'short',revision:2,doneThrough:'01-reference',creative});
@@ -234,7 +234,7 @@ await assert.rejects(invalidRepo('https://api.github.com/repos/pidailey/workflow
 const oldObservation=obs(),oldMarker={...oldObservation,nativeEvidence:{...oldObservation.nativeEvidence}};
 delete oldMarker.nativeEvidence.creativeProjection;
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(oldMarker));
-calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,3);
+calls=githubCalls;const revalidated=await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);assert.equal(revalidated.nativeEvidence.creativeProjection,4);
 const mismatch={...oldObservation,runs:[{run:'example',revision:1}]};
 raw.prepare("UPDATE workspace SET payload=? WHERE id='github_observation'").run(JSON.stringify(mismatch));
 calls=githubCalls;await githubReconcile(DB,githubSnapshot,gh);assert.equal(githubCalls-calls,6);
@@ -262,7 +262,7 @@ const ingestCreative=async(id,runs)=>{
 assert.equal(await ingestCreative('coord-creative-upgrade',[authoritative.runs[0]]),'done');
 const upgrade=JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload);
 assert.deepEqual(upgrade.runs[0].creative,projected.creative);
-assert.equal(obs().creativeProjection,3);assert(!obs().nativeEvidence);
+assert.equal(obs().creativeProjection,4);assert(!obs().nativeEvidence);
 assert.equal(await ingestCreative('coord-creative-change',[{...authoritative.runs[0],creative:{...projected.creative,palette:['#111111','#EEEEEE']}}]),'done');
 assert.deepEqual(JSON.parse(raw.prepare("SELECT payload FROM workspace WHERE id='workflow'").get().payload).runs[0].creative,projected.creative);
 assert.equal(await ingestCreative('coord-creative-private',[{...authoritative.runs[0],creative:{...projected.creative,privateReference:'synthetic'}}]),'failed');

@@ -4,7 +4,7 @@
 
 ## Every time
 1. Follow the authoritative [AGENTS.md](../AGENTS.md). Resolve the exact framework/run (video → native Video; educational → Education; music → Audio). Ask only for missing task decisions. Never create/delete a production run.
-2. Refresh canonical main; use the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work). Read only your assigned role, current governing evidence and required skills. Voice/upload do not need unrelated master sections or raw reference.
+2. Refresh canonical main; use the [exact packet](../docs/mcp.md#step-packets) or [live runner](../docs/production-tools.md#live-work). Read only your assigned role, current governing evidence and required skills. Voice and final-review agents read only their role packet; final review verifies necessary source and output evidence without posting.
 3. Verify assignment, dependencies, approvals and current revision. Native Video: `workflow.py claim --run R --step S --agent ChatGPT --expect-revision N`. Generic: [assigned-stage controller](../docs/pipelines.md#agent-work). Already claimed by you: resume after fresh verification only. Block if unready.
 4. Follow [claim/publication](../AGENTS.md#video-production-runs), [verified storage](../docs/server-drive.md) and [output policy](../AGENTS.md#how-to-talk). Verify exact-head result and handoff; stop after your stage.
 

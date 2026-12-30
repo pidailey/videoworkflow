@@ -145,6 +145,33 @@ export function draftHandoffProjection(state,registry){
  }
  return matches?'registered':'missing';
 }
+// The display-only projection cannot certify source bytes, provider delivery or
+// publishing authorization. The real uploader independently reads the exact
+// canonical private receipt and current storage object before any action.
+const reviewKeys=['schema','creation_instance','reviewed_head','reviewed_revision','claim_epoch','media_sha256','media_size','qa_scope_sha256','approval_scope_sha256','evidence_sha256','metadata_sha256','metadata_package_sha256','report_sha256','upstream_reports_sha256','reviewer','at','verdict'];
+export function publicationProjection(state,registry){
+ const graph=workflowStepIds(state?.format,state?.version,state?.route),last=graph.at(-1),render=graph.at(-2),v=state?.steps?.[last];
+ if(!last||!plain(v))fail();
+ const mode=state.publication,review=exact(mode,['mode'])&&mode.mode==='review';
+ if(mode?.mode==='review'&&!review)fail();
+ if(!review){
+  // Modern unstarted final stages require owner approval for review, not an
+  // agent upload. Existing historical claims/receipts retain their legacy labels.
+  return hex(state.creation_instance,32)&&['pending','blocked'].includes(v.state)&&!own(v,'claimed_at')?{final_review:'pending'}:{};
+ }
+ const out={publication:{mode:'review'},final_review:'unverified'};
+ if(v.state!=='done')return {...out,final_review:own(state,'final_review')?'unverified':'pending'};
+ const q=state.final_review,ci=state.creation_instance,rows=registry?.artifacts,logs=state.approval_log,packages=registry?.handoff_packages;
+ if(!hex(ci,32)||!exact(q,reviewKeys)||q.schema!==1||q.verdict!=='verified'||q.creation_instance!==ci||!nonzero(q.reviewed_head,40)||!integer(q.reviewed_revision,1)||q.reviewed_revision+1!==state.revision||!reviewKeys.filter(k=>k.endsWith('_sha256')).every(k=>nonzero(q[k],64))||!integer(q.media_size,1)||!timestamp(q.claim_epoch)||!timestamp(q.at)||q.claim_epoch!==v.claimed_at||q.at!==v.updated||q.report_sha256!==v.report_sha256||q.reviewer!==state.manual_assignments?.[last]?.agent||q.reviewer===state.manual_assignments?.[render]?.agent||!canonicalHandoffAgent(q.reviewer)||state.approvals?.final!=='approved')return out;
+ if(!Array.isArray(rows)||rows.length>250||!Array.isArray(logs)||logs.length>1000||!Array.isArray(packages)||packages.length>128)return out;
+ const media=rows.filter(x=>x?.type==='final_video'&&x.verified===true),qa=state[state.format==='short'?'short_review':'format_review']?.qa,approval=logs.findLast(x=>x?.gate==='final');
+ const reports=Object.fromEntries(graph.slice(0,-1).map(id=>[id,state.steps?.[id]?.report_sha256]));
+ if(media.length!==1||media[0].sha256!==q.media_sha256||media[0].size!==q.media_size||(media[0][state.format==='short'?'short_contract':'format_contract']?.video_sha256)!==q.media_sha256||qa?.scope_sha256!==q.qa_scope_sha256||approval?.scope_sha256!==q.approval_scope_sha256||!graph.slice(0,-1).every(id=>state.steps[id]?.state==='done'&&nonzero(reports[id],64))||publicDigest(canon(reports))!==q.upstream_reports_sha256)return out;
+ const legacy=['pipeline','run','creation_instance','step','sha256','md5','size','files','claimed_at','receipt_version'];
+ const receipt=packages.filter(x=>exact(x,legacy)&&x.receipt_version===2&&x.pipeline==='video'&&x.run===state.run&&x.creation_instance===ci&&x.step===last&&x.sha256===q.metadata_package_sha256&&nonzero(x.md5,32)&&integer(x.size,4)&&x.size<=1048576&&x.claimed_at===q.claim_epoch&&exact(x.files,['upload-metadata.json'])&&x.files['upload-metadata.json']===q.metadata_sha256);
+ if(receipt.length!==1)return out;
+ return {...out,final_review:'verified'};
+}
 function projectManual(run){
  const referenceId=workflowStepIds(run.format,run.version,run.route)[0];
  if(!plain(run.steps)||!plain(run.manual_assignments)||!exact(run.manual_assignments,Object.keys(run.steps))||!Object.keys(run.steps).length||Object.keys(run.steps).length>12||!integer(run.revision,1)||!['short','video','clip'].includes(run.format)||typeof run.run!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(run.run)||typeof run.topic!=='string'||[...run.topic].length>10000||!plain(run.approvals)||!Array.isArray(run.artifacts)||run.artifacts.length>250)fail();
@@ -154,6 +181,8 @@ function projectManual(run){
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,run.version===8?25:20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  if(run.visual_quality!==undefined)out.visual_quality=projectVisualQuality(run.visual_quality,run.format);
+ if(run.publication!==undefined){if(!exact(run.publication,['mode'])||run.publication.mode!=='review'||run.final_review===undefined)fail();out.publication={mode:'review'}}
+ if(run.final_review!==undefined){const last=workflowStepIds(run.format,run.version,run.route).at(-1),v=run.steps[last];if(!['pending','verified','unverified'].includes(run.final_review)||run.final_review==='verified'&&(!out.publication||v.state!=='done'||run.approvals.final!=='approved')||run.final_review==='unverified'&&!out.publication||run.final_review==='pending'&&v.state==='done'||!out.publication&&(run.final_review!=='pending'||!['pending','blocked'].includes(v.state)||own(v,'claimed_at')))fail();out.final_review=run.final_review}
  if(run.draft_handoff!==undefined){if(!['registered','missing','not_required'].includes(run.draft_handoff)||run.format==='clip'&&run.draft_handoff!=='not_required'||run.draft_handoff==='registered'&&!['claimed','blocked','done'].includes(run.steps[run.format==='video'&&run.route==='topic'?'02-storyboard':'01-reference']?.state))fail();out.draft_handoff=run.draft_handoff}
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
  if(run.version===9&&(run.render_backend!==undefined||!exact(run.approvals,['topic','final'])))fail();

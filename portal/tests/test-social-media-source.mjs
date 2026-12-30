@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {verifyFinalMediaReceipt,boundedMediaRange,readVerifiedFinalMediaRange} from '../worker/social-media-source.js';
+const U=1024*1024,media=new Uint8Array(U+128);for(let i=0;i<media.length;i++)media[i]=(i*23+11)%251;
+const hash=(b,a='sha256')=>createHash(a).update(b).digest('hex');
+const db=new DatabaseSync(':memory:');for(const f of ['0006_native_artifact_upload.sql','0008_relay_artifact_transport.sql'])db.exec(readFileSync(new URL('../../orchestrator/migrations/'+f,import.meta.url),'utf8'));
+const scope={pipeline:'video',run:'canary',creation_instance:'1'.repeat(32),creator_id:'a'.repeat(64),source_head:'b'.repeat(40),source_revision:6,final_review_sha256:'c'.repeat(64),approval_scope_sha256:'d'.repeat(64),storage_identity:'e'.repeat(64),owner_permission_id:'owner-1',folder_id:'folder-1',container_id:'video-folder-1',artifact_sha256:hash(media),artifact_size:media.length,artifact_filename:'final.mp4'};
+const seed={upload_id:'f'.repeat(64),job_id:'2'.repeat(32),lease_epoch:1,account_id:'portal-account',run_id:scope.run,source_head:'3'.repeat(40),source_revision:4,creation_instance:scope.creation_instance,creator_id:scope.creator_id,storage_identity:scope.storage_identity,folder_id:scope.folder_id,container_id:scope.container_id,kind:'videos',filename:scope.artifact_filename,mime_type:'video/mp4',sha256:scope.artifact_sha256,md5:hash(media,'md5'),size_bytes:media.length,public_safe:0,file_id:'file-1',receipt:null,receipt_expires_ms:null,offset:media.length,status:'ready',view_link:null,lock_token:null,lock_until:null,created_at:1,transport:'native'};
+db.prepare(`INSERT INTO orch_native_uploads (${Object.keys(seed).join(',')}) VALUES (${Object.keys(seed).map(()=>'?').join(',')})`).run(...Object.values(seed));
+for(let i=0;i<2;i++){const b=media.slice(i*U,(i+1)*U);db.prepare('INSERT INTO orch_native_upload_chunks VALUES(?,?,?,?)').run(seed.upload_id,i,hash(b),b.length)}
+const receiptRows=db.prepare('SELECT * FROM orch_native_uploads').all(),chunkRows=db.prepare('SELECT * FROM orch_native_upload_chunks ORDER BY chunk_index').all();
+const expected={identity:scope.storage_identity,owner_permission_id:scope.owner_permission_id,folder_id:scope.folder_id,parent_id:scope.container_id,file_id:seed.file_id,filename:seed.filename,mime_type:seed.mime_type,description:'Pidailey server run video/'+scope.run+' '+scope.creation_instance+' artifact videos '+seed.sha256,size_bytes:seed.size_bytes,sha256:seed.sha256,md5:seed.md5,owned_by_me:true,owner_only:true,trashed:false};
+let open=0,requests=[],rechecks=0;const source=({range='bytes=1048570-1048589',scopeValue=scope,rows=receiptRows,chunks=chunkRows,checkCurrent=async()=>scope,verifyHistoricalSource=async x=>x.source_head===seed.source_head&&x.source_revision===seed.source_revision&&x.creator_id===scope.creator_id,metadata=expected,after=expected,modify=(bytes)=>bytes,http={}}={})=>readVerifiedFinalMediaRange({scope:scopeValue,receiptRows:rows,chunkRows:chunks,range,checkCurrent,verifyHistoricalSource,openVerifiedPrivateMedia:async(s,r)=>{
+ assert.equal(s.creator_id,scope.creator_id);assert.equal(r.file_id,seed.file_id);open++;
+ return {metadata,readRange:async(start,end)=>{requests.push([start,end]);const bytes=modify(media.slice(start,end+1),start);return new Response(bytes,{status:http.status??206,headers:{'content-range':http.range??`bytes ${start}-${end}/${media.length}`,'content-length':http.length??String(end-start+1),'content-type':'video/mp4',...(http.extra??{})}})},recheck:async()=>{rechecks++;return after}};
+}});
+assert.equal(verifyFinalMediaReceipt(scope,receiptRows,chunkRows).chunks.length,2);
+assert.throws(()=>db.prepare('UPDATE orch_native_upload_chunks SET sha256=? WHERE chunk_index=0').run('9'.repeat(64)));
+assert.throws(()=>db.prepare("UPDATE orch_native_uploads SET status='reserved'").run());
+const r=await source();assert.deepEqual(r.bytes,media.slice(1048570,1048590));assert.equal(r.size,media.length);assert.deepEqual(requests,[[0,U-1],[U,U+127]]);assert.equal(rechecks,1);assert.deepEqual(Object.keys(r).sort(),['bytes','end','mime','size','start']);
+assert.deepEqual(boundedMediaRange('bytes=0-',media.length),{start:0,end:U-1});assert.deepEqual(boundedMediaRange('bytes=-99999999',media.length),{start:128,end:U+127});assert.deepEqual(boundedMediaRange('bytes='+U+'-',media.length),{start:U,end:U+127});
+for(const range of [null,'bytes=0-1,5-8','bytes=-0','bytes=','bytes=3-2','bytes='+media.length+'-','items=0-1'])await assert.rejects(source({range}),e=>e.status===416);
+const noProvider=open;
+for(const mutate of [{status:'uploading'},{transport:'relay'},{public_safe:1},{view_link:'https://drive.google.com/fake'},{file_id:'folder-1'},{file_id:null},{folder_id:'different'},{creator_id:'9'.repeat(64)},{creation_instance:'9'.repeat(32)},{sha256:'9'.repeat(64)},{filename:'different.mp4'},{size_bytes:media.length-1},{receipt:'unsettled'}])await assert.rejects(source({rows:[{...receiptRows[0],...mutate}]}),e=>e.status===409);
+await assert.rejects(source({rows:[]}));await assert.rejects(source({rows:[receiptRows[0],receiptRows[0]]}));await assert.rejects(source({chunks:chunkRows.slice(0,1)}));await assert.rejects(source({chunks:[chunkRows[0],chunkRows[0]]}));await assert.rejects(source({chunks:[{...chunkRows[0],size_bytes:9},chunkRows[1]]}));await assert.rejects(source({verifyHistoricalSource:async()=>false}));await assert.rejects(source({checkCurrent:async()=>({...scope,source_revision:7})}));assert.equal(open,noProvider);
+for(const change of [{parent_id:'wrong'},{owner_only:false},{trashed:true},{owner_permission_id:'other-owner'},{file_id:'other-file'},{sha256:'9'.repeat(64)},{description:'wrong marker'},{size_bytes:1}])await assert.rejects(source({metadata:{...expected,...change}}),e=>e.status===409);
+await assert.rejects(source({after:{...expected,owner_only:false}}),e=>e.status===409);
+await assert.rejects(source({modify:(bytes,start)=>{if(start===U)bytes[0]^=1;return bytes}}));
+await assert.rejects(source({modify:bytes=>bytes.subarray(0,bytes.length-1)}));await assert.rejects(source({modify:bytes=>new Uint8Array(bytes.length+1)}));
+await assert.rejects(source({http:{status:200}}));await assert.rejects(source({http:{range:'bytes 0-0/1'}}));await assert.rejects(source({http:{length:'0'}}));await assert.rejects(source({http:{extra:{'content-encoding':'gzip'}}}));
+let checks=0;await assert.rejects(source({checkCurrent:async()=>++checks<5?scope:{...scope,approval_scope_sha256:'8'.repeat(64)}}),e=>e.status===409);
+console.log('PASS private final media receipt and bounded range fixture (native immutable chunks, exact creator/storage/provider metadata, stale grants, corrupt/truncated/oversize bytes and range abuse denied; no route or live provider calls)');

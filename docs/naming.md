@@ -25,7 +25,7 @@ Other observed Auth Config labels (inventory, not enabled capabilities):
 | Messaging | `discord_user`, `discord_bot_token` |
 | Analytics and diagnostics | `google_analytics`, `sentry_webtest` |
 | Models | `hugging_face_models` |
-| Social | `youtube_user`, `instagram_user`, `tiktok_user` |
+| Social | Existing singular `youtube_user`, `instagram_user`, `tiktok_user`; intended plural labels in [Upload setup](social-upload.md#accounts). Facebook requires an independent config. |
 
 A listed Config may lack active connections or hold disconnected records. Labels do not prove auth type/scope/readiness/authority. Preserve separately authorized integrations; explicitly test and wire optional capabilities. No payment/publishing authorization implied. BigQuery deferred.
 

@@ -5,7 +5,7 @@ import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAvatar as legacyCreatorRunAvatar} from './universal-pipelines.js';
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
-import {supportedWorkflow,workflowGraph,projectRunCreative,projectVisualQuality,projectSavedStyleControls} from './creative-projection.js';
+import {supportedWorkflow,workflowGraph,projectRunCreative,projectVisualQuality,projectSavedStyleControls,publicationProjection} from './creative-projection.js';
 import {queueNative} from './native-sync.js';
 import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageConnection,creatorRunStorageConnections,pinCentralRunCreation,healthyDriveContinuation,connectExistingServer} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
@@ -388,7 +388,7 @@ export function visualStyleEligible(s){return ['short','video'].includes(s?.form
 async function verifiedAnalyzedControls(env,f,h,d){
  const s=d.state,ref=s.steps?.['01-reference'];
  if(!['short','video'].includes(s.format)||s.intake?.source_kind!=='reference'||s.creative?.mode!=='reference'||ref?.state!=='done'||s.approvals?.topic!=='approved'||s.approvals?.storyline!=='approved')fail(409);
- let projected;try{projected=projectRunCreative({...s,artifacts:d.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}))})}catch{fail(409)}
+ let projected;try{const {publication,final_review,...state}=s;projected=projectRunCreative({...state,...publicationProjection(s,{artifacts:d.artifacts,handoff_packages:d.handoffPackages}),artifacts:d.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}))})}catch{fail(409)}
  const {style_manifest:m,...controls}=projected.creative;
  if(!m||m.reference_report_sha256!==ref.report_sha256)fail(409);
  // Read exact bytes at the pinned publication and current source. The style
@@ -573,6 +573,108 @@ export async function runHandoff(env,body,auth,fetcher=fetch){
    return response({receipt:meta})
   }finally{await env.DB.prepare("UPDATE manual_run_handoff SET lease_token=NULL,lease_until=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=? AND lease_token=?").bind(uncertain?now()+180:0,now(),...key,lease).run()}
  }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Current handoff unavailable or changed; refresh.':s===403?'Verified creator and assigned stage required.':s===400?'Invalid handoff package.':'Private handoff unavailable or outcome unconfirmed; refresh before retry.'},s)}
+}
+
+// Validate recorded final-review linkage and exact public report files at the
+// pinned source, including the reviewed prior claim. This is a metadata proof,
+// not actual private package/file readback or a fresh independent audiovisual
+// review. Budget exhaustion/ambiguous source never becomes verified status.
+async function uploadReviewMetadataVerified(env,f,h,d,budget){
+ const s=d.state,q=s.final_review,projection=publicationProjection(s,{artifacts:d.artifacts,handoff_packages:d.handoffPackages});
+ if(projection.final_review!=='verified'||budget.remaining<2)return false;
+ try{
+  const steps=workflowGraph(s.format,s.version,s.route),upload=steps.at(-1).id,render=steps.at(-2).id,qaKey=s.version===7?'short_review':'format_review',approval=s.approval_log.findLast(e=>e?.gate==='final');
+  if(!/^(?:yes[ ,]+)?(?:please[ ,]+)?approve upload review[.!]?$/i.test(approval?.quote?.trim()||'')||!Number.isSafeInteger(approval?.revision)||approval.revision<1||approval.revision>q.reviewed_revision||q.reviewed_head===h)return false;
+  budget.remaining--;
+  const prior=await details(env,f,q.reviewed_head,'video',s.run),old=prior?.state;
+  if(!old||old.revision!==q.reviewed_revision||old.creation_instance!==s.creation_instance||old.steps?.[upload]?.state!=='claimed'||old.steps[upload].claimed_at!==q.claim_epoch||old.steps[upload].agent!==q.reviewer||old.approvals?.final!=='approved'||styleCanonical(old.publication)!==styleCanonical(s.publication)||styleCanonical(old.approval_log?.findLast(e=>e?.gate==='final'))!==styleCanonical(approval)||styleCanonical(old[qaKey]?.qa)!==styleCanonical(s[qaKey]?.qa)||styleCanonical(old.manual_assignments?.[upload])!==styleCanonical(s.manual_assignments?.[upload])||styleCanonical(prior.artifacts)!==styleCanonical(d.artifacts)||styleCanonical(prior.handoffPackages)!==styleCanonical(d.handoffPackages))return false;
+  const reportRows=steps.map(({id})=>({name:id+'.md',digest:s.steps[id].report_sha256,sameBefore:id!==upload}));
+  reportRows.push({name:render.slice(0,2)+'-quality-check.md',digest:s[qaKey].qa.report_sha256,sameBefore:true});
+  const entry=(tree,name)=>tree.entries.filter(e=>e.name===name&&e.mode===33188&&e.type==='blob'&&hex(e.object?.oid,40));
+  const vars={},selection=[];
+  for(const [i,row] of reportRows.entries()){
+   if(!hex(row.digest,64))return false;
+   const current=entry(d.tree,row.name),before=row.sameBefore?entry(prior.tree,row.name):[];
+   if(current.length!==1||row.sameBefore&&(before.length!==1||before[0].object.oid!==current[0].object.oid))return false;
+   if(row.sameBefore&&row.name!==render.slice(0,2)+'-quality-check.md'&&old.steps?.[row.name.slice(0,-3)]?.report_sha256!==row.digest)return false;
+   row.oid=current[0].object.oid;const k='r'+i;vars[k]=h+':'+d.base+'/'+row.name;selection.push(k+':object(expression:$'+k+'){'+B+'}');
+  }
+  budget.remaining--;
+  const reports=await read(env,f,'UploadReviewReports',selection.join(' '),vars);
+  for(const [i,row] of reportRows.entries()){
+   const b=reports['r'+i];if(b?.oid!==row.oid)return false;
+   const text=await verifiedBlob(b);if(await hash(text)!==row.digest)return false;
+   if(row.name===upload+'.md'){
+    const required={'Verdict':'VERIFIED','Metadata review':'VERIFIED','Source review':'VERIFIED','Final video SHA256':q.media_sha256,'Upload metadata SHA256':q.metadata_sha256};
+    for(const [label,value] of Object.entries(required)){const actual=[...text.matchAll(new RegExp('^'+label+': (.*)$','gm'))].map(m=>m[1]);if(actual.length!==1||actual[0]!==value)return false}
+    if(/https?:\/\/|\S+@\S+|auth\.subhajitkey|bearer\s/i.test(text))return false;
+   }
+  }
+  return true;
+ }catch{return false}
+}
+
+// Private read-only Upload source. The caller projects this internal result;
+// do not export raw state, registry, creator IDs or storage metadata to clients.
+// Fetch only the verified creator's native ownership receipts (not every
+// shared run), pin the exact Git head, and independently fence auth and the
+// ownership set after all immutable reads. Missing/old generations are never
+// inferred from the run name or redirected to another owner.
+export async function readUploadCandidateSnapshot(env,auth,fetcher=fetch){
+ if(typeof auth?.actor!=='function'||!env.DB||!env.WORKFLOW_DB)fail(503);
+ const a=await principal(env,auth,true);if(!a.owner)fail(403);
+ const owned=async()=>{
+  const q=await env.WORKFLOW_DB.prepare("SELECT "+ownershipFields+" FROM run_ownership o WHERE o.pipeline='video' AND o.creator_id=? AND o.status='verified' AND "+noDeletion+" ORDER BY o.run,o.creation_instance LIMIT 101").bind(a.owner.id).all();
+  const values=q?.results;if(!Array.isArray(values)||values.length>100||values.some(r=>!native(r.run)||!hex(r.creation_instance,32)||!hex(r.creation_commit,40)||!hex(r.state_sha256,64)))fail(503);return values;
+ };
+ const rows=await owned(),h=(await head(env,fetcher)).oid;
+ const names=[...new Set(rows.map(r=>r.run))],targets=names.map(r=>({h,p:'video',r})),budget={remaining:30};
+ const decoded=await batchedDetails(env,fetcher,targets,budget),existing=targets.map((t,i)=>({t,d:decoded[i]})).filter(({d})=>d&&rows.some(row=>row.run===d.state.run&&row.creation_instance===d.state.creation_instance));
+ const proofs=await batchedReceipts(env,fetcher,existing.map(v=>v.t),existing.map(v=>v.d),budget);
+ const out=[];
+ for(const [i,{d}] of existing.entries()){
+  const proof=proofs[i];if(!proof||proof.creator_id!==a.owner.id)fail(409);
+  const review_metadata_verified=await uploadReviewMetadataVerified(env,fetcher,h,d,budget);
+  out.push({source_head:h,state:d.state,artifacts:d.artifacts,handoff_packages:d.handoffPackages,review_metadata_verified});
+ }
+ if((await head(env,fetcher)).oid!==h||JSON.stringify(await owned())!==JSON.stringify(rows))fail(409);
+ const fresh=await principal(env,auth,true);if(!sameOwner(a.owner,fresh.owner))fail(403);
+ return out;
+}
+
+// Selected creator-only final review metadata read. Do not impersonate the
+// assigned reviewer with a browser-supplied agent, receipt or file locator;
+// derive the exact immutable package solely from the canonical reviewed run.
+// The returned private bytes/recheck closure stay in this Worker process and
+// must be decoded into the narrow permitted metadata projection by the caller.
+export async function readUploadMetadataPackage(env,b,auth,fetcher=fetch){
+ if(typeof auth?.actor!=='function'||!env.DB||!env.WORKFLOW_DB||typeof env.WORKFLOW_DRIVE_PROVIDER?.serverStorageHandoff!=='function')fail(503);
+ if(!obj(b)||Object.keys(b).sort().join(',')!=='creation_instance,expected_head,expected_revision,run'||!native(b.run)||!hex(b.creation_instance,32)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1)fail(400);
+ const a=await principal(env,auth,true);if(!a.owner)fail(403);
+ if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
+ const d=await details(env,fetcher,b.expected_head,'video',b.run);
+ if(!d||d.state.revision!==b.expected_revision||d.state.creation_instance!==b.creation_instance)fail(409);
+ const proof=await receipt(env,'video',b.run,d.state,fetcher,d.text);if(!proof||proof.creator_id!==a.owner.id)fail(403);
+ if(!await uploadReviewMetadataVerified(env,fetcher,b.expected_head,d,{remaining:4}))fail(409);
+ const final=workflowGraph(d.state.format,d.state.version,d.state.route).at(-1).id,q=d.state.final_review,st=d.state.steps[final],assigned=manualAssignment(d.state,final);
+ if(st.state!=='done'||!assigned||displayAgent(assigned.agent)!==displayAgent(q.reviewer)||st.claimed_at!==q.claim_epoch)fail(409);
+ const rows=d.handoffPackages.filter(r=>r?.receipt_version===2&&r.pipeline==='video'&&r.run===b.run&&r.creation_instance===b.creation_instance&&r.step===final&&r.claimed_at===q.claim_epoch&&r.sha256===q.metadata_package_sha256&&Object.keys(r.files||{}).join(',')==='upload-metadata.json'&&r.files['upload-metadata.json']===q.metadata_sha256);
+ if(rows.length!==1)fail(409);const packageRow=rows[0];
+ const scope={pipeline:'video',run:b.run,creation_instance:b.creation_instance},storage=await handoffStorage(env,scope,proof);
+ const lookup=()=>env.DB.prepare("SELECT * FROM manual_run_handoff WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=?").bind('video',b.run,b.creation_instance,final,packageRow.sha256,assigned.agent,q.claim_epoch).first();
+ const matches=r=>r?.status==='ready'&&r.creator_id===proof.creator_id&&r.agent===assigned.agent&&r.claimed_at===q.claim_epoch&&r.sha256===packageRow.sha256&&r.md5===packageRow.md5&&r.size===packageRow.size&&r.storage_identity===storage.expectedIdentity&&storageId(r.file_id);
+ const row=await lookup();if(!matches(row))fail(409);
+ const recheck=async()=>{
+  if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
+  const current=await env.WORKFLOW_DB.prepare("SELECT creator_id,creation_commit FROM run_ownership WHERE pipeline='video' AND run=? AND creation_instance=? AND status='verified' AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions t WHERE t.pipeline=run_ownership.pipeline AND t.run=run_ownership.run AND t.creation_instance=run_ownership.creation_instance)").bind(b.run,b.creation_instance).first();
+  const latest=await lookup();if(current?.creator_id!==proof.creator_id||current.creation_commit!==proof.creation_commit||styleCanonical(await handoffStorage(env,scope,proof))!==styleCanonical(storage)||!matches(latest)||latest.file_id!==row.file_id)fail(409);
+  if(!sameOwner(a.owner,(await principal(env,auth,true)).owner))fail(403);
+ };
+ await recheck();
+ const params={...storage,fileId:row.file_id,sha256:packageRow.sha256,md5:packageRow.md5,size:packageRow.size};
+ const result=await env.WORKFLOW_DRIVE_PROVIDER.serverStorageHandoff(scope,'get',params);
+ if(result?.identity!==storage.expectedIdentity||result.fileId!==row.file_id||result.state!=='ready'||result.sha256!==params.sha256||result.size!==params.size||!await validPackage(result.bytes,params))fail(503);
+ await recheck();return {bytes:result.bytes,metadata_sha256:q.metadata_sha256,recheck};
 }
 
 // Private artifact resolver: verifies immutable current-state and genesis blobs

@@ -20,7 +20,7 @@ The producer and consumer use the [verified server package handoff](server-drive
 
 ## Open as needed
 
-- [Claims, completion, upload reservation, approvals and resume](production-reference.md#live-work)
+- [Claims, completion, final review, approvals and resume](production-reference.md#live-work)
 - [Private setup, connectors and dispatch](production-reference.md#private-profiles-and-integration)
 - [Scripts, media, rendering and workflow review](production-reference.md#editorial-and-production)
 - [Analytics and learning](production-reference.md#measurements)

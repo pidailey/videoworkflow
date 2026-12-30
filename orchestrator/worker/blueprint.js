@@ -1,5 +1,5 @@
 // Pinned canonical workflow, immutable private draft metadata only.
-export const FORMATS_BLUEPRINT_GRAPH_BLOB="efc2b2c806ec02d3bf171950503217786e836a1a";
+export const FORMATS_BLUEPRINT_GRAPH_BLOB="a24528959052000847627b9d20f3c9bf295b9896";
 const shortCycle=[{step_id:'01-reference',deps:[],gate:null,agent:'ChatGPT'},{step_id:'02-voiceover',deps:['01-reference'],gate:'storyline',agent:'Gemini'},{step_id:'03-production',deps:['02-voiceover'],gate:'render',agent:'ChatGPT'},{step_id:'04-upload',deps:['03-production'],gate:'final',agent:'Claude'}];
 const videoTopic=[{step_id:'01-research',deps:[],gate:null,agent:'Gemini'},{step_id:'02-storyboard',deps:['01-research'],gate:'topic',agent:'ChatGPT'},{step_id:'03-voiceover',deps:['02-storyboard'],gate:'storyline',agent:'Gemini'},{step_id:'04-assembly',deps:['03-voiceover'],gate:null,agent:'ChatGPT'},{step_id:'05-render',deps:['04-assembly'],gate:'render',agent:'ChatGPT'},{step_id:'06-upload',deps:['05-render'],gate:'final',agent:'Claude'}];
 const clipV9=[{step_id:'01-autoclip',deps:[],gate:null,agent:'Muse'},{step_id:'02-upload',deps:['01-autoclip'],gate:'final',agent:'Claude'}];

@@ -112,7 +112,7 @@ def preflight(run, sid, profile, providers=(), health=(), directory=None):
     if run.st(s["id"])["state"] not in ("pending","claimed"):
         errors.append("not pending or claimed")
     if s["id"]==run.upload_step()["id"]:
-        errors.append("explicit authorized upload handoff")
+        errors.append("manual final review handoff; agents do not publish")
     else:errors.append("manual external handoff")
     return dict(errors=errors,model=None,eligible_cover_for_owner_review=[])
 

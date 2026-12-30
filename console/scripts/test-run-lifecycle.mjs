@@ -328,6 +328,32 @@ for(const size of [55,56,63,64,65,1048576]){
  assert.equal((await hCall(b)).status,202,'MD5/SHA256 boundary '+size);assert.equal((await hCall(b)).status,200);
 }
 console.log('Private handoff: immutable reservation, exact full creator and assigned stages, revision/link isolation, readback, replay denial, no Git writes: PASS');
+// Final Review metadata can use the existing exact producer handoff, not
+// impersonate a downstream account. Exercise real ZIP bytes with a single
+// private metadata member through actual worker code and isolated storage.
+{
+ const metadata=Buffer.from(JSON.stringify({schema:1,title:'Synthetic review',description:'Fixture only',tags:[],summary:'Fixture summary',source_notes:'Fixture source assessment',metadata_status:'verified',source_status:'verified'}));
+ const zip=execFileSync('python3',['-c','import io,sys,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,"w",compression=zipfile.ZIP_DEFLATED); z.writestr("upload-metadata.json",sys.stdin.buffer.read()); z.close(); sys.stdout.buffer.write(b.getvalue())'],{input:metadata});
+ const current='2026-12-30T07:30:00+00:00';
+ hState.steps['01-reference'].state='done';hState.steps['02-voiceover']={state:'done',agent:'Gemini',claimed_at:assignedAt,updated:assignedAt};hState.steps['03-production']={state:'done',agent:'ChatGPT',claimed_at:assignedAt,updated:assignedAt};hState.steps['04-upload']={state:'claimed',agent:'Claude',claimed_at:current,updated:current};hState.publication={mode:'review'};hState.revision=7;handoffState();
+ const put={...hBody,receipt_version:2,step:'04-upload',agent:'Claude',expected_revision:7,size:zip.length,sha256:createHash('sha256').update(zip).digest('hex'),md5:createHash('md5').update(zip).digest('hex'),bytes_base64:zip.toString('base64')};
+ const get={...put,action:'handoff-get',consumer_step:'04-upload'};delete get.bytes_base64;
+ assert.equal((await hCall(put,actor('googledrive_b'))).status,403);
+ assert.equal((await hCall({...put,agent:'Gemini'})).status,403);
+ assert.equal((await hCall(put)).status,202,'final-stage exact private reservation');
+ const result=await hCall(put);assert.equal(result.status,200,await result.clone().text());const receipt=(await result.json()).receipt;
+ assert.equal(receipt.claimed_at,current);assert.equal(receipt.step,'04-upload');
+ const readback=await hCall(get);assert.equal(readback.status,200);assert.deepEqual(await readback.json(),{receipt,bytes_base64:put.bytes_base64});
+ hArts.handoff_packages=[{...receipt,files:{'upload-metadata.json':createHash('sha256').update(metadata).digest('hex')}}];hState.steps['04-upload'].state='done';hState.revision=8;handoffState();
+ assert.equal((await hCall(get)).status,409,'stale final stage revision');
+ assert.equal((await hCall({...get,expected_revision:8},actor('googledrive_b'))).status,403);
+ assert.equal((await hCall({...get,expected_revision:8,agent:'ChatGPT',consumer_step:'03-production'})).status,403,'no backward metadata access');
+ const after=await hCall({...get,expected_revision:8});assert.equal(after.status,200);assert.deepEqual(await after.json(),{receipt,bytes_base64:put.bytes_base64});
+ wrong=true;assert.equal((await hCall({...get,expected_revision:8})).status,503);wrong=false;
+ assert.equal(writes,hWrites,'review package handoff never writes Git');
+}
+console.log('Final Review metadata: real single-member ZIP, current creator and stage, private reservation and readback, stale/wrong creator/wrong stage/corrupt rejection: PASS');
+
 // Creator-controlled save from a completed, approved exact reference analysis.
 // All provider data is synthetic and private; real checked-in records validate
 // the canonical controls and subsequent Python genesis digest interoperability.

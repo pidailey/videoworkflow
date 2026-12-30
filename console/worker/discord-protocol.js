@@ -40,9 +40,9 @@ const graph=(format,total,route=undefined)=>{
  return null;
 };
 const steps=Object.freeze({...shortV7,...videoTopic,...videoReference,...clipV9});
-export function noticeStepLabel(format,total,id,route=undefined){
+export function noticeStepLabel(format,total,id,route=undefined,review=false){
  const labels=graph(format,total,route)?.labels;
- return labels&&typeof id==='string'&&Object.hasOwn(labels,id)?labels[id]:null;
+ return labels&&typeof id==='string'&&Object.hasOwn(labels,id)?review&&id===Object.keys(labels).at(-1)?'Final review':labels[id]:null;
 }
 const agents=new Set(['Gemini','ChatGPT','Claude','Muse']);
 const states=new Set(['pending','claimed','blocked']);

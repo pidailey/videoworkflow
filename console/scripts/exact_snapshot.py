@@ -369,6 +369,47 @@ def review_format(run,out):
         if not ("qa" in review and len(video)==len(verified("thumbnail"))==1 and "format_contract" in video[0] and len(voice)==1 and all(video[0]["format_contract"][k]==voice[0].get("format_contract",{}).get(k) for k in ("audio_sha256","alignment_sha256","takes_manifest_sha256","draft_sha256"))): creative_error()
     return review
 
+# Display-only receipt projection. Never proves private bytes or authorizes upload.
+FINAL_REVIEW_KEYS=("schema","creation_instance","reviewed_head","reviewed_revision","claim_epoch","media_sha256","media_size","qa_scope_sha256","approval_scope_sha256","evidence_sha256","metadata_sha256","metadata_package_sha256","report_sha256","upstream_reports_sha256","reviewer","at","verdict")
+def publication_projection(state, registry):
+    graph=workflow_graph(state.get("format"),state.get("version"),state.get("route"))
+    if not graph: creative_error()
+    last=graph[-1][0]; render=graph[-2][0]; v=state.get("steps",{}).get(last)
+    if not isinstance(v,dict): creative_error()
+    mode=state.get("publication"); review=mode=={"mode":"review"}
+    if isinstance(mode,dict) and mode.get("mode")=="review" and not review: creative_error()
+    if not review:
+        return {"final_review":"pending"} if valid_hex(state.get("creation_instance"),32) and v.get("state") in ("pending","blocked") and "claimed_at" not in v else {}
+    out={"publication":{"mode":"review"},"final_review":"unverified"}
+    if v.get("state")!="done":
+        if "final_review" not in state: out["final_review"]="pending"
+        return out
+    q=state.get("final_review"); ci=state.get("creation_instance"); rows=registry.get("artifacts"); logs=state.get("approval_log"); packages=registry.get("handoff_packages")
+    assignments=state.get("manual_assignments",{}); a=assignments.get(last) if isinstance(assignments,dict) else None; r=assignments.get(render) if isinstance(assignments,dict) else None
+    if (not valid_hex(ci,32) or not exact_keys(q,FINAL_REVIEW_KEYS) or type(q["schema"]) is not int or q["schema"]!=1 or q["verdict"]!="verified" or q["creation_instance"]!=ci
+        or not valid_hex(q["reviewed_head"],40,nonzero=True) or not valid_int(q["reviewed_revision"],1) or q["reviewed_revision"]+1!=state.get("revision")
+        or not all(valid_hex(q[k],64,nonzero=True) for k in FINAL_REVIEW_KEYS if k.endswith("_sha256")) or not valid_int(q["media_size"],1)
+        or not valid_stamp(q["claim_epoch"]) or not valid_stamp(q["at"]) or q["claim_epoch"]!=v.get("claimed_at") or q["at"]!=v.get("updated") or q["report_sha256"]!=v.get("report_sha256")
+        or not isinstance(a,dict) or q["reviewer"]!=a.get("agent") or isinstance(r,dict) and q["reviewer"]==r.get("agent") or q["reviewer"] not in ("Gemini","ChatGPT","Claude","Muse")
+        or state.get("approvals",{}).get("final")!="approved"):
+        return out
+    if not isinstance(rows,list) or len(rows)>250 or not isinstance(logs,list) or len(logs)>1000 or not isinstance(packages,list) or len(packages)>128: return out
+    media=[x for x in rows if isinstance(x,dict) and x.get("type")=="final_video" and x.get("verified") is True]
+    qa=state.get("short_review" if state["format"]=="short" else "format_review",{}).get("qa",{})
+    approval=next((x for x in reversed(logs) if isinstance(x,dict) and x.get("gate")=="final"),{})
+    reports={sid:state["steps"].get(sid,{}).get("report_sha256") for sid,_,_ in graph[:-1]}
+    if (len(media)!=1 or media[0].get("sha256")!=q["media_sha256"] or type(media[0].get("size")) is not int or media[0]["size"]!=q["media_size"]
+        or media[0].get("short_contract" if state["format"]=="short" else "format_contract",{}).get("video_sha256")!=q["media_sha256"]
+        or not isinstance(qa,dict) or qa.get("scope_sha256")!=q["qa_scope_sha256"] or approval.get("scope_sha256")!=q["approval_scope_sha256"]
+        or not all(state["steps"].get(sid,{}).get("state")=="done" and valid_hex(h,64,nonzero=True) for sid,h in reports.items())
+        or hashlib.sha256(json.dumps(reports,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()!=q["upstream_reports_sha256"]): return out
+    fields=("pipeline","run","creation_instance","step","sha256","md5","size","files","claimed_at","receipt_version")
+    receipt=[x for x in packages if exact_keys(x,fields) and type(x["receipt_version"]) is int and x["receipt_version"]==2 and x["pipeline"]=="video" and x["run"]==state.get("run")
+             and x["creation_instance"]==ci and x["step"]==last and x["sha256"]==q["metadata_package_sha256"] and valid_hex(x["md5"],32,nonzero=True) and valid_int(x["size"],4) and x["size"]<=1048576
+             and x["claimed_at"]==q["claim_epoch"] and x["files"]=={"upload-metadata.json":q["metadata_sha256"]}]
+    if len(receipt)==1: out["final_review"]="verified"
+    return out
+
 def project_current(run):
     steps=run.get("steps"); assignments=run.get("manual_assignments"); logs=run.get("assignment_log",[])
     if (not isinstance(steps,dict) or not 1<=len(steps)<=12 or not exact_keys(assignments,steps)
@@ -390,6 +431,15 @@ def project_current(run):
         out["minutes"]=run["minutes"]
     out.update(revision=run["revision"],steps={},approvals={},manual_assignments={},assignment_log=[])
     if "visual_quality" in run:out["visual_quality"]=project_visual_quality(run["visual_quality"],run["format"])
+    if "publication" in run:
+        if run["publication"]!={"mode":"review"} or "final_review" not in run: creative_error()
+        out["publication"]={"mode":"review"}
+    if "final_review" in run:
+        status=run["final_review"]; v=steps[graph[-1][0]]
+        if (status not in ("pending","verified","unverified") or status=="verified" and ("publication" not in out or v.get("state")!="done" or run["approvals"].get("final")!="approved")
+            or status=="unverified" and "publication" not in out or status=="pending" and v.get("state")=="done" or "publication" not in out and (status!="pending" or v.get("state") not in ("pending","blocked") or "claimed_at" in v)):
+            creative_error()
+        out["final_review"]=status
     if "draft_handoff" in run:
         v=run["draft_handoff"]
         producer="02-storyboard" if run["format"]=="video" and run.get("route")=="topic" else "01-reference"
@@ -581,6 +631,7 @@ def project_run(run, state, registry):
     out.update({k:state[k] for k in ("manual_assignments","assignment_log","intake") if k in state})
     out["artifacts"] = [{k: a[k] for k in ARTIFACT_FIELDS if k in a} for a in artifacts]
     out["draft_handoff"] = draft_handoff_projection(state, registry)
+    out.update(publication_projection(state,registry))
     return project_creative_run(out)
 
 

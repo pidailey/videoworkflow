@@ -52,6 +52,7 @@ def execute_live(a, session, j, cfg, data):
             report=getattr(a, "report", None),
             artifacts=wf.jload(a.artifacts) if getattr(a, "artifacts", None) else [],
             publication_evidence=getattr(a,"publication_evidence",None),
+            review_evidence=getattr(a,"review_evidence",None),
             analysis_evidence=getattr(a,"analysis_evidence",None),
             handoff_inputs=getattr(a,"handoff_input",()),
         )
@@ -119,14 +120,7 @@ def execute_live(a, session, j, cfg, data):
             return j.review(run,a.gate)
     with session.snapshot(a.run, a.step if t == "preflight" else None) as run:
         if t == "reserve-upload":
-            s = run.upload_step()
-            wf.check_agent(s, a.agent)
-            if (run.head != a.head or run.state["revision"] != a.revision
-                    or run.st(s["id"])["state"] != "claimed" or run.blockers(s)
-                    or operations.timeline(run)["changed"]):
-                raise ValueError("verified final approval and current upload claim required")
-            video = next(x for x in run.arts["artifacts"] if x["type"]=="final_video")
-            return j.reserve_upload(run.name, video["sha256"])
+            raise ValueError("Agent publication retired; publish in the authenticated website Upload tab")
         if t == "status":
             return dict(head=run.head, **operations.timeline(run))
         if t == "impact":

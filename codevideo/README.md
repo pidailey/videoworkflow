@@ -14,9 +14,9 @@ Follow the current [Short master](../orchestrator/SHORT_MASTER.md) or [Video mas
 
 | Format/route | Assigned stages and production handoff |
 |---|---|
-| Short v7 | ChatGPT 01 verifies authorized reference/original script and prepares the approved voice brief; Gemini 02 provides actual narration; ChatGPT 03 independently verifies voice, animates, renders and packages, with separate actual independent QA; Claude 04 uploads only after final approval. |
-| Video v8 topic | Gemini 01 researches; ChatGPT 02 obtains storyline approval and builds chapter storyboard/assets; Gemini 03 supplies actual numbered narration takes; ChatGPT 04 assembles/verifies master/alignment; ChatGPT 05 renders with owner backend and independent QA; Claude 06 uploads only after approval. |
-| Video v8 reference | ChatGPT 01 verifies actual reference/original approved script and storyboard; Gemini 02 supplies actual numbered takes; ChatGPT 03 assembles/verifies master, animates/renders with actual backend and independent QA; Claude 04 uploads only after final approval. |
+| Short v7 | ChatGPT 01 verifies authorized reference/original script and prepares the approved voice brief; Gemini 02 provides actual narration; ChatGPT 03 independently verifies voice, animates, renders and packages, with separate actual independent QA; Claude 04 independently reviews exact media, metadata and source evidence; human publication only. |
+| Video v8 topic | Gemini 01 researches; ChatGPT 02 obtains storyline approval and builds chapter storyboard/assets; Gemini 03 supplies actual numbered narration takes; ChatGPT 04 assembles/verifies master/alignment; ChatGPT 05 renders with owner backend and independent QA; Claude 06 independently reviews exact media, metadata and source evidence; human publication only. |
+| Video v8 reference | ChatGPT 01 verifies actual reference/original approved script and storyboard; Gemini 02 supplies actual numbered takes; ChatGPT 03 assembles/verifies master, animates/renders with actual backend and independent QA; Claude 04 independently reviews exact media, metadata and source evidence; human publication only. |
 
 Ask once at intake; only the recorded assigned agent may act in production. Agents are explicitly selected, never defaults. A topic-only intake uses the packet’s pinned direction. Keep the palette, caption donor, motion, character and world consistent through the actual final review.
 

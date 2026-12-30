@@ -7,6 +7,10 @@ preview_urls = false
 WORKFLOW_ORIGIN = "https://workflow.REPLACE-SUBDOMAIN.workers.dev"
 # Keep disabled until the exact Gmail sender and provider quota are verified.
 WORKFLOW_EMAIL_AUTH_ENABLED = "false"
+# Social publishing transports are staged, never auto-enabled by config labels.
+SOCIAL_ACCOUNT_LINK_ENABLED = "false"
+SOCIAL_CALLBACK_VERIFIER_ENABLED = "false"
+SERVER_DRIVE_SOCIAL_MEDIA_READ_ENABLED = "0"
 [[d1_databases]]
 binding = "WORKFLOW_DB"
 database_name = "pidailey-workflow-portal"
@@ -42,3 +46,8 @@ crons = ["0 0 * * *"]
 # Keep SERVER_DRIVE_BOOTSTRAP_ENABLED=false; never rebootstrap or alter historical
 # receipts. Drain old encrypted resumable/relay operations before key cutover;
 # matching the historical identity cannot decrypt receipts sealed under old keys.
+
+# Future social runtime pins (private values; activation checklist in docs/social-upload.md):
+# SOCIAL_COMPOSIO_API_KEY, SOCIAL_COMPOSIO_PROJECT_ID, SOCIAL_YOUTUBE_AUTH_CONFIG_ID,
+# SOCIAL_TIKTOK_AUTH_CONFIG_ID, SOCIAL_INSTAGRAM_AUTH_CONFIG_ID, SOCIAL_FACEBOOK_AUTH_CONFIG_ID,
+# SOCIAL_CALLBACK_VERIFIER_URL. A separate publication-session encryption key is required.

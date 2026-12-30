@@ -42,10 +42,10 @@ export async function readLivePlanSource(db,run,now=Math.floor(Date.now()/1000))
  if(!head(row.sha)||!['native','webhook','coordinator','action'].includes(row.source)||!Number.isFinite(stamp)||stamp>(now+5)*1000||!validRev(raw.revision)||!Array.isArray(runs)||!Array.isArray(observed)||runs.length!==observed.length||new Set(runs.map(x=>x?.run)).size!==runs.length||new Set(observed.map(x=>x?.run)).size!==observed.length||!runs.every(x=>observed.some(y=>y?.run===x?.run&&y.revision===x.revision))||row.source==='action'&&(row.actionHead!==row.sha||row.actionAt!==row.observedAt)||row.processing||row.active!==1||!validRev(row.generation)||(row.epoch||1)!==row.generation)throw Error('Unverified canonical plan source');
  const r=projectRunCreative(raw),view=statusFor(r);
  const steps=view.steps.map(s=>{
-  if(!states.has(s.state)||typeof s.id!=='string'||!/^\d\d-[a-z0-9-]{1,40}$/.test(s.id)||!Array.isArray(s.deps))throw Error('Invalid canonical step');
+  if(!states.has(r.steps?.[s.id]?.state)||typeof s.id!=='string'||!/^\d\d-[a-z0-9-]{1,40}$/.test(s.id)||!Array.isArray(s.deps))throw Error('Invalid canonical step');
   const record=manualAssignment(r,s.id),canonical_agent=known.has(record?.agent)?record.agent:null;
   // A record is informational. A display plan never issues or refreshes proof.
-  return {step_id:s.id,state:s.state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
+  return {step_id:s.id,state:r.steps[s.id].state,canonical_agent,effective_agent:canonical_agent&&record?.mode!=='manual_external'&&manualReady(r,s.id,now)?canonical_agent:null,deps:[...s.deps]};
  });
  // The canonical graph comes from the same statusFor used by the Console.
  return {run_id:run,workflow_version:r.version,...(r.version===8?{workflow_route:r.route}:{}),source_head:row.sha,source_revision:r.revision,generation:row.generation,observed_at:stamp,steps};

@@ -15,7 +15,8 @@ const validProfileId=id=>typeof id==="string"&&/^googledrive_[a-zA-Z0-9_-]{1,128
 // Generate future event titles and display labels from the same closed
 // graph vocabulary as the Discord notice mapper. Existing journal rows
 // and immutable queued event details remain untouched.
-const stepTitle=(s,id)=>noticeStepLabel(s.format,Object.keys(s.steps||{}).length,id)||id;
+const reviewFlow=s=>['pending','verified','unverified'].includes(s?.final_review)||s?.publication?.mode==='review';
+const stepTitle=(s,id)=>noticeStepLabel(s.format,Object.keys(s.steps||{}).length,id,undefined,reviewFlow(s))||id;
 const MAX=500000;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json;charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff"}});
 const now=()=>new Date().toISOString();
@@ -64,9 +65,13 @@ async function applyRoster(db,{roster,drives=[]}){
 function statusFor(s){
  const base=currentWorkflow(s)?workflowGraph(s.format,s.version,s.route):[],producer=s.format==='clip'?null:s.format==='video'&&s.route==='topic'?'02-storyboard':'01-reference',producerIndex=base.findIndex(x=>x.id===producer),steps=base.flatMap(({id,deps,gate},index)=>{
   const v=s.steps?.[id];if(!v)return [];
-  const unmet=deps.filter(d=>s.steps?.[d]?.state!=="done"),gateWaiting=!!gate&&s.approvals?.[gate]!=="approved"||s.version>=8&&id!==base[0]?.id&&s.approvals?.topic!=="approved",intakeWaiting=id!==base[0]?.id&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['01-reference']?.state==='done'&&!s.creative?.style_manifest);
+  const review=reviewFlow(s)&&id===base.at(-1)?.id,agent=displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",renderAgent=displayAgent(manualAssignment(s,base.at(-2)?.id)?.agent);
+  const reviewConflict=review&&agent!=="Unassigned"&&agent===renderAgent,reviewUnverified=review&&(s.final_review==='unverified'||s.final_review!=='verified'&&v.state==='done');
+  const reviewApproval=review&&s.publication?.mode!=='review';
+  const unmet=deps.filter(d=>s.steps?.[d]?.state!=="done"),gateWaiting=!!gate&&(s.approvals?.[gate]!=="approved"||reviewApproval)||s.version>=8&&id!==base[0]?.id&&s.approvals?.topic!=="approved",intakeWaiting=id!==base[0]?.id&&(!s.intake?.topic_confirmed||!s.topic||s.creative?.mode==='reference'&&s.steps?.['01-reference']?.state==='done'&&!s.creative?.style_manifest);
   const packageWaiting=producerIndex>=0&&index>producerIndex&&v.state==='pending'&&!['registered','not_required'].includes(s.draft_handoff);
-  return [{id,label:stepTitle(s,id),agent:displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",...(s.version>=7?{required_agent:fixedStepAgent(s.version,id,s.route)}:{}),state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,packageWaiting,ready:!packageWaiting&&!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
+  const state=reviewUnverified?'blocked':v.state,note=reviewUnverified?'Final review evidence unverified':reviewConflict?'Independent final reviewer required':v.note||"";
+  return [{id,label:stepTitle(s,id),agent,...(s.version>=7?{required_agent:fixedStepAgent(s.version,id,s.route)}:{}),state,claimed_at:v.claimed_at,updated:v.updated,note,deps,gate,unmet,gateWaiting,packageWaiting,...(review?{review:true,reviewConflict,reviewUnverified}:{}),ready:!reviewConflict&&!reviewUnverified&&!packageWaiting&&!intakeWaiting&&state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending"&&!x.unmet.length)||steps.find(x=>x.state==="pending");
  // A resumed claim retains its original immutable handoff epoch. Its active
@@ -78,8 +83,8 @@ function statusFor(s){
   const active=Number.isFinite(updated)&&updated>=claimed?updated:claimed;
   return Date.now()-active>=6*3600000;
  });
- const approvalWaiting=s?.steps?.['01-reference']?.state==="done"&&!s.intake?.topic_confirmed?"Confirm topic after intake":next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Internal Hardware approval required",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
- const waiting=approvalWaiting||(next?.packageWaiting&&!next.unmet.length?(s.draft_handoff==='missing'?'Private draft package not registered':'Private draft package unverified — refresh source'):null);
+ const approvalWaiting=s?.steps?.['01-reference']?.state==="done"&&!s.intake?.topic_confirmed?"Confirm topic after intake":next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Internal Hardware approval required",final:next?.review?"Final review approval required":"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
+ const waiting=approvalWaiting||(next?.packageWaiting&&!next.unmet.length?(s.draft_handoff==='missing'?'Private draft package not registered':'Private draft package unverified — refresh source'):next?.reviewConflict&&!next.unmet.length?'Independent final reviewer required':next?.reviewUnverified?'Final review evidence unverified':null);
  const done=steps.filter(x=>x.state==="done").length;
  return {steps,next,stale,waiting,approvalWaiting,done,completed:done,skipped:0,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};
 }
@@ -88,6 +93,10 @@ function statusFor(s){
  // a username from a connected Drive account, agent name or current viewer.
  function discordRunDetails(s,eventId){
   const view=statusFor(s),step=id=>({step:id,agent:displayAgent(manualAssignment(s,id)?.agent)||null});
+  // The existing standalone sender understands only historical upload-label
+  // schemas. Retain compatible earlier-stage details, but use generic notices
+  // whenever the current review step would be described as Upload.
+  if(reviewFlow(s)&&(view.next?.review||view.steps.some(x=>x.review&&x.state==='done')))return null;
   const completed=view.steps.filter(x=>x.state==='done').map(x=>step(x.id));
   const candidate=eventId.slice(eventId.lastIndexOf(':')+1);
   const stage=completed.some(x=>x.step===candidate)?candidate:null;
@@ -100,7 +109,7 @@ function projectDashboardRun(s){
  // Only strict current graph may expose canonical data. Unsupported stored
  // snapshots fail closed until the signed publisher reconciles them.
  const value=projectRunCreative(s),safe={};
- for(const k of ['run','topic','format','version','route','minutes','revision','render_backend','creative','artifacts','approvals','intake','format_review','draft_handoff'])if(Object.hasOwn(value,k))safe[k]=value[k];
+ for(const k of ['run','topic','format','version','route','minutes','revision','render_backend','creative','artifacts','approvals','intake','format_review','draft_handoff','publication','final_review'])if(Object.hasOwn(value,k))safe[k]=value[k];
  const steps=Object.fromEntries(Object.entries(value.steps).map(([id,v])=>{
   const row={state:v.state,agent:displayAgent(manualAssignment(value,id)?.agent)||null,...(value.version>=7?{required_agent:fixedStepAgent(value.version,id,value.route)}:{})};
   for(const k of ['claimed_at','updated'])if(typeof v[k]==='string'&&v[k].length<=40&&Number.isFinite(Date.parse(v[k])))row[k]=v[k];
@@ -121,7 +130,10 @@ async function ingest(db,data,env={},actionMarker=null,observationMarker=null,ge
  for(const s of data.runs){
    const o=prev.get(s.run);if(o&&(o.version!==s.version||o.route!==s.route)&&(old?.eventEpochs?.[s.run]||1)===(data.eventEpochs?.[s.run]||1))throw Error("Run version or route changed: "+s.run);if(o&&s.revision<o.revision)throw Error("Stale revision: "+s.run);
    if(o&&s.revision>o.revision){
-     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:stepTitle(s,id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||"Run complete"),created:t});noticeCategories.set(eid,id===(workflowGraph(s.format,s.version,s.route).at(-1)?.id)&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
+     for(const [id,v] of Object.entries(s.steps)){if(v.state==="done"&&o.steps?.[id]?.state!=="done"){
+       const terminal=id===(workflowGraph(s.format,s.version,s.route).at(-1)?.id),review=terminal&&reviewFlow(s);
+       if(review&&s.final_review!=="verified")continue;
+       const eid=eventID(s,id),view=statusFor(s);events.push({id:eid,run:s.run,revision:s.revision,title:stepTitle(s,id)+" completed",detail:(view.next?.agent||"Owner")+" · "+(view.next?.label||(review?"Final review recorded; publish separately in Upload":"Run complete")),created:t});noticeCategories.set(eid,terminal&&s.approvals?.final==="approved"&&view.total>0&&view.done===view.total?"workflow_complete":"stage_completed")}}
      const view=statusFor(s),prior=statusFor(o),n=view.next,p=prior.next;
      if(n&&(n.id!==p?.id||n.state!==p?.state||n.ready!==p?.ready||view.waiting!==prior.waiting||s.approvals?.render!==o.approvals?.render)){const eid=eventID(s,"handoff"),waiting=view.waiting;events.push({id:eid,run:s.run,revision:s.revision,title:n.label+" · "+n.state,detail:n.agent+(waiting?" · "+waiting:""),created:t});if(view.approvalWaiting)noticeCategories.set(eid,"approval_waiting");else if(n.ready&&(n.id!==p?.id||!p?.ready))noticeCategories.set(eid,"handoff")}
    }else if(!o){const n=statusFor(s).next,eid=eventID(s,"first");events.push({id:eid,run:s.run,revision:s.revision,title:"Run connected",detail:n?n.agent+" · "+n.label:"No pending steps",created:t});noticeCategories.set(eid,"run_connected")}

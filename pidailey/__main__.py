@@ -79,8 +79,9 @@ def parser():
         if name == "complete":
             c.add_argument("--report", required=True, type=Path)
             c.add_argument("--artifacts", type=Path)
-            c.add_argument("--publication-evidence", type=Path, help="private verified delivery receipt for native upload")
+            c.add_argument("--publication-evidence", type=Path, help="historical upload receipt reconciliation only")
             c.add_argument("--analysis-evidence", type=Path, help="private actual research evidence for V8 original topic")
+            c.add_argument("--review-evidence", type=Path, help="private final-review evidence")
         if name == "desk":
             c.add_argument("--port", type=int, default=0)
         if name == "dispatch":

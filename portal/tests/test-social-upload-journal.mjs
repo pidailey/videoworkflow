@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {prepareSocialPublication,reserveSocialPublication,readSocialPublication,acquireSocialPublicationLease,assertSocialPublicationLease,checkpointSocialPublication,releaseSocialPublicationLease,sealSocialPublicationSession,openSocialPublicationSession} from '../worker/social-upload-journal.js';
+
+const raw=new DatabaseSync(':memory:');raw.exec('PRAGMA foreign_keys=ON');
+for(const file of readdirSync(new URL('../migrations/',import.meta.url)).sort())raw.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));
+const db={prepare(sql){const wrap=(args=[])=>({bind(...a){return wrap(a)},async first(){return raw.prepare(sql).get(...args)||null},async run(){return {success:true,meta:{changes:Number(raw.prepare(sql).run(...args).changes)}}}});return wrap()}};
+const now=100000;
+const owner='a'.repeat(64),account_id='A'.repeat(22),sessionHash='b'.repeat(64),channel='UC'+'D'.repeat(22);
+raw.prepare("INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,status,access,revision,created,updated) VALUES(?,?,?,?,'approved','full',1,?,?)").run(account_id,'owner@example.test','drive-one',owner,now,now);
+raw.prepare('INSERT INTO portal_key_sessions(id,account_id,key_created,expires,created) VALUES(?,?,?,?,?)').run(sessionHash,account_id,'generation',now+100000,now);
+const scope={account_id,account_revision:1,owner_ref:owner,platform:'youtube',project:'pr_one',config:'ac_one',connection:'ca_one',user_id:'pidailey-upload-'+account_id,subject:'12345678',target:channel,link_receipt:'9'.repeat(64),run:'synthetic-test-run',creation_instance:'c'.repeat(32),source_head:'d'.repeat(40),source_revision:9,final_review_sha256:'e'.repeat(64),approval_scope_sha256:'f'.repeat(64),storage_identity:'1'.repeat(64),artifact_id:'2'.repeat(64),file_id:'private-drive-id',artifact_generation:'rev1',artifact_sha256:'3'.repeat(64),artifact_size:1200000,mime_type:'video/mp4',metadata_sha256:'4'.repeat(64),mode:'private'};
+function insertLink(s){raw.prepare('INSERT INTO portal_social_links(account_id,account_revision,owner_ref,platform,project,config,connection,user_id,subject,target,label,email_matched,callback_verified_at,link_attempt_hash,callback_receipt,linked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(s.account_id,s.account_revision,s.owner_ref,s.platform,s.project,s.config,s.connection,s.user_id,s.subject,s.target,'Channel',s.platform==='youtube'||s.platform==='facebook'?1:0,now,'8'.repeat(64),s.link_receipt,now)}
+insertLink(scope);
+const prep=prepareSocialPublication(scope);
+const consentFor=(s,expires=now+80000)=>({confirmed:true,digest:prepareSocialPublication(s).consent_hash,confirmed_at:now-1,expires});
+const reserve=(s=scope,expires)=>reserveSocialPublication(db,{scope:s,consent:consentFor(s,expires),sessionHash,now});
+const leases=['5','6','7','8','9','a','b','c'].map(x=>x.repeat(64));
+const base=(p=prep,t=now)=>({jobId:p.job_id,scopeHash:p.scope_hash,sessionHash,now:t});
+const lease=(row,token,t,p=prep)=>({...base(p,t),leaseTokenHash:token,leaseEpoch:row.lease_epoch,expectedVersion:row.version});
+const row=(p=prep)=>raw.prepare('SELECT * FROM portal_social_upload_jobs WHERE job_id=?').get(p.job_id);
+const count=()=>raw.prepare('SELECT count(*) n FROM portal_social_upload_jobs').get().n;
+
+assert.throws(()=>prepareSocialPublication({...scope,target:'wrong'}));
+assert.throws(()=>prepareSocialPublication({...scope,artifact_size:512*1024*1024+1}));
+assert.throws(()=>prepareSocialPublication({...scope,connection:'arbitrary'}));
+assert.throws(()=>prepareSocialPublication({...scope,mime_type:'text/html'}));
+await assert.rejects(reserveSocialPublication(db,{scope,consent:{...consentFor(scope),confirmed:false},sessionHash,now}),/consent_required/);
+await assert.rejects(reserveSocialPublication(db,{scope,consent:consentFor(scope),sessionHash:'7'.repeat(64),now}),/scope_changed/);
+assert.equal(count(),0);
+const raced=await Promise.all(Array.from({length:8},()=>reserve()));
+assert.equal(raced.filter(x=>x.created).length,1);assert.equal(count(),1);
+assert.equal((await readSocialPublication(db,base())).phase,'reserved');
+const amended={...scope,metadata_sha256:'8'.repeat(64)};
+assert.equal(prepareSocialPublication(amended).job_id,prep.job_id);
+await assert.rejects(reserve(amended),/scope_changed/);
+const changedReceipt={...scope,link_receipt:'6'.repeat(64)};
+raw.prepare('UPDATE portal_social_links SET callback_receipt=? WHERE account_id=? AND platform=?').run(changedReceipt.link_receipt,account_id,scope.platform);
+await assert.rejects(reserve(changedReceipt),/scope_changed/);
+raw.prepare('UPDATE portal_social_links SET callback_receipt=? WHERE account_id=? AND platform=?').run(scope.link_receipt,account_id,scope.platform);
+const changedLink={...scope,connection:'ca_reconnected',config:'ac_new'};
+raw.prepare('UPDATE portal_social_links SET connection=?,config=? WHERE account_id=? AND platform=?').run(changedLink.connection,changedLink.config,account_id,scope.platform);
+assert.equal(prepareSocialPublication(changedLink).job_id,prep.job_id);
+await assert.rejects(reserve(changedLink),/scope_changed/);
+await assert.rejects(readSocialPublication(db,base()),/scope_changed/);
+raw.prepare('UPDATE portal_social_links SET connection=?,config=? WHERE account_id=? AND platform=?').run(scope.connection,scope.config,account_id,scope.platform);
+assert.equal(count(),1);
+assert.throws(()=>raw.prepare('DELETE FROM portal_social_upload_jobs WHERE job_id=?').run(prep.job_id),/dedupe/);
+assert.throws(()=>raw.prepare('UPDATE portal_social_upload_jobs SET mode=?,version=version+1 WHERE job_id=?').run('public',prep.job_id),/immutable/);
+const acquired=await Promise.allSettled(leases.map(token=>acquireSocialPublicationLease(db,{...base(),leaseTokenHash:token,mode:'work'})));
+assert.equal(acquired.filter(x=>x.status==='fulfilled').length,1);
+let j=acquired.find(x=>x.status==='fulfilled').value,token=j.lease_token_hash;
+assert.equal(j.phase,'reserved');assert.equal(j.lease_epoch,1);
+await assert.rejects(assertSocialPublicationLease(db,{...lease(j,token,now),write:true}),/lease_unavailable/);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now),patch:{phase:'published',release:true,provider_media_id:'abcdefghijk'}}),/phase_invalid/);
+const old=j;
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1),patch:{phase:'writing',release:false}});
+assert.equal(j.phase,'writing');
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+1),patch:{phase:'ready',release:true}}),/receipt_missing/);
+assert.equal((await assertSocialPublicationLease(db,{...lease(j,token,now+1),write:true})).phase,'writing');
+await assert.rejects(checkpointSocialPublication(db,{...lease(old,token,now+1),patch:{phase:'writing',release:false}}),/checkpoint_invalid/);
+const key='e'.repeat(64),url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic123';
+const sealed=await sealSocialPublicationSession(key,j,url);
+assert.equal(await openSocialPublicationSession(key,j,sealed),url);
+await assert.rejects(openSocialPublicationSession('f'.repeat(64),j,sealed),/session_invalid/);
+await assert.rejects(openSocialPublicationSession(key,{...j,job_id:'1'.repeat(64)},sealed),/session_invalid/);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+2),patch:{phase:'uploading',release:true,encrypted_session:url},encryptionKey:key}),/session_invalid/);
+j=await checkpointSocialPublication(db,{...lease(j,token,now+2),patch:{phase:'uploading',release:true,encrypted_session:sealed},encryptionKey:key});
+assert.equal(j.encrypted_session,sealed);assert(!JSON.stringify(row()).includes(url));assert.equal(j.lease_until,0);
+const projection=await readSocialPublication(db,base(prep,now+2));assert.deepEqual(Object.keys(projection).sort(),['attention','job_id','offset','phase','size','updated']);
+j=await acquireSocialPublicationLease(db,{...base(prep,now+3),leaseTokenHash:leases[1],mode:'work'});token=leases[1];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+4),patch:{phase:'writing',offset:100,release:false}});
+assert.equal(j.offset,100);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+5),patch:{phase:'uploading',offset:99,release:false}}),/checkpoint_invalid/);
+// A worker crashes after final request; no duplicate work is acquired.
+await assert.rejects(acquireSocialPublicationLease(db,{...base(prep,now+200),leaseTokenHash:leases[2],mode:'work'}),/lease_unavailable/);
+assert.equal(row().phase,'uncertain');assert.equal(row().last_error,'interrupted_write');
+j=await acquireSocialPublicationLease(db,{...base(prep,now+201),leaseTokenHash:leases[2],mode:'reconcile'});token=leases[2];
+assert.equal(await openSocialPublicationSession(key,j,j.encrypted_session),url);
+await assert.rejects(assertSocialPublicationLease(db,{...lease(j,token,now+201),write:true}),/lease_unavailable/);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+201),patch:{phase:'writing',release:false}}),/phase_invalid|consent_required/);
+assert.equal((await assertSocialPublicationLease(db,{...lease(j,token,now+201),write:false})).phase,'uncertain');
+j=await checkpointSocialPublication(db,{...lease(j,token,now+202),patch:{phase:'submitted',offset:scope.artifact_size,provider_media_id:'abcdefghijk',release:true,last_error:null}});
+assert.equal(j.phase,'submitted');assert.equal(j.encrypted_session,null);assert.equal(j.provider_media_id,'abcdefghijk');
+await assert.rejects(acquireSocialPublicationLease(db,{...base(prep,now+203),leaseTokenHash:leases[3],mode:'work'}),/lease_unavailable/);
+j=await acquireSocialPublicationLease(db,{...base(prep,now+204),leaseTokenHash:leases[3],mode:'reconcile'});token=leases[3];
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+205),patch:{phase:'published',provider_media_id:'different01',release:true}}),/checkpoint_invalid/);
+j=await checkpointSocialPublication(db,{...lease(j,token,now+205),patch:{phase:'published',provider_media_id:'abcdefghijk',release:true}});
+assert.equal(j.phase,'published');assert.equal(j.lease_until,0);assert.equal(j.encrypted_session,null);
+await assert.rejects(acquireSocialPublicationLease(db,{...base(prep,now+206),leaseTokenHash:leases[4],mode:'reconcile'}),/lease_unavailable/);
+assert.equal((await reserve()).created,false);
+assert.equal(count(),1);
+
+// Unknown initialization (no receipt/session) cannot be reacquired, even
+// after lease expiration, and cannot be resolved with invented provider ID.
+const second={...scope,run:'different-run'},p2=prepareSocialPublication(second);
+await reserve(second);
+j=await acquireSocialPublicationLease(db,{...base(p2,now),leaseTokenHash:leases[0],mode:'work'});token=leases[0];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1,p2),patch:{phase:'writing',release:false}});
+await assert.rejects(acquireSocialPublicationLease(db,{...base(p2,now+200),leaseTokenHash:leases[1],mode:'reconcile'}),/lease_unavailable/);
+assert.equal(row(p2).phase,'uncertain');
+await assert.rejects(acquireSocialPublicationLease(db,{...base(p2,now+201),leaseTokenHash:leases[1],mode:'work'}),/lease_unavailable/);
+
+// Explicit release while writing is also uncertain, with no fresh upload.
+const third={...scope,run:'third-run'},p3=prepareSocialPublication(third);
+await reserve(third);
+j=await acquireSocialPublicationLease(db,{...base(p3),leaseTokenHash:leases[0],mode:'work'});token=leases[0];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1,p3),patch:{phase:'writing',release:false}});
+j=await releaseSocialPublicationLease(db,{...lease(j,token,now+2,p3)});assert.equal(j.phase,'uncertain');
+await assert.rejects(acquireSocialPublicationLease(db,{...base(p3,now+3),leaseTokenHash:leases[1],mode:'work'}),/lease_unavailable/);
+
+// Expired consent and terminated creator session both prevent dispatch.
+const fourth={...scope,run:'fourth-run'},p4=prepareSocialPublication(fourth);
+await reserve(fourth,now+10);
+await assert.rejects(acquireSocialPublicationLease(db,{...base(p4,now+11),leaseTokenHash:leases[0],mode:'work'}),/lease_unavailable/);
+const tt={...scope,platform:'tiktok',config:'ac_tt',connection:'ca_tt',subject:'tt_open_id',target:'tt_open_id',link_receipt:'7'.repeat(64),mode:'draft'};
+raw.prepare('INSERT INTO portal_social_links(account_id,account_revision,owner_ref,platform,project,config,connection,user_id,subject,target,label,email_matched,callback_verified_at,link_attempt_hash,callback_receipt,linked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(tt.account_id,tt.account_revision,tt.owner_ref,tt.platform,tt.project,tt.config,tt.connection,tt.user_id,tt.subject,tt.target,'TikTok',0,now,'6'.repeat(64),tt.link_receipt,now);
+const pt=prepareSocialPublication(tt);await reserve(tt);
+j=await acquireSocialPublicationLease(db,{...base(pt),leaseTokenHash:leases[0],mode:'work'});token=leases[0];
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'writing',release:false}});
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'processing',release:true}}),/receipt_missing/);
+j=await checkpointSocialPublication(db,{...lease(j,token,now+1,pt),patch:{phase:'processing',release:true,provider_operation_id:'v_pub_file~abc123'}});
+j=await acquireSocialPublicationLease(db,{...base(pt,now+2),leaseTokenHash:leases[1],mode:'reconcile'});token=leases[1];
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+2,pt),patch:{phase:'writing',release:false}}),/consent_required/);
+j=await checkpointSocialPublication(db,{...lease(j,token,now+2,pt),patch:{phase:'inbox-delivered',release:true}});
+assert.equal(j.phase,'inbox-delivered');await assert.rejects(acquireSocialPublicationLease(db,{...base(pt,now+3),leaseTokenHash:leases[2],mode:'work'}),/lease_unavailable/);
+const fifth={...scope,run:'fifth-run'},p5=prepareSocialPublication(fifth);
+await reserve(fifth);
+j=await acquireSocialPublicationLease(db,{...base(p5),leaseTokenHash:leases[0],mode:'work'});token=leases[0];
+raw.prepare('DELETE FROM portal_key_sessions WHERE id=?').run(sessionHash);
+await assert.rejects(assertSocialPublicationLease(db,{...lease(j,token,now+1,p5),write:false}),/scope_changed/);
+await assert.rejects(checkpointSocialPublication(db,{...lease(j,token,now+1,p5),patch:{phase:'writing',release:false}}),/scope_changed/);
+
+console.log('Social publication journal: atomic dedupe/leases, exact creator/source/consent, stale or revoked sessions, encrypted session envelope, ambiguous dispatch recovery and terminal receipts verified.');

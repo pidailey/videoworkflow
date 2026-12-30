@@ -460,6 +460,41 @@ export async function serverStorageArtifact(env,raw,verb,args,fetcher=fetch){
  // No guess about accepted data; the next private caller first probes Range.
  throw denied();
 }
+// Unregistered, default-off private social media reader. Only a trusted
+// in-process broker with independently verified native upload journal,
+// approval/current creator and exact source may call this adapter. The
+// separate social-media-source module validates each returned chunk digest.
+// Never return the signed transport URL or widen the Drive ACL.
+export async function openServerStorageFinalMedia(env,scope,receipt,fetcher=fetch){
+ if(env.SERVER_DRIVE_SOCIAL_MEDIA_READ_ENABLED!=='1'||env.SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED!=='1')throw denied();
+ const raw={pipeline:scope?.pipeline,run:scope?.run,creation_instance:scope?.creation_instance},s=runScope(raw),c=config(env),r=receipt;
+ if(raw.pipeline!=='video'||!c.stagingHost||scope.owner_permission_id!==c.owner||!object(r)||r.status!=='ready'||r.transport!=='native'||r.public_safe!==0||r.offset!==r.size_bytes||r.source_revision>scope.source_revision||r.kind!=='videos'||r.mime_type!=='video/mp4'||typeof r.filename!=='string'||!r.filename.toLowerCase().endsWith('.mp4')||r.run_id!==raw.run||!sameFields(r,scope,['creation_instance','creator_id','storage_identity','folder_id','container_id'])||r.filename!==scope.artifact_filename||r.sha256!==scope.artifact_sha256||r.size_bytes!==scope.artifact_size||!SHA.test(r.storage_identity||'')||forbidden(c,r.file_id)||[r.folder_id,r.container_id].includes(r.file_id))throw denied();
+ const o=artifactObject(raw,s,{containerId:r.container_id,kind:'videos',name:r.filename,mime:r.mime_type,size:r.size_bytes,sha256:r.sha256,md5:r.md5,publicSafe:false},r.file_id);
+ const current=async()=>{
+  const a=await verified(c,fetcher);if(a.identity!==r.storage_identity)throw denied();
+  await checkArtifactContainer(c,s,{folderId:r.folder_id,containerId:r.container_id,kind:'videos'},fetcher);await objectReadback(c,o,fetcher);
+  return {identity:a.identity,owner_permission_id:c.owner,folder_id:r.folder_id,parent_id:o.parent,file_id:o.id,filename:o.name,mime_type:o.mime,description:o.marker,size_bytes:o.size,sha256:o.sha256,md5:o.md5,owned_by_me:true,owner_only:true,trashed:false};
+ };
+ const meta=await current();
+ // The Composio proxy may stage a large binary descriptor internally. Only
+ // the same operator-pinned R2 hostname already used for private storage is
+ // accepted, never a generic S3/other tenant URL, parsed JSON or caller URL.
+ const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:GOOGLE+'/files/'+o.id+q({alt:'media'}),method:'GET'})},fetcher);
+ if(res.status!==200||num(res.binary_data?.size)!==o.size||typeof res.binary_data?.url!=='string')throw denied();
+ const st=signedObjectURL(c,res.binary_data.url);if(new URL(st.url).hostname!==c.stagingHost)throw denied();
+ let reads=0,closed=false;
+ const readRange=async(start,end)=>{
+  if(closed||reads>=2||st.expires<=Date.now()||!Number.isSafeInteger(start)||start<0||start>=o.size||start%CHUNK!==0||end!==Math.min(o.size-1,start+CHUNK-1))throw denied();
+  reads++;let x;
+  try{x=await fetcher(st.url,{method:'GET',headers:{Range:'bytes='+start+'-'+end},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})}catch{throw denied()}
+  if(x.status!==206||x.redirected||x.headers.has('location')||x.headers.has('content-encoding')||x.headers.get('content-range')!==`bytes ${start}-${end}/${o.size}`||x.headers.get('content-length')!==String(end-start+1)||!x.body){await x.body?.cancel().catch(()=>{});throw denied()}
+  return x;
+ };
+ // The caller must verify current creator/approval separately and invoke this
+ // fresh provider proof after byte verification prior to returning any slice.
+ return {metadata:meta,readRange,recheck:async()=>{if(closed)throw denied();closed=true;return current()}};
+}
+
 export async function serverStorageRun(env,raw,verb,args={},fetcher=fetch){
  const s=runScope(raw),c=config(env);
  if(!['prepare','reserve','create','inspect','trash','reserveLayout','createLayout','inspectLayout'].includes(verb))throw denied();

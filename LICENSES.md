@@ -63,3 +63,7 @@ Provider-owned official marks identify external dashboard links in the authentic
 ## Website typography
 
 [Google Sans](https://github.com/googlefonts/googlesans), Copyright 2025 The Google Sans Project Authors, SIL Open Font License 1.1. Unmodified official Google Fonts v77 WOFF2 variable subsets (400–700), Latin, Latin Extended, Bengali and Devanagari, retrieved from [Google Fonts](https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&display=swap). Both Workers serve identical pinned bytes, the original OFL notice at `/fonts/google-sans-license.txt`, and immutable content-addressed same-origin routes. Other scripts use the native sans-serif fallback; code and technical monospace remain intentionally distinct. No third-party font requests occur at runtime. See the exact source URLs and content SHA-256 in each Worker’s `google-sans.js`.
+
+## Upload platform marks
+
+The Upload view identifies publishing destinations using the existing official YouTube, TikTok and Instagram marks listed above, plus the [Facebook official favicon](https://www.facebook.com/favicon.ico), retrieved December 30, 2026 (60×60 embedded PNG; source SHA-256 `8924f44d76426a340b105cbdc5b93678c6b772e847b393f2568d94847c0d8d80`, PNG SHA-256 `f76036666f5e4ba2f334fd858c4533c4eb378174243931c3ae5e7f90a69ed571`). The marks remain the property of their respective owners, do not indicate an affiliation or verified integration, and require no third-party requests at runtime.

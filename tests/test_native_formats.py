@@ -183,7 +183,45 @@ class NativeFormats(unittest.TestCase):
         self.approve("topic")
         extra=args+("--qa-path",str(m.qa));self.add_verify("final_video","Muse",m.clip,*extra)
         m.q["notes"]="Independent synthetic fixture review";media.write(m.review,m.q)
-        self.independent_qa("01-autoclip",m.clip,m.review,*extra);self.upload("02-upload",m.clip)
+        self.independent_qa("01-autoclip",m.clip,m.review,*extra)
+        # Ownership-like incarnation in detached fixtures; no live provider.
+        r=self.run_obj();r.state["creation_instance"]="a"*32;r.save("synthetic-owned-fixture")
+        self.assign("02-upload","Claude")
+        self.assertEqual(self.cmd("approve","--gate","final","--owner-authorized","--quote","upload now, private","--expect-revision",self.rev()),2)
+        self.assertEqual(self.claim("02-upload","Claude"),2)
+        self.approve("final",quote="approve upload review")
+        self.assertEqual(self.claim("02-upload","Claude"),0,self.error)
+        self.ok("block","--step","02-upload","--agent","Claude","--reason","Fixture temporary interruption")
+        claim=self.run_obj().st("02-upload")["claimed_at"]
+        self.assertEqual(self.claim("02-upload","Claude"),0,self.error)
+        self.assertEqual(self.run_obj().st("02-upload")["claimed_at"],claim)
+        pkg=self.scratch/"review-pkg";pkg.mkdir();metadata=pkg/"upload-metadata.json"
+        media.write(metadata,{"schema":1,"title":"Fixture Title","description":"Fixture description","tags":["fixture"],"summary":"Fixture review only","source_notes":"Fixture approved source review only","metadata_status":"verified","source_status":"verified"})
+        evidence=self.scratch/"review-evidence.json"
+        media.write(evidence,{"schema":1,"metadata_path":str(metadata),"files":{"final_video":str(m.clip)},"source_path":str(m.source)})
+        self.report.write_text("## Handoff\n- Fixture review only\nVerdict: VERIFIED\nMetadata review: VERIFIED\nSource review: VERIFIED\nFinal video SHA256: "+W.file_sha256(m.clip)+"\nUpload metadata SHA256: "+W.file_sha256(metadata)+"\n")
+        def complete(head):
+            return self.cmd("complete","--step","02-upload","--agent","Claude","--report",str(self.report),"--review-evidence",str(evidence),"--expect-head",head,"--expect-revision",self.rev())
+        self.assertEqual(complete(self.commit()),2)
+        self.assertIn("package must be transferred",self.error)
+        archive=self.scratch/"upload-metadata.zip"
+        self.assertEqual(self.cmd("handoff-pack","--step","02-upload","--agent","Claude","--directory",str(pkg),"--archive",str(archive)),0)
+        meta=W.handoff_archive(archive);receipt=self.scratch/"upload-receipt.json"
+        media.write(receipt,{"pipeline":"video","run":"fixture","creation_instance":"a"*32,"step":"02-upload","receipt_version":2,"claimed_at":claim,**{k:meta[k] for k in ("sha256","md5","size")}})
+        self.ok("handoff-register","--step","02-upload","--agent","Claude","--archive",str(archive),"--receipt",str(receipt))
+        head=self.commit()
+        video=m.clip.read_bytes();m.clip.write_bytes(video+b"corrupt")
+        self.assertEqual(complete(head),2);self.assertIn("differs from registered",self.error)
+        m.clip.write_bytes(video)
+        self.assertEqual(complete("0"*40),2);self.assertIn("source head changed",self.error)
+        self.assertEqual(complete(head),0,self.error)
+        r=self.run_obj();self.assertTrue(r.final_review_eligible())
+        self.assertEqual(r.state["final_review"]["reviewed_head"],head)
+        self.assertEqual(r.state["final_review"]["metadata_sha256"],W.file_sha256(metadata))
+        self.assertNotIn("Fixture Title",json.dumps(r.state))
+        self.assertEqual(W.validate(self.root),([],[]))
+        r.state["creation_instance"]="b"*32;self.assertFalse(r.final_review_eligible())
+        r.state["creation_instance"]="a"*32;r.state["revision"]+=1;self.assertFalse(r.final_review_eligible())
     def test_retired_catalog_cannot_create_a_new_run(self):
         p=self.root/"workflow.json";p.write_text('{"version":6,"steps":[]}')
         self.assertEqual(self.init("video","--topic",fixture.TOPIC,"--direction","default"),2)

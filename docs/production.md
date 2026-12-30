@@ -1,9 +1,9 @@
 # Production reference
 
 ## Lanes
-- New Short (v7, vertical): [Short master](../orchestrator/SHORT_MASTER.md), 30–45 seconds (preferred 38–42). The four actual human-supervised stages are ChatGPT reference/script, Gemini voiceover, ChatGPT production, Claude upload; independent QA before owner final approval.
-- New Video v8 (landscape): [Video master](../orchestrator/VIDEO_MASTER.md), `--format video --route topic|reference [--minutes N]`; 1920×1080, full encoded maximum 1500 s (25 minutes). Topic six locks, reference four; chapter scripts/actual verified narration, independent QA and Claude upload.
-- New Clip v9: [Clip master](../orchestrator/CLIP_MASTER.md), `--format clip`; actual 30–50 s vertical original commentary/context as appropriate over rights-authorized actual footage, no generated voiceover. Muse complete AutoClip production then Claude authorized upload. No access bypass.
+- New Short (v7, vertical): [Short master](../orchestrator/SHORT_MASTER.md), 30–45 seconds (preferred 38–42). The four actual human-supervised stages are ChatGPT reference/script, Gemini voiceover, ChatGPT production, Claude final review; independent QA before owner final approval.
+- New Video v8 (landscape): [Video master](../orchestrator/VIDEO_MASTER.md), `--format video --route topic|reference [--minutes N]`; 1920×1080, full encoded maximum 1500 s (25 minutes). Topic six locks, reference four; chapter scripts/actual verified narration, independent QA and Claude final review.
+- New Clip v9: [Clip master](../orchestrator/CLIP_MASTER.md), `--format clip`; actual 30–50 s vertical original commentary/context as appropriate over rights-authorized actual footage, no generated voiceover. Muse complete AutoClip production then Claude final review. No access bypass.
 
 ## Pipeline
 Shorts follow the `short` skill: Node canvas animation · Whisper (word timestamps) · FFmpeg (mux, captions, audio) · ffprobe (verify). New original animations use [Pidailey Ink](../codevideo/README.md) for drawing, movement and caption styling. The existing single-line caption, logo, audio, role and QA rules remain in force. Preserve already approved legacy art. Use the verified Codevideo pair on every new production. Keep one style throughout.
@@ -31,7 +31,7 @@ These tiers govern relative production effort, not guaranteed clock-time, media 
 Purposeful animation; no still pose held over narration; no morph/region-move passed off as character animation; no code shapes over painted plates.
 
 ## Quality gates
-Before new v7 Short stage 03, obtain and record the explicit owner approval of Internal Hardware, and complete the actual independent audiovisual QA gate before final approval/04 upload; any changed output requires reviewed matching evidence. V8 Video requires actual owner approval of Internal Hardware for topic 05/reference 03 and independent voice/audio/chapter verification; separate actual independent review before final upload. V9 Clip uses actual source/rights gate and locally approved AutoClip; independent rights/audiovisual review and owner approval before Claude upload. For Short/Video, verify actual approved local rendering capability and private inputs before execution. Rerenders require current matching approval and independent actual QA. No remote or paid fallback.
+Before new v7 Short stage 03, obtain and record the explicit owner approval of Internal Hardware, and complete the actual independent audiovisual QA gate before final approval/04 review; any changed output requires reviewed matching evidence. V8 Video requires actual owner approval of Internal Hardware for topic 05/reference 03 and independent voice/audio/chapter verification; separate actual independent review before final review. V9 Clip uses actual source/rights gate and locally approved AutoClip; independent rights/audiovisual review and owner approval before Claude final review. For Short/Video, verify actual approved local rendering capability and private inputs before execution. Rerenders require current matching approval and independent actual QA. No remote or paid fallback.
 
 **Production quality:** use the current master’s narrative, visual, sound, actual playback, caption/technical, evidence and independent QA requirements; never publish before final authorization.
 

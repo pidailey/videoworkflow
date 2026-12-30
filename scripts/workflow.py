@@ -298,7 +298,7 @@ def handoff_register(r,x):
 def claim_entry(r,s,stamp):
     prior=r.st(s["id"])
     claimed_at=stamp
-    if s["id"]!=r.upload_step()["id"]:
+    if s["id"]!=r.upload_step()["id"] or final_review_mode(r):
         if prior["state"]=="blocked" and prior.get("claimed_at"):
             # Storage receipts are indexed by this claim epoch. Resume the
             # same agent's interrupted attempt without invalidating its files.
@@ -365,6 +365,9 @@ class Run:
     def format_voice_current(self): return native_formats.voice_current(self) if self.new_format() else self.short_voice_current()
     def format_qa_current(self): return native_formats.qa_current(self) if self.new_format() else self.short_qa_current()
     def format_source_current(self): return native_formats.source_current(self) if self.wf.get("version")==native_formats.CLIP else False
+    def final_review_mode(self): return final_review_mode(self)
+    def final_review_eligible(self): return final_review_eligible(self)
+    def final_review_blocker(self,s): return final_review_blocker(self,s)
     def manual(self): return True
     def modern(self): return True
     def intake(self): return self.state.get("intake",{}).get("version")==2
@@ -562,7 +565,7 @@ class Run:
         if sid!="04-upload":
             self.state["short_review"].pop("qa",None);self.state["short_review"].pop("voice",None)
             self.reset_render_choice()
-        self.state["approvals"]["final"]="pending";self.state.pop("publication",None)
+        self.state["approvals"]["final"]="pending";self.state.pop("publication",None);self.state.pop("final_review",None)
         self.arts["artifacts"]=[a for a in self.arts["artifacts"] if a["type"] not in kinds]
         drop_handoffs(self,affected)
         self.state.setdefault("recovery_log",[]).append({"step":sid,"from_revision":self.state["revision"],"reset":affected,
@@ -633,7 +636,8 @@ class Run:
             if s["id"]=="04-upload":
                 if not self.gate_approved({"gate":"render"}): out.append("owner render approval pending or stale")
                 if not self.short_qa_current(): out.append("independent QA proof missing or changed")
-        return out+handoff_blockers(self,s)
+        block=final_review_blocker(self,s)
+        return out+([block] if block else [])+handoff_blockers(self,s)
     def inspect(self):
         rows=[]
         for s in self.steps.values():
@@ -1011,7 +1015,9 @@ def context_files(r, sid):
         inputs={f"{run}/{r.steps[d.split(':')[0]]['report']}":d.partition(":")[2] or "handoff" for d in s["inputs"]}
         voice=native_formats.video(r) and s["id"]==native_formats.voice_id(r)
         evidence={f"{run}/{r.steps[d]['report']}" for d in native_formats.approval_reports(r,s["gate"] or "topic") if d in r.steps}
-        if s["id"]==native_formats.upload_id(r):evidence.add(f"{run}/"+native_formats.qa_name(r))
+        if s["id"]==native_formats.upload_id(r):
+            evidence.add(f"{run}/"+native_formats.qa_name(r))
+            if final_review_mode(r):inputs.update({f"{run}/{r.steps[d]['report']}":"handoff" for d in r.steps if d!=s["id"]})
         instructions=["AGENTS.md",f"agents/{agent}.md",s["role_file"]]
         if not voice and s["id"]!=native_formats.upload_id(r):instructions.append("orchestrator/"+native_formats.master_name(r))
         plan={"step":s["id"],"agent":s["agent"],"revision":r.state["revision"],"instructions":instructions,
@@ -1117,7 +1123,7 @@ def _native_packet_gates(r,s):
 def _native_packet_review(r,s,voice):
     q=r.state["format_review"];sid=s["id"]
     if voice:keys=("draft",)
-    elif sid==native_formats.upload_id(r):keys=("qa",) if native_formats.video(r) else ("source","qa")
+    elif sid==native_formats.upload_id(r):keys=tuple(q) if final_review_mode(r) else ("qa",) if native_formats.video(r) else ("source","qa")
     elif not native_formats.video(r):keys=("source","qa")
     elif native_formats.topic_route(r) and sid=="01-research":keys=("research",)
     elif sid==native_formats.draft_id(r):keys=(("research","draft") if native_formats.topic_route(r) else ("reference","draft"))
@@ -1133,8 +1139,8 @@ def _native_packet_approvals(r,s,voice):
         item={"current":current}
         if current and entry:
             item.update({k:entry[k] for k in ("revision","at","scope_sha256","backend","authorization_scope") if k in entry})
-            # Gemini sees only safe storyline receipt; the upload agent sees
-            # the exact owner publication quote/time and prior proof digests.
+            # Gemini sees only safe storyline receipt; the final reviewer sees
+            # the exact owner final review quote/time and prior proof digests.
             if not voice and (s["id"]!=r.upload_step()["id"] or gate=="final"):
                 item["quote"]=entry.get("quote")
         out[gate]=item
@@ -1143,7 +1149,7 @@ def _native_packet_approvals(r,s,voice):
 
 def _native_packet_artifacts(r,s):
     kinds=set(s.get("needs",[]))|set(s.get("produces",[]))
-    if s["id"]==r.upload_step()["id"]:kinds={"final_video","thumbnail"}
+    if s["id"]==r.upload_step()["id"]:kinds={a["type"] for a in r.arts["artifacts"] if a.get("verified")} if final_review_mode(r) else {"final_video","thumbnail"}
     fields=("id","type","file","sha256","duration","size","verified","verified_by","location")
     return [{**{k:a[k] for k in fields if k in a},"current":native_formats.current_art(r,a["type"]),**({"qa":a["qa"]} if a.get("type")=="final_video" and a.get("qa") else {})}
             for a in r.arts["artifacts"] if a.get("type") in kinds]
@@ -1249,8 +1255,8 @@ def context(r, sid, known_policy=None):
         else:
             parts.append("Topic: "+str(r.state.get("topic",""))+"\nBrief: "+str(r.state.get("brief",""))+"\nTarget minutes: "+str(r.state.get("minutes") or "not set"))
             if upload:
-                if r.gate_approved({"gate":"final"}):parts.append("Exact current final approved publication settings: "+json.dumps(r.state.get("publication"),ensure_ascii=False))
-                else:parts.append("Final publication settings are not currently authorized. Do not publish.")
+                if r.gate_approved({"gate":"final"}):parts.append("Exact current final approval mode: "+json.dumps(r.state.get("publication"),ensure_ascii=False))
+                else:parts.append("Final review approval is not current. Do not publish.")
                 parts.append("Current independent QA: "+str(native_formats.qa_current(r)).lower())
             else:
                 if s["id"]==native_formats.first_id(r) and r.state.get("reference"):
@@ -1261,7 +1267,9 @@ def context(r, sid, known_policy=None):
                     controls.update({k:c[k] for k in ("caption","beatSeconds","zoom","pan","transitions","composition") if k in c})
                     parts.append("Current selected creative controls: "+json.dumps(controls,ensure_ascii=False))
                 parts.append(_role_master(r,s))
-            for spec in s["inputs"]:
+            specs=list(s["inputs"])
+            if upload and final_review_mode(r):specs=[d+":handoff" for d in r.steps if d!=s["id"]]
+            for spec in specs:
                 dep,_,mode=spec.partition(":");p=r.dir/r.steps[dep]["report"]
                 if p.is_file():parts.append(f"## From {dep}\n"+(p.read_text(encoding="utf-8") if mode=="full" else section(p.read_text(encoding="utf-8")) or ""))
         arts=_native_packet_artifacts(r,s)
@@ -1301,6 +1309,9 @@ def context(r, sid, known_policy=None):
         body = t if mode == "full" else section(t) or t
         out.append(f"## From {dep}\n{body.strip()}")
     arts = context_artifacts(r, s)
+    if s["id"]==r.upload_step()["id"] and final_review_mode(r):
+        out.append("## Final review source and current QA proof\n"+json.dumps(r.state.get("short_review"),ensure_ascii=False))
+        out.append("## Exact registered output checksums\n"+json.dumps([{k:a.get(k) for k in ("type","sha256","size","verified","file")} for a in arts],ensure_ascii=False))
     if arts: out.append("## Artifacts\n" + "\n".join(f"- {a['type']} {a['file']} verified={a.get('verified',False)} duration={a.get('duration')} at {a.get('location')}" for a in arts))
     if s["skills"]:
         out.append("## Skills (load on demand; cache by SHA)\n" + "\n".join(f"- skills/{k}/SKILL.md {git_blob(R/'skills'/k/'SKILL.md')[:12]}" for k in s["skills"]))
@@ -1335,12 +1346,12 @@ def manual_handoff_blockers(r):
         gate_waiting = s["gate"] and not r.gate_approved(s)
         other = [b for b in blockers if not b.startswith("owner approval '")]
         if gate_waiting and not other:
-            # Render and upload agents must obtain their actual owner gate
+            # Render and final review agents must obtain their actual owner gate
             # before claiming. Preserve this special handoff (not readiness).
             if s["gate"]=="render" and sid==r.render_step()["id"]:
                 lines.append(handoff_line(r, s) + " Owner must authorize Internal Hardware before claim/render.")
             elif sid==r.upload_step()["id"]:
-                lines.append(handoff_line(r, s) + " Final approval is asked there.")
+                lines.append(handoff_line(r, s) + " Obtain exact owner approval: approve upload review. No agent publication.")
             else:
                 lines.append(f"Blocked / approval needed: {r.wf['gates'][s['gate']]}.")
                 lines.append("After approval: " + handoff_line(r, s))
@@ -1369,9 +1380,11 @@ def handoff(r):
     if r.new_format(): return native_formats.handoff(sys.modules[__name__],r)
     if r.short_cycle():
         if r.st("04-upload")["state"]=="done":
+            if final_review_mode(r):return "Final review recorded; ready for verified human Upload tab check." if final_review_eligible(r) else "Final review stale; publishing blocked."
             return "Run complete." if r.gate_approved({"gate":"final"}) and r.short_qa_current() else "Publication recorded; evidence changed. Reconcile actual channel result; never post again."
         if r.st("04-upload").get("claimed_at"):
-            return "Upload in progress or requires channel reconciliation. Never repeat uncertain publication."
+            if final_review_mode(r):return "Final review in progress; never publish from an agent."
+            return "Historical upload requires channel reconciliation. Never repeat uncertain publication."
         if r.st("01-reference")["state"]=="claimed":
             if not r.short_reference_current(): return "Reference stage in progress: verify actual reference or explicit original direction before topic review."
             if not r.state["intake"]["topic_confirmed"]: return "Blocked / approval needed: confirm topic after reference review."
@@ -1421,6 +1434,7 @@ def validate(root):
                 if r.short_cycle():
                     if sid=="01-reference" and (not r.short_reference_current() or not all(r.gate_approved({"gate":g}) for g in ("topic","storyline"))): errors.append(f"{r.name}: Short draft approval missing or stale")
                     if sid=="02-voiceover" and not r.short_media_current("narration"): errors.append(f"{r.name}: Short narration evidence missing or stale")
+                    if sid=="04-upload" and final_review_mode(r) and not final_review_eligible(r):errors.append(f"{r.name}: final review proof missing or stale")
                     if sid in ("03-production","04-upload") and not r.short_qa_current(): errors.append(f"{r.name}: Short independent QA missing or stale")
                 missing = [k for k in r.steps[sid].get("produces", []) if not r.ready(k)]
                 if missing: warns.append(f"{r.name}: {sid} done but unverified: {', '.join(missing)}")
@@ -1546,6 +1560,112 @@ def record_short_qa(r,x,stamp,rev):
                                     "quote_sha256":manual_policy.hash_text(x.quote.strip()),"reviewer":x.reviewer,"at":stamp,"revision":rev}
     r.save();print(handoff(r))
 
+def final_review_mode(r):
+    return r.state.get("publication") == {"mode":"review"}
+
+def final_review_blocker(r,s):
+    if s["id"]!=r.upload_step()["id"]:return None
+    v=r.st(s["id"])
+    if final_review_mode(r):
+        if s.get("agent") and s["agent"]==r.render_step()["agent"]:return "final reviewer must be independent of the renderer"
+        return None
+    # Legacy claimed/done stages can only reconcile a real historical upload.
+    # Detached historical fixtures without a creation identity remain readable.
+    if r.state.get("creation_instance") and v["state"] in ("pending","blocked") and not v.get("claimed_at"):
+        return "owner must approve upload review; agent publishing is retired"
+    return None
+
+def approve_final_review(r,x):
+    return (not x.publish_at and re.fullmatch(r"(?:yes[ ,]+)?(?:please[ ,]+)?approve upload review[.!]?",x.quote.strip(),re.I))
+
+def review_report_hashes(r):
+    sid=r.upload_step()["id"]
+    rows={k:r.st(k).get("report_sha256") for k in r.steps if k!=sid}
+    if any(r.st(k)["state"]!="done" or not manual_policy.hex_value(h,64) or
+           not (r.dir/r.steps[k]["report"]).is_file() or (r.dir/r.steps[k]["report"]).is_symlink() or
+           file_sha256(r.dir/r.steps[k]["report"])!=h for k,h in rows.items()):
+        raise Err("exact completed upstream reports required for final review")
+    return rows
+
+def final_review_eligible(r):
+    try:
+        if not final_review_mode(r) or not r.format_qa_current() or not r.gate_approved({"gate":"final"}):return False
+        v=r.st(r.upload_step()["id"]);q=r.state["final_review"]
+        expected={"schema","creation_instance","reviewed_head","reviewed_revision","claim_epoch","media_sha256","media_size","qa_scope_sha256","approval_scope_sha256","evidence_sha256","metadata_sha256","metadata_package_sha256","report_sha256","upstream_reports_sha256","reviewer","at","verdict"}
+        if (set(q)!=expected or q["schema"]!=1 or q["verdict"]!="verified" or
+            not manual_policy.hex_value(q["creation_instance"],32) or q["creation_instance"]!=r.state.get("creation_instance") or
+            not manual_policy.hex_value(q["reviewed_head"],40) or type(q["reviewed_revision"]) is not int or q["reviewed_revision"]+1!=r.state["revision"] or
+            any(not manual_policy.hex_value(q[k],64) for k in expected if k.endswith("_sha256")) or
+            q["reviewer"]!=r.upload_step()["agent"] or q["reviewer"]==r.render_step()["agent"] or
+            v["state"]!="done" or q["claim_epoch"]!=v.get("claimed_at") or q["at"]!=v.get("updated") or q["report_sha256"]!=v.get("report_sha256") or
+            q["report_sha256"]!=file_sha256(r.dir/r.upload_step()["report"])):return False
+        rows=[a for a in r.arts["artifacts"] if a.get("type")=="final_video" and a.get("verified")]
+        qa=r.state["short_review" if r.short_cycle() else "format_review"]["qa"]
+        final=next(e for e in reversed(r.state["approval_log"]) if e["gate"]=="final")
+        if (len(rows)!=1 or q["media_sha256"]!=rows[0]["sha256"] or type(q["media_size"]) is not int or q["media_size"]!=rows[0]["size"] or
+            q["qa_scope_sha256"]!=qa["scope_sha256"] or q["approval_scope_sha256"]!=final["scope_sha256"] or q["upstream_reports_sha256"]!=digest(review_report_hashes(r))):return False
+        return any(row["step"]==r.upload_step()["id"] and row.get("claimed_at")==q["claim_epoch"] and row["sha256"]==q["metadata_package_sha256"] and
+            row["files"]=={"upload-metadata.json":q["metadata_sha256"]} for row in handoff_receipts(r))
+    except (KeyError,ValueError,TypeError,OSError,Err,StopIteration):return False
+
+def review_file_digest(r,path,expected,size):
+    p=private_short_path(r,path)
+    before=p.stat()
+    if not stat.S_ISREG(before.st_mode) or type(size) is not int or before.st_size!=size or file_sha256(p)!=expected:
+        raise Err("actual private file differs from registered reviewed bytes")
+    after=p.stat()
+    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+        raise Err("private file changed while checking")
+    return p
+
+def check_final_review(W,r,x,body,stamp):
+    if x.publication_evidence or not x.review_evidence or not final_review_mode(r) or not r.format_qa_current() or not r.gate_approved({"gate":"final"}):
+        raise Err("current independent QA, explicit final review approval and private final review evidence required")
+    if not manual_policy.hex_value(r.state.get("creation_instance"),32):raise Err("exact current run incarnation required")
+    if r.st(r.upload_step()["id"])["state"]!="claimed" or r.upload_step()["agent"]==r.render_step()["agent"]:raise Err("independent current final reviewer required")
+    head=getattr(r,"head",None)
+    if head is None:
+        head=manual_policy.checkout_head(r.root,x.expect_head,r.name)
+    if not manual_policy.hex_value(head,40) or getattr(x,"expect_head",None) not in (None,head):raise Err("exact reviewed source head required")
+    evidence_path=private_short_path(r,x.review_evidence,maximum=128*1024)
+    evidence,evidence_sha=private_short_json(evidence_path,maximum=128*1024)
+    if not isinstance(evidence,dict) or set(evidence)-{"schema","metadata_path","files","source_path"} or not {"schema","metadata_path","files"}<=evidence.keys() or evidence["schema"]!=1:
+        raise Err("invalid private final review evidence")
+    metadata_path=private_short_path(r,evidence["metadata_path"],maximum=64*1024)
+    metadata,meta_sha=private_short_json(metadata_path,maximum=64*1024)
+    def bounded(v,limit):return isinstance(v,str) and bool(v.strip()) and len(v)<=limit and not any(ord(c)<32 and c not in "\n\t" for c in v)
+    if (not isinstance(metadata,dict) or set(metadata)!={"schema","title","description","tags","summary","metadata_status","source_status","source_notes"} or type(metadata["schema"]) is not int or metadata["schema"]!=1 or
+        metadata["metadata_status"]!="verified" or metadata["source_status"]!="verified" or not bounded(metadata["title"],100) or not bounded(metadata["description"],5000) or not bounded(metadata["summary"],4000) or not bounded(metadata["source_notes"],8000) or
+        not isinstance(metadata["tags"],list) or len(metadata["tags"])>40 or not all(bounded(t,100) for t in metadata["tags"]) or len(set(metadata["tags"]))!=len(metadata["tags"])):
+        raise Err("private verified publishing metadata, source assessment and summary required")
+    files=evidence["files"];outputs={a["type"]:a for a in r.arts["artifacts"] if a.get("verified")}
+    if (not isinstance(files,dict) or set(files)!=set(outputs) or len(outputs)!=len([a for a in r.arts["artifacts"] if a.get("verified")]) or "final_video" not in outputs or len(outputs)>16):
+        raise Err("exact private files for every registered verified output required")
+    for kind,a in outputs.items():
+        if not r.ready(kind):raise Err("current registered verified output required")
+        review_file_digest(r,files[kind],a["sha256"],a["size"])
+    if r.state["format"]=="clip":
+        src=r.state["format_review"].get("source",{})
+        f=private_short_path(r,evidence.get("source_path"))
+        if file_sha256(f)!=src.get("source_sha256"):raise Err("original Clip source differs from approved rights/identity evidence")
+    elif "source_path" in evidence:
+        raise Err("unexpected raw source file: use the exact current reviewed intake reports and source assessment")
+    v=r.st(r.upload_step()["id"]);qa=r.state["short_review" if r.short_cycle() else "format_review"]["qa"]
+    final=next(e for e in reversed(r.state["approval_log"]) if e["gate"]=="final")
+    packages=[row for row in handoff_receipts(r) if row["step"]==r.upload_step()["id"] and row.get("claimed_at")==v.get("claimed_at") and row["files"]=={"upload-metadata.json":meta_sha}]
+    if len(packages)!=1:raise Err("exact private upload metadata package must be transferred, read back and registered")
+    # Only safe digests and attested verdicts belong in Git; metadata and
+    # underlying file/source locations remain in the private server package.
+    for label,value in (("Verdict","VERIFIED"),("Metadata review","VERIFIED"),("Source review","VERIFIED"),("Final video SHA256",outputs["final_video"]["sha256"]),("Upload metadata SHA256",meta_sha)):
+        if re.findall(r"(?m)^"+re.escape(label)+r": (.*)$",body)!=[value]:raise Err("final review report requires exact "+label)
+    if re.search(r"https?://|\S+@\S+|(?i:auth\.subhajitkey|bearer\s)",body):raise Err("private source URLs, emails or credentials must not enter the public review report")
+    if file_sha256(evidence_path)!=evidence_sha or file_sha256(metadata_path)!=meta_sha:raise Err("private final review evidence changed")
+    r.state["final_review"]={"schema":1,"creation_instance":r.state["creation_instance"],"reviewed_head":head,"reviewed_revision":r.state["revision"],"claim_epoch":v["claimed_at"],
+        "media_sha256":outputs["final_video"]["sha256"],"media_size":outputs["final_video"]["size"],"qa_scope_sha256":qa["scope_sha256"],"approval_scope_sha256":final["scope_sha256"],
+        "evidence_sha256":evidence_sha,"metadata_sha256":meta_sha,"metadata_package_sha256":packages[0]["sha256"],"report_sha256":hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        "upstream_reports_sha256":digest(review_report_hashes(r)),"reviewer":r.upload_step()["agent"],"at":stamp,"verdict":"verified"}
+
+
 def check_short_upload_report(r,body,evidence):
     # The actual connector result is reviewed privately by the assigned
     # uploader; public metadata binds its receipt without exposing private IDs.
@@ -1613,7 +1733,9 @@ def approve_short(r,x,stamp,rev):
             if r.st("03-production")["state"]!="done" or r.st("04-upload")["state"] not in ("pending","blocked") or r.st("04-upload").get("claimed_at") or not r.short_qa_current() or not r.gate_approved({"gate":"render"}):
                 raise Err("actual independent QA and exact render approval required before upload claim")
             quote=x.quote.strip()
-            if x.publish_at:
+            if approve_final_review(r,x):r.state["publication"]={"mode":"review"}
+            elif r.state.get("creation_instance") or getattr(r,"head",None) or production_checkout(r.root):raise Err("agent publication retired; exact owner instruction approve upload review required")
+            elif x.publish_at:
                 try: scheduled=dt.datetime.fromisoformat(x.publish_at.replace("Z","+00:00"))
                 except ValueError: raise Err("schedule requires ISO date/time with timezone") from None
                 if scheduled.tzinfo is None or scheduled.utcoffset() is None or scheduled<=now() or x.publish_at not in quote or "schedule" not in quote.lower():
@@ -1641,7 +1763,8 @@ def complete_short(r,x,s,v,stamp):
             raise Err("production requires current independent QA bound to exact report/media")
     elif sid=="04-upload":
         if not r.short_qa_current() or not r.gate_approved({"gate":"final"}): raise Err("publication evidence no longer current; reconcile actual channel result")
-        check_short_upload_report(r,body,x.publication_evidence)
+        if final_review_mode(r):check_final_review(sys.modules[__name__],r,x,body,stamp)
+        else:check_short_upload_report(r,body,x.publication_evidence)
     if x.report and src.resolve()!=p.resolve(): write(p,body)
     v.update(state="done",updated=stamp,note=x.note,report_sha256=file_sha256(p))
     r.save();print(handoff(r))
@@ -1748,7 +1871,9 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
     cmds["approve"].add_argument("--delegated-full", action="store_true", help="verified delegated Full Access Console render confirmation only")
     cmds["approve"].add_argument("--backend", choices=RENDER_BACKENDS, help="required for --gate render; Internal Hardware only")
     cmds["approve"].add_argument("--publish-at", help="exact owner-confirmed ISO date/time with timezone for scheduled final approval")
-    cmds["complete"].add_argument("--publication-evidence",help="private actual connector readback for new native upload")
+    cmds["complete"].add_argument("--publication-evidence",help="historical upload connector receipt reconciliation only")
+    cmds["complete"].add_argument("--review-evidence",help="private actual final-review evidence")
+    cmds["complete"].add_argument("--expect-head",help="exact committed source head for final review")
     cmds["complete"].add_argument("--analysis-evidence",help="private actual research evidence for V8 topic route")
     cmds["complete"].add_argument("--report", help="file to install as the step report")
     cmds["complete"].add_argument("--note", default="")
@@ -1914,7 +2039,8 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
                 if v["state"] not in ("pending", "blocked"): raise Err(f"{s['id']} is {v['state']}")
                 if s["id"]=="04-upload":
-                    if v.get("claimed_at"): raise Err("uncertain upload claim; reconcile, never retry")
+                    if (r.state.get("creation_instance") or getattr(r,"head",None) or production_checkout(r.root)) and not final_review_mode(r):raise Err("agent publication retired; approval for final review required")
+                    if v.get("claimed_at") and not final_review_mode(r): raise Err("uncertain upload claim; reconcile, never retry")
                     pub=r.state.get("publication",{})
                     if pub.get("mode")=="schedule" and dt.datetime.fromisoformat(pub["at"].replace("Z","+00:00"))<=now():
                         raise Err("approved schedule passed; fresh owner approval required before upload")
@@ -1927,7 +2053,8 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 miss = r.blockers(s) + [f"verified artifact '{k}' missing" for k in s.get("produces", []) if not r.ready(k)]
                 if miss: raise Err("; ".join(miss))
                 if x.analysis_evidence:raise Err("video research evidence requires matching video format")
-                if x.publication_evidence and s["id"]!="04-upload":raise Err("publication evidence only for upload")
+                if x.publication_evidence and s["id"]!="04-upload":raise Err("publication evidence only for historical upload")
+                if x.review_evidence and (s["id"]!="04-upload" or not final_review_mode(r)):raise Err("final review evidence requires the current final review mode")
                 complete_short(r,x,s,v,stamp);return 0
             elif x.cmd=="block":
                 s=r.step(x.step);check_agent(s,x.agent)
@@ -1939,7 +2066,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
             elif x.cmd=="finish":
                 if not x.owner_authorized or not r.gate_approved(r.upload_step()) or not r.satisfied("04-upload") or not r.short_qa_current():
                     raise Err("owner verified finished publication required")
-                raise Err("Native publication complete; run deletion requires separate protected exact deletion workflow")
+                raise Err(("Native final review complete; publication is a separate creator action" if final_review_mode(r) else "Native publication complete")+"; run deletion requires separate protected exact deletion workflow")
             elif x.cmd=="approve":
                 approve_short(r,x,stamp,rev);return 0
             elif x.cmd in ("assign","assignment-intent"):
@@ -1962,7 +2089,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 s = r.step(x.step); v = r.st(s["id"])
                 if not x.owner_authorized: raise Err("release needs --owner-authorized")
                 if v["state"] not in ("claimed", "blocked"): raise Err("nothing to release")
-                if s["id"]=="04-upload" and v.get("claimed_at"): raise Err("uncertain upload claim; reconcile actual channel result, never retry")
+                if s["id"]=="04-upload" and v.get("claimed_at") and not final_review_mode(r): raise Err("uncertain upload claim; reconcile actual channel result, never retry")
                 require_no_stage_artifacts_for_release(r,s)
                 if s["id"]=="03-production":
                     r.state["short_review"].pop("qa",None);r.state["short_review"].pop("voice",None)

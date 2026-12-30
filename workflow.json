@@ -14,7 +14,7 @@
   "topic": "Owner confirms the exact topic or authorized source selection",
   "storyline": "Owner approves the exact private spoken script and production brief",
   "render": "Owner explicitly authorizes Internal Hardware before rendering",
-  "final": "Owner approves the quality-checked actual output and exact upload or schedule instruction"
+  "final": "Owner approves the exact quality-checked output for final review and transfer to the human Upload tab; separate human publication confirmation required"
  },
  "stale_claim_hours": 6,
  "render_backend_policy": {
@@ -98,7 +98,7 @@
    },
    {
     "id": "04-upload",
-    "role": "Upload",
+    "role": "Final Review",
     "agent": "Claude",
     "deps": [
      "03-production"
@@ -111,7 +111,7 @@
     ],
     "skills": [],
     "report": "04-upload.md",
-    "done": "Only after current independent QA, verified media and explicit final owner upload/private/schedule approval, manually upload through an authorized connector and report the actual verified channel result, canonical YouTube URL, visibility and time. Never retry uncertain publication or claim implicit provider authority.",
+    "done": "Independently verify exact registered output bytes, metadata and source/rights evidence against current QA and owner review approval; prepare private upload-metadata.json with the summary and register its readback package. Complete only the verified review receipt. Never publish or schedule; human Upload tab requires separate authorization.",
     "needs": [
      "final_video"
     ],
@@ -237,7 +237,7 @@
      },
      {
       "id": "06-upload",
-      "role": "Upload",
+      "role": "Final Review",
       "agent": "Claude",
       "deps": [
        "05-render"
@@ -248,7 +248,7 @@
       ],
       "skills": [],
       "report": "06-upload.md",
-      "done": "Only after exact owner final approval and independent QA, use authorized connector and record independently verified actual private/public channel receipt; never retry uncertain publication.",
+      "done": "Independently verify exact registered output bytes, metadata and source/rights evidence against current QA and owner review approval; prepare private upload-metadata.json with the summary and register its readback package. Complete only the verified review receipt. Never publish or schedule; human Upload tab requires separate authorization.",
       "role_file": "roles/video/topic/06-upload.md",
       "needs": [
        "final_video"
@@ -325,7 +325,7 @@
      },
      {
       "id": "04-upload",
-      "role": "Upload",
+      "role": "Final Review",
       "agent": "Claude",
       "deps": [
        "03-production"
@@ -336,7 +336,7 @@
       ],
       "skills": [],
       "report": "04-upload.md",
-      "done": "Only after exact owner final approval and independent QA, use authorized connector and record verified actual result; never repeat uncertain publication.",
+      "done": "Independently verify exact registered output bytes, metadata and source/rights evidence against current QA and owner review approval; prepare private upload-metadata.json with the summary and register its readback package. Complete only the verified review receipt. Never publish or schedule; human Upload tab requires separate authorization.",
       "role_file": "roles/video/reference/04-upload.md",
       "needs": [
        "final_video"
@@ -349,7 +349,7 @@
  "clip_cycle": {
   "version": 9,
   "format": "clip",
-  "note": "Rights-authorized pidailey-autoclip vertical 1080×1920, actual 30–50 seconds; Muse then separately authorized Claude upload. No fabricated skill or source rights.",
+  "note": "Rights-authorized pidailey-autoclip vertical 1080×1920, actual 30–50 seconds; Muse then independent final review, human upload. No fabricated skill or source rights.",
   "steps": [
    {
     "id": "01-autoclip",
@@ -370,7 +370,7 @@
    },
    {
     "id": "02-upload",
-    "role": "Upload",
+    "role": "Final Review",
     "agent": "Claude",
     "deps": [
      "01-autoclip"
@@ -381,7 +381,7 @@
     ],
     "skills": [],
     "report": "02-upload.md",
-    "done": "Only after verified source, actual result/independent QA and explicit exact final owner authorization, upload/schedule through authorized connector. Record actual receipt without private IDs; never retry uncertain result.",
+    "done": "Independently verify exact registered output bytes, metadata and source/rights evidence against current QA and owner review approval; prepare private upload-metadata.json with the summary and register its readback package. Complete only the verified review receipt. Never publish or schedule; human Upload tab requires separate authorization.",
     "role_file": "roles/clip/02-upload.md",
     "needs": [
      "final_video"

@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup,processInbox} from '../worker/index.js';
 import {ingest,statusFor} from '../worker/studio.js';
-import {draftHandoffProjection,projectRunCreative} from '../worker/creative-projection.js';
+import {draftHandoffProjection,publicationProjection,publicDigest,projectRunCreative} from '../worker/creative-projection.js';
 import {pruneNoticeData,drainNotice,issueSetupCode,acceptSignedSetup,queueAuthenticationNotice,queueOpaqueNotice,opaqueNoticeStatement} from '../worker/discord-notifications.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -288,4 +288,35 @@ console.log('PASS: exact Discord migration preservation, anonymous auth receipts
   assert.equal(draftHandoffProjection({...stepState,steps:{[producer]:{state:'pending'}}},{handoff_packages:[q]}),'missing');
  }
  r.close();console.log('PASS owned private draft receipt readiness: legacy unknown/missing, same revision no notices, verified matching registration unlocks exactly one handoff, invalid/duplicate/old epoch blocked.');
+}
+
+// Final review is not a provider upload. Display and notifications retain old
+// legacy labels for historical runs, and fail closed for an unverified review.
+{
+ const r=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())r.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ const d={prepare(q){const p=r.prepare(q),bind=(...a)=>({first:async()=>p.get(...a),all:async()=>({results:p.all(...a)}),run:async()=>({meta:p.run(...a)})});return {bind,...bind()}},batch:async items=>{r.exec('BEGIN');try{for(const i of items)await i.run();r.exec('COMMIT')}catch(e){r.exec('ROLLBACK');throw e}}};
+ r.exec("UPDATE discord_notification_config SET enabled=1,category_mask=31,details_enabled=1,guild_id='123456789012345679',channel_id='123456789012345680' WHERE id=1");
+ const localEnv={DB:d,DISCORD_NOTIFICATION_POLICY_READY:'true',DISCORD_INTERACTIONS_READY:'true',DISCORD_APPLICATION_ID:app,DISCORD_PUBLIC_KEY:pub};
+ const legacy=currentRun({format:'clip',revision:2,run:'review-fixture',doneThrough:'01-autoclip',approvals:{final:'approved'}}),creation='b'.repeat(32),epoch='2026-12-30T01:02:03Z';
+ assert.equal(statusFor(legacy).steps.at(-1).label,'Upload');
+ const pending={...legacy,...publicationProjection({...legacy,creation_instance:creation},{})};
+ assert.equal(pending.final_review,'pending');assert.equal(statusFor(pending).next.label,'Final review');assert.equal(statusFor(pending).next.ready,false);assert.equal(statusFor(pending).waiting,'Final review approval required');
+ const approved=projectRunCreative({...pending,revision:3,publication:{mode:'review'}});assert.equal(statusFor(approved).next.ready,true);
+ const completed=currentRun({format:'clip',revision:4,run:legacy.run,doneThrough:'02-upload'}),last='02-upload',q={schema:1,creation_instance:creation,reviewed_head:'a'.repeat(40),reviewed_revision:3,claim_epoch:epoch,media_sha256:completed.artifacts[0].format_contract.video_sha256,media_size:100,qa_scope_sha256:completed.format_review.qa.scope_sha256,approval_scope_sha256:'c'.repeat(64),evidence_sha256:'e'.repeat(64),metadata_sha256:'f'.repeat(64),metadata_package_sha256:'1'.repeat(64),report_sha256:completed.steps[last].report_sha256,upstream_reports_sha256:publicDigest(JSON.stringify({'01-autoclip':completed.steps['01-autoclip'].report_sha256})),reviewer:'Claude',at:epoch,verdict:'verified'};
+ const rawState={...completed,creation_instance:creation,publication:{mode:'review'},final_review:q,approval_log:[{gate:'final',scope_sha256:q.approval_scope_sha256}],steps:{...completed.steps,[last]:{...completed.steps[last],claimed_at:epoch,updated:epoch}}};
+ const receipt={pipeline:'video',run:legacy.run,creation_instance:creation,step:last,sha256:q.metadata_package_sha256,md5:'2'.repeat(32),size:100,files:{'upload-metadata.json':q.metadata_sha256},claimed_at:epoch,receipt_version:2};
+ const registry={artifacts:[{...completed.artifacts[0],sha256:q.media_sha256,size:100}],handoff_packages:[receipt]};
+ const verified={publication:{mode:'review'},final_review:'verified'},unverified={...verified,final_review:'unverified'};
+ assert.deepEqual(publicationProjection(rawState,registry),verified);
+ for(const bad of [{...q,reviewed_revision:2},{...q,reviewer:'Muse'},{...q,report_sha256:'3'.repeat(64)},{...q,metadata_sha256:'3'.repeat(64)},{...q,qa_scope_sha256:'3'.repeat(64)},{...q,approval_scope_sha256:'3'.repeat(64)},{...q,upstream_reports_sha256:'3'.repeat(64)},{...q,claim_epoch:'2026-01-01T00:00:00Z'},{...q,secret:'private'}])assert.deepEqual(publicationProjection({...rawState,final_review:bad},registry),unverified);
+ assert.deepEqual(publicationProjection(rawState,{...registry,handoff_packages:[]}),unverified);assert.deepEqual(publicationProjection(rawState,{...registry,handoff_packages:[receipt,receipt]}),unverified);
+ const projected=projectRunCreative({...rawState,...verified});assert.equal(projected.final_review,'verified');assert.equal(statusFor(projected).done,2);assert.equal(statusFor(projected).steps.at(-1).label,'Final review');assert(!JSON.stringify(projected).includes(q.metadata_sha256));assert(!Object.hasOwn(projected,'creation_instance'));
+ const bad=projectRunCreative({...rawState,...unverified});assert.equal(statusFor(bad).done,1);assert.equal(statusFor(bad).next.state,'blocked');assert.equal(statusFor(bad).waiting,'Final review evidence unverified');
+ await ingest(d,{runs:[pending]},localEnv);await ingest(d,{runs:[approved]},localEnv);await ingest(d,{runs:[projected]},localEnv);
+ const event=r.prepare("SELECT title,detail FROM handoffs WHERE id=?").get(legacy.run+':4:'+last);
+ assert.equal(event.title,'Final review completed');assert.match(event.detail,/publish separately in Upload/);assert.equal(r.prepare("SELECT details_json FROM discord_notice_outbox WHERE event_id=?").get(legacy.run+':4:'+last).details_json,null);
+ const invalid={...bad,run:'unverified-review'};await ingest(d,{runs:[{...approved,run:invalid.run}]},localEnv);await ingest(d,{runs:[invalid]},localEnv);
+ assert.equal(r.prepare("SELECT COUNT(*) AS n FROM handoffs WHERE id=?").get(invalid.run+':4:'+last).n,0,'stale review cannot produce completion event');
+ r.close();console.log('PASS final review projection and notifications preserve legacy history, gate and suppress unverified completion, never report publication.');
 }

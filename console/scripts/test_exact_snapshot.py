@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from exact_snapshot import build, main, SnapshotError, project_run, project_creative_run, draft_handoff_projection
+from exact_snapshot import build, main, SnapshotError, project_run, project_creative_run, draft_handoff_projection, publication_projection
 
 CATALOG = json.loads((Path(__file__).resolve().parents[2] / "workflow.json").read_text())
 STAMP = "2026-01-01T00:00:00+00:00"
@@ -492,6 +492,36 @@ class ShortV7ProjectionTest(unittest.TestCase):
         for change in (lambda r:r.update(format="video"),lambda r:r.pop("short_review"),lambda r:r["steps"].update({"02-research":{"state":"pending"}}),lambda r:r["steps"]["02-voiceover"].update(state="done",agent="Gemini"),lambda r:r["short_review"].update(qa={"quote":"private"})):
             bad=copy.deepcopy(state);change(bad)
             with self.assertRaises(SnapshotError): project_creative_run(bad)
+
+class FinalReviewProjectionTest(unittest.TestCase):
+    def test_current_run_and_review_receipt_metadata(self):
+        ci="b"*32
+        for fmt,route in [("short",None),("video","topic"),("video","reference"),("clip",None)]:
+            s=fixture(fmt,route,revision=5); ids=list(s["steps"]); last=ids[-1]; render=ids[-2]
+            self.assertEqual(publication_projection(s,{}),{})
+            s["creation_instance"]=ci
+            self.assertEqual(publication_projection(s,{}),{"final_review":"pending"})
+            s["publication"]={"mode":"review"}
+            pending={"publication":{"mode":"review"},"final_review":"pending"}
+            self.assertEqual(publication_projection(s,{}),pending)
+            for sid in ids: assign(s,sid,"done")
+            s["steps"][last].update(claimed_at=STAMP,updated=STAMP);s["approvals"]["final"]="approved"
+            s["approval_log"]=[{"gate":"final","scope_sha256":"c"*64}]
+            s["short_review" if fmt=="short" else "format_review"]["qa"]={"scope_sha256":"d"*64}
+            reports={sid:s["steps"][sid]["report_sha256"] for sid in ids[:-1]}
+            digest=hashlib.sha256(json.dumps(reports,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+            q={"schema":1,"creation_instance":ci,"reviewed_head":"a"*40,"reviewed_revision":4,"claim_epoch":STAMP,"media_sha256":"a"*64,"media_size":100,"qa_scope_sha256":"d"*64,"approval_scope_sha256":"c"*64,"evidence_sha256":"e"*64,"metadata_sha256":"f"*64,"metadata_package_sha256":"1"*64,"report_sha256":s["steps"][last]["report_sha256"],"upstream_reports_sha256":digest,"reviewer":s["manual_assignments"][last]["agent"],"at":STAMP,"verdict":"verified"}
+            s["final_review"]=q
+            p={"pipeline":"video","run":s["run"],"creation_instance":ci,"step":last,"sha256":"1"*64,"md5":"2"*32,"size":100,"files":{"upload-metadata.json":"f"*64},"claimed_at":STAMP,"receipt_version":2}
+            registry={"artifacts":[{"type":"final_video","verified":True,"sha256":"a"*64,"size":100,"short_contract" if fmt=="short" else "format_contract":{"video_sha256":"a"*64}}],"handoff_packages":[p]}
+            verified={"publication":{"mode":"review"},"final_review":"verified"};unverified={**verified,"final_review":"unverified"}
+            self.assertEqual(publication_projection(s,registry),verified)
+            for change in [lambda x:x["final_review"].update(reviewed_revision=3),lambda x:x["final_review"].update(reviewer=x["manual_assignments"][render]["agent"]),lambda x:x["final_review"].update(report_sha256="3"*64),lambda x:x["final_review"].update(metadata_sha256="3"*64),lambda x:x["final_review"].update(qa_scope_sha256="3"*64),lambda x:x["final_review"].update(approval_scope_sha256="3"*64),lambda x:x["final_review"].update(upstream_reports_sha256="3"*64),lambda x:x["final_review"].update(claim_epoch="2026-01-02T00:00:00Z"),lambda x:x["final_review"].update(secret="private")]:
+                bad=copy.deepcopy(s);change(bad);self.assertEqual(publication_projection(bad,registry),unverified)
+            self.assertEqual(publication_projection(s,{**registry,"handoff_packages":[p,p]}),unverified)
+            self.assertEqual(publication_projection(s,{**registry,"handoff_packages":[]}),unverified)
+            historical=copy.deepcopy(s);historical["publication"]={"mode":"now"};historical.pop("final_review")
+            self.assertEqual(publication_projection(historical,registry),{})
 
 class DraftHandoffProjectionTest(unittest.TestCase):
     def test_owned_receipt_scalar_all_native_routes(self):

@@ -1,0 +1,177 @@
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+import {page as markup,client,css,brandPng} from '../worker/page.js';
+import {googleSansAsset} from '../worker/google-sans.js';
+import {providerDirectory} from '../worker/provider-directory.js';
+import {uploadProviderLogos} from '../worker/upload-ui.js';
+import {finalReviewPresentation} from '../worker/final-review-ui.js';
+const logos=uploadProviderLogos(providerDirectory());
+assert.deepEqual(Object.keys(logos).sort(),['facebook','instagram','tiktok','youtube']);
+for(const png of Object.values(logos))assert.equal(Buffer.from(png,'base64').subarray(1,4).toString(),'PNG');
+assert(markup.includes('id="nav-upload"')&&client.includes('const createUploadUI='));
+assert.doesNotThrow(()=>new Function(client));
+const native=(name,format,status,terminal,mode=false,route)=>{const version={short:7,clip:9,video:8}[format],order=format==='clip'?['01-autoclip','02-upload']:route==='topic'?['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload']:['01-reference','02-voiceover','03-production','04-upload'],agents=format==='clip'?['Muse','Claude']:route==='topic'?['Gemini','ChatGPT','Gemini','ChatGPT','ChatGPT','Claude']:['ChatGPT','Gemini','ChatGPT','Claude'];return {name,format,version,...(route?{route}:{}),revision:7,...(status?{final_review:status}:{}),...(mode?{publication:{mode:'review'}}:{}),steps:order.map((id,i)=>({id,state:i===order.length-1?terminal:'done',agent:agents[i],required_agent:agents[i],deps:i?[order[i-1]]:[]}))}};
+const pending=native('pending-review','short','pending','pending'),verified=native('review-verified','clip','verified','done',true),unverified=native('review-unverified','video','unverified','done',true,'topic'),legacyDone=native('legacy-upload-done','clip',null,'done'),legacyClaimed=native('legacy-upload-claimed','short',null,'claimed'),nativeRuns=[pending,verified,unverified,legacyDone,legacyClaimed];
+assert.equal(finalReviewPresentation(pending).state,'pending');
+assert.equal(finalReviewPresentation(verified).verified,true);
+assert.equal(finalReviewPresentation(unverified).state,'blocked');
+assert.equal(finalReviewPresentation(legacyDone),null);
+assert.equal(finalReviewPresentation(legacyClaimed),null);
+assert.equal(finalReviewPresentation(pending,'03-production'),null);
+assert.equal(finalReviewPresentation({...pending,format:'custom'}),null);
+assert.equal(finalReviewPresentation({...legacyDone,final_review:'bad'}),null);
+assert.equal(finalReviewPresentation({...legacyDone,publication:{mode:'review'}}).state,'blocked');
+const assignmentPlan=run=>({ok:true,mode:'shadow',run_id:run.name,workflow_version:run.version,...(run.route?{workflow_route:run.route}:{}),plan_revision:1,source_revision:run.revision,source_head:'a'.repeat(40),fresh:true,manual_available:false,layers:run.steps.map(s=>({layer_id:s.id,assignments:[{assignment_id:s.id,step_id:s.id,state:s.state,required_agent:s.required_agent,effective_agent:s.agent,canonical_agent:s.agent,planned_agent:null,shadow_state:null,deps:s.deps,selection_state:'authorized',selection_revision:1,requires_canonical_review:false,eligible_agents:[]}]}))});
+const executablePath=process.env.PORTAL_UPLOAD_CHROMIUM;
+if(!executablePath){console.log('PASS static upload assets/client; set PORTAL_UPLOAD_CHROMIUM for actual browser.');process.exit(0)}
+const require=createRequire(import.meta.url),{chromium}=require('playwright');
+const browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const origin='http://localhost:9876',errors=[],head='a'.repeat(40);
+const item={run:'owner-video-'+('long-'.repeat(12)),format:'video',revision:7,creation_instance:'b'.repeat(32),source_head:head,final_output_recorded:true,review_recorded:true,final_approval_recorded:true,review_verified:false,final_approved:false,media_available:false,preview_url:'https://external.invalid/exfiltrate',upload_available:true,reason:'upload_review_required'};
+const second={...item,run:'fixture-reviewed-output',review_verified:true,final_approved:true,format:'clip',reason:'verified_media_receipt_missing'};
+try{
+ for(const width of [1280,390,320]){
+  let uploadRequests=0,role='full',owner='fixture@example.invalid',hold=null,release=null,mode='pending',mutationCount=0,metadataRequests=[],holdMeta=false,releaseMeta=null,metadataMode='valid';
+  const page=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:1,reducedMotion:'reduce',isMobile:width<761,hasTouch:width<761});
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',async route=>{
+   const url=new URL(route.request().url()),p=url.pathname;
+   if(url.origin!==origin){errors.push('unexpected external '+url.origin);return route.abort()}
+   const fill=(body,type='application/json',status=200)=>route.fulfill({status,contentType:type,body:typeof body==='string'||Buffer.isBuffer(body)?body:JSON.stringify(body)});
+   if(p==='/api/upload/metadata'){
+    assert.equal(route.request().method(),'POST');
+    const payload=route.request().postDataJSON();metadataRequests.push(payload);
+    assert.deepEqual(payload,{run:second.run,creation_instance:second.creation_instance,expected_head:second.source_head,expected_revision:second.revision});
+    if(holdMeta)await new Promise(r=>{releaseMeta=r});
+    const output={run:second.run,creation_instance:second.creation_instance,source_head:second.source_head,revision:second.revision,metadata:{title:'Fixture reviewed title',description:'First line\n<img src="https://external.invalid/fetch" onerror="alert(1)">',tags:['reviewed tag','test'],summary:'Verified private summary.'}};
+    if(metadataMode==='mismatch')output.revision++;
+    try{return await fill(output)}catch{return}
+   }
+   if(route.request().method()!=='GET'){mutationCount++;return fill({},'application/json',405)}
+   if(p==='/')return fill(markup,'text/html');
+   if(p==='/app.js')return fill(client,'application/javascript');
+   if(p==='/style.css')return fill(css,'text/css');
+   if(p.startsWith('/fonts/')){const asset=googleSansAsset(new Request(url));if(asset)return fill(Buffer.from(await asset.arrayBuffer()),'font/woff2')}
+   if(p.endsWith('.png'))return fill(Buffer.from(brandPng,'base64'),'image/png');
+   if(p==='/api/workspace')return fill({status:'approved',email:owner,access:role,runs:nativeRuns,runFreshness:{verified:true,source_head:head}});
+   if(p==='/api/assignment-plan'){const run=nativeRuns.find(r=>r.name===url.searchParams.get('run'));if(run)return fill(assignmentPlan(run));}
+   if(p==='/api/profile')return fill({username:'fixture',hasAvatar:false});
+   if(p==='/api/upload'){
+    uploadRequests++;
+    const data={available:true,candidates:mode==='empty'?[]:mode==='reviewed'?[item,second]:[item],providers:{youtube:{status:'verified',account_label:'Verified channel'},tiktok:{status:'unlinked'}}};
+    if(hold)await new Promise(r=>{release=r});
+    if(mode==='deny')return fill({},'application/json',403);
+    try{return await fill(data)}catch{return}
+   }
+   return fill({});
+  });
+  await page.goto(origin+'/');
+  await page.locator('.workflow-start-row[data-workflow="video"]').waitFor();
+  assert.equal(uploadRequests,0,'no background publishing data');
+  await page.locator('.workflow-start-row[data-workflow="video"]').click();
+  await page.locator('.card-runs').waitFor();
+  const finalRow=name=>page.locator('.card-runs article.run').filter({has:page.getByText(name,{exact:true})}).locator('[data-activity-step$="-upload"]');
+  for(const [run,label,shown] of [[pending,'Final Review','pending'],[verified,'Final Review','done'],[unverified,'Final Review','blocked'],[legacyDone,'Upload','done'],[legacyClaimed,'Upload','claimed']]){
+   const row=finalRow(run.name);assert.match(await row.locator('.activity-step-title').innerText(),new RegExp(label+'$'));assert.equal(await row.getAttribute('data-state'),shown);
+  }
+  assert.equal(await page.getByText('Reviewed',{exact:true}).count(),1);
+  assert.match(await page.locator('.card-runs article.run').filter({has:page.getByText(unverified.name,{exact:true})}).innerText(),/Needs attention/);
+  const go=async sel=>{if(width<761)await page.locator('#menu').evaluate(e=>e.click());await page.locator(sel).evaluate(e=>e.click())};
+  await go('#nav-assignments');
+  await page.locator('.assignment-row[data-assignment="04-upload"]').waitFor();
+  assert.equal(await page.locator('.assignment-row[data-assignment="04-upload"] .assignment-step').innerText(),'Final Review');
+  const select=page.locator('select[aria-label="Assignment run"]');
+  await select.selectOption(unverified.name);
+  await page.locator('.assignment-row[data-assignment="06-upload"]').waitFor();
+  assert.equal(await page.locator('.assignment-row[data-assignment="06-upload"] .assignment-step').innerText(),'Final Review');
+  assert.equal(await page.locator('.assignment-row[data-assignment="06-upload"]').getAttribute('data-assignment-state'),'blocked');
+  await select.selectOption(legacyDone.name);
+  await page.locator('.assignment-row[data-assignment="02-upload"]').waitFor();
+  assert.equal(await page.locator('.assignment-row[data-assignment="02-upload"] .assignment-step').innerText(),'Upload');
+  await go('#video-pipeline-extra [data-pipeline-tab="handoffs"]');
+  await page.locator('.video-handoff-path').filter({hasText:'Final Review'}).waitFor();
+  assert.equal(await page.getByText('Metadata, source and summary review · Publishing is separate.',{exact:true}).count(),1);
+  await page.locator('.video-run-selector summary').click();await page.locator('.video-run-options button').filter({hasText:legacyDone.name}).click();
+  await page.locator('.video-handoff-path').filter({hasText:'Upload'}).waitFor();
+  assert.equal(await page.locator('.video-handoff-path').filter({hasText:'Final Review'}).count(),0);
+  const open=async()=>{if(width<761)await page.locator('#menu').evaluate(e=>e.click());await page.locator('#nav-upload').evaluate(e=>e.click());await page.locator('.upload-view .upload-provider').first().waitFor()};
+  await open();
+  await page.getByText('Verified metadata and source review is required.',{exact:true}).waitFor();
+  assert.equal(uploadRequests,1);
+  assert.equal(await page.locator('#nav-upload').getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('.upload-view .upload-provider').count(),4);
+  assert.equal(await page.locator('.upload-view .upload-provider button:disabled').count(),4);
+  assert.equal(await page.locator('.upload-view .upload-provider img').count(),4);
+  assert(await page.locator('.upload-view .upload-provider img').evaluateAll(xs=>xs.every(x=>x.complete&&x.naturalWidth>0)));
+  assert.equal(await page.locator('.upload-view iframe,.upload-view video').count(),0,'never mount a preview URL from response');
+  assert.match(await page.locator('.upload-facts').innerText(),/Recorded · not verified/);
+  assert.equal(await page.getByText('Verified channel',{exact:true}).count(),1);
+  // No overflow, overlapping cards, inherited typography, min targets.
+  const geometry=await page.evaluate(()=>{
+   const a=document.querySelector('.upload-view'),rect=a.getBoundingClientRect(),nodes=[...a.querySelectorAll('*')].filter(x=>x.getClientRects().length);
+   return {doc:document.documentElement.scrollWidth,outside:nodes.filter(x=>{const b=x.getBoundingClientRect();return b.width>0&&(b.left<rect.left-1||b.right>rect.right+1)}).map(x=>x.className),cardOverflow:nodes.filter(x=>x.clientWidth>4&&x.scrollWidth>x.clientWidth+2&&!['svg','path','img','select','option'].includes(x.localName)).map(x=>x.className),font:getComputedStyle(a).fontFamily};
+  });
+  assert(geometry.doc<=width+1,JSON.stringify(geometry));assert.deepEqual(geometry.outside,[]);assert.deepEqual(geometry.cardOverflow,[]);assert.match(geometry.font,/Google Sans/);
+  mode='reviewed';
+  await page.locator('#refresh').evaluate(e=>e.click());
+  await page.getByText('Private video file not yet verified.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.upload-output-select option').count(),2);
+  assert.equal(await page.locator('.upload-output-select option:checked').textContent(),'fixture-reviewed-output · Clipped');
+  assert.equal(await page.locator('.upload-view .upload-provider button:disabled').count(),4);
+  assert.equal(await page.locator('.upload-view iframe,.upload-view video').count(),0);
+  assert.equal(metadataRequests.length,0,'no metadata prefetch even for selected approved review');
+  await page.getByRole('button',{name:'View reviewed metadata'}).click();
+  await page.getByText('Fixture reviewed title',{exact:true}).waitFor();
+  assert.equal(metadataRequests.length,1);
+  assert.match(await page.locator('.upload-private-metadata').innerText(),/Verified private summary/);
+  assert.match(await page.locator('.upload-private-metadata').innerText(),/<img src=/);
+  assert.equal(await page.locator('.upload-private-metadata img').count(),0,'metadata markup must be literal text');
+  const outputSelect=page.locator('.upload-output-select'),options=await outputSelect.locator('option').evaluateAll(xs=>xs.map(x=>({value:x.value,label:x.textContent})));
+  const pendingOption=options.find(x=>x.label.includes(item.run)).value,reviewedOption=options.find(x=>x.label.includes(second.run)).value;
+  await outputSelect.selectOption(pendingOption);
+  assert.equal(await page.locator('.upload-private-metadata').count(),0);
+  assert.equal(await page.getByRole('button',{name:'View reviewed metadata'}).count(),0);
+  await outputSelect.selectOption(reviewedOption);
+  assert.equal(metadataRequests.length,1,'switching back must not prefetch metadata');
+  holdMeta=true;
+  await page.getByRole('button',{name:'View reviewed metadata'}).click();
+  await page.getByRole('button',{name:'Checking metadata…'}).waitFor();
+  for(let i=0;i<100&&!releaseMeta;i++)await new Promise(r=>setTimeout(r,10));assert(releaseMeta);
+  await outputSelect.selectOption(pendingOption);
+  holdMeta=false;releaseMeta();releaseMeta=null;
+  await outputSelect.selectOption(reviewedOption);
+  assert.equal(await page.locator('.upload-private-metadata').count(),0,'late result discarded when selection changes');
+  metadataMode='mismatch';
+  await page.getByRole('button',{name:'View reviewed metadata'}).click();
+  await page.getByText('Private metadata unavailable. Retry.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.upload-private-metadata').count(),0,'mismatched revision cannot display');
+  metadataMode='valid';
+  await page.getByRole('button',{name:'View reviewed metadata'}).click();
+  await page.getByText('Fixture reviewed title',{exact:true}).waitFor();
+  // Check delayed response after navigation cannot attach to another scope.
+  hold=true;mode='pending';
+  await page.locator('#refresh').evaluate(e=>e.click());
+  await page.waitForFunction(()=>document.querySelector('.upload-view')?.textContent.includes('Checking verified outputs'));
+  for(let i=0;i<100&&!release;i++)await new Promise(r=>setTimeout(r,10));
+  assert(release);
+  if(width<761)await page.locator('#menu').evaluate(e=>e.click());
+  await page.locator('#nav-runs').evaluate(e=>e.click());
+  hold=null;release();release=null;
+  await page.locator('.card-runs').waitFor();
+  assert.equal(await page.locator('.upload-view').count(),0);
+  mode='empty';await open();await page.getByText('No verified outputs available.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.upload-output-select').count(),0);
+  assert.equal(await page.locator('.upload-view .upload-provider button:disabled').count(),4);
+  role='read_only';owner='second@example.invalid';
+  const requestCount=uploadRequests;
+  await page.locator('#refresh').evaluate(e=>e.click());await page.locator('.workflow-start-row[data-workflow="video"]').waitFor();
+  assert.equal(await page.locator('#nav-upload').isVisible(),false);
+  await page.locator('#nav-upload').evaluate(e=>e.click());
+  assert.equal(await page.locator('.upload-view').count(),0);
+  assert.equal(uploadRequests,requestCount,'read-only scope must not request candidates');
+  assert.equal(mutationCount,0);
+  await page.close();
+ }
+ assert.deepEqual(errors,[]);
+ console.log('PASS Portal Upload real Chromium: 1280/390/320, official local marks, statuses, denied media/publishing, freshness/scope denial, no writes or external requests.');
+}finally{await browser.close()}

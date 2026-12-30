@@ -78,6 +78,7 @@ Open the assigned role and exact packet first. This index is not a required agen
 - [docs/production.md](../docs/production.md)
 - [docs/setup.md](../docs/setup.md)
 - [docs/server-drive.md](../docs/server-drive.md)
+- [docs/social-upload.md](../docs/social-upload.md)
 - [docs/studio-tools.md](../docs/studio-tools.md)
 
 ## Generic pipelines

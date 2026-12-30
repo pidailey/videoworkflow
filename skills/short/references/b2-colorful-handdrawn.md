@@ -220,8 +220,7 @@ waveform (peak, sample jumps) in the final mix.
 
 ## Constraints
 
-- **Never publish, post, schedule, or upload** without the user's
-  explicit approval (only the designated Claude upload stage). **Never use paid credits** (image/TTS providers,
+- **Agents never publish, post, schedule, or upload to social platforms.** Final Review verifies data and prepares the private summary; the authenticated human Upload tab requires separate confirmation. **Never use paid credits** (image/TTS providers,
   billed Gemini) without explicit approval; the host agent's built-in
   image generation and the Gemini free tier are the default routes.
 - Report remaining quality gaps honestly (e.g. pose-interpolated acting
