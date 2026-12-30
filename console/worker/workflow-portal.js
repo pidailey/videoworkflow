@@ -11,6 +11,7 @@ import {universalPipelines} from './universal-pipelines.js';
 import {runLifecycle,runHandoff,creatorRunAvatar,visualQualityRequest,visualStyleEligible} from './run-lifecycle.js';
 import {uploadCandidates} from './upload-candidates.js';
 import {uploadMetadata} from './upload-metadata.js';
+import {uploadDriveMedia,uploadDriveMediaGrantFence} from './upload-drive-media.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
@@ -112,6 +113,18 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
   const actor=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null};
   const r=await uploadCandidates(this.env,{actor});return {status:r.status,body:await r.json()}
+ }
+ async uploadDriveMediaGrantFence(scope,args){
+  const a=args?.authorization;
+  if(!a)return false;
+  const session={id:a.id,revision:a.revision,sessionHash:a.sessionHash};
+  const identity=()=>portalSessionGrant(this.env,session);
+  return uploadDriveMediaGrantFence(this.env,scope,args,{identity,session})
+ }
+ async uploadDriveMediaRequest(body,auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||auth.revision<1)return {status:403,body:{error:'Access denied.'}};
+  const identity=()=>portalSessionGrant(this.env,auth);
+  const r=await uploadDriveMedia(this.env,body,{identity,session:auth});return {status:r.status,body:await r.json()}
  }
  async uploadMetadataRequest(body,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};

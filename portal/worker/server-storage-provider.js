@@ -460,6 +460,88 @@ export async function serverStorageArtifact(env,raw,verb,args,fetcher=fetch){
  // No guess about accepted data; the next private caller first probes Range.
  throw denied();
 }
+// Creator-only manual viewing of an approved final output. No native upload
+// ledger is inferred. Search one exact private videos folder and exact safe
+// canonical filename, then verify the unique actual Drive object, checksum,
+// size, MIME, parent, owner and download settings before any locator returns.
+const VIEW_FIELDS='id,name,mimeType,parents,ownedByMe,shared,trashed,description,size,sha256Checksum,copyRequiresWriterPermission,capabilities(canDownload),downloadRestrictions';
+const VIEW_PERMS='nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery,deleted,expirationTime,pendingOwner)';
+const viewEmail=v=>typeof v==='string'&&v.length<=254&&v===v.toLowerCase()&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)&&!/[\x00-\x1f\x7f]/.test(v);
+const viewFileName=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,115}\.mp4$/i.test(v)&&!v.includes('..');
+async function uploadViewAuthorization(env,raw,args){
+ const auth=args.authorization;if(!exact(auth,'creation_commit,creator_id,expected_head,expected_revision,grant_id,grant_token,id,revision,sessionHash')||typeof auth.id!=='string'||!ACCOUNT.test(auth.id)||!Number.isSafeInteger(auth.revision)||auth.revision<1||typeof auth.sessionHash!=='string'||!SHA.test(auth.sessionHash)||typeof auth.creator_id!=='string'||!SHA.test(auth.creator_id)||typeof auth.creation_commit!=='string'||!/^[a-f0-9]{40}$/.test(auth.creation_commit)||typeof auth.expected_head!=='string'||!/^[a-f0-9]{40}$/.test(auth.expected_head)||!Number.isSafeInteger(auth.expected_revision)||auth.expected_revision<1||typeof auth.grant_id!=='string'||!SHA.test(auth.grant_id)||typeof auth.grant_token!=='string'||!INSTANCE.test(auth.grant_token)||!env.WORKFLOW_DB||typeof env.CONSOLE_SHARED?.workflowKeyGrant!=='function'||typeof env.CONSOLE_SHARED?.uploadDriveMediaGrantFence!=='function')throw denied();
+ const session=()=>env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.drive_profile,a.owner_ref,a.revision,s.key_created FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.id=? AND a.revision=? AND a.email=? AND a.owner_ref=? AND a.status='approved' AND a.access='full' AND EXISTS(SELECT 1 FROM run_ownership o WHERE o.pipeline='video' AND o.run=? AND o.creation_instance=? AND o.creator_id=a.owner_ref AND o.creation_commit=? AND o.status='verified' AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions d WHERE d.pipeline=o.pipeline AND d.run=o.run AND d.creation_instance=o.creation_instance))").bind(auth.sessionHash,Math.floor(Date.now()/1000),auth.id,auth.revision,args.email,auth.creator_id,raw.run,raw.creation_instance,auth.creation_commit).first();
+ const a=await session();if(!a||a.owner_ref!==auth.creator_id||a.email!==args.email||!clean(a.key_created,100))throw denied();
+ const g=await env.CONSOLE_SHARED.workflowKeyGrant({profile:a.drive_profile,email:a.email,keyCreated:a.key_created});
+ if(g?.ownerRef!==a.owner_ref||g.email!==a.email||g.profile!==a.drive_profile||g.keyCreated!==a.key_created||g.access!=='full')throw denied();
+ const live=await session();if(!live||!sameFields(live,a,['id','email','drive_profile','owner_ref','revision','key_created']))throw denied();
+ // Console callbacks are private service bindings, not browser assertions.
+ // Revalidate the durable one-use grant lease and exact current canonical
+ // source/approval after provider reads, immediately before the write.
+ if(await env.CONSOLE_SHARED.uploadDriveMediaGrantFence(raw,args)!==true)throw denied();
+}
+function viewFile(c,v,args){
+ if(!object(v)||forbidden(c,v.id)||[args.folderId,args.containerId].includes(v.id)||v.name!==args.filename||v.mimeType!=='video/mp4'||v.ownedByMe!==true||v.trashed!==false||typeof v.shared!=='boolean'||v.description!==undefined&&typeof v.description!=='string'||!Array.isArray(v.parents)||v.parents.length!==1||v.parents[0]!==args.containerId||num(v.size)!==args.size||v.sha256Checksum!==args.sha256||v.copyRequiresWriterPermission!==false||v.capabilities?.canDownload!==true)throw denied();
+ if(v.downloadRestrictions!==undefined){
+  if(!object(v.downloadRestrictions))throw denied();
+  for(const k of ['itemDownloadRestriction','effectiveDownloadRestrictionWithContext']){const x=v.downloadRestrictions[k];if(x!==undefined&&(!object(x)||Object.keys(x).some(f=>!['restrictedForReaders','restrictedForWriters'].includes(f))||Object.values(x).some(v=>v!==false)))throw denied()}
+ }
+}
+function viewPermission(p){return object(p)&&isId(p.id)&&p.type==='user'&&typeof p.emailAddress==='string'&&viewEmail(p.emailAddress.toLowerCase())&&[p.deleted,p.pendingOwner,p.allowFileDiscovery].every(v=>v===undefined||v===false)&&(p.expirationTime===undefined||typeof p.expirationTime==='string'&&Date.parse(p.expirationTime)>Date.now()+300000)}
+async function viewAccess(c,file,args,fetcher){
+ const a=(await upstream(c,'GET','/files/'+file.id+'/permissions'+q({fields:VIEW_PERMS,pageSize:'100'}),null,fetcher)).data;
+ if(a.nextPageToken||!Array.isArray(a.permissions)||!a.permissions.length||a.permissions.length>2||!a.permissions.every(viewPermission)||new Set(a.permissions.map(v=>v.id)).size!==a.permissions.length)throw denied();
+ const owners=a.permissions.filter(v=>v.id===c.owner&&v.role==='owner'),readers=a.permissions.filter(v=>v.id!==c.owner&&v.role==='reader'&&v.emailAddress.toLowerCase()===args.email);
+ if(owners.length!==1||file.shared!==(a.permissions.length===2)||owners.length+readers.length!==a.permissions.length)throw denied();
+ if(owners[0].emailAddress.toLowerCase()===args.email){if(a.permissions.length!==1)throw denied();return 'owner'}
+ return readers.length===1?'reader':'none';
+}
+async function exactUploadView(c,args,fetcher){
+ const list=(await upstream(c,'GET','/files'+q({q:"trashed = false and '"+args.containerId+"' in parents and name = '"+args.filename+"'",fields:'nextPageToken,incompleteSearch,files('+VIEW_FIELDS+')',pageSize:'32'}),null,fetcher)).data;
+ if(list.nextPageToken||list.incompleteSearch===true||list.incompleteSearch!==undefined&&list.incompleteSearch!==false||!Array.isArray(list.files)||list.files.length>1)throw denied();
+ if(!list.files.length)return null;
+ viewFile(c,list.files[0],args);
+ const f=(await upstream(c,'GET','/files/'+list.files[0].id+q({fields:VIEW_FIELDS}),null,fetcher)).data;
+ viewFile(c,f,args);if(f.id!==list.files[0].id||f.shared!==list.files[0].shared||f.description!==list.files[0].description)throw denied();
+ const access=await viewAccess(c,f,args,fetcher);
+ // Native artifact receipts rely on the reserved marker and an owner-only
+ // ACL. Manual viewing must not silently break future native transport;
+ // a native object is linkable only to its already verified exact owner.
+ const nativeProtected=typeof f.description==='string'&&/^Pidailey server run(?:\s|$)/.test(f.description);
+ if(nativeProtected&&access!=='owner')throw denied();
+ return {fileId:f.id,access};
+}
+// Private named RPC only; trusted Console independently resolves current
+// canonical creator, artifact tuple, run/head/revision and permission journal.
+// Grant is a single explicit, exact-user reader permission; never a public
+// link, root/folder permission, arbitrary file selection or automatic retry.
+export async function serverStorageUploadView(env,raw,verb,args,fetcher=fetch){
+ const s=runScope(raw),c=config(env),base='containerId,email,expectedIdentity,filename,folderId,sha256,size';
+ const grant=verb==='grant-reader';
+ if(raw.pipeline!=='video'||!['inspect','grant-reader'].includes(verb)||!exact(args,grant?'authorization,confirmed,containerId,email,expectedFileId,expectedIdentity,filename,folderId,sha256,size':base)||typeof args.expectedIdentity!=='string'||!SHA.test(args.expectedIdentity)||typeof args.sha256!=='string'||!SHA.test(args.sha256)||!viewEmail(args.email)||!viewFileName(args.filename)||!Number.isSafeInteger(args.size)||args.size<1||args.size>MAX_FREE_BYTES||forbidden(c,args.folderId)||forbidden(c,args.containerId)||args.folderId===args.containerId||grant&&(args.confirmed!==true||forbidden(c,args.expectedFileId)||[args.folderId,args.containerId].includes(args.expectedFileId)))throw denied();
+ const current=async()=>{
+  const a=await verified(c,fetcher);if(a.identity!==args.expectedIdentity)throw denied();
+  await checkArtifactContainer(c,s,{folderId:args.folderId,containerId:args.containerId,kind:'videos'},fetcher);
+  return exactUploadView(c,args,fetcher);
+ };
+ const value={identity:args.expectedIdentity,sha256:args.sha256,size:args.size};
+ const project=f=>f?{...value,fileId:f.fileId,access:f.access,state:f.access==='none'?'grant_required':'ready'}:{...value,access:'none',state:'missing'};
+ const present=await current();
+ if(!grant)return project(present);
+ if(!present||present.fileId!==args.expectedFileId)throw denied();
+ // The caller's durable grant latch serializes explicit operations. Independently
+ // verify live registered creator/session/role just before the one provider write.
+ await uploadViewAuthorization(env,raw,args);
+ if(present.access!=='none')return project(present); // already exact owner or reader; no write
+ const p=(await upstream(c,'POST','/files/'+present.fileId+'/permissions'+q({fields:'id,type,role,emailAddress',sendNotificationEmail:'false'}),{type:'user',role:'reader',emailAddress:args.email},fetcher,[200,201])).data;
+ if(!isId(p.id)||p.id===c.owner||p.type!=='user'||p.role!=='reader'||p.emailAddress?.toLowerCase()!==args.email)throw denied();
+ // A missing acknowledgement does not authorize replay. The caller can only
+ // inspect exact ACL again; post-readback checks all roots and file identity.
+ const after=await current();if(after?.fileId!==present.fileId||after.access!=='reader')throw denied();
+ await uploadViewAuthorization(env,raw,args);
+ return project(after);
+}
+
 // Unregistered, default-off private social media reader. Only a trusted
 // in-process broker with independently verified native upload journal,
 // approval/current creator and exact source may call this adapter. The

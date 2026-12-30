@@ -677,6 +677,55 @@ export async function readUploadMetadataPackage(env,b,auth,fetcher=fetch){
  await recheck();return {bytes:result.bytes,metadata_sha256:q.metadata_sha256,recheck};
 }
 
+// Selected creator-only final media resolver. Caller sends only the current
+// candidate scope; canonical artifact.file is a basename, never the registry's
+// arbitrary location or an identifier supplied by a browser. Internal return
+// includes a fresh authority fence and private storage route, not URLs.
+export async function resolveUploadDriveMedia(env,b,auth,fetcher=fetch){
+ if(!env.DB||!env.WORKFLOW_DB||typeof auth?.identity!=='function')fail(503);
+ if(!obj(b)||Object.keys(b).sort().join(',')!=='creation_instance,expected_head,expected_revision,run'||!native(b.run)||!hex(b.creation_instance,32)||/^0+$/.test(b.creation_instance)||!hex(b.expected_head,40)||/^0+$/.test(b.expected_head)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1)fail(400);
+ const session=auth.session;
+ if(!obj(session)||Object.keys(session).sort().join(',')!=='id,revision,sessionHash'||typeof session.id!=='string'||!/^[A-Za-z0-9_-]{22}$/.test(session.id)||!hex(session.sessionHash,64)||/^0+$/.test(session.sessionHash)||!Number.isSafeInteger(session.revision)||session.revision<1)fail(403);
+ const creator=async()=>{
+  const a=await auth.identity();
+  if(!a||a.id!==session.id||a.revision!==session.revision||a.status!=='approved'||a.access!=='full'||typeof a.email!=='string'||a.email!==a.email.trim().toLowerCase()||a.email.length>254||! /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(a.email)||!hex(a.owner_ref,64)||!a.drive_profile||!a.key_created)fail(403);
+  const p=await principal(env,{actor:async()=>({profile:a.drive_profile,access:a.access})},true);
+  if(!p.owner||p.owner.id!==a.owner_ref||p.owner.profile!==a.drive_profile||p.owner.generation!==a.key_created)fail(403);
+  // Independent exact recipient binding; no caller's address is accepted.
+  const row=await env.DB.prepare('SELECT email FROM drive_access_keys WHERE profile=? AND created=?').bind(a.drive_profile,a.key_created).first();
+  if(row?.email!==a.email)fail(403);
+  return {owner:p.owner,email:a.email,id:a.id,revision:a.revision};
+ };
+ const a=await creator();
+ if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
+ const d=await details(env,fetcher,b.expected_head,'video',b.run);
+ if(!d||d.state.revision!==b.expected_revision||d.state.creation_instance!==b.creation_instance)fail(409);
+ const proof=await receipt(env,'video',b.run,d.state,fetcher,d.text);if(!proof||proof.creator_id!==a.owner.id)fail(403);
+ if(!await uploadReviewMetadataVerified(env,fetcher,b.expected_head,d,{remaining:4}))fail(409);
+ const q=d.state.final_review,stage=workflowGraph(d.state.format,d.state.version,d.state.route).at(-1).id;
+ const media=d.artifacts.filter(x=>x?.type==='final_video');
+ if(d.state.publication?.mode!=='review'||d.state.steps?.[stage]?.state!=='done'||media.length!==1)fail(409);
+ const v=media[0],contract=d.state.version===7?v.short_contract:v.format_contract;
+ if(v.verified!==true||v.accessible!==true||typeof v.file!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,115}\.mp4$/i.test(v.file)||v.file.includes('..')||!hex(v.sha256,64)||/^0+$/.test(v.sha256)||q.media_sha256!==v.sha256||contract?.video_sha256!==v.sha256||!Number.isSafeInteger(v.size)||v.size<1||v.size>15_000_000_000||q.media_size!==v.size)fail(409);
+ const scope={pipeline:'video',run:b.run,creation_instance:b.creation_instance};
+ const storage=async()=>{
+  const s=await env.DB.prepare("SELECT folder_id,storage_identity,layout_json FROM server_run_drive WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND source_head=? AND status='active' AND lease_token IS NULL AND lease_until<=?").bind(scope.pipeline,scope.run,scope.creation_instance,proof.creator_id,proof.creation_commit,now()).first();
+  if(!storageId(s?.folder_id)||!hex(s.storage_identity,64)||/^0+$/.test(s.storage_identity)||typeof s.layout_json!=='string'||s.layout_json.length>2048)fail(503);
+  let layout;try{layout=JSON.parse(s.layout_json)}catch{fail(503)}
+  if(!obj(layout)||Object.keys(layout).sort().join(',')!=='captions,manifest,packages,temporary,thumbnails,videos'||Object.values(layout).some(id=>!storageId(id)||id===s.folder_id)||new Set(Object.values(layout)).size!==6)fail(503);
+  return {expectedIdentity:s.storage_identity,folderId:s.folder_id,containerId:layout.videos};
+ };
+ const route=await storage();
+ const recheck=async()=>{
+  const current=await env.WORKFLOW_DB.prepare("SELECT creator_id,creation_commit,state_sha256,drive_profile FROM run_ownership WHERE pipeline='video' AND run=? AND creation_instance=? AND status='verified' AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions t WHERE t.pipeline=run_ownership.pipeline AND t.run=run_ownership.run AND t.creation_instance=run_ownership.creation_instance)").bind(b.run,b.creation_instance).first();
+  if(current?.creator_id!==proof.creator_id||current.creation_commit!==proof.creation_commit||current.state_sha256!==proof.state_sha256||current.drive_profile!==proof.drive_profile||styleCanonical(await storage())!==styleCanonical(route))fail(409);
+  const fresh=await creator();if(!sameOwner(a.owner,fresh.owner)||fresh.id!==a.id||fresh.revision!==a.revision||fresh.email!==a.email)fail(403);
+  if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
+ };
+ await recheck();
+ return {scope,params:{...route,filename:v.file,sha256:v.sha256,size:v.size,email:a.email},authorization:{id:a.id,revision:a.revision,sessionHash:session.sessionHash,creator_id:proof.creator_id,creation_commit:proof.creation_commit},recheck};
+}
+
 // Private artifact resolver: verifies immutable current-state and genesis blobs
 // using the same canonical lifecycle checks. No mutation or user-facing route.
 export async function verifiedNativeArtifactSource(env,run,sourceHead,sourceRevision,fetcher=fetch){

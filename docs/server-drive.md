@@ -64,6 +64,10 @@ For Final Review, the assigned reviewer first obtains exact owner `approve uploa
 
 Dashboard and notification readiness reflect the current registered draft receipt, not live Drive bytes. A missing or unverified receipt blocks the downstream handoff; the consumer must independently download and hash the package before claiming. The green Server status describes the recorded run layout, not every file's current availability.
 
+## Manual final MP4 and private Upload access
+
+The current SDK ZIP handoff carries reviewed metadata, not native final video. While large-media transport remains disabled, the authorized producer/storage operator must [store the exact final MP4 manually](social-upload.md#manual-final-video-storage) in the canonical creator-scoped `video--<run>--<creation_instance>/videos/` folder under the dedicated storage account. Resolve exact IDs from the active receipt and verify the real account/markers/parent, canonical literal basename, SHA-256, byte size and private ACL; do not select by filename alone. Reuse a single exact match, stop on missing/duplicate/mismatched media and preserve review records. The authenticated creator's Upload workspace may explicitly grant only that confirmed single-file private reader for preview/download; never a folder or anyone-with-link permission. The storage owner stays `drive_db`; metadata ZIP and final MP4 remain separate. No agent posting, automatic large-media upload or actual social publication is implied.
+
 ## Cutover and recovery
 
 1. Follow [private binding/lineage verification](#private-staged-bindings); only dedicated server credentials. Apply additive schema; preserve ownership/deletion evidence. Verify ready roots/ACL/quota, bounded idempotent create/read/repair and independently authorized canary; enable only after new-run mapping verified.

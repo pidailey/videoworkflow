@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {nativeGenesis,readUploadCandidateSnapshot} from '../worker/run-lifecycle.js';
 import {uploadMetadata,decodeUploadMetadata} from '../worker/upload-metadata.js';
+import {uploadDriveMedia,uploadDriveMediaGrantFence} from '../worker/upload-drive-media.js';
 import {execFileSync} from 'node:child_process';
 import {canonical} from '../worker/canonical-manual-assignment.js';
 import {currentRun} from './current-run-fixture.mjs';
@@ -26,7 +27,7 @@ const fetcher=async(url,req)=>{if(url!=='https://api.github.com/graphql'){provid
  else throw Error('Unexpected '+o);
  return Response.json({data:{repository:r}})
 };
-function adapter(raw){return {prepare(sql){const p=raw.prepare(sql);const bind=(...args)=>({first:async()=>p.get(...args)||null,all:async()=>({results:p.all(...args)})});return {bind,...bind()}}}}
+function adapter(raw){return {prepare(sql){const p=raw.prepare(sql);const bind=(...args)=>({first:async()=>p.get(...args)||null,all:async()=>({results:p.all(...args)}),run:async()=>({success:true,meta:{changes:Number(p.run(...args).changes)}})});return {bind,...bind()}}}}
 const accounts=new DatabaseSync(':memory:'),db=new DatabaseSync(':memory:');
 accounts.exec('CREATE TABLE drive_profiles(id TEXT,email TEXT,payload TEXT,active INT); CREATE TABLE drive_access_keys(profile TEXT,email TEXT,folder_id TEXT,key_file_id TEXT,created TEXT);');
 db.exec(readFileSync(new URL('../../portal/migrations/0011_run_ownership.sql',import.meta.url),'utf8'));
@@ -77,7 +78,7 @@ assert.equal(projected.media_available,false);assert.equal(projected.preview_url
 const genesisHead=h;snapshots.set(genesisHead,{...paths});
 const priorHead='4'.repeat(40),currentHead='5'.repeat(40),at=new Date().toISOString(),ci='1'.repeat(32);
 const f=currentRun({run:'mine',format:'clip',revision:5,doneThrough:'02-upload'});
-const art=f.artifacts[0],media={...art,id:'video',file:'final.mp4',accessible:true,sha256:art.format_contract.video_sha256,size:32};
+const art=f.artifacts[0],media={...art,id:'video',file:'final.mp4',accessible:true,sha256:art.format_contract.video_sha256,size:600*1024*1024};
 const reviewer=f.manual_assignments['02-upload'].agent;
 const metadata={schema:1,title:'Final fixture title',description:'Reviewed description',tags:['one','two'],summary:'Approved summary',metadata_status:'verified',source_status:'verified',source_notes:'Private source note omitted'};
 const metadataBytes=Buffer.from(JSON.stringify(metadata)),metadataHash=sha(metadataBytes);
@@ -126,6 +127,75 @@ assert.equal((await decodeUploadMetadata(Uint8Array.from(packageBytes),metadataH
 await assert.rejects(decodeUploadMetadata(Uint8Array.from(packageBytes),'e'.repeat(64)));
 await assert.rejects(decodeUploadMetadata(Uint8Array.from([...packageBytes,0]),metadataHash));
 const crcTamper=Uint8Array.from(packageBytes);crcTamper[14]^=1;await assert.rejects(decodeUploadMetadata(crcTamper,metadataHash));
+// Current manual Upload path: exact creator, selected canonical reviewed
+// video, active server storage, one explicit private permission mutation,
+// fresh provider pre/post callback and durable duplicate-write prevention.
+accounts.exec(readFileSync(new URL('../migrations/0033_upload_drive_readers.sql',import.meta.url),'utf8'));
+const session={id:'A'.repeat(22),revision:1,sessionHash:'a'.repeat(64)};
+const grantAuth=(profile='googledrive_a',access='full')=>({session,identity:async()=>revoked?null:{...session,status:'approved',access,drive_profile:profile,key_created:'generation-1',email:profile==='googledrive_b'?'b@example.test':'a@example.test',owner_ref:profile==='googledrive_b'?ownerB:ownerA}});
+let driveState='grant_required',driveFile='selected-final-private-id',driveReads=0,driveWrites=0,loseGrant=false,staleFence=false,badResult=false;
+// Metadata-only manual preview supports a 600 MiB long output without buffering its bytes.
+assert(media.size>512*1024*1024);
+const exactDriveParams={expectedIdentity:storageIdentity,folderId:'folder',containerId:'videos',filename:'final.mp4',sha256:media.sha256,size:media.size,email:'a@example.test'};
+const driveMedia=(body={action:'inspect',...req},auth=grantAuth())=>uploadDriveMedia(env,body,auth,fetcher);
+const drivePayload=async(body,auth)=>{const r=await driveMedia(body,auth);assert.equal(r.status,200);return r.json()};
+env.WORKFLOW_DRIVE_PROVIDER.serverStorageUploadView=async(scope,verb,args)=>{
+ assert.deepEqual(scope,{pipeline:'video',run:'mine',creation_instance:ci});
+ if(verb==='inspect'){
+  driveReads++;assert.deepEqual(args,exactDriveParams);
+  if(badResult)return {identity:storageIdentity,sha256:media.sha256,size:media.size,state:'ready',fileId:'https://evil.test',access:'reader'};
+  return {identity:storageIdentity,sha256:media.sha256,size:media.size,state:driveState,access:driveState==='ready'?'reader':'none',...(driveState==='missing'?{}:{fileId:driveFile})};
+ }
+ assert.equal(verb,'grant-reader');assert.equal(args.confirmed,true);assert.equal(args.expectedFileId,driveFile);
+ assert.deepEqual(Object.fromEntries(Object.keys(exactDriveParams).map(k=>[k,args[k]])),exactDriveParams);
+ const authorization=args.authorization;
+ assert.equal(authorization.id,session.id);assert.equal(authorization.revision,session.revision);assert.equal(authorization.sessionHash,session.sessionHash);
+ assert.equal(authorization.creator_id,ownerA);assert.equal(authorization.creation_commit,genesisHead);assert.equal(authorization.expected_head,currentHead);assert.equal(authorization.expected_revision,5);
+ assert.match(authorization.grant_id,/^[a-f0-9]{64}$/);assert.match(authorization.grant_token,/^[a-f0-9]{32}$/);
+ assert.equal(await uploadDriveMediaGrantFence(env,scope,{...args,email:'wrong@example.test'},grantAuth(),fetcher),false);
+ assert.equal(await uploadDriveMediaGrantFence(env,scope,{...args,expectedFileId:'wrong'},grantAuth(),fetcher),false);
+ assert.equal(await uploadDriveMediaGrantFence(env,scope,{...args,authorization:{...authorization,grant_token:'8'.repeat(32)}},grantAuth(),fetcher),false);
+ if(staleFence){headRace=true;headReads=2;assert.equal(await uploadDriveMediaGrantFence(env,scope,args,grantAuth(),fetcher),false);headRace=false;throw Error('stale head before provider mutation')}
+ assert.equal(await uploadDriveMediaGrantFence(env,scope,args,grantAuth(),fetcher),true);
+ driveWrites++;
+ if(loseGrant)throw Error('ambiguous permission response');
+ driveState='ready';assert.equal(await uploadDriveMediaGrantFence(env,scope,args,grantAuth(),fetcher),true);
+ return {identity:storageIdentity,sha256:media.sha256,size:media.size,state:'ready',access:'reader',fileId:driveFile};
+};
+const inspectBody={action:'inspect',...req},grantBody={action:'grant-reader',...req,confirmed:true};
+assert.equal((await driveMedia(inspectBody,grantAuth('googledrive_b'))).status,403);
+assert.equal((await driveMedia(inspectBody,grantAuth('googledrive_a','read_only'))).status,403);
+assert.equal((await driveMedia({...grantBody,confirmed:false})).status,400);
+assert.equal((await driveMedia({...grantBody,email:'wrong@example.test'})).status,400);
+assert.equal((await driveMedia({...inspectBody,expected_head:'7'.repeat(40)})).status,409);
+assert.equal(driveReads,0);assert.equal(driveWrites,0);
+driveState='missing';assert.deepEqual(await drivePayload(inspectBody),{run:'mine',creation_instance:ci,source_head:currentHead,revision:5,state:'missing',filename:'final.mp4'});
+driveState='grant_required';assert.deepEqual(await drivePayload(inspectBody),{run:'mine',creation_instance:ci,source_head:currentHead,revision:5,state:'reader_required',filename:'final.mp4'});
+badResult=true;assert.equal((await drivePayload(inspectBody)).state,'unavailable');badResult=false;
+assert.equal(driveWrites,0);
+const grantRace=await Promise.all(Array.from({length:6},()=>driveMedia(grantBody)));
+const raceBodies=await Promise.all(grantRace.map(r=>r.json()));
+assert.equal(driveWrites,1);assert(raceBodies.some(x=>x.state==='ready'));assert.equal(accounts.prepare('SELECT count(*) n FROM upload_drive_readers').get().n,1);
+const ready=await drivePayload(inspectBody);
+assert.deepEqual(ready,{run:'mine',creation_instance:ci,source_head:currentHead,revision:5,state:'ready',filename:'final.mp4',view_url:'https://drive.google.com/file/d/'+driveFile+'/view',preview_url:'https://drive.google.com/file/d/'+driveFile+'/preview',download_url:'https://drive.google.com/uc?export=download&id='+driveFile});
+assert(!JSON.stringify(ready).includes('a@example.test'));assert(!JSON.stringify(ready).includes(storageIdentity));assert.equal(accounts.prepare('SELECT state FROM upload_drive_readers').get().state,'ready');
+assert.equal((await drivePayload(grantBody)).state,'ready');assert.equal(driveWrites,1);
+// Removed/revoked Drive reader: a historical successful grant is no longer
+// proof and never silently recreates a permission.
+driveState='grant_required';assert.equal((await drivePayload(inspectBody)).state,'unavailable');assert.equal((await drivePayload(grantBody)).state,'unavailable');assert.equal(driveWrites,1);
+// A different verified file can have its own explicit permission. Ambiguous
+// dispatch blocks retries until readback actually confirms the exact reader.
+driveFile='replacement-verified-file';loseGrant=true;
+assert.equal((await driveMedia(grantBody)).status,503);assert.equal(driveWrites,2);
+assert.equal(accounts.prepare("SELECT state FROM upload_drive_readers WHERE file_id=?").get(driveFile).state,'uncertain');
+loseGrant=false;assert.equal((await drivePayload(grantBody)).state,'unavailable');assert.equal(driveWrites,2);
+driveState='ready';assert.equal((await drivePayload(inspectBody)).state,'ready');assert.equal(driveWrites,2);assert.equal(accounts.prepare("SELECT state FROM upload_drive_readers WHERE file_id=?").get(driveFile).state,'ready');
+driveFile='stale-reviewed-file';driveState='grant_required';staleFence=true;
+assert.equal((await driveMedia(grantBody)).status,503);assert.equal(driveWrites,2);staleFence=false;
+assert.equal((await drivePayload(inspectBody)).state,'unavailable');
+assert(!JSON.stringify(accounts.prepare('SELECT * FROM upload_drive_readers').all()).includes('a@example.test'));
+console.log('PASS manual Upload Drive selected scope: live reader proof, six-way grant CAS, exact pre/post canonical fence, ambiguous grant blocked/reconciled, no arbitrary locator, no public ACL.');
+
 // Restore genesis for the tombstone test below.
 h=genesisHead;for(const key of Object.keys(paths))delete paths[key];Object.assign(paths,snapshots.get(genesisHead));
 // Canonical tombstone independently suppresses a stale still-visible Git run.

@@ -1,6 +1,6 @@
-// Authenticated, read-only publishing surface. Provider actions never run from
-// this module; the server must resolve exact verified output and account identity
-// before a future publishing contract is enabled. All strings are textContent.
+// Authenticated creator publishing surface: exact selected readback and explicit
+// private Drive reader grant only. Direct platform publishing is disabled.
+// Render provider data as text; canonical Drive links are strictly validated.
 export const uploadCss=`
 .upload-view{display:grid;gap:16px;min-width:0;max-width:100%}
 .upload-view h2,.upload-view h3,.upload-view h4,.upload-view p{margin:0;min-width:0;overflow-wrap:anywhere}
@@ -12,7 +12,13 @@ export const uploadCss=`
 .upload-view .upload-output,.upload-view .upload-meta{min-width:0;display:grid;align-content:start;gap:10px}
 .upload-view .upload-preview{display:grid;align-content:center;justify-items:center;gap:8px;min-width:0;aspect-ratio:16/9;max-height:420px;padding:14px;text-align:center;background:#000;border:1px solid var(--line);border-radius:8px}
 .upload-view .upload-preview svg{width:28px;height:28px;color:var(--dim)}
-.upload-view .upload-preview video{display:block;width:100%;height:100%;min-width:0;object-fit:contain}
+.upload-view .upload-preview[data-ready=true]{display:block;padding:0;overflow:hidden;aspect-ratio:16/9;max-height:420px;min-height:160px}
+.upload-view .upload-preview iframe{display:block;width:100%;height:100%;min-width:0;border:0}
+.upload-view .upload-preview-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.upload-view .upload-preview-actions .btn{min-height:38px;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:center;display:inline-flex;align-items:center;justify-content:center}
+.upload-view .upload-preview-grant{border:1px solid var(--line-hi);padding:10px;border-radius:6px;display:grid;gap:8px;min-width:0}
+@media(max-width:760px){.upload-view .upload-preview-actions .btn{min-height:44px}}
+
 .upload-view .upload-label{font-size:12px;color:var(--muted);line-height:1.4}
 .upload-view .upload-status{font-size:12px;color:var(--muted);font-weight:550;line-height:1.4;display:inline-block}
 .upload-view .upload-status[data-verified=true]{color:var(--good)}
@@ -76,9 +82,11 @@ export function createUploadUI(deps){
  const hash=/^[0-9a-f]{40}$/;
  let host=null,scope=null,epoch=0,controller=null,loaded=false,candidates=[],providers={},selection='',state='idle';
  let metaController=null,metaEpoch=0,metaState='idle',metaResult=null;
+ let mediaController=null,mediaEpoch=0,mediaState='idle',mediaResult=null,grantOpen=false;
  const live=()=>deps.active()&&deps.canRead()?deps.identity():null;
  function clearMetadata(){metaEpoch++;metaController?.abort();metaController=null;metaResult=null;metaState='idle'}
- function invalidate(){epoch++;controller?.abort();controller=null;clearMetadata();host?.replaceChildren();host=null;scope=null;loaded=false;candidates=[];providers={};selection='';state='idle'}
+ function clearMedia(){mediaEpoch++;mediaController?.abort();mediaController=null;mediaState='idle';mediaResult=null;grantOpen=false}
+ function invalidate(){epoch++;controller?.abort();controller=null;clearMetadata();clearMedia();host?.replaceChildren();host=null;scope=null;loaded=false;candidates=[];providers={};selection='';state='idle'}
  function sync(){if(live()!==scope)invalidate()}
  function owns(at,ownScope){return at===epoch&&scope!==null&&scope===ownScope&&scope===live()}
  function normalize(x){
@@ -113,25 +121,55 @@ export function createUploadUI(deps){
  }
  function paint(){
   if(!host||!owns(epoch,scope))return;
-  host.replaceChildren();host.classList.add('upload-view');
   const active=candidates.find(x=>x.key===selection)||null;
+  const currentReady=active&&mediaState==='ready'&&mediaResult?.key===active.key?mediaResult:null;
+  const oldSection=host.firstElementChild,oldFrame=host.querySelector?.('.upload-preview iframe'),oldGrid=host.querySelector?.('.upload-grid');
+  // Keep an already opened Drive iframe mounted when unrelated metadata
+  // readback re-renders; do not restart playback or repeat Google auth loads.
+  const preserve=!!(currentReady&&oldSection&&oldGrid&&oldFrame?.getAttribute('src')===currentReady.preview);
+  if(!preserve)host.replaceChildren();
+  host.classList.add('upload-view');
   const section=el('section',undefined,'upload-panel');
   section.append(el('h2','Verified outputs'));
-  const feedback=el('p',state==='loading'?'Checking verified outputs…':state==='error'?'Could not check verified outputs. Refresh to retry.':state==='denied'?'Your account does not have upload access.':!candidates.length?'No verified outputs available.':active?(active.reviewVerified&&active.finalApproved?'Review and approval recorded. Private output verification is still required.':'Output review or approval is not yet verified.'):'Select an output to review.','upload-note');feedback.setAttribute('role','status');section.append(feedback);
+  const feedback=el('p',state==='loading'?'Checking verified outputs…':state==='error'?'Could not check verified outputs. Refresh to retry.':state==='denied'?'Your account does not have upload access.':!candidates.length?'No verified outputs available.':active?(active.reviewVerified&&active.finalApproved?(currentReady?'Review, approval and private Drive output verified.':'Review and approval recorded. Private output verification is still required.'):'Output review or approval is not yet verified.'):'Select an output to review.','upload-note');feedback.setAttribute('role','status');feedback.dataset.uploadFeedback='true';section.append(feedback);
   const grid=el('div',undefined,'upload-grid'),left=el('div',undefined,'upload-output'),right=el('div',undefined,'upload-meta');
-  if(candidates.length){
+  if(!preserve&&candidates.length){
    const select=el('select',undefined,'upload-output-select');select.setAttribute('aria-label','Select upload output');
    for(const c of candidates){const opt=el('option',c.run+' · '+formats[c.format]);opt.value=c.key;select.append(opt)}
-   select.value=selection;select.onchange=()=>{if(!owns(epoch,scope))return;if(selection===select.value)return;clearMetadata();selection=select.value;paint()};left.append(select);
+   select.value=selection;select.onchange=()=>{if(!owns(epoch,scope))return;if(selection===select.value)return;clearMetadata();clearMedia();selection=select.value;paint()};left.append(select);
   }
-  const preview=el('div',undefined,'upload-preview');
-  const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.5');svg.setAttribute('aria-hidden','true');
-  const path=doc.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M5 4h14v16H5zM10 8l5 4-5 4z');svg.append(path);preview.append(svg);
-  preview.append(el('h3','Drive preview'),el('p',active?'Private Drive preview is not available until the file has been verified.':'Select a verified output to preview.','upload-label'));
-  // Do not mount an iframe or a video from an untrusted server-provided URL
-  // or try the public Drive preview. Actual same-origin media requires a
-  // dedicated authenticated range endpoint and exact file receipt.
-  left.append(preview);
+  if(!preserve){
+   const preview=el('div',undefined,'upload-preview');
+   if(currentReady){
+    preview.dataset.ready='true';const frame=el('iframe');frame.setAttribute('title','Verified Drive video preview');frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation');frame.setAttribute('referrerpolicy','no-referrer');frame.setAttribute('allow','fullscreen');frame.setAttribute('allowfullscreen','');frame.setAttribute('loading','lazy');frame.setAttribute('src',currentReady.preview);preview.append(frame);
+   }else{
+    const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.5');svg.setAttribute('aria-hidden','true');
+    const path=doc.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M5 4h14v16H5zM10 8l5 4-5 4z');svg.append(path);preview.append(svg);
+    preview.append(el('h3','Drive preview'),el('p',active?'Verify private Drive output to view it.':'Select a verified output to preview.','upload-label'));
+   }
+   left.append(preview);
+   if(currentReady){
+    if(currentReady.filename)left.append(el('p',currentReady.filename,'upload-label'));
+    const actions=el('div',undefined,'upload-preview-actions');
+    for(const [label,url] of [['Open in Drive',currentReady.view],['Download',currentReady.download]]){
+     const link=el('a',label,'btn');link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';actions.append(link)
+    }
+    left.append(actions,el('p','If the preview asks for Google login, open the private video in Drive.','upload-label'))
+   }else if(active?.reviewVerified&&active.finalApproved&&active.outputRecorded){
+    const actions=el('div',undefined,'upload-preview-actions'),captured=active.key,at=epoch,ownScope=scope;
+    const ownsAction=()=>owns(at,ownScope)&&selection===captured;
+    const noticeText=mediaState==='reader_required'?'Your verified email needs read-only access to this video.':mediaState==='missing'?'Verified Drive video not found.':mediaState==='unavailable'||mediaState==='error'?'Drive video could not be verified.':mediaState==='denied'?'Drive access denied.':mediaState==='stale'?'Output changed. Refresh the Upload tab.':mediaState==='grant_uncertain'?'Access change not confirmed. Check Drive access again.':'';
+    const notice=el('span',noticeText,'upload-label');notice.setAttribute('role','status');
+    if(mediaState==='reader_required'&&grantOpen){
+     const prompt=el('div',undefined,'upload-preview-grant'),confirm=el('button','Grant reader access','btn'),cancel=el('button','Cancel','btn');
+     prompt.append(el('p','Allow your verified email to view and download this video only. Private Drive access remains until removed in Drive, even after signing out.','upload-note'));
+     confirm.type=cancel.type='button';confirm.onclick=()=>{if(ownsAction()&&grantOpen)void readMedia(active,'grant-reader')};cancel.onclick=()=>{if(!ownsAction())return;grantOpen=false;paint()};actions.append(confirm,cancel);prompt.append(actions);left.append(prompt,notice);
+    }else{
+     const isGrant=mediaState==='reader_required',btn=el('button',mediaState==='loading'?'Checking Drive…':mediaState==='granting'?'Granting access…':isGrant?'Grant access':'Prepare Drive preview','btn');btn.type='button';btn.disabled=['loading','granting','stale'].includes(mediaState);
+     btn.onclick=()=>{if(!ownsAction())return;if(isGrant){grantOpen=true;paint()}else void readMedia(active,'inspect')};actions.append(btn);left.append(actions,notice);
+    }
+   }
+  }
   right.append(el('h3','Metadata & source review'));
   const facts=el('dl',undefined,'upload-facts');
   fact(facts,'Format',active?formats[active.format]:'—');
@@ -139,9 +177,9 @@ export function createUploadUI(deps){
   fact(facts,'Independent review record',active?(active.reviewVerified?'Verified record':active.reviewRecorded?'Recorded · not verified':'Pending'):'—',active?.reviewVerified);
   fact(facts,'Final approval record',active?(active.finalApproved?'Verified record':active.approvalRecorded?'Recorded · not verified':'Pending'):'—',active?.finalApproved);
   fact(facts,'Final video',active?(active.outputRecorded?'Registered':'Not registered'):'—',false);
-  fact(facts,'Drive output',active?(active.mediaAvailable?'File verified':'Not verified'):'—',active?.mediaAvailable);
+  fact(facts,'Drive output',active?(currentReady?'File verified':'Not verified'):'—',!!currentReady);
   right.append(facts);
-  if(active)right.append(el('p',active.reason,'upload-note'));
+  if(active&&!currentReady)right.append(el('p',active.reason,'upload-note'));
   if(active?.reviewVerified&&active.finalApproved){
    const control=el('div',undefined,'upload-metadata-control');
    const btn=el('button',metaState==='loading'?'Checking metadata…':metaState==='ready'?'Refresh metadata':'View reviewed metadata','btn');btn.type='button';btn.disabled=metaState==='loading';
@@ -150,7 +188,8 @@ export function createUploadUI(deps){
    if(metaState==='stale')btn.disabled=true;
    control.append(btn,notice);right.append(control);
   }
-  grid.append(left,right);section.append(grid);
+  if(preserve){oldGrid.querySelector('.upload-meta').replaceWith(right);oldSection.querySelector('[data-upload-feedback]').replaceWith(feedback);oldSection.querySelector('.upload-private-metadata')?.remove()}
+  else{grid.append(left,right);section.append(grid)}
   if(active&&metaResult?.key===active.key&&metaState==='ready'){
    const metadata=el('section',undefined,'upload-private-metadata'),rows=el('dl');
    metadata.append(el('h3','Reviewed publishing metadata'));
@@ -160,13 +199,45 @@ export function createUploadUI(deps){
     else data.textContent=key==='tags'?'—':metaResult.data[key];
     block.append(data);rows.append(block)
    }
-   metadata.append(rows);section.append(metadata);
+   metadata.append(rows);(preserve?oldSection:section).append(metadata);
   }
+  if(preserve)return;
   host.append(section);
   const destinations=el('section',undefined,'upload-panel');
   destinations.append(el('h2','Publish to'),el('p','Only accounts verified for your signed-in identity may publish.','upload-label'));
   const social=el('div',undefined,'upload-provider-list');for(const id of Object.keys(names))social.append(card(id));
-  destinations.append(social,el('p','Publishing is not active until private media and account access are independently verified.','upload-note'));host.append(destinations);
+  destinations.append(social,el('p','Download the verified video to upload manually. Direct platform publishing is not active.','upload-note'));host.append(destinations);
+ }
+ function normalizeMedia(j,active){
+  if(!j||j.run!==active.run||j.creation_instance!==active.creationInstance||j.source_head!==active.sourceHead||j.revision!==active.revision||!['reader_required','ready','missing','unavailable'].includes(j.state))return null;
+  if(j.state!=='ready'){
+   if(['preview_url','view_url','download_url'].some(k=>j[k]!==null&&j[k]!==undefined))return null;
+   return {key:active.key,state:j.state}
+  }
+  const prefix='https://drive.google.com/file/d/';
+  const match=typeof j.view_url==='string'&&/^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,200})\/view$/.exec(j.view_url);
+  if(!match)return null;
+  const id=match[1],preview=prefix+id+'/preview',view=prefix+id+'/view',download='https://drive.google.com/uc?export=download&id='+id;
+  if(j.preview_url!==preview||j.view_url!==view||j.download_url!==download)return null;
+  return {key:active.key,state:'ready',preview,view,download,filename:clean(j.filename,255)};
+ }
+ async function readMedia(active,action){
+  if(mediaController||!owns(epoch,scope)||selection!==active.key||!active.reviewVerified||!active.finalApproved||!active.outputRecorded||!['inspect','grant-reader'].includes(action))return;
+  if(action==='grant-reader'&&(mediaState!=='reader_required'||!grantOpen))return;
+  const grant=action==='grant-reader',at=epoch,ownScope=scope,seq=++mediaEpoch,abort=new AbortController();mediaController=abort;mediaState=grant?'granting':'loading';mediaResult=null;grantOpen=false;paint();let timer;
+  const current=()=>owns(at,ownScope)&&seq===mediaEpoch&&selection===active.key&&mediaController===abort;
+  try{
+   const body={run:active.run,creation_instance:active.creationInstance,expected_head:active.sourceHead,expected_revision:active.revision,action,...(grant?{confirmed:true}:{})};
+   const {r,j}=await Promise.race([deps.request('/api/upload/media',body,abort.signal),new Promise((_,reject)=>{timer=setTimeout(()=>{abort.abort();reject(Error('Drive request timed out'))},30000)})]);
+   if(!current())return;
+   if(r.status===401){deps.authLost();return}
+   if(r.status===403){mediaState='denied';return}
+   if(r.status===409){mediaState='stale';return}
+   const data=r.ok?normalizeMedia(j,active):null;
+   if(!data){mediaState=grant?'grant_uncertain':'error';return}
+   mediaResult=data;mediaState=grant&&data.state!=='ready'?'grant_uncertain':data.state;
+  }catch{if(current())mediaState=grant?'grant_uncertain':'error'}
+  finally{clearTimeout(timer);if(current()){mediaController=null;paint()}}
  }
  function normalizeMetadata(j,active){
   if(!j||j.run!==active.run||j.creation_instance!==active.creationInstance||j.source_head!==active.sourceHead||j.revision!==active.revision)return null;

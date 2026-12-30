@@ -143,6 +143,7 @@ jobs:
           node --test portal/tests/test-social-meta.mjs
           node portal/tests/test-social-media-source.mjs
           node --import ./console/scripts/test-workers-runtime.mjs portal/tests/test-social-media-provider.mjs
+          node portal/tests/test-server-upload-view.mjs
           node portal/tests/test-upload-ui-browser.mjs
       - name: Universal canonical backend lifecycle and access isolation
         if: ${{ !contains(fromJSON('["run","universal_run","sdk","docs"]'), needs.classify.outputs.scope) }}
