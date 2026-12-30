@@ -33,7 +33,7 @@ for(const [id] of Object.entries(pipelineLabels)){
  assert.equal(options.children.filter(x=>x.attrs['aria-pressed']==='true').length,1);
 }
 assert.equal(glyphs.size,105);assert.equal(calls.filter(x=>x==='/api/pipelines').length,1);
-options.children.find(x=>x.dataset.workflow==='video').onclick();assert(root.hidden&&!videoFolder.hidden);assert.equal(root.children.length,0);assert.deepEqual(video.children.map(c=>c.dataset.pipelineTab),['handoffs','recovery','quality','review','analytics']);
+options.children.find(x=>x.dataset.workflow==='video').onclick();assert(root.hidden&&!videoFolder.hidden);assert.equal(root.children.length,0);assert.deepEqual(video.children.map(c=>c.dataset.pipelineTab),['handoffs','recovery','quality','analytics']);assert.equal(video.children.find(c=>c.dataset.pipelineTab==='quality').attrs['aria-label'],'Visual Quality');
 const videoBefore=calls.length;for(const link of video.children){link.onclick();await flush();assert(find(area,x=>x.textContent.includes('sample-video · shorts · Revision 4')),'retained video view '+link.dataset.pipelineTab)}assert.equal(calls.length,videoBefore,'video retained views use current run data without duplicate endpoint GET');
 options.children.find(x=>x.dataset.workflow==='builder').onclick();await flush();assert(!root.hidden&&videoFolder.hidden);
 let folder=root.children[0];assert.equal(calls.filter(x=>x==='/api/pipelines').length,1);
@@ -71,4 +71,4 @@ for(const tab of retainedProjectionTabs){const before=calls.length;folder.childr
 assert(!calls.some(path=>/\/(?:agents|live)$/.test(path)),'removed UI projection never fetched');
 const oldCreatorScope=controller.creatorRefreshScope();access='read_only';controller.syncNav('');assert.equal(controller.applyCreatorRefresh(refreshData,oldCreatorScope),false);folder=root.children[0];folder.children.find(x=>x.dataset.pipelineTab==='assignments').onclick();await flush();find(area,x=>x.textContent==='test-run').onclick();await flush();assert(find(area,x=>x.textContent==='Commit assignments').disabled);
 folder.children.find(x=>x.dataset.pipelineTab==='dashboard').onclick();await flush();assert(!find(area,x=>['Approve','Record claim','Complete with report'].includes(x.textContent)),'read-only dashboard cannot mutate');const beforeDenied=calls.length;staleApprove.onclick();assert.equal(calls.length,beforeDenied,'detached owner action after downgrade must not request');
-access='none';assert.equal(controller.syncNav(''),0);assert.equal(root.hidden,true);console.log('PASS: 16 choices; only 7 universal / 5 video links, retained Dashboard public-safe operations and revision gates, no Live/Agents projections, read-only and denied scope.');
+access='none';assert.equal(controller.syncNav(''),0);assert.equal(root.hidden,true);console.log('PASS: 16 choices; only 7 universal / 4 native Video supplemental links, retained Dashboard public-safe operations and revision gates, no Live/Agents projections, read-only and denied scope.');

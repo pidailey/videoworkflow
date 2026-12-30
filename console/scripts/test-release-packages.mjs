@@ -53,6 +53,8 @@ try{
  assert(files(portalOut).includes('agent-icons.js'));
  assert.deepEqual(files(portalOut),[...originals[1].keys()]);
  assert.deepEqual([...source(portalOut).values()],[...originals[1].values()]);
+ // The workers ship independently; maintain one exact pure validator contract.
+ assert.equal(readFileSync(join(consoleOut,'visual-quality-projection.js'),'utf8'),readFileSync(join(portalOut,'visual-quality-projection.js'),'utf8'),'Visual quality validator parity');
  const con=await load(consoleOut,'index.js'),port=await load(portalOut,'index.js');
  assert.equal(typeof con.default.fetch,'function');assert.equal(typeof port.default.fetch,'function');
  assert.equal(typeof con.WorkflowSharedRuns,'function');assert.equal(typeof con.ArtifactRunResolver,'function');

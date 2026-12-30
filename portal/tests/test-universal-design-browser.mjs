@@ -107,7 +107,7 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  assert(backward.includes('translateX(-14px)'),JSON.stringify(backward));
  await page.emulateMedia({reducedMotion:'reduce'});
  await chooseTab('runs','video');await bounds('Video native Runs after transition');if(screenshotDir)await page.screenshot({path:join(screenshotDir,'video-'+width+'.png'),fullPage:true});
- for(const tab of ['handoffs','recovery','quality','review','analytics']){await chooseTab(tab,'video');await bounds('Video '+tab);}
+ for(const tab of ['handoffs','recovery','quality','analytics']){await chooseTab(tab,'video');await bounds('Video '+tab);}assert.equal(await page.locator('#video-pipeline-extra [data-pipeline-tab="review"]').count(),0);
  if(width<761){for(const view of ['account','users','resources']){await page.evaluate(view=>{document.getElementById('menu').click();const e=document.querySelector('.nav-item[data-view='+view+']');if(!e)throw Error('Missing global view '+view);e.click()},view);if(view==='users')await page.getByText('fixture_long_email_address_abcdefghijabcdefghij@example.invalid',{exact:true}).waitFor();if(view==='resources')await page.getByText('D1 storage',{exact:true}).waitFor();await bounds('Global '+view);if(screenshotDir)await page.screenshot({path:join(screenshotDir,view+'-'+width+'.png'),fullPage:true});}}
  await page.close();
 }

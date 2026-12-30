@@ -1,3 +1,5 @@
+import {projectCreative,projectVisualQuality} from './visual-quality-projection.js';
+export {projectSavedStyleControls,projectVisualQuality} from './visual-quality-projection.js';
 // Public digest validation only: no credentials, HMAC or execution authority.
 // Synchronous so the same immutable projection also validates stored D1 data.
 const SHA256_K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
@@ -193,35 +195,7 @@ const own=(v,k)=>Object.hasOwn(v,k);
 const exact=(v,keys)=>plain(v)&&Object.keys(v).length===keys.length&&keys.every(k=>own(v,k));
 const range=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
 const fail=()=>{throw Error('Invalid creative run projection')};
-const STYLE=/^style-[a-f0-9]{16}$/;
-const MOTION=/^motion-[a-f0-9]{16}$/;
-const COLOR=/^#[0-9A-F]{6}$/;
-const modes=['default','saved','original','reference'];
-const full=['mode','presets','captionPreset','palette','caption','beatSeconds','zoom','pan','transitions','composition'];
-const transitionKeys=['cut','jump','flash','fade','dissolve','wipe','other'];
-const compositionKeys=['luma','contrast','saturation','edgeDensity','edgeX','edgeY'];
 const validID=(v,re)=>typeof v==='string'&&re.exec(v)?.[0]===v;
-function projectCreative(v){
- if(!plain(v)||!modes.includes(v.mode))fail();
- if(v.mode==='reference'&&exact(v,['mode']))return {mode:'reference'};
- if(!exact(v,full)||!exact(v.presets,['style','motion'])||!validID(v.presets.style,STYLE)||!validID(v.presets.motion,MOTION)||!(v.captionPreset==='brand'||validID(v.captionPreset,STYLE)))fail();
- if(!Array.isArray(v.palette)||v.palette.length<2||v.palette.length>6||!v.palette.every(x=>validID(x,COLOR)))fail();
- if(v.caption!==null&&(!exact(v.caption,['baseline','letterHeight'])||!range(v.caption.baseline,0,1)||!range(v.caption.letterHeight,0,.11)))fail();
- if(v.captionPreset==='brand'&&v.caption!==null)fail();
- if(!range(v.beatSeconds,.001,7200)||!range(v.zoom,-.12,.12)||!Array.isArray(v.pan)||v.pan.length!==2||!v.pan.every(x=>range(x,-.07,.07)))fail();
- if(!plain(v.transitions)||!Object.entries(v.transitions).every(([k,n])=>transitionKeys.includes(k)&&Number.isSafeInteger(n)&&n>=1))fail();
- if(!plain(v.composition)||!(Object.keys(v.composition).length===0||exact(v.composition,compositionKeys)&&compositionKeys.every(k=>range(v.composition[k],0,1))))fail();
- return {mode:v.mode,presets:{style:v.presets.style,motion:v.presets.motion},captionPreset:v.captionPreset,palette:[...v.palette],caption:v.caption===null?null:{baseline:v.caption.baseline,letterHeight:v.caption.letterHeight},beatSeconds:v.beatSeconds,zoom:v.zoom,pan:[...v.pan],transitions:Object.fromEntries(transitionKeys.filter(k=>own(v.transitions,k)).map(k=>[k,v.transitions[k]])),composition:Object.fromEntries(compositionKeys.filter(k=>own(v.composition,k)).map(k=>[k,v.composition[k]]))};
-}
-export function projectSavedStyleControls(v){
- if(v?.mode!=='default')fail();
- return projectCreative(v);
-}
-export function projectVisualQuality(v,format){
- if(exact(v,['mode','level'])&&v.mode==='effort'&&['low','medium','high'].includes(v.level))return {mode:'effort',level:v.level};
- if(format!=='clip'&&exact(v,['mode','style_id','style_sha256','controls'])&&v.mode==='saved_style'&&nonzero(v.style_id,32)&&nonzero(v.style_sha256,64))return {mode:'saved_style',style_id:v.style_id,style_sha256:v.style_sha256,controls:projectSavedStyleControls(v.controls)};
- fail();
-}
 export function projectRunCreative(run){
  if(!supportedWorkflow(run))fail();
  return projectManual(run);

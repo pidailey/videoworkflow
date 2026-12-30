@@ -1,5 +1,5 @@
 import {normalizeUptimeMonitor} from './uptime-monitor.js';
-import {projectVisualQuality} from '../../console/worker/creative-projection.js';
+import {projectVisualQuality} from './visual-quality-projection.js';
 import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
 import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';

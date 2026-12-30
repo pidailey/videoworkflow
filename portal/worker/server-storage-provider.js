@@ -2,7 +2,7 @@
 // provider credentials, arbitrary tool execution, or caller-supplied URLs.
 import {pipelineLabels} from './pipeline-navigation.js';
 import {createHash} from 'node:crypto';
-import {projectSavedStyleControls} from '../../console/worker/creative-projection.js';
+import {projectSavedStyleControls} from './visual-quality-projection.js';
 const ORIGIN='https://backend.composio.dev';
 const GOOGLE='https://www.googleapis.com/drive/v3';
 const FOLDER='application/vnd.google-apps.folder';
