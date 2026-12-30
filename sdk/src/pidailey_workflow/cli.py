@@ -9,6 +9,9 @@ from .client import WorkflowClient
 from .session_store import open_session_store, SessionStoreError
 from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli, handoff_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
+from .visual_quality import _name as _style_name
+from .run_lifecycle import INSTANCE, valid_run
+from .account_tools import matches
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
     RequestTimeoutError, TransportError, WorkflowError,
@@ -17,10 +20,10 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS
+                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS | frozenset(("visual-styles","save-visual-style"))
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS | frozenset(("visual-styles","save-visual-style"))
 _OWNER_COMMANDS = frozenset(("users", "restore-user", "set-user-access", "revoke-user"))
-_SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
+_SCOPED_READS = frozenset(("resources", "plan", "users", "visual-styles")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
 _SIGN_OUT = 3
 
@@ -75,6 +78,10 @@ def _parser():
     pipeline_cli.register(sub)
     lifecycle_cli.register(sub)
     handoff_cli.register(sub)
+    sub.add_parser("visual-styles", help="List your saved visual styles.")
+    style = sub.add_parser("save-visual-style", help="Save the verified visual style of a current reference run.")
+    style.add_argument("run", metavar="RUN")
+    style.add_argument("name", metavar="NAME")
     sub.add_parser("logout", help="Revoke and remove the saved CLI session.")
     return parser
 
@@ -231,6 +238,21 @@ def _action(client, command, run=None, *, workspace=None, options=None):
         return 0
     if command in handoff_cli.COMMANDS:
         return handoff_cli.execute(client, command, options, _json)
+    if command == "visual-styles":
+        _json(_spinner(client.visual_styles, label="Loading saved visual styles"))
+        return 0
+    if command == "save-visual-style":
+        if not valid_run("video", options.run) or not _style_name(options.name):
+            raise ValueError("Choose a valid reference run and style name.")
+        review = _spinner(client.run_lifecycle, label="Reviewing current run")
+        row = next((r for r in review["runs"] if r["pipeline"] == "video" and r["run"] == options.run), None)
+        if not review["available"] or row is None or not matches(INSTANCE, row.get("creation_instance")):
+            raise ValueError("A current creator-owned reference run is required.")
+        if not _confirm(f"Save the verified visual style of {options.run} (revision {row['revision']}, source {review['source_head'][:12]}) as {options.name}?"):
+            return 1
+        _json(_spinner(client.save_visual_style, options.run, row["creation_instance"], review["source_head"],
+                       row["revision"], options.name, confirmed=True, label="Saving verified visual style"))
+        return 0
     if command in lifecycle_cli.COMMANDS:
         return lifecycle_cli.execute(client, command, options, _json)
     if command in pipeline_cli.COMMANDS:

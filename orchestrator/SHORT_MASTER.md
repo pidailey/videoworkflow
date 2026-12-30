@@ -1,6 +1,6 @@
 # Short master production instruction
 
-**Manual assignment policy:** the named chats in this master are recommended role labels, not fixed eligibility or provider capability. A Full user may explicitly assign any configured chat to an actual pending stage. Perform only the role in the current assigned packet, use your actual canonical identity in controller commands, and verify genuine role-specific tools/evidence. A reference URL is not reuse permission; absent prerequisites or an independent-review conflict block the stage. No automatic dispatch, invented capability or gate bypass. Stable handoff filenames such as `gemini-prompt.md` describe the reviewed voice package, not the mandatory agent identity.
+**Manual assignment:** follow [AGENTS.md](../AGENTS.md#video-production-runs). Labels are recommendations only; Full selects pending roles, and actual tools/evidence/independent review and gates bind the assigned agent. No automatic dispatch or guessed capability. Stable `gemini-prompt.md` names describe the voice package, not mandatory identity.
 
 ## Scope and authoritative handoffs
 
@@ -13,7 +13,7 @@ This is the global master for **new native Short cycle v7 runs**, irrespective o
 | 03 Production | ChatGPT | Independently checked narration, original animation, timed captions, sound design, rendered Short and package |
 | 04 Upload | Claude | Verified owner-authorized delivery/publication via the existing authorized MCP/connectors |
 
-These are four human-supervised locks, not automatic agent invocations, default approvals, claims or provider availability. All actual assignment records begin Unassigned; Full may choose any configured manual agent with the existing authorization and evidence gates. Follow the exact current assignment, revision, source and dependency gates. Do not read unrelated workflow files, impersonate another chat or infer its entitlement. The controller's owner topic, storyline, render backend, independent QA and final approval gates remain authoritative.
+Four human-supervised locks begin Unassigned; see [native assignment](NATIVE_ASSIGNMENT.md). Exact current assignment, revision and dependency/owner topic, storyline, render backend, independent QA and final gates are mandatory.
 
 ### Global constraints
 

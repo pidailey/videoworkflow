@@ -11,6 +11,7 @@ const {chromium}=createRequire(import.meta.url)('playwright'),browser=await chro
 const origin='https://fixture.invalid';
 const fixture=name=>readFileSync(new URL('./fixtures/avatars/'+name,import.meta.url));
 const png=fixture('alpha-rectangle.png');
+const heic=readFileSync(new URL('./fixtures/avatar-heic-fixture.heic',import.meta.url));
 function paddedPng(size){
  const payload=Buffer.alloc(size-png.length-12,120);payload.write('Comment\0');
  const chunk=Buffer.alloc(12+payload.length);chunk.writeUInt32BE(payload.length);chunk.write('tEXt',4);payload.copy(chunk,8);
@@ -43,6 +44,7 @@ try{
   });
   await page.goto(origin+'/login');await page.locator('#workspace').waitFor();await page.locator('#account-toggle').click();await page.locator('#open-settings').click();
   const file=page.locator('#profile-photo'),upload=page.getByRole('button',{name:'Upload photo',exact:true});await file.waitFor();
+  assert((await file.getAttribute('accept')).includes('.heic,.heif'));
   const cases=[
    ['alpha-rectangle.png','image/png',96,64,true],['square.png','image/png',64,64,false],
    ['progressive-rectangle.jpg','image/jpeg',96,64,false],['alpha-lossless.webp','image/webp',96,64,true],
@@ -50,16 +52,25 @@ try{
    ['edge-2048.png','image/png',2048,31,true],['edge-2049.png','image/png',2048,31,true],
    ['oversized-compressed.png','image/png',2048,1365,true],
    ['oversized-compressed.jpg','image/jpeg',2048,1365,false],['oversized-compressed.webp','image/webp',2048,1365,true],
-   ['alpha-rectangle.png','',96,64,true],['alpha-rectangle.png','application/octet-stream',96,64,true]
+   ['alpha-rectangle.png','',96,64,true],['alpha-rectangle.png','application/octet-stream',96,64,true],
+   ['fixture.heic','image/heic',96,64,false]
   ];
   let completed=0;
   for(const [name,mime,w,h,alpha] of cases){
-   await file.setInputFiles({name,mimeType:mime,buffer:fixture(name)});await upload.click();
+   await file.setInputFiles({name,mimeType:mime,buffer:name==='fixture.heic'?heic:fixture(name)});await upload.click();
    await page.getByText('Profile picture updated.',{exact:true}).waitFor({timeout:4000}).catch(async e=>{throw Error(name+' '+JSON.stringify(mime)+' rejected on '+width+'px: '+(await page.locator('#workspace-content').innerText()),{cause:e})});
    assert.equal(attempts,++completed,name+' '+mime);assert(avatar&&avatar.raw.length<=MAX_AVATAR);
    const img=await page.evaluate(async({mime,data})=>{const b=await createImageBitmap(new Blob([Uint8Array.from(data)],{type:mime}));const c=document.createElement('canvas');c.width=b.width;c.height=b.height;const ctx=c.getContext('2d');ctx.drawImage(b,0,0);const out=[b.width,b.height,ctx.getImageData(b.width-1,0,1,1).data[3]];b.close();return out},{mime:avatar.mime,data:[...avatar.raw]});
    assert.deepEqual(img.slice(0,2),[w,h],name+' dimensions');if(alpha)assert(img[2]<16,name+' alpha retained');
-   await page.getByRole('button',{name:'Remove photo',exact:true}).click();await page.getByText('Profile picture removed.',{exact:true}).waitFor();assert.equal(deletes,completed);
+   // The HEIC upload fixture formerly launched a separate identical Portal
+   // session. Preserve its JPEG conversion and authenticated avatar readback.
+   if(name==='fixture.heic'){
+    assert.equal(avatar.mime,'image/jpeg');assert(avatar.raw.length>0);
+    await page.waitForFunction(()=>{const img=document.getElementById('top-avatar');return img&&!img.hidden&&img.complete&&img.naturalWidth>0});
+    assert.equal(await page.locator('#top-avatar').evaluate(img=>img.naturalWidth),96);assert.equal(await page.locator('#top-avatar').evaluate(img=>img.naturalHeight),64);
+    assert.match(await page.locator('#top-avatar').getAttribute('src'),/^\/api\/profile\/avatar\?v=\d+$/);
+   }
+   await page.getByRole('button',{name:'Remove photo',exact:true}).click();await page.getByText('Profile picture removed.',{exact:true}).waitFor();assert.equal(deletes,completed);assert.equal(avatar,null);
   }
   const exact=paddedPng(MAX_AVATAR);await file.setInputFiles({name:'exact.png',mimeType:'image/png',buffer:exact});await upload.click();await page.getByText('Profile picture updated.',{exact:true}).waitFor();assert.equal(attempts,++completed);assert(avatar&&avatar.raw.length<=MAX_AVATAR);
   await page.getByRole('button',{name:'Remove photo',exact:true}).click();await page.getByText('Profile picture removed.',{exact:true}).waitFor();
@@ -69,7 +80,7 @@ try{
    await page.waitForTimeout(150);assert.equal(attempts,completed,bad.name+' transmitted');
   }
   assert.deepEqual(traffic,[]);assert.deepEqual(errors,[]);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
-  console.log('PASS '+width+'px authentic Portal form '+completed+' accepted uploads, three rejected locally, alpha/aspect ratio verified, no external traffic.');
+  console.log('PASS '+width+'px authentic Portal form '+completed+' accepted uploads, three rejected locally, HEIC-to-JPEG/readback/alpha/aspect ratio verified, no external traffic.');
   await context.close();
  }
 }finally{await browser.close()}

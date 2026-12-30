@@ -16,93 +16,41 @@ python3 -m pidailey review --run RUN --gate storyline
 python3 -m pidailey desk --run RUN
 ```
 
-Replace RUN with a live run, STEP and AGENT with its verified current assignment. New runs start unassigned; follow [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md). If the current run is new Short v7, read [Short master](../orchestrator/SHORT_MASTER.md); for v8 Video follow the [immutable route/master](../orchestrator/VIDEO_MASTER.md), for v9 Clip the [Clip master](../orchestrator/CLIP_MASTER.md). Use actual schema-specific designated locks rather than assuming old numerical IDs. Live receipt issuer is not wired; no synthetic or default selection. The desk also works without a run. Its address
-is private and temporary. Open it on the same computer. It binds only to
-loopback and saves script reviews outside the repository. It is separate from
-the hosted console. Keep private output, links, exports and analytics off GitHub.
+Use exact live RUN/STEP/AGENT from [native assignment](../orchestrator/NATIVE_ASSIGNMENT.md); new runs unassigned. Follow [Short v7](../orchestrator/SHORT_MASTER.md), [Video v8 immutable route](../orchestrator/VIDEO_MASTER.md), or [Clip v9](../orchestrator/CLIP_MASTER.md), not assumed step numbers. No default/synthetic selection; live receipt issuer not wired. The desk works without a run, binds only to private temporary loopback on the same computer, stores reviews outside Git and is not the hosted console. Keep private outputs, links, exports/analytics off GitHub.
 
-- In Composio, supply a connected batch bridge in the private profile below or
-  pass a batch function to `Session(Composio(batch, repo=trusted_checkout, repository=verified_repository_name), private_cache)` in
-  [live.py](../pidailey/live.py). Each call receives a list of (GitHub slug,
-  arguments) pairs for this repo and returns ordered, unwrapped response data.
-  Bind the approved account, owner and repo, supply the current session and run
-  the batch with `COMPOSIO_MULTI_EXECUTE_TOOL`. Reject failed or truncated
-  results. Keep full data in the execution sandbox. A bridge with the verified
-  canonical repository name can claim and complete through the same controller:
-  the single GitHub GraphQL `createCommitOnBranch` transaction requires the
-  reviewed `expectedHeadOid`, verifies the returned sole parent, and checks the
-  exact committed file tree. The bridge must support `GITHUB_RUN_GRAPH_QL_QUERY`
-  `GITHUB_GET_A_REPOSITORY`, and `GITHUB_COMPARE_TWO_COMMITS`; read-only connections cannot claim or finish.
-  If a write is rejected or its result is ambiguous, reconcile the actual main
-  before retrying. With no bridge, follow the existing MCP procedure.
-  For direct Python use, after constructing the approved batch callback and
-  verifying the exact repository identity, use the same entrypoint (private
-  paths and actual assignment, never a guessed agent):
+### Trusted transport
 
-  ```python
-  session = Session(Composio(batch, repo=trusted_checkout,
-                            repository=verified_repository_name), private_cache)
-  packet = session.prepare(run_id, step_id, actual_assigned_agent)
-  claim = session.transact(run_id, step_id, actual_assigned_agent,
-                           packet["revision"], packet["head"])
-  # Perform assigned work, required controller checkpoints and genuine approvals.
-  packet = session.prepare(run_id, step_id, actual_assigned_agent)
-  result = session.transact(run_id, step_id, actual_assigned_agent,
-                            packet["revision"], packet["head"], report=report_path)
-  ```
-  The example covers stages with a report; use the stage's actual artifact and
-  evidence arguments when required. Only claim when the packet gates permit it.
-  A status-only Studio connector cannot change canonical workflow state; stop
-  and report the missing write transport instead of declaring completion.
+- **Composio:** use private profile bridge or supply a batch function to `Session(Composio(batch, repo=trusted_checkout, repository=verified_repository_name), private_cache)` in [live.py](../pidailey/live.py). Batch receives ordered (GitHub slug, args), returns unwrapped results; exact approved account/owner/repo, current session and `COMPOSIO_MULTI_EXECUTE_TOOL`. Keep full data sandboxed; reject failure/truncation. Required tools: `GITHUB_RUN_GRAPH_QL_QUERY`, `GITHUB_GET_A_REPOSITORY`, `GITHUB_COMPARE_TWO_COMMITS`. Without bridge use [MCP procedure](mcp.md#step-packets). Read-only/Studio status connectors cannot claim or finish.
+- **Git:** origin/main fetched to private ref, independently recheck live tip. State/artifacts from that snapshot; only unchanged static files from verified blob cache. Refresh controller if checkout lags; missing run/read failure blocks.
+- Both use exact-head atomic controller commits and verify the committed tree; Composio uses one GraphQL `createCommitOnBranch` with reviewed `expectedHeadOid` and verifies sole parent. Stage report/registry/state in isolation; never retry an ambiguous/rejected write before reconciling actual main.
 
-- For an authorized Git checkout, the command uses origin/main. It fetches into
-  a private Git ref and checks the actual remote tip again. State and artifact
-  registry always come from that snapshot. Unchanged static content may come
-  from the verified blob cache. The checkout can lag behind main. Refresh the
-  installation if the controller differs. A missing run or failed read blocks work.
-- `prepare` returns the assigned packet, role, common instructions, skill sections,
-  evidence pointers, revision, head and blockers. Pass `--known-policy FULL_SHA`
-  only for instructions still in context. Use `--budget 6000` or set a channel
-  budget. Estimates use UTF-8 bytes divided by four. An overrun is a warning.
-  Keep mandatory context. Follow omitted skill headings if needed. A missing
-  handoff falls back to the entire report. The skill selector is heuristic.
-- Summaries never grant a claim. Follow the existing owner gates, render choice,
-  status card and upload confirmation. With either trusted transport, `claim` takes
-  `--run RUN --step STEP --agent AGENT --head HEAD --revision N` from the fresh
-  packet. Re-prepare after claiming. `complete` takes the same fresh flags and
-  `--report PATH`. Optional `--artifacts FILE` is an array of objects containing
-  `id,type,path,location` and optional `source,license`. Use authorized local
-  copies and the existing Drive rules. Commit any required art, motion or preview
-  dependencies first. The controller stages and verifies report, registry and
-  state in isolation before a single exact-head atomic commit. It never retries
-  an ambiguous write. Reconcile on main before retrying. Controller evidence-bound state; claims require an actual trusted assignment and reviewed revision. `pidailey render` requires explicit `--agent AGENT`.
-- Immediately before an authorized upload, the assigned human-supervised uploader
-  can use `reserve-upload --run RUN --head HEAD --revision N --agent AGENT`
-  in the shared private channel journal. This requires the actual schema-specific claimed upload (v7 04, v8 topic 06/reference 04, v9 02) and live final evidence. A previous reservation for those bytes blocks another attempt.
-  It never sends media. Always reconcile against the actual channel, especially
-  across separate instances that do not share a journal.
-- `checkpoint` takes the claim flags plus `--input FILE` with
-  `{"outputs":["private/draft.md"],"next":"review sources"}`. Use
-  `resume --run RUN --step STEP --agent AGENT` to find an intact checkpoint for
-  the current claim, head and revision. Interrupted external effects always
-  need reconciliation. Never replay upload, owner approval or publishing.
-- `review` compares the current evidence with the previous private review of
-  that gate, including source hashes. It grants no approval. Inspect `impact`
-  before an owner-authorized controller recovery. The tool never resets a run or grants assignment.
-- `python3 -m pidailey lint` checks generated cards and flags likely rule
-  contradictions and duplication. Review matches in context.
+Direct Python, after verifying repository and building the approved batch:
+
+```python
+session = Session(Composio(batch, repo=trusted_checkout,
+                          repository=verified_repository_name), private_cache)
+packet = session.prepare(run_id, step_id, actual_assigned_agent)
+claim = session.transact(run_id, step_id, actual_assigned_agent,
+                         packet["revision"], packet["head"])
+# Assigned work, controller checkpoints and genuine approvals.
+packet = session.prepare(run_id, step_id, actual_assigned_agent)
+result = session.transact(run_id, step_id, actual_assigned_agent,
+                          packet["revision"], packet["head"], report=report_path)
+```
+
+### Gates and commands
+
+- `prepare`: assignment, role, common/skill instructions, evidence, revision/head and blockers. `--known-policy FULL_SHA` only for instructions still in context; `--budget 6000` or channel budget. Estimate UTF-8 bytes/4, heuristic skill selection, overrun warning; keep mandatory/needed omitted sections, missing handoff report falls back to full report.
+- Only claim if packet/gates permit, never from summaries. Review existing owner gates/render choice/status card/upload confirmation. `claim` uses `--run RUN --step STEP --agent AGENT --head HEAD --revision N` from fresh packet; re-prepare after claim. `complete` uses fresh flags + `--report PATH`, actual stage artifact/evidence args; optional `--artifacts FILE` array has `id,type,path,location`, optional `source,license`. First commit required art/motion/previews. Verify [private package handoff](server-drive.md#verified-manual-agent-package-handoff) before downstream claim (`--handoff-input PRIVATE_ZIP` for each ZIP); approved draft needs exact original bytes, not a hash.
+- Human-supervised uploader: `reserve-upload --run RUN --head HEAD --revision N --agent AGENT` immediately before upload; requires claimed v7 04 / v8 topic 06 or reference 04 / v9 02 and live final evidence. Private channel journal reservation blocks same-byte duplicate; never sends media. Reconcile actual channel, especially different instances/journals.
+- `checkpoint` uses claim flags + `--input FILE` with `{"outputs":["private/draft.md"],"next":"review sources"}`; `resume --run RUN --step STEP --agent AGENT` finds intact checkpoint for current claim/head/revision. Reconcile all interrupted external effects; never replay upload/approval/publication.
+- `review` compares evidence/source hashes with prior private review, grants no approval; inspect `impact` before owner-authorized recovery. Tools neither reset runs nor grant assignments. `python3 -m pidailey lint` flags likely card contradictions/duplication; review matches in context.
 
 ## Private profiles and integration
 
-Use `python3 -m pidailey --channel NAME COMMAND`. Private records default to
-`~/.pidailey/NAME/`. Each channel has its own profile, cache, experiments,
-styles, checkpoint and review data. Use a separate trusted OS user for different
-owners. This is organizational separation within one account. Back up and
-purge the private directory according to your retention policy. A local review
-can contain script text and Drive URLs. Never commit it.
+Use `python3 -m pidailey --channel NAME COMMAND`; private `~/.pidailey/NAME/` holds profile/cache/experiments/styles/checkpoints/reviews. Channel separation is organizational, not cross-owner security: use separate trusted OS users. Back up/purge per retention; never commit review text/Drive URLs.
 
-Create a private `profile.json` in that directory for connected operations.
-This example deliberately enables no dispatch.
+Private `profile.json` for connected operations (dispatch disabled):
 
 ```json
 {
@@ -117,13 +65,9 @@ This example deliberately enables no dispatch.
 }
 ```
 
-Use exact run IDs. Separate profiles must not claim the same run in a checkout.
-Use the [Style library](../codevideo/presets/README.md#style-library) for independent controls, private versions and measured results. Prior channel records remain available through the private Styles tab. Use the publication command with the run name after confirmed upload. Keep the video ID and metrics private.
-Use only trusted local executables. Each adapter value is a JSON argv array
-beginning with an absolute executable. The tools never interpret a command from
-a run or report. Read a JSON request containing `channel` from stdin and return
-`{"channel":"science","result":...}` on stdout. Keep authorization on the
-provider side and check the actual account. The adapter timeout is 90 seconds.
+Exact run IDs only; profiles must not claim same run in checkout. Local [Style library](../codevideo/presets/README.md#style-library) preserves private versions/results; prior channel records in desk Styles. For reusable analysis across hosted runs see [Visual Quality storage](server-drive.md#reusable-analyzed-visual-styles). Record publication with run name only after confirmed upload; keep video ID/metrics private.
+
+Adapters: trusted local JSON argv arrays with absolute executable, never commands from run/report. JSON stdin includes `channel`; stdout `{"channel":"science","result":...}`; verify actual account/provider authorization. Timeout 90s.
 
 | Adapter | Contract |
 | --- | --- |
@@ -135,22 +79,11 @@ provider side and check the actual account. The adapter timeout is 90 seconds.
 | scene | Receive the shot specification, frame count, dimensions, FPS and cache key. Return the local rendered segment path under `path`. Use the authorized backend only. Increment `renderer_version` whenever code or settings change. |
 | analytics | Receive video, hours, start and end. Return authorized measurements for just that window. Alternatively supply `analytics_export` with an absolute path to a private JSON object with channel and metrics. |
 
-Use `preflight --run RUN --step STEP`, `health --run RUN` and
-`dispatch --run RUN` to inspect readiness. For connected execution opt in by
-listing full step IDs in `dispatch_steps`, then use `dispatch --run RUN --execute`.
-Only ready assignments are dispatched. Each worker must deduplicate keys and
-refuse stale work. Agents can start independent ready steps concurrently.
-The designated upload stage stays manual. Queue receipt means accepted, never finished.
-`tick` processes due measurements and enabled ready work for configured runs.
-A private scheduler can invoke it after verified changes or periodically.
-No worker, hosted scheduler, provider account or credits are enabled by installation.
+Readiness: `preflight --run RUN --step STEP`, `health --run RUN`, `dispatch --run RUN`. Opt in full step IDs in `dispatch_steps` then `dispatch --run RUN --execute`; ready assignments only, deduplicate/reject stale keys. Independent ready steps may run concurrently; upload stays manual. Queue receipt ≠ completion. `tick` handles due measurements/enabled ready work for configured runs, optionally private scheduler after verified changes/periodically. Installation enables no worker/scheduler/account/credits.
 
 ## Editorial and production
 
-`editorial --input FILE` uses aligned words, zero-based scene word anchors and
-one-based line citations. Supply independent source text and inspect every
-flag. Matching a quote cannot establish truth. Declare intentional visual
-changes in an object's `intentional` list. Example input follows.
+`editorial --input FILE`: aligned words, zero-based scene anchors, one-based line citations; independently sourced text, inspect every flag. Quote match ≠ truth. Declare intentional visual changes in object `intentional` list.
 
 ```json
 {
@@ -165,19 +98,16 @@ changes in an object's `intentional` list. Example input follows.
 }
 ```
 
-- `media --input FILE` accepts local `video`, optional approved `reference`,
-  `thumbnail` and normalized `text_box` (x, y, width, height), `audio`,
-  `voice`, `bed`, `script` and an independent ASR transcript in `recognized`.
-  Use only authorized media. Low-resolution frame differences, transcript
-  mismatches, level comparisons and contrast are review cues. They cannot
-  certify pronunciation, readability, natural motion or editorial quality.
-- `render --run RUN --head HEAD --revision N --agent AGENT --input FILE` requires the exact current owner-approved Internal Hardware claim (Short v7 03-production, Video v8 topic 05-render or reference 03-production) and matching local profile. Verify actual free available local dependencies and authorized private inputs. No remote provider or paid fallback. For Short supply private `draft_dir`, `narration_path`, `alignment_path`, `scenes`, authorized complete audio mix `audio` and unused MP4 `output`; independently review actual narration via `short_voice_current`. For Video supply private `draft_dir`, `takes_dir`, `takes_manifest`, `audio_path` (master narration), `alignment_path`, `scenes`, authorized mix `audio` and unused MP4 `output`; verify exact chapter/voice evidence against the approved source. Scenes require actual original private local MP4 source, ID and seconds, plus any needed private dependencies in `assets`. Never omit source to dispatch a provider. Current assembly uses 30 fps, with private segment progress and actual technical verification; preserve partial outputs and re-review before rerendering. Clip v9 uses local AutoClip, not this animated render. Complete actual independent playback QA and artifact registration before final approval; successful assembly is not publication.
-- The desk displays the selected exact current [native format catalog](../workflow.json) for review only. The format, route, stage dependencies and owner gates are fixed; recommended agents are not assignment locks. viewing or selecting a graph never edits it or creates a run. Actual assignments and owner approvals remain separate canonical actions.
+- `media --input FILE`: authorized local `video`, optional approved `reference`, `thumbnail`, normalized `text_box` (x,y,width,height), `audio`, `voice`, `bed`, `script`, independent ASR `recognized`. Low-resolution frame differences/transcript mismatch/level/contrast are review cues, not proof of pronunciation/readability/natural motion/quality.
+- `render --run RUN --head HEAD --revision N --agent AGENT --input FILE`: requires explicit `--agent AGENT`, exact current owner-approved Internal Hardware claim (v7 03-production, v8 topic 05-render/reference 03-production), matching profile, free verified local dependencies, authorized private inputs. No remote/paid fallback.
+  - Short: private `draft_dir`, `narration_path`, `alignment_path`, `scenes`, authorized complete mix `audio`, unused MP4 `output`; independently review narration via `short_voice_current`.
+  - Video: private `draft_dir`, `takes_dir`, `takes_manifest`, `audio_path` (master narration), `alignment_path`, `scenes`, authorized mix `audio`, unused MP4 `output`; verify exact chapter/voice evidence against approved text.
+  - Scenes: real original private local MP4 source, ID, seconds, needed private `assets`. Never omit source to dispatch provider. 30 fps, private segment progress, technical verification; preserve partials/re-review before rerender. v9 Clip uses local AutoClip, not animated render. Independent playback QA + artifact registration before final approval; assembly ≠ publication.
+- Desk [native catalog](../workflow.json) is review-only; fixed format/route/dependencies/owner gates, recommended agents not locks. Viewing/selecting never creates/edits runs. Assignments and approvals are separate canonical actions.
 
 ## Measurements
 
-Use `record --kind KIND --input FILE` for one private JSON object. Use
-`report` for grouped results or `report --entries KIND` for private records.
+`record --kind KIND --input FILE`: one private JSON object; `report` grouped results, `report --entries KIND` private records.
 
 | Kind | Fields |
 | --- | --- |
@@ -187,12 +117,7 @@ Use `record --kind KIND --input FILE` for one private JSON object. Use
 | experiment | experiment, hypothesis |
 | metric | video, kind, observed true, source, at, sample, score and outcome as percentages. Add experiment and variant for comparisons. A retention curve uses position from 0 to 1 and pct from 0 to 100. |
 
-`learn` prepares 24-hour, 7-day and 28-day reviews for recorded publications.
-Supply the exact `hours` and source for each measured row. The estimator uses
-the latest observation per video and kind, at least 100 samples per observation
-and five comparable videos. These are conservative starting parameters.
-Only compare like-for-like outcome definitions. Treat all results as
-observational. No synthetic measurements are created on production runs.
+`learn`: 24h/7d/28d reviews of recorded publications; each measurement has exact `hours` and source. Latest observation/video/kind; starting thresholds ≥100 samples and five comparable videos. Compare like definitions, observational only; no synthetic metrics on production runs.
 
 ## Implementation index
 

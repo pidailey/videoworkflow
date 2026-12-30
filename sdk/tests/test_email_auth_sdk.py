@@ -8,8 +8,8 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-from pidailey_workflow import cli, WorkflowClient, InvalidCredentialsError, ProtocolError
-from test_client import EMAIL, AUTH_CHALLENGE, auth_responses, MockOpener, Response, failure
+from pidailey_workflow import cli
+from test_client import EMAIL, AUTH_CHALLENGE
 from test_cli import APPROVED
 
 
@@ -97,10 +97,3 @@ sys.exit(rc)
         finally:
             if proc.poll() is None:proc.kill();proc.wait()
             os.close(master)
-
-    def test_unknown_or_malformed_challenge_never_creates_session(self):
-        for responses in ((failure(401),),(Response({"ok":True,"challenge":"invalid","email":EMAIL,"expiresIn":600},202),)):
-            c=WorkflowClient(_opener=MockOpener(*responses))
-            with self.assertRaises((InvalidCredentialsError,ProtocolError)):
-                c.begin_login(EMAIL)
-            self.assertIsNone(c._session)

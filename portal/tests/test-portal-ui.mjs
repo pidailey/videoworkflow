@@ -421,7 +421,8 @@ assert.equal(workflowOptions.length,16);assert.equal(new Set(workflowOptions.map
 assert(workflowOptions.every(x=>x.getAttribute('aria-pressed')==='false'));
 workflowOptions.find(x=>x.dataset.workflow==='video').onclick();
 assert(n['workflow-select-panel'].hidden);assert(!n['video-pipeline-folder'].hidden);assert(n['universal-folders'].hidden);assert.equal(n['workspace-heading'].hidden,false,'show heading after choosing Video');
-assert.deepEqual(n['video-pipeline-extra'].children.map(x=>x.dataset.pipelineTab),['handoffs','recovery','quality','review','analytics']);
+assert.deepEqual(n['video-pipeline-extra'].children.map(x=>x.dataset.pipelineTab),['handoffs','recovery','quality','analytics']);
+assert.equal(n['video-pipeline-extra'].children.find(x=>x.dataset.pipelineTab==='quality').getAttribute('aria-label'),'Visual Quality');
 assert.equal(workflowOptions.filter(x=>x.getAttribute('aria-pressed')==='true').length,1);
 await h.open('refresh');assert(!n['video-pipeline-folder'].hidden&&!n['nav-runs'].hidden);assert.equal(workflowOptions.find(x=>x.dataset.workflow==='video').getAttribute('aria-pressed'),'true','explicit refresh retains selection');
 assert.match(n['workspace-content'].textContent,/sample-run/);

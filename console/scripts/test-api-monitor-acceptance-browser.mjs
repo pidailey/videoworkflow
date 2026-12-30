@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {client,lockClient} from '../worker/studio-client.js';
 import {page as studioPage} from '../worker/studio-page.js';
 import {agentIcon} from '../worker/agent-icons.js';
-const binary=process.env.CONSOLE_API_CHROMIUM;
+const binary=process.env.CONSOLE_API_CHROMIUM||process.env.DISCORD_SETTINGS_CHROMIUM;
 if(!binary){console.log('Set CONSOLE_API_CHROMIUM for actual Console API Monitor browser acceptance.');process.exit(0)}
 assert(!/\b(?:ensureGatewayStatus|gatewayAction|gatewayCard)\b/.test(client),'Disabled gateway client handlers must be retired');
 const expectedLabels=["Cloudflare", "Oracle Cloud", "Neon", "GitHub", "PyPI", "Composio", "Google Cloud APIs", "YouTube", "vidIQ", "GoatCounter", "UptimeRobot", "Discord"];
@@ -14,7 +14,7 @@ const expectedUrls=["https://dash.cloudflare.com/", "https://cloud.oracle.com/",
 const {chromium}=createRequire(import.meta.url)('playwright');
 const browser=await chromium.launch({executablePath:binary,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
 const origin='https://fixture.invalid',profile='googledrive_synthetic_owner',email='private-fixture@example.test',driveEmail='private-drive@example.test',guildId='123456789012345678',channelId='123456789012345679';
-const category=['run_connected','stage_completed','handoff','approval_waiting','workflow_complete','authentication_success'];
+const category=['run_connected','stage_completed','handoff','approval_waiting','workflow_complete'];
 const observed=()=>new Date().toISOString();
 function dataset(){const t=observed(),day=t.slice(0,10);return {status:'ok',checkedAt:t,window:{todayUTC:day,start:t,end:t},workers:{count:2,today:{requests:4,errors:0,subrequests:5},last24h:{requests:4,errors:0,subrequests:5,cpuP50Ms:1,cpuP99Ms:2},studio:{requests:3,errors:0}},d1:{count:1,storageBytes:128,days:[{date:day,database:'fixture',readQueries:1,writeQueries:2,rowsRead:3,rowsWritten:4,p90Ms:1}]},build:{has_reached_build_minutes_limit:false},composioUsage:{source:'dashboard_observation',observedAt:t,accounts:[{id:'account-1',observedAt:t,toolCallsTotal:42,toolCallsPeriod:'current_billing_period',walletBalanceUsdCents:0,platform:{plan:'Hobby',monthlyToolCallLimit:100}}]},composioAccountIdentities:[{id:'account-1',email}],driveProviderObservations:{source:'drive_storage_quota_verified',period:'point_in_time',observedAt:t,accounts:[{id:'drive-1',email:driveEmail,observedAt:t,status:'observed',stale:false,limitBytes:1000,usageBytes:10,usageInDriveBytes:8,usageInDriveTrashBytes:2}]},providerCapabilities:{schema:1,items:[{id:'neon',status:'unavailable',reason:'Project-scoped quota source not configured.',observedAt:null,connectionStatus:'unknown',connectionObservedAt:null,connectionStale:false}]},providerObservations:{schema:1,observedAt:t,github:{source:'github_oauth_rate_limit',period:'current_rate_limit_window',observedAt:t,buckets:{core:{limit:100,used:3,remaining:97,resetAt:new Date(Date.now()+3600000).toISOString(),status:'observed',stale:false}}},vidiq:{source:'vidiq_credit_balance',period:'current_credit_balance',observedAt:t,type:'limited',totalCredits:12,renewableCredits:7,maxRenewableCredits:10,addOnCredits:5,maxAddOnCredits:10,status:'observed',stale:false}}};}
 try{
@@ -63,6 +63,21 @@ try{
   assert(p.body.includes('Cloudflare usage')&&p.body.includes('GitHub · API rate windows')&&p.body.includes('vidIQ · credit balance')&&p.body.includes('Google Drive · storage quota'));
   await tile('discord').click();await page.locator('[data-discord-action="check"]').click();await page.locator('#discord-notice-enabled').waitFor();
   assert.equal(await page.locator('[data-discord-category]').count(),6);assert.equal(await page.locator('[data-discord-action="apply"]').isEnabled(),true);assert((await page.locator('#body').innerText()).includes(guildId));assert((await page.locator('#body').innerText()).includes(channelId));
+  // Former standalone Discord layout fixture now runs against the actual
+  // authenticated API Monitor card, including the legacy five-category setup.
+  const discordGeometry=await page.locator('[data-api-provider="discord"]').evaluate(card=>{
+   const box=card.getBoundingClientRect(),labels=[...card.querySelectorAll('label')],issues=[];
+   for(const label of labels){
+    const caption=label.querySelector('span'),checkbox=label.querySelector('input');if(!caption||!checkbox)continue;
+    const row=label.getBoundingClientRect(),text=caption.getBoundingClientRect(),input=checkbox.getBoundingClientRect();
+    if(row.left<box.left||row.right>box.right+1||label.scrollWidth>label.clientWidth+2)issues.push('row overflow '+label.textContent);
+    if(Math.min(text.right,input.right)-Math.max(text.left,input.left)>1&&Math.min(text.bottom,input.bottom)-Math.max(text.top,input.top)>1)issues.push('overlap '+label.textContent);
+    if(input.left<row.left||input.right>row.right+1)issues.push('checkbox outside '+label.textContent);
+   }
+   return {width:innerWidth,document:document.documentElement.scrollWidth,cardOverflow:card.scrollWidth>card.clientWidth+2,issues,selected:[...card.querySelectorAll('[data-discord-category]:checked')].map(e=>e.dataset.discordCategory),labels:[...card.querySelectorAll('[data-discord-category]')].map(e=>e.parentElement.textContent)};
+  });
+  assert.equal(discordGeometry.document,discordGeometry.width,JSON.stringify(discordGeometry));assert.equal(discordGeometry.cardOverflow,false,JSON.stringify(discordGeometry));assert.deepEqual(discordGeometry.issues,[],JSON.stringify(discordGeometry));
+  assert.deepEqual(discordGeometry.selected,category);assert.equal(discordGeometry.labels.at(-1),'Authentication successful');assert.equal(discordGeometry.labels.length,6);
   // Actual tab routing wipes ephemeral Discord data; reopening never requests a disabled provider.
   assert.equal(await page.evaluate(()=>navigateConsoleTab('select')),true);assert.equal(await page.locator('#provider-directory-title').count(),0);assert.equal(await page.evaluate(()=>navigateConsoleTab('api')),true);await page.locator('#provider-directory-title').waitFor();assert.equal(await page.locator('#discord-notice-enabled').count(),0);
   await tile('composio').click();await waitInfra();
@@ -73,7 +88,7 @@ try{
   await tile('discord').click();await page.locator('[data-discord-action="check"]').click();await page.locator('#discord-notice-enabled').waitFor();assert.equal(await page.locator('[data-discord-action="apply"]').isDisabled(),true);assert.equal(await page.locator('[data-discord-action="test"]').isDisabled(),true);assert.equal(await page.locator('[data-discord-action="delete"]').isDisabled(),true);assert(!(await page.locator('#body').innerText()).includes(guildId));assert(!(await page.locator('#body').innerText()).includes(channelId));
   const beforeNone=traffic.filter(x=>x.path==='/api/cloudflare-stats').length;role='none';await page.evaluate(()=>refresh());assert.equal(await page.evaluate(()=>navigateConsoleTab('api')),false);assert.equal(await page.locator('#provider-directory-title').count(),0);assert.equal(traffic.filter(x=>x.path==='/api/cloudflare-stats').length,beforeNone);
   assert(traffic.some(x=>x.path==='/api/cloudflare-stats'));assert(traffic.some(x=>x.path==='/api/discord/notifications'));assert(!traffic.some(x=>/gateway/i.test(x.path)||x.method!=='GET'||x.path.startsWith('https://')));assert.deepEqual(errors,[]);assert.equal((await page.locator('#body').innerText()).includes('AI Gateway'),false);
-  console.log('PASS Chromium '+width+'px actual API Monitor open/reopen/refresh, fixed final directory, Full→Read-only→None, late snapshot rejection, retained Discord controls, zero gateway/provider/mutation requests.');
+  console.log('PASS Chromium '+width+'px actual API Monitor open/reopen/refresh, fixed final directory, Full→Read-only→None, late snapshot rejection, legacy Discord selection + checkbox layout, role-scoped controls, zero gateway/provider/mutation requests.');
   await context.close();
  }
 }finally{await browser.close()}

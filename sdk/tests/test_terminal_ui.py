@@ -139,6 +139,17 @@ class TerminalUITests(unittest.TestCase):
         self.assertEqual(ui.spinner(mock, stream=stream), "ok")
         mock.assert_called_once_with()
         self.assertEqual(stream.getvalue(), "")
+        # CLI wrapper's default label and no-TTY error propagation; the real
+        # animation is already exercised below, rather than sleeping twice.
+        with patch.object(ui, "spinner", return_value="ok") as spinner:
+            self.assertEqual(cli._spinner(mock), "ok")
+            spinner.assert_called_once_with(mock, label="Connecting to Workflow")
+        stream = io.StringIO()
+        mock = Mock(side_effect=ValueError("synthetic"))
+        with contextlib.redirect_stdout(stream), self.assertRaises(ValueError):
+            cli._spinner(mock)
+        mock.assert_called_once_with()
+        self.assertEqual(stream.getvalue(), "")
 
     def test_orbit_frames_single_gold_dot_and_ascii(self):
         rich = ui.Terminal(TTY())

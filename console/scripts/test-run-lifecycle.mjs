@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {nativeGenesis,runLifecycle,runHandoff,resumePendingServer} from '../worker/run-lifecycle.js';
+import {nativeGenesis,runLifecycle,runHandoff,resumePendingServer,visualQualityRequest} from '../worker/run-lifecycle.js';
 import {canonical,parseNative} from '../worker/canonical-manual-assignment.js';
 import {universalPipelines,pipelineTransition} from '../worker/universal-pipelines.js';
 import catalog from '../worker/pipeline-catalog.js';
@@ -328,6 +328,63 @@ for(const size of [55,56,63,64,65,1048576]){
  assert.equal((await hCall(b)).status,202,'MD5/SHA256 boundary '+size);assert.equal((await hCall(b)).status,200);
 }
 console.log('Private handoff: immutable reservation, exact full creator and assigned stages, revision/link isolation, readback, replay denial, no Git writes: PASS');
+// Creator-controlled save from a completed, approved exact reference analysis.
+// All provider data is synthetic and private; real checked-in records validate
+// the canonical controls and subsequent Python genesis digest interoperability.
+accounts.exec(readFileSync(new URL('../migrations/0032_saved_visual_styles.sql',import.meta.url),'utf8'));
+const vc=await call(action('create','video','style-source',0,{format:'short',topic:'',brief:'Public test',reference:'https://youtu.be/ABCDEFGHIJK'}));
+assert.equal(vc.status,200,await vc.clone().text());const sourceRun=await vc.json(),sourcePath='runs/style-source/state.json',sourceState=JSON.parse(files[sourcePath]);
+const catPath='codevideo/presets/index.json',catText=readSource(catPath),cat=JSON.parse(catText),recordPaths=Object.fromEntries(['style','motion'].map(k=>[k,cat.presets[cat.defaults[k]].path])),recordTexts=Object.fromEntries(Object.entries(recordPaths).map(([k,p])=>[k,readSource(p)]));
+const records=Object.fromEntries(Object.entries(recordPaths).map(([k,p])=>[k,{id:cat.defaults[k],path:p,sha256:hash(recordTexts[k],'sha256')}]));
+const st=JSON.parse(recordTexts.style).controls,mo=JSON.parse(recordTexts.motion).controls,report=hash('test approved reference report','sha256');
+const manifestCore={version:1,revision:h,catalog_sha256:hash(catText,'sha256'),records,reference_report_sha256:report};
+const manifest={...manifestCore,digest:hash(canonical(manifestCore),'sha256')};
+const styleControls={mode:'reference',presets:cat.defaults,captionPreset:cat.defaults.style,palette:st.palette,caption:st.captionEstimate,beatSeconds:mo.beatSeconds,zoom:mo.zoom,pan:mo.pan,transitions:mo.transitions,composition:st.composition||{}};
+const refStep='01-reference',assignmentQuote='Full Access confirmed manual handoff of '+refStep+' to ChatGPT at revision 1',receiptHash='b'.repeat(64);
+sourceState.topic='Analyzed synthetic topic';sourceState.intake.topic_confirmed=true;sourceState.revision=2;sourceState.approvals.topic='approved';sourceState.approvals.storyline='approved';
+sourceState.manual_assignments[refStep]={agent:'ChatGPT',source_head:h,source_revision:1,selection_revision:2,input_digest:'c'.repeat(64),receipt_sha256:receiptHash,owner_quote_sha256:hash(assignmentQuote,'sha256'),iat:1,exp:301,at:assignedAt,mode:'manual_external'};
+sourceState.assignment_log=[{step:refStep,to:'ChatGPT',policy:'manual-external-v5',source_revision:1,receipt_sha256:receiptHash,at:assignedAt,quote:assignmentQuote}];
+sourceState.steps[refStep]={state:'done',agent:'ChatGPT',report_sha256:report};
+sourceState.short_review.reference={report_sha256:report,analysis_sha256:'d'.repeat(64)};
+sourceState.creative={...styleControls,style_manifest:manifest};
+function reviseSource(){const clean=Object.fromEntries(Object.entries(sourceState).filter(([k])=>k!=='revision_log'));sourceState.revision_log=[{revision:sourceState.revision,state_sha256:hash(canonical(parseNative(JSON.stringify(clean))),'sha256'),artifacts_sha256:hash(canonical(parseNative(files['runs/style-source/artifacts.json'])),'sha256')}];files[sourcePath]=canonical(parseNative(JSON.stringify(sourceState)))}
+snapshots.set(h,{...files});h=hash(h+'analyzed');reviseSource();
+let styleOps=[],styleObjects=new Map(),loseStyleAck=false;env.WORKFLOW_DRIVE_PROVIDER.serverStorageIdentity=async()=>({ready:true,identity:hIdentity,availableBytes:999999});
+env.WORKFLOW_DRIVE_PROVIDER.serverStorageStyle=async(scope,verb,args)=>{
+ assert.equal(scope.accountId,hOwner.creator_id);assert.match(scope.styleId,/^[a-f0-9]{32}$/);assert.equal(args.expectedIdentity,hIdentity);
+ styleOps.push(verb);const q={identity:hIdentity,fileId:args.fileId||'style-object',sha256:args.sha256,size:args.size,state:verb==='reserve'?'reserved':'ready'};
+ if(verb==='put'){assert.equal(accounts.prepare("SELECT status FROM saved_visual_styles WHERE file_id=?").get(args.fileId).status,'writing');styleObjects.set(args.fileId,args.bytes.slice());if(loseStyleAck)throw Error('lost provider response')}
+ if(verb==='get')q.bytes=styleObjects.get(args.fileId);
+ return q;
+};
+const saveBody={action:'save-style',run:'style-source',creation_instance:sourceRun.creation_instance,expected_head:h,expected_revision:2,name:'Synthetic saved style',confirmed:true};
+const styleCall=(body,auth=actor())=>visualQualityRequest(env,body?'POST':'GET',body,auth,fetcher);
+assert.equal((await styleCall(saveBody,actor('googledrive_b'))).status,403);
+assert.equal((await styleCall(null,actor('googledrive_a','read_only'))).status,403);
+assert.equal((await styleCall({...saveBody,expected_revision:1})).status,409);
+assert.equal((await styleCall({...saveBody,name:'bad\u0080name'})).status,400);
+assert.deepEqual(await (await styleCall(null)).json(),{available:true,styles:[]});
+const pendingStyle=await styleCall(saveBody);assert.equal(pendingStyle.status,202,await pendingStyle.clone().text());assert.deepEqual(styleOps,['reserve']);
+loseStyleAck=true;const ambiguous=await styleCall(saveBody);assert.equal(ambiguous.status,503);loseStyleAck=false;
+const savedStyle=await styleCall(saveBody);assert.equal(savedStyle.status,200,await savedStyle.clone().text());let summary=await savedStyle.json();assert.deepEqual(styleOps,['reserve','put','get']);
+assert.deepEqual(await (await styleCall(saveBody)).json(),summary);assert.deepEqual(styleOps,['reserve','put','get']);
+assert.deepEqual((await (await styleCall(null)).json()).styles,[summary]);assert.deepEqual((await (await styleCall(null,actor('googledrive_b'))).json()).styles,[]);
+const savedState=JSON.parse(styleObjects.get('style-object')&&Buffer.from(styleObjects.get('style-object')).toString());
+assert.equal(savedState.source.run,'style-source');assert.equal(savedState.controls.mode,'default');
+assert.equal(accounts.prepare("SELECT style_sha256 FROM saved_visual_styles WHERE style_id=?").get(summary.style_id).style_sha256,summary.style_sha256);
+assert.equal((await call(action('create','video','styled-denied',0,{format:'short',topic:'Topic',brief:'Public',visual_quality:{mode:'saved_style',style_id:summary.style_id}}),actor('googledrive_b'))).status,409);
+assert.equal((await call(action('create','video','styled-clip-denied',0,{format:'clip',topic:'Topic',brief:'Public',visual_quality:{mode:'saved_style',style_id:summary.style_id}}))).status,400);
+const styled=await call(action('create','video','styled',0,{format:'short',topic:'Topic',brief:'Public',visual_quality:{mode:'saved_style',style_id:summary.style_id}}));assert.equal(styled.status,200,await styled.clone().text());
+const styledState=JSON.parse(files['runs/styled/state.json']);assert.equal(styledState.creative.mode,'saved');assert.equal(styledState.visual_quality.style_id,summary.style_id);
+assert.equal(styledState.visual_quality.style_sha256,summary.style_sha256);assert(!files['runs/styled/state.json'].includes('Synthetic saved style'));assert(!files['runs/styled/state.json'].includes('style-source'));
+const styledTmp=mkdtempSync(join(tmpdir(),'style-genesis-'));
+try{cpSync(new URL('workflow.json',root),join(styledTmp,'workflow.json'));cpSync(new URL('codevideo/',root),join(styledTmp,'codevideo'),{recursive:true});mkdirSync(join(styledTmp,'runs/styled'),{recursive:true});for(const p of ['state.json','artifacts.json','STATUS.md'])writeFileSync(join(styledTmp,'runs/styled',p),files['runs/styled/'+p]);execFileSync('python',['-c','import sys; from scripts.workflow import Run; r=Run(sys.argv[1], "styled").load(); assert r.status()==(r.dir/"STATUS.md").read_text()',styledTmp],{cwd:new URL('../../',import.meta.url)})}finally{rmSync(styledTmp,{recursive:true,force:true})}
+assert.equal((await call(action('create','video','effort',0,{format:'clip',topic:'Topic',brief:'Public',visual_quality:{mode:'effort',level:'high'}}))).status,200);
+assert.equal(JSON.parse(files['runs/effort/state.json']).visual_quality.level,'high');
+assert.equal((await call(action('delete','video','styled',1))).status,200);assert.equal((await call(action('delete','video','effort',1))).status,200);assert.equal((await call(action('delete','video','style-source',2))).status,200);
+console.log('Private analyzed style save: exact source/creator, reserved write readback, lost acknowledgement, creator isolation, safe canonical saved style/effort and Python parity: PASS');
+const beforeBulkWrites=writes;
+
 // A busy dashboard must not perform two GitHub and three D1 requests per
 // run. Exercise exact historical genesis checks for 30 revised native runs.
 for(let i=0;i<30;i++){
@@ -355,5 +412,5 @@ assert.equal(graphCalls.filter(o=>o==='LifecycleDetail').length,0);
 assert(graphCalls.filter(o=>o==='LifecycleDetails').length<=5);
 const otherRows=(await (await call(null,actor('googledrive_b'))).json()).runs.filter(r=>r.run.startsWith('batch-'));
 assert.equal(otherRows.length,30);assert(otherRows.every(r=>!r.can_delete&&!Object.hasOwn(r,'creation_instance')&&!Object.hasOwn(r,'drive_pending')));
-assert.equal(writes,hWrites);
+assert.equal(writes,beforeBulkWrites);
 console.log('Busy dashboard: 30 exact historical native genesis listings with bounded transport, invalid genesis and other-creator access denied: PASS');

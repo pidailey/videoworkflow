@@ -18,6 +18,9 @@ def register(sub):
     p.add_argument("--reference", metavar="URL")
     p.add_argument("--minutes", type=int)
     p.add_argument("--direction", choices=("original","default"))
+    visual = p.add_mutually_exclusive_group()
+    visual.add_argument("--effort", choices=("low","medium","high"), help="Visual guidance only.")
+    visual.add_argument("--saved-style", metavar="STYLE_ID", help="Reuse a saved Short/Video visual style.")
     p.add_argument("--public-safe", action="store_true", required=True)
     p = sub.add_parser("run-delete", help="Delete an exact reviewed shared run (verified creator only).")
     p.add_argument("pipeline", metavar="WORKFLOW")
@@ -87,6 +90,22 @@ def execute(client, command, opts, emit):
         raise ValueError("Public-safe acknowledgement is required")
     if command == "pipeline-create" and opts.quote is not None and opts.quote != confirmation(action,pipeline,opts.run):
         raise ValueError("Creation confirmation must match the displayed exact phrase")
+    if command == "native-create":
+        from .visual_quality import selection
+        selected = ({"mode":"effort","level":opts.effort} if getattr(opts,"effort",None) else
+                    {"mode":"saved_style","style_id":opts.saved_style} if getattr(opts,"saved_style",None) else None)
+        if selected is not None:
+            selection(selected)
+            if selected["mode"] == "saved_style":
+                if opts.format == "clip":
+                    raise ValueError("Saved reference styles are only supported for Short and Video.")
+                styles = terminal_ui.spinner(client.visual_styles,label="Loading saved styles")["styles"]
+                match = next((row for row in styles if row["style_id"] == selected["style_id"]),None)
+                if match is None:
+                    raise ValueError("Choose an available saved visual style.")
+                terminal_ui.message("Visual Quality: "+match["name"],kind="info")
+            else:
+                terminal_ui.message("Visual Quality: "+selected["level"].capitalize(),kind="info")
     review = _review(client,action,pipeline,opts.run,getattr(opts,"creation_instance",None))
     if review is None:
         return 1
@@ -101,9 +120,10 @@ def execute(client, command, opts, emit):
                                        creation_instance=row["creation_instance"] if row else opts.creation_instance,
                                        expected_revision=row["revision"] if row else 0, label="Repairing confirmed storage operation",**kw)
         elif command == "native-create":
+            quality = {"visual_quality": selected} if selected is not None else {}
             result=terminal_ui.spinner(client.create_video_run,opts.run,opts.format,opts.topic,opts.brief,phrase,
                                       route=opts.route,reference=opts.reference,minutes=opts.minutes,direction=opts.direction,
-                                      public_safe=True,label="Creating confirmed Video run",**kw)
+                                      public_safe=True,label="Creating confirmed Video run",**kw,**quality)
         else:
             result=terminal_ui.spinner(client.create_pipeline_run,pipeline,opts.run,opts.objective,opts.inputs,phrase,
                                       definition=opts.definition_json,public_safe=True,label="Creating confirmed run",**kw)

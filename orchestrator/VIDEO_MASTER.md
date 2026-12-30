@@ -1,6 +1,6 @@
 # Long-form Video master production instruction
 
-**Manual assignment policy:** the named chats in this master are recommended role labels, not fixed eligibility or provider capability. A Full user may explicitly assign any configured chat to an actual pending stage. Perform only the role in the current assigned packet, use your actual canonical identity in controller commands, and verify genuine role-specific tools/evidence. A reference URL is not reuse permission; absent prerequisites or an independent-review conflict block the stage. No automatic dispatch, invented capability or gate bypass. Stable handoff filenames such as `gemini-prompt.md` describe the reviewed voice package, not the mandatory agent identity.
+**Manual assignment:** follow [AGENTS.md](../AGENTS.md#video-production-runs). Labels are recommendations only; Full selects pending roles, and actual tools/evidence/independent review and gates bind the assigned agent. No automatic dispatch or guessed capability. Stable `gemini-prompt.md` names describe the voice package, not mandatory identity.
 
 ## Scope and fixed routes
 
@@ -24,7 +24,7 @@ Obtain the exact owner's authorization and ask only for missing material decisio
 | 03-production | ChatGPT | Independent audio verification, original assets, aligned animation/captions, chapter renders, final assembly/verification/package |
 | 04-upload | Claude | Exact owner-authorized verified delivery/upload/schedule via existing MCP/connectors |
 
-The reference route has two cross-agent **creative** handoffs. Keep internal checkpoints after audio verification, each completed chapter and final assembly; resume from the last still-verified checkpoint using exact approved inputs/current revision. Independent quality review and explicit final owner approval remain separate before upload. Every actual lock begins Unassigned; only its designated agent is eligible and the owner explicitly confirms the canonical assignment. No automatic provider dispatch, claim, route change, bypassing another stage or silently substituting a backend/tool. Recovery requires exact owner-approved controller operation. Stop if authority or required evidence is missing.
+The reference route has two cross-agent **creative** handoffs. Checkpoint after audio verification, each chapter and final assembly; resume only the last verified checkpoint with exact approved inputs/revision. Independent review and final owner approval precede upload. Stages start Unassigned; Full explicitly chooses the actual pending-stage agent through [native assignment](NATIVE_ASSIGNMENT.md). No automatic dispatch/claim, route change, stage bypass or backend/tool substitution. Recovery needs exact owner-approved controller action; missing authority/evidence blocks.
 
 ## Story, research and chapter budget (both routes)
 

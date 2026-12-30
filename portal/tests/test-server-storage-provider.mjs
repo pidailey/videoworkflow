@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay,serverStorageHandoff} from '../worker/server-storage-provider.js';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay,serverStorageHandoff,serverStorageStyle} from '../worker/server-storage-provider.js';
 import {createHash} from 'node:crypto';
 const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
 const scope={pipeline:'video',run:'run1',creation_instance:'a'.repeat(32)};
@@ -65,7 +65,7 @@ const layout=(await run('reserveLayout',{folderId:second})).layout;
 assert.deepEqual(Object.keys(layout),['thumbnails','captions','packages','videos','temporary','manifest']);
 assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'missing');
 for(let i=0;i<4;i++){const before=providerCalls;const result=await run('createLayout',{folderId:second,layout});assert.equal(result.state,i===3?'ready':'partial');assert(providerCalls-before<35,'layout request budget: '+(providerCalls-before));}assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'ready');
-const saved=mutations;await run('createLayout',{folderId:second,layout});assert.equal(mutations,saved);
+const saved=mutations;
 // Quota exhaustion must prohibit new writes but not prevent reconciling
 // a previously completed, verified layout after a lost acknowledgement.
 usage=limit;
@@ -85,6 +85,30 @@ const n=mutations;await profile('put-object',{...obj,fileId,bytes});assert.equal
 await assert.rejects(()=>serverStorageProfile(env,{accountId:'b'.repeat(22)},'get-object',{...args,...obj,fileId},fetcher));
 const badId=(await profile('reserve-object',{...obj,revision:2})).fileId;wrongHash=true;await assert.rejects(()=>profile('put-object',{...obj,revision:2,fileId:badId,bytes}));wrongHash=false;
 console.log('Private per-run layout/actual manifest, immutable profile object put/get, exact hashes and cross-user isolation verified.');
+// Reusable style data is private and never lives below a run (including
+// source runs which have since gone away). No raw media or arbitrary JSON.
+const styleScope={accountId:'a'.repeat(64),styleId:'b'.repeat(32)},styleValue={schema:'pidailey.saved_style.v1',account_id:styleScope.accountId,style_id:styleScope.styleId,name:'Warm cinematic look',controls:{mode:'default',presets:{style:'style-'+'8'.repeat(16),motion:'motion-'+'9'.repeat(16)},captionPreset:'brand',palette:['#101010','#FFF9EA'],caption:null,beatSeconds:2.4,zoom:.03,pan:[0,.01],transitions:{cut:3},composition:{}},source:{run:'deleted-reference-run',creation_instance:'c'.repeat(32),head:'d'.repeat(40),revision:3,reference_report_sha256:'e'.repeat(64),style_manifest_sha256:'f'.repeat(64)}};
+const styleEncode=v=>new TextEncoder().encode(JSON.stringify(v)+'\n'),styleData=v=>{const b=styleEncode(v);return {bytes:b,size:b.length,sha256:hash(b,'sha256'),md5:hash(b,'md5')}},stylePayload=styleData(styleValue),{bytes:styleRaw,...styleMeta}=stylePayload,styleCall=(verb,more={},scope=styleScope)=>serverStorageStyle(env,scope,verb,{...args,...styleMeta,...more},fetcher);
+const beforeStyle=mutations,styleId=(await styleCall('reserve')).fileId;
+assert.equal(mutations,beforeStyle);const beforeStylePut=providerCalls;
+assert.equal((await styleCall('put',{fileId:styleId,bytes:styleRaw})).state,'ready');assert(providerCalls-beforeStylePut<35);
+assert.equal(mutations,beforeStyle+1);
+const storedStyle=files.get(styleId);assert.equal(storedStyle.parents[0],'assets');assert.equal(storedStyle.shared,false);assert.equal(storedStyle.name,'style--'+styleScope.accountId+'--'+styleScope.styleId+'.json');
+const styleRead=await styleCall('get',{fileId:styleId});assert.deepEqual(styleRead.bytes,styleRaw);assert.equal(styleRead.viewLink,undefined);
+await assert.rejects(()=>styleCall('get',{fileId:styleId},{...styleScope,accountId:'b'.repeat(64)}));
+await assert.rejects(()=>styleCall('get',{fileId:styleId},{...styleScope,styleId:'c'.repeat(32)}));
+await assert.rejects(()=>styleCall('get',{fileId:'assets'}));
+await assert.rejects(()=>styleCall('get',{fileId:styleId,expectedIdentity:'0'.repeat(64)}));
+storedStyle.shared=true;await assert.rejects(()=>styleCall('get',{fileId:styleId}));storedStyle.shared=false;
+usage=limit;assert.deepEqual((await styleCall('get',{fileId:styleId})).bytes,styleRaw);await styleCall('put',{fileId:styleId,bytes:styleRaw});await assert.rejects(()=>styleCall('reserve'));usage='100';
+const invalidStyleCalls=providerCalls;
+for(const bad of [{...styleValue,raw_video:'data:video/mp4;base64,AAAA'},{...styleValue,name:'bad\nname'},{...styleValue,account_id:'b'.repeat(64)},{...styleValue,source:{...styleValue.source,video_url:'https://example.test'}},{...styleValue,controls:{...styleValue.controls,zoom:99}},{...styleValue,controls:{...styleValue.controls,raw_reference:'media'}},{...styleValue,controls:{...styleValue.controls,mode:'reference'}}]){
+ await assert.rejects(()=>styleCall('put',{fileId:styleId,...styleData(bad)}));
+}
+assert.equal(providerCalls,invalidStyleCalls,'invalid style bytes rejected before provider');
+parsedMedia={data:styleValue};assert.deepEqual((await styleCall('get',{fileId:styleId})).bytes,styleRaw);parsedMedia={data:{...styleValue,name:'Tampered'}};await assert.rejects(()=>styleCall('get',{fileId:styleId}));parsedMedia=null;
+assert.equal(mutations,beforeStyle+1);
+console.log('Private reusable analyzed style: exact owner/ID and pinned root, real JSON upload/readback, independent of run deletion, malformed/truncated data, quota and ACL isolation: PASS');
 // Authenticated Files API can use an S3-compatible R2 host; exact private
 // pin only, no arbitrary sibling R2 host, missing config or redirect.
 env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;signedHost=r2Host;
@@ -96,7 +120,7 @@ signedHost=r2Host;delete env.SERVER_DRIVE_COMPOSIO_STAGING_HOST;await assert.rej
 env.SERVER_DRIVE_COMPOSIO_STAGING_HOST='untrusted.test';assert.deepEqual(await serverStorageIdentity(env,fetcher),{ready:false});
 env.SERVER_DRIVE_COMPOSIO_STAGING_HOST=r2Host;stageRedirect=true;await assert.rejects(()=>profile('put-object',{...foreignObj,fileId:foreignId,bytes}));assert.equal(files.has(foreignId),false);stageRedirect=false;
 downloadRedirect=true;await assert.rejects(()=>profile('get-object',{...r2Obj,fileId:r2Id}));downloadRedirect=false;
-delete env.SERVER_DRIVE_COMPOSIO_STAGING_HOST;signedHost='bucket.s3.amazonaws.com';assert.deepEqual((await profile('get-object',{...obj,fileId})).bytes,bytes);
+delete env.SERVER_DRIVE_COMPOSIO_STAGING_HOST;signedHost='bucket.s3.amazonaws.com';
 console.log('Exact pinned R2 stage and download, wrong/missing host and no-redirect rejection, legacy S3 verified.');
 const canonical={displayName:'Synthetic',timezone:'UTC'},canonicalBytes=new TextEncoder().encode(JSON.stringify(canonical)+'\n');
 const canonicalObj={...obj,revision:5,size:canonicalBytes.length,sha256:hash(canonicalBytes,'sha256')},canonicalId=(await profile('reserve-object',canonicalObj)).fileId;

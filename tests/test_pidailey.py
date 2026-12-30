@@ -125,6 +125,7 @@ class LiveTests(Sandbox):
         self.assertEqual(self.session.source.current(),fresh["head"])
         result=self.transaction(self.report());self.assertEqual(len(result["files"]),2);self.assertTrue(result["handoff_verified"]);self.assertEqual(result["handoff_head"],self.session.source.current());self.assertEqual(result["handoff_revision"],self.base_revision+2)
         self.assertEqual(self.session.fresh_handoff("demo")["handoff"],result["handoff"])
+        with self.session.snapshot("demo") as run:self.assertEqual(run.st("01-research")["state"],"done")
         p=self.session.prepare("demo","02-storyboard","ChatGPT");self.assertIn("topic",str(p["blockers"]));self.assertIn("Synthetic topic",p["packet"]);self.assertEqual(self.run_state().state["revision"],self.base_revision)
     def test_completion_verified_even_if_current_handoff_read_fails(self):
         self.transaction()
@@ -504,13 +505,6 @@ class RenderTests(Sandbox):
 
 
 class CreativeFlow(Sandbox):
-    def test_current_format_graphs_and_no_legacy(self):
-        for fmt,version,first,route in (("short",7,"01-reference",None),("video",8,"01-research","topic"),("clip",9,"01-autoclip",None)):
-            self.run_cmd("init","--format",fmt,"--topic","Synthetic topic",*(["--direction","original"] if fmt=="short" else []))
-            run=self.run_state();self.assertEqual(run.state["version"],version);self.assertEqual(next(iter(run.steps)),first);self.assertEqual(run.state.get("route"),route)
-            self.assertTrue(all(x is None for x in run.state["manual_assignments"].values()))
-            shutil.rmtree(self.root/"runs")
-
     def test_independent_caption_archive_and_retained_run(self):
         from codevideo import library, learn
         controls = dict(palette=["#112233", "#F0F0F0"],

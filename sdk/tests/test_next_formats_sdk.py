@@ -162,7 +162,8 @@ class FormatsSDK(unittest.TestCase):
             self.assertEqual(result["run_id"],draft_id)
             self.assertTrue(opener.calls[-1][0].full_url.endswith("/api/assignment-blueprint?format="+draft_id.removeprefix("draft-")))
             self.assertEqual(json.loads(opener.calls[-1][0].data),{"confirmed":True})
-            self.assertEqual(len(opener.calls),2)
+            self.assertEqual([r.get_method() for r,_ in opener.calls],["GET","POST"])
+            self.assertEqual(len(result["layers"]),len(locks))
             client,opener=self.client(Response(workspace()),failure(503))
             with self.assertRaises(HTTPStatusError):client.create_assignment_draft(fmt,confirmed=True,route=route)
             self.assertEqual(len(opener.calls),2)
@@ -183,7 +184,8 @@ class FormatsSDK(unittest.TestCase):
         for fmt in ("short","video","clip"):
             run="draft-current-"+fmt
             client,opener=self.client()
-            with self.assertRaises(TypeError):client.create_assignment_draft(fmt,confirmed=True,legacy=True)
+            for flag in ("legacy", "legacy_short"):
+                with self.assertRaises(TypeError):client.create_assignment_draft(fmt,confirmed=True,**{flag:True})
             with self.assertRaises(ValueError):client.assignment_plan(run)
             with self.assertRaises(ValueError):client.assign_agent(run,"01-reference","ChatGPT",expected_plan_revision=0,expected_source_revision=0,confirmed=True)
             self.assertEqual(opener.calls,[])
@@ -227,6 +229,7 @@ class FormatsSDK(unittest.TestCase):
                 result=client.assign_agent(draft_id,sid,agent,expected_plan_revision=0,expected_source_revision=0,confirmed=True)
                 self.assertEqual(result["workflow_version"],version);self.assertEqual(result.get("workflow_route"),route)
                 self.assertEqual(json.loads(opener.calls[-1][0].data)["agent_id"],agent)
+                self.assertEqual([r.get_method() for r,_ in opener.calls],["GET","POST"])
                 payload={"ok":True,"publication":"committed","assignment_id":sid,"canonical_agent":agent,"source_head":"c"*40,"source_revision":5,"execution_authorized":False}
                 client,opener=self.client(Response(workspace()),Response(payload))
                 result=client.assign_live_agent(name,sid,agent,expected_source_revision=4,expected_source_review="b"*64,confirmed=True)
@@ -247,6 +250,7 @@ class FormatsSDK(unittest.TestCase):
             prompts=[number,"PUBLIC","exact-run"] + ([] if number=="2" else ["Topic"]) + ["Brief"]
             if has_reference: prompts.append("https://youtu.be/abcdefghijk")
             if format=="video": prompts.append("8")
+            prompts.append("") # preserve current production policy by default
             with patch.object(guided_cli.terminal_ui,"menu"),patch.object(guided_cli.terminal_ui,"message"),patch("builtins.input",side_effect=prompts):
                 result=nav.choose("2",client,lambda c:c._approved_workspace())
                 self.assertEqual(result[:4],["video","create","exact-run",format])

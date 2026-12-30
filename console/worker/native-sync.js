@@ -427,3 +427,37 @@ export async function runFreshness(db,runs,snapshot=null){
  const end=Date.parse(row?.until||'');
  return {observedAt:valid?new Date(when).toISOString():null,source:valid?source:null,...(valid&&row?.coherent===1?{source_head:o.sha}:{}),pending:!!row?.pending,cooldownUntil:Number.isFinite(end)&&end>t?new Date(end).toISOString():null,stale:!valid||t-when>70*60000};
 }
+
+// A native time-slot request is only a short-lived scheduling receipt;
+// signed GitHub deliveries, action-removal dedupe IDs, coordinator snapshots,
+// canonical generations and all other tables are not part of this retention.
+// Keep all ties of the newest source request and latest successful full
+// observation, matching nativeStatus's ordering/legacy partial semantics.
+// An unknown timestamp or retry horizon fails closed rather than pruning.
+export const NATIVE_RETENTION_SELECT = `WITH native AS (
+ SELECT id,status,created,updated,next_attempt,
+ CASE WHEN id GLOB 'native:github:?*' THEN 'github'
+      WHEN id GLOB 'native:drive:?*' THEN 'drive'
+      WHEN id GLOB 'native:cloudflare:?*' THEN 'cloudflare' END AS source,
+ CASE WHEN status='done' AND CASE WHEN json_valid(result) THEN COALESCE(json_extract(result,'$.partial'),0) ELSE 0 END=0 THEN 1 ELSE 0 END AS full_success
+ FROM sync_inbox
+ WHERE id GLOB 'native:github:?*' OR id GLOB 'native:drive:?*' OR id GLOB 'native:cloudflare:?*'
+), newest AS (
+ SELECT source,MAX(julianday(created)) AS latest_created,MAX(created) AS latest_created_text,
+ MAX(CASE WHEN full_success=1 THEN julianday(updated) END) AS latest_success,
+ MAX(CASE WHEN full_success=1 THEN updated END) AS latest_success_text FROM native GROUP BY source
+)
+SELECT n.id FROM native n JOIN newest m ON m.source=n.source
+ WHERE n.status IN ('done','failed')
+ AND substr(n.id,length('native:'||n.source||':')+1) NOT GLOB '*[^0-9]*'
+ AND julianday(n.created)<julianday(?) AND julianday(n.updated)<julianday(?)
+ AND (n.next_attempt IS NULL OR julianday(n.next_attempt)<=julianday(?))
+ AND julianday(n.created)<m.latest_created AND n.created<>m.latest_created_text
+ AND (n.full_success=0 OR (julianday(n.updated)<m.latest_success AND n.updated<>m.latest_success_text))
+ ORDER BY julianday(n.updated),n.id LIMIT ?`;
+export async function pruneNativeSyncHistory(db,at=Date.now()){
+ if(!Number.isFinite(at)||!Number.isFinite(new Date(at-864e5).getTime())||!Number.isFinite(new Date(at).getTime()))throw Error('Invalid retention timestamp');
+ const cutoff=new Date(at-864e5).toISOString(),now=new Date(at).toISOString();
+ const result=await db.prepare("DELETE FROM sync_inbox WHERE id IN ("+NATIVE_RETENTION_SELECT+")").bind(cutoff,cutoff,now,384).run();
+ return result.meta?.changes||0
+}

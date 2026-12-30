@@ -45,24 +45,6 @@ class NativeRuntimeTests(unittest.TestCase):
             for seconds,fmt in ((1500.01,"video"),(29.9,"short"),(45.1,"short"),(40,"clip")):
                 with self.assertRaises(ValueError):render.render([{"id":"scene","source":"not-read.mp4","seconds":seconds}],Path(t),{"channel":"test"},fmt,stop)
             with self.assertRaisesRegex(ValueError,"no provider dispatch"):render.render([{"id":"scene","seconds":40}],Path(t),{"channel":"test"},"short",stop)
-    def test_native_live_claim_and_completion_transaction(self):
-        # Existing synthetic local bare Git transport only; no remote service.
-        from test_intake_style import STAMP
-        f=fixtures.NativeFormats("test_new_topic_v8_complete_and_private_proofs")
-        f.setUp();self.addCleanup(f.doCleanups)
-        self.assertEqual(f.init("video","--topic","Synthetic topic"),0,f.error)
-        f.assign("01-research","Gemini");remote=f.scratch/"main.git";f.git("init","--bare",str(remote));f.git("remote","add","origin",str(remote));head=f.commit();f.git("push","origin","main")
-        session=Session(Git(f.root),f.scratch/"cache");rev=f.run_obj().state["revision"]
-        with patch("time.time",return_value=STAMP):
-            claim=session.transact("fixture","01-research","Gemini",rev,head)
-            self.assertEqual(session.source.current(),claim["commit"])
-            report=f.scratch/"report.md";report.write_text("## Handoff\n- Topic: Synthetic topic\n- Evidence: fixture only")
-            evidence=f.scratch/"research.json";evidence.write_text(json.dumps({"findings":[{"area":"story","label":"RECOMMENDED","finding":"Synthetic fixture","basis":"No real source"}]}))
-            result=session.transact("fixture","01-research","Gemini",rev+1,claim["commit"],report=report,analysis_evidence=evidence)
-        self.assertTrue(result["handoff_verified"])
-        with session.snapshot("fixture") as run:self.assertEqual(run.st("01-research")["state"],"done")
-        self.assertEqual(f.run_obj().state["revision"],rev)
-
     def test_live_claim_short_and_clip_without_legacy_adapter(self):
         from test_intake_style import STAMP
         for fmt,sid,agent,extra in (("short","01-reference","ChatGPT",("--direction","original")),("clip","01-autoclip","Muse",())):

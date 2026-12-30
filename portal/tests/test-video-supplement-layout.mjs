@@ -42,11 +42,9 @@ access='none';controller.syncNav('');render();assert.equal(area.children.length,
 // Static viewport contract: no fixed-width columns are introduced; narrow
 // spacing, minmax tracks, wrapping, 44px targets and reduced-motion hooks.
 const style=readFileSync(new URL('../worker/page.js',import.meta.url),'utf8');
-for(const width of [320,390,1280]){
  assert.match(style,/\.video-supplement \.video-run-selector\{min-width:0;max-width:100%/);
  assert.match(style,/\.video-supplement \.video-run-options>\.btn\{min-height:44px;width:100%;min-width:0;max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere/);
  assert.match(style,/\.video-supplement \.video-handoff-path\{display:grid;grid-template-columns:minmax\(0,1fr\) auto minmax\(0,1fr\)/);
- if(width<=420)assert.match(style,/@media\(max-width:420px\)\{\.video-supplement \.universal-panel-bar\{padding:12px\}\.video-supplement \.universal-body\{padding:12px;gap:12px\}/);
-}
+ assert.match(style,/@media\(max-width:420px\)\{\.video-supplement \.universal-panel-bar\{padding:12px\}\.video-supplement \.universal-body\{padding:12px;gap:12px\}/);
 assert.match(style,/@media\(prefers-reduced-motion:reduce\)\{\.video-supplement \*\{scroll-behavior:auto;transition:none\}\}/);
 console.log('PASS native Video supplements: single verified creator, current revision, in-flow run selector, real dependency status/no requests, denied scope and static 320/390/1280px layout contracts.');

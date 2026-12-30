@@ -6,6 +6,7 @@ assert.equal(consoleController.toString(),portalController.toString());assert.eq
 class Element{
  constructor(tag){this.tag=tag;this.children=[];this.events={};this.dataset={};this.value='';this.attrs={};this.disabled=false;this.checked=false;this.hidden=false;this._text='';this.isConnected=true}
  set textContent(v){this._text=String(v);this.children=[]} get textContent(){return this._text+this.children.map(c=>c.textContent).join('')}
+ replaceChildren(...nodes){this.children=[];this.append(...nodes)}
  append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
  insertBefore(n,target){n.parent=this;this.children.splice(this.children.indexOf(target),0,n)}
  setAttribute(k,v){this.attrs[k]=v} addEventListener(k,fn){(this.events[k]??=[]).push(fn)}
@@ -42,3 +43,18 @@ for(const factory of [consoleController,portalController]){
  }finally{globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear}
 }
 console.log('PASS transient snapshot retry, stale-account rejection isolation and scoped read cancellation for both lifecycle controllers.');
+
+// The chooser's reviewed preference is carried by the native create modal,
+// never silently inserted into an existing run or a generic workflow.
+for(const factory of [consoleController,portalController])for(const preference of [{mode:'effort',level:'low'},{mode:'saved_style',style_id:'1'.repeat(32)}]){
+ const body=new Element('body'),doc={body,createElement:tag=>new Element(tag),activeElement:new Element('button')},head='a'.repeat(40),calls=[];
+ const c=factory({document:doc,scope:()=> 'scope',canRead:()=>true,canWrite:()=>true,visualQualityChoice:()=>preference,fetch:async(path,o)=>{
+  if(path==='/api/visual-quality')return {ok:true,json:async()=>({available:true,styles:[{style_id:'1'.repeat(32),style_sha256:'a'.repeat(64),name:'Rea Video'}]})};
+  if(o.method==='GET')return {ok:true,json:async()=>({available:true,source_head:head,runs:[]})};
+  const b=JSON.parse(o.body);calls.push(b);return {ok:true,json:async()=>({publication:'committed',execution_authorized:false,action:b.action,pipeline:b.pipeline,run:b.run,source_head:'b'.repeat(40),revision:1})};
+ }});
+ c.sync();await flush();assert(c.open({pipeline:'video',action:'create'}));await flush();await flush();
+ const d=body.children[0],input=name=>find(d,n=>n.attrs?.['aria-label']===name),set=(name,value)=>{const n=input(name);n.value=value;n.emit('input')};set('Run ID','fixture');set('Topic','Fixture topic');set('Type the exact confirmation','Create video/fixture');const checkbox=find(d,n=>n.type==='checkbox');checkbox.checked=true;checkbox.emit('change');
+ const confirm=find(d,n=>n.tag==='button'&&n.textContent==='Create run');assert(!confirm.disabled);await confirm.onclick();await flush();assert.deepEqual(calls[0].visual_quality,preference);
+}
+console.log('PASS both native create dialogs carry reviewed effort/saved-style selections, with exact verified list and unchanged default payload.');

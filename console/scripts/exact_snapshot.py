@@ -24,7 +24,7 @@ MAX_BUNDLE = 500_000
 MAX_RUNS = 50
 MAX_FILES = 250
 STATE_FIELDS = ("run", "topic", "format", "version", "minutes", "revision", "steps",
-                "approvals", "render_backend",  "reference", "reference_url", "creative", "short_review", "route", "format_review")
+                "approvals", "render_backend",  "reference", "reference_url", "creative", "short_review", "route", "format_review", "visual_quality")
 ARTIFACT_FIELDS = ("type", "file", "location", "verified", "duration", "short_contract", "format_contract")
 REGULAR = {"100644", "100755"}
 
@@ -389,6 +389,7 @@ def project_current(run):
         if run["minutes"] is not None and not bounded(run["minutes"],0,25 if run["version"]==8 else 20): creative_error()
         out["minutes"]=run["minutes"]
     out.update(revision=run["revision"],steps={},approvals={},manual_assignments={},assignment_log=[])
+    if "visual_quality" in run:out["visual_quality"]=project_visual_quality(run["visual_quality"],run["format"])
     for k,v in run["approvals"].items():
         if k not in ("topic","storyline","render","final") or v not in ("pending","approved"): creative_error()
         out["approvals"][k]=v
@@ -484,6 +485,17 @@ def project_current(run):
     if run["version"]>=8: out["format_review"]=review_format(run,out)
     return out
 
+
+
+def project_visual_quality(value, fmt):
+    if exact_keys(value,("mode","level")) and value["mode"]=="effort" and value["level"] in ("low","medium","high"):
+        return {"mode":"effort","level":value["level"]}
+    if (fmt in ("short","video") and exact_keys(value,("mode","style_id","style_sha256","controls")) and
+            value["mode"]=="saved_style" and valid_hex(value["style_id"],32,nonzero=True) and valid_hex(value["style_sha256"],64,nonzero=True)):
+        controls=project_creative(value["controls"])
+        if controls["mode"]=="default":
+            return {"mode":"saved_style","style_id":value["style_id"],"style_sha256":value["style_sha256"],"controls":controls}
+    creative_error()
 
 
 def project_creative_run(run):

@@ -2,6 +2,7 @@
 // provider credentials, arbitrary tool execution, or caller-supplied URLs.
 import {pipelineLabels} from './pipeline-navigation.js';
 import {createHash} from 'node:crypto';
+import {projectSavedStyleControls} from '../../console/worker/creative-projection.js';
 const ORIGIN='https://backend.composio.dev';
 const GOOGLE='https://www.googleapis.com/drive/v3';
 const FOLDER='application/vnd.google-apps.folder';
@@ -254,6 +255,43 @@ export async function serverStorageProfile(env,scope,verb,args,fetcher=fetch){
  if(!(args.bytes instanceof Uint8Array)||args.bytes.length!==o.size)throw denied();const h=hashes(args.bytes);if(h.sha256!==o.sha256)throw denied();o.md5=h.md5;
  if(!await objectReadback(c,o,fetcher,false,true)){if(a.availableBytes<o.size)throw denied();await putSmall(c,o,args.bytes,fetcher);}
  return {identity,fileId:o.id,state:'ready'};
+}
+// Private reusable style snapshots are independent of every run incarnation.
+// The trusted broker owns exact creator authentication, canonical source
+// validation and the reservation journal. No arbitrary Drive locators,
+// public links, source footage or caller-chosen filename can be supplied.
+const styleCanonical=v=>Array.isArray(v)?'['+v.map(styleCanonical).join(',')+']':object(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+styleCanonical(v[k])).join(',')+'}':JSON.stringify(v);
+function styleBytes(scope,bytes,size,expectedSha,expectedMd5){
+ if(!(bytes instanceof Uint8Array)||bytes.length!==size)throw denied();
+ const h=hashes(bytes);if(h.sha256!==expectedSha||h.md5!==expectedMd5)throw denied();
+ let raw,value;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);value=JSON.parse(raw)}catch{throw denied()}
+ if(raw!==JSON.stringify(value)+'\n'||!exact(value,'account_id,controls,name,schema,source,style_id')||value.schema!=='pidailey.saved_style.v1'||value.account_id!==scope.accountId||value.style_id!==scope.styleId||!clean(value.name,70)||new TextEncoder().encode(value.name).length>70)throw denied();
+ const s=value.source;
+ if(!exact(s,'creation_instance,head,reference_report_sha256,revision,run,style_manifest_sha256')||typeof s.run!=='string'||!VIDEO_RUN.test(s.run)||['constructor','prototype','__proto__'].includes(s.run)||typeof s.creation_instance!=='string'||!INSTANCE.test(s.creation_instance)||/^0+$/.test(s.creation_instance)||typeof s.head!=='string'||!/[a-f0-9]{40}/.test(s.head)||s.head.length!==40||/^0+$/.test(s.head)||!Number.isSafeInteger(s.revision)||s.revision<1||!['reference_report_sha256','style_manifest_sha256'].every(k=>typeof s[k]==='string'&&SHA.test(s[k])&&!/^0+$/.test(s[k])))throw denied();
+ let controls;try{controls=projectSavedStyleControls(value.controls)}catch{throw denied()}
+ if(!controls||controls.mode!=='default'||styleCanonical(controls)!==styleCanonical(value.controls))throw denied();
+ return value;
+}
+export async function serverStorageStyle(env,scope,verb,args,fetcher=fetch){
+ if(!exact(scope,'accountId,styleId')||typeof scope.accountId!=='string'||!SHA.test(scope.accountId)||/^0+$/.test(scope.accountId)||typeof scope.styleId!=='string'||!INSTANCE.test(scope.styleId)||/^0+$/.test(scope.styleId))throw denied();
+ const c=config(env),keys=verb==='reserve'?'expectedIdentity,md5,sha256,size':verb==='put'?'bytes,expectedIdentity,fileId,md5,sha256,size':verb==='get'?'expectedIdentity,fileId,md5,sha256,size':null;
+ if(!keys||!exact(args,keys)||typeof args.expectedIdentity!=='string'||!SHA.test(args.expectedIdentity)||typeof args.sha256!=='string'||!SHA.test(args.sha256)||typeof args.md5!=='string'||!MD5.test(args.md5)||!Number.isSafeInteger(args.size)||args.size<1||args.size>65536||verb!=='reserve'&&forbidden(c,args.fileId))throw denied();
+ if(verb==='put')styleBytes(scope,args.bytes,args.size,args.sha256,args.md5);
+ const a=await verified(c,fetcher),identity=a.identity;if(args.expectedIdentity!==identity)throw denied();
+ const value={identity,sha256:args.sha256,size:args.size};
+ if(verb==='reserve'){
+  if(a.availableBytes<args.size)throw denied();const [fileId]=await generated(c,1,fetcher);
+  return {...value,fileId,state:'reserved'};
+ }
+ // user_assets is independently verified owner-only storage. The file has
+ // exact account and style marker and is never affected by a run deletion.
+ const o={id:args.fileId,parent:c.assets,name:'style--'+scope.accountId+'--'+scope.styleId+'.json',marker:'Pidailey server visual style v1 '+scope.accountId+' '+scope.styleId+' '+args.sha256,mime:'application/json',size:args.size,sha256:args.sha256,md5:args.md5};
+ if(verb==='put'&&!await objectReadback(c,o,fetcher,false,true)){
+  if(a.availableBytes<o.size)throw denied();
+  await putSmall(c,o,args.bytes,fetcher);
+ }
+ const bytes=await readSmall(c,o,fetcher);styleBytes(scope,bytes,o.size,o.sha256,o.md5);
+ return {...value,fileId:o.id,state:'ready',...(verb==='get'?{bytes}:{})};
 }
 // Native resumable transport remains opt-in pending a controlled provider
 // canary. The raw Google upload URI is never returned to an agent/client.

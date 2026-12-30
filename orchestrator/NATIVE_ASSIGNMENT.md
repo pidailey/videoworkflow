@@ -1,6 +1,6 @@
 # Native controller manual assignments
 
-New runs initialize **every active layer as Unassigned**. The graph's agent sequence is a recommendation, not an actual assignment or provider capability. For Short v7 the recommended sequence is ChatGPT 01-reference → Gemini 02-voiceover → ChatGPT 03-production → Claude 04-upload. For immutable [Video v8 routes](VIDEO_MASTER.md) and [Clip v9](CLIP_MASTER.md), use the exact active stage graph. A verified Full user may explicitly choose any of the four configured named agents, or Unassigned, on each current pending role through the live-run control. No inferred default, automatic reassignment or topology change; the actual assigned agent must verify required tools, evidence, dependencies, approval and independent review before claim/complete. Automated capability assignment retains its independent trusted-receipt restrictions.
+New stages start **Unassigned**. [Short](SHORT_MASTER.md), [Video](VIDEO_MASTER.md) and [Clip](CLIP_MASTER.md) graphs recommend role agents only. A verified Full user may select any of four configured agents or Unassigned for a pending role; no automatic reassignment or topology change. Actual assigned agent verifies tools, evidence, dependencies, gates and independence. Automated capability assignments retain their separate trusted receipt.
 
 ## Owner-reviewed initialization
 

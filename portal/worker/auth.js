@@ -1,4 +1,5 @@
 import {normalizeUptimeMonitor} from './uptime-monitor.js';
+import {projectVisualQuality} from '../../console/worker/creative-projection.js';
 import {randomToken,sixDigitCode,validToken,safeEqual,secretReady,mac,normalizeEmail} from './crypto.js';
 import {createHash} from 'node:crypto';
 import {mailReady,sendCode} from './mail.js';
@@ -258,7 +259,15 @@ export async function workspace(req,env){
   const ids=r.version===9?clipV9:r.version===8&&r.route==='topic'?topicV8:shortV7;
   if(!ids.length||!Array.isArray(r.steps)||r.steps.length!==ids.length||new Set(r.steps.map(s=>s?.id)).size!==ids.length||!r.steps.every(s=>ids.includes(s?.id)&&currentStates.has(s.state)&&(s.required_agent===(r.version===9?clipAgents:r.version===8&&r.route==='topic'?topicAgents:shortAgents)[ids.indexOf(s.id)]&&([s.required_agent,'Unassigned',null,undefined].includes(s.agent)||s.assignment_mode==='manual_external'&&['Gemini','ChatGPT','Claude','Muse'].includes(s.agent))&&JSON.stringify(s.deps)===JSON.stringify(ids.indexOf(s.id)?[ids[ids.indexOf(s.id)-1]]:[]))))return json({error:'Shared workflow data is temporarily unavailable'},503);
  }
- const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',version:r.version,...(r.version===8?{route:r.route}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(r.version>=7?{required_agent:s.required_agent,deps:[...s.deps]}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude','Unassigned'].includes(s.agent)?{agent:s.agent==='Muse/Subhajit'?'Muse':s.agent}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude'].includes(s.agent)&&s.assignment_mode==='manual_external'?{assignment_mode:'manual_external'}:{})}))})}
+ const visual=new Map();
+ for(const r of runs.runs){
+  try{const q=r.visual_quality===undefined?{}:{visual_quality:projectVisualQuality(r.visual_quality,r.format)};
+   if(r.visual_style_eligible!==undefined&&typeof r.visual_style_eligible!=='boolean')throw Error('Invalid visual style eligibility');
+   if(r.visual_style_eligible===true){if(!(r.version===7&&r.format==='short'||r.version===8&&r.format==='video'&&r.route==='reference')||!r.steps.some(s=>s.id==='01-reference'&&s.state==='done'))throw Error('Invalid visual style eligibility');q.visual_style_eligible=true}
+   visual.set(r,q)
+  }catch{return json({error:'Shared workflow data is temporarily unavailable'},503)}
+ }
+ const safe=[];for(const r of runs.runs){if(!r||typeof r.name!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(r.name)||!Array.isArray(r.steps))continue;safe.push({name:r.name,format:['short','video','clip'].includes(r.format)?r.format:'workflow',version:r.version,...(r.version===8?{route:r.route}:{}),...(Number.isSafeInteger(r.revision)&&r.revision>=1?{revision:r.revision}:{}),...visual.get(r),steps:r.steps.slice(0,30).filter(s=>s&&typeof s.id==='string'&&/^[a-z0-9-]{1,50}$/.test(s.id)&&states.has(s.state)).map(s=>({id:s.id,state:s.state,...(r.version>=7?{required_agent:s.required_agent,deps:[...s.deps]}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude','Unassigned'].includes(s.agent)?{agent:s.agent==='Muse/Subhajit'?'Muse':s.agent}:{}),...(['Gemini','ChatGPT','Muse','Muse/Subhajit','Claude'].includes(s.agent)&&s.assignment_mode==='manual_external'?{assignment_mode:'manual_external'}:{})}))})}
  // Only public freshness scalars, never provider or GitHub identity data.
  const f=runs.runFreshness;const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&v.length<=32?new Date(v).toISOString():null;
  const runFreshness={observedAt:stamp(f?.observedAt),source:['native','webhook','coordinator','action'].includes(f?.source)?f.source:null,...(/^[a-f0-9]{40}$/.test(f?.source_head||'')?{source_head:f.source_head}:{}),pending:f?.pending===true,cooldownUntil:stamp(f?.cooldownUntil),stale:f?.stale!==false||!stamp(f?.observedAt)};

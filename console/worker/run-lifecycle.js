@@ -5,7 +5,7 @@ import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAvatar as legacyCreatorRunAvatar} from './universal-pipelines.js';
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
-import {supportedWorkflow,workflowGraph} from './creative-projection.js';
+import {supportedWorkflow,workflowGraph,projectRunCreative,projectVisualQuality,projectSavedStyleControls} from './creative-projection.js';
 import {queueNative} from './native-sync.js';
 import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageConnection,creatorRunStorageConnections,pinCentralRunCreation,healthyDriveContinuation,connectExistingServer} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
@@ -46,18 +46,18 @@ async function details(env,f,h,p,r){
 async function decodeDetails(x,p,r,base=prefix(p,r)){
  if(x.tree===null&&x.state===null&&(p!=='video'||x.arts===null))return null;
  if(!Array.isArray(x.tree?.entries)||!x.tree.entries.some(e=>e.name==='state.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.state?.oid))fail(503);
- let text=await verifiedBlob(x.state),s,raw,handoffPackages;
+ let text=await verifiedBlob(x.state),s,raw,handoffPackages,artifacts;
  try{if(p==='video'){raw=parseNative(text);s=normal(raw)}else{s=JSON.parse(text);await checkState(s,p,r)}}catch{fail(503)}
  if(!Number.isSafeInteger(s.revision)||s.revision<1||!obj(s.steps))fail(503);
  if(p==='video'){
   if(s.run!==r||!supportedWorkflow(s)||!Array.isArray(s.revision_log)||!s.revision_log.length||!x.tree.entries.some(e=>e.name==='artifacts.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.arts?.oid))fail(503);
   const arts=parseNative(await verifiedBlob(x.arts)),last=s.revision_log.at(-1),clean=Object.fromEntries(Object.entries(raw).filter(([k])=>k!=='revision_log'));
-  handoffPackages=normal(arts.handoff_packages??[]);
+  handoffPackages=normal(arts.handoff_packages??[]);artifacts=normal(arts.artifacts);
   if(!Array.isArray(arts.artifacts)||last.revision!==s.revision||last.state_sha256!==await hash(canonical(clean))||last.artifacts_sha256!==await hash(canonical(arts)))fail(503);
   const ids=workflowGraph(s.format,s.version,s.route).map(x=>x.id);
   if(ids.length!==Object.keys(s.steps).length||ids.some(id=>!['pending','claimed','blocked','done'].includes(s.steps[id]?.state)))fail(503);
  }
- return {state:s,text,base,tree:x.tree,handoffPackages}
+ return {state:s,text,base,tree:x.tree,handoffPackages,artifacts}
 }
 // Pin every object expression to the same reviewed source or exact historic
 // creation commit. Only transport batching changes: each blob and controller
@@ -99,7 +99,7 @@ async function verifyOwnership(row,p,r,s,currentText,original=null){
   // Native journal truncation prevents reconstruction; the original verified
   // single-parent creation blob and current opaque instance bind ownership.
   if(s.revision===1){if(await hash(currentText)!==row.state_sha256)return null}
-  else if(!original||original.state.revision!==1||original.state.creation_instance!==s.creation_instance||await hash(original.text)!==row.state_sha256)return null;
+  else if(!original||original.state.revision!==1||original.state.creation_instance!==s.creation_instance||await hash(original.text)!==row.state_sha256||styleCanonical(original.state.visual_quality??null)!==styleCanonical(s.visual_quality??null))return null;
  }else if((await creatorMember(s))?.state_sha256!==row.state_sha256)return null;
  return row
 }
@@ -166,7 +166,7 @@ async function listing(env,f,h,actor){
  const runs=[];
  for(let i=0;i<targets.length;i+=8)runs.push(...await Promise.all(targets.slice(i,i+8).map(async({p,r},n)=>{
   const j=i+n,s=decoded[j].state,row=receipts[j],own=mine(row),storage=own?allStorage.get(scopeKey(p,r,row.creation_instance)):null;
-  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await creator(env,row,labels),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active',...(storage?.centralPending?{server_pending:true,server_retry_after_seconds:storage.retryAfter}:{})}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
+  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{}),...(s.visual_quality?{visual_quality:projectVisualQuality(s.visual_quality,s.format)}:{}),visual_style_eligible:own&&visualStyleEligible(s)}:{}),creator:await creator(env,row,labels),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active',...(storage?.centralPending?{server_pending:true,server_retry_after_seconds:storage.retryAfter}:{})}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
  })));
  return runs
 }
@@ -191,25 +191,27 @@ async function creative(env,f,h,mode){
  }
  return {mode,presets:c.defaults,captionPreset:mode==='original'?'brand':c.defaults.style,palette:mode==='original'?['#172238','#195761','#E58560','#FFD677','#FFF9EA']:cs.style.palette,caption:mode==='original'?null:cs.style.captionEstimate,beatSeconds:cs.motion.beatSeconds,zoom:cs.motion.zoom,pan:cs.motion.pan,transitions:cs.motion.transitions,composition:mode==='original'?{}:cs.style.composition||{}}
 }
-export async function nativeGenesis(env,f,h,b,ci){
+export async function nativeGenesis(env,f,h,b,ci,quality=null){
  const {format,run,quote}=b;
+ if(quality===null&&b.visual_quality!==undefined){if(b.visual_quality?.mode!=='effort')fail(400);try{quality=projectVisualQuality(b.visual_quality,format)}catch{fail(400)}}
  if(!['short','video','clip'].includes(format)||!safe(b.topic,12000)||!safe(b.brief,12000))fail(400);
  const ref=reference(b.reference),topic=b.topic.trim();
  if((!ref&&!topic)||format==='short'&&ref&&topic)fail(400);
  const route=format==='video'?(ref?'reference':'topic'):null,version={short:7,video:8,clip:9}[format];
  if(b.route!==undefined&&b.route!==route||b.minutes!==undefined&&b.minutes!==null&&(format!=='video'||!Number.isSafeInteger(b.minutes)||b.minutes<1||b.minutes>25))fail(400);
  if(format==='clip'&&b.direction!==undefined||format!=='clip'&&b.direction!==undefined&&(!['original','default','reference'].includes(b.direction)||!!ref!==(b.direction==='reference')))fail(400);
- const mode=ref?'reference':b.direction||'original',at=stamp();
+ const mode=ref?'reference':quality?.mode==='saved_style'?'saved':b.direction||'original',at=stamp();
  const wf=normal(parseNative(await file(env,f,h,'workflow.json'))),g=workflowGraph(format,version,route);
  const definition=format==='short'?wf.short_cycle:format==='clip'?wf.clip_cycle:route==='reference'?wf.video_cycle?.routes?.reference:wf.video_cycle?.routes?.topic;
  // Validate the checked-in format and topology independently of submitted data.
  const specs=definition?.steps||definition;if(!Array.isArray(specs)||specs.length!==g.length||specs.some((x,i)=>x.id!==g[i].id||x.gate!==g[i].gate||JSON.stringify(x.deps)!==JSON.stringify(g[i].deps)))fail(503);
  const gates=format==='clip'?['topic','final']:['topic','storyline','render','final'];
  const s={started_by:'Owner',format,minutes:b.minutes??null,version,run,topic,brief:b.brief,revision:1,creation_instance:ci,approvals:Object.fromEntries(gates.map(k=>[k,'pending'])),steps:Object.fromEntries(g.map(x=>[x.id,{state:'pending'}])),manual_assignments:Object.fromEntries(g.map(x=>[x.id,null])),start_authorization:{quote,at},...(format==='short'?{short_review:{}}:{format_review:{}}),...(route?{route}:{}),...(ref?{reference:ref}:{}),intake:{version:2,source_kind:format==='clip'&&ref?'clip_source':ref?'reference':'topic',topic_confirmed:!!topic,direction_authorized:quote,...(topic?{topic_quote:quote}:{})}};
- if(format!=='clip')s.creative=await creative(env,f,h,mode);
+ if(format!=='clip')s.creative=mode==='saved'?{...quality.controls,mode:'saved'}:await creative(env,f,h,mode);
+ if(quality!==null){projectVisualQuality(normal(quality),format);s.visual_quality=quality}
  const arts={artifacts:[]};
  s.revision_log=[{revision:1,action:'init',at,state_sha256:await hash(canonical(s)),artifacts_sha256:await hash(canonical(arts))}];
- const status=['# STATUS — '+run,'','<!-- generated from state.json; do not edit -->','', '- Topic: '+topic,'- '+(format==='clip'?'Source lead':'Visual reference')+': '+(ref||'none (topic intake)'),'- Format: '+format,'- Target minutes: '+(b.minutes||'suggest'),'- Brief: '+b.brief,...(format==='clip'?[]:['- Direction: '+mode]),'- Approvals: '+gates.map(k=>k+'=pending').join(' '),'- Render backend: '+(format==='clip'?'not applicable (clip)':'not recorded'),'- Revision: 1','','| Step | Agent | State | Updated | Note |','|---|---|---|---|---|',...g.map(x=>'| '+x.id+' | Unassigned | pending |  |  |'),''].join('\n');
+ const status=['# STATUS — '+run,'','<!-- generated from state.json; do not edit -->','', '- Topic: '+topic,'- '+(format==='clip'?'Source lead':'Visual reference')+': '+(ref||'none (topic intake)'),'- Format: '+format,'- Target minutes: '+(b.minutes||'suggest'),'- Brief: '+b.brief,...(format==='clip'?[]:['- Direction: '+mode]),...(quality?['- Visual Quality: '+(quality.mode==='effort'?'Effort '+quality.level[0].toUpperCase()+quality.level.slice(1):'Saved Rea Video style')]:[]),'- Approvals: '+gates.map(k=>k+'=pending').join(' '),'- Render backend: '+(format==='clip'?'not applicable (clip)':'not recorded'),'- Revision: 1','','| Step | Agent | State | Updated | Note |','|---|---|---|---|---|',...g.map(x=>'| '+x.id+' | Unassigned | pending |  |  |'),''].join('\n');
  return {state:normal(s),files:{'state.json':canonical(s)+'\n','artifacts.json':canonical(arts)+'\n','STATUS.md':status}}
 }
 async function enumerate(env,f,h,path,out,depth=0){
@@ -234,7 +236,7 @@ function checkedBody(b){
  const cap=b.action==='create'?'Create':b.action==='delete'?'Delete':'Repair Drive';
  if(b.quote!==cap+' '+b.pipeline+'/'+b.run)fail(400);
  const common=['action','pipeline','run','expected_head','expected_revision','confirmed','public_safe','quote'];
- const fields=b.action==='create'?(b.pipeline==='video'?['format','topic','brief','reference','route','minutes','direction']:['objective','inputs',...(b.pipeline==='builder'?['definition']:[])]):b.action==='repair-drive'?['creation_instance']:[];
+ const fields=b.action==='create'?(b.pipeline==='video'?['format','topic','brief','reference','route','minutes','direction','visual_quality']:['objective','inputs',...(b.pipeline==='builder'?['definition']:[])]):b.action==='repair-drive'?['creation_instance']:[];
  if(Object.keys(b).some(k=>!common.includes(k)&&!fields.includes(k))||b.creation_instance!==undefined&&!hex(b.creation_instance,32))fail(400);
  return b
 }
@@ -282,7 +284,7 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
   let ci,state,files,changes,revision;
   if(b.action==='create'){
    ci=instance();
-   if(p==='video'){({state,files}=await nativeGenesis(env,fetcher,h,b,ci))}
+   if(p==='video'){const quality=await resolveQuality(env,b,actor.owner,auth,fetcher,h);({state,files}=await nativeGenesis(env,fetcher,h,b,ci,quality))}
    else{const {expected_head,pipeline,run,...q}=b;({state}=await pipelineTransition(null,p,r,q,ci));files={'state.json':canonical(state)+'\n'}}
    revision=1;changes={additions:Object.entries(files).map(([path,text])=>({path:base+'/'+path,contents:b64(text)}))};
    if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))fail(403);
@@ -330,8 +332,133 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
    if(b.action==='create'?q?.ready!==true:q?.trashed!==true)drive_pending=true;
    if(b.action==='create')continuation=healthyDriveContinuation(q,p,r,ci,c.oid,revision)
   }catch{drive_pending=true;continuation={}}
-  return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...continuation,...(b.action==='create'&&p!=='video'?{state}:{})})
+  return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...continuation,...(b.action==='create'&&p!=='video'?{state}:{}),...(b.action==='create'&&state?.visual_quality?{visual_quality:state.visual_quality}:{})})
  }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Exact state changed or run action unavailable; refresh.':s===403?'Verified creator access required.':s===400?'Invalid confirmed lifecycle action.':'Lifecycle unavailable or outcome unconfirmed; refresh before retry.'},s)}
+}
+
+// Creator-private analyzed visual styles. Only a safe projection of a
+// completed reference analysis crosses into a new, explicitly created run.
+// The source and name never enter public canonical run state.
+const styleCanonical=v=>Array.isArray(v)?'['+v.map(styleCanonical).join(',')+']':obj(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+styleCanonical(v[k])).join(',')+'}':JSON.stringify(v);
+const styleName=v=>typeof v==='string'&&v.trim()===v&&safe(v,70)&&v.length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(v);
+const styleSummary=r=>({style_id:r.style_id,name:r.name,style_sha256:r.style_sha256,createdAt:new Date(r.created*1000).toISOString()});
+const styleLookup=(env,owner,id)=>env.DB.prepare("SELECT * FROM saved_visual_styles WHERE creator_id=? AND style_id=?").bind(owner,id).first();
+const styleRPC=env=>{const rpc=env.WORKFLOW_DRIVE_PROVIDER;if(typeof rpc?.serverStorageIdentity!=='function'||typeof rpc?.serverStorageStyle!=='function')fail(503);return rpc};
+const styleArgs=r=>({expectedIdentity:r.storage_identity,sha256:r.style_sha256,size:r.size,md5:r.md5,...(r.file_id?{fileId:r.file_id}:{})});
+async function styleInvoke(rpc,owner,r,verb,args={}){
+ const q=await rpc.serverStorageStyle({accountId:owner,styleId:r.style_id},verb,{...styleArgs(r),...args});
+ if(!q||q.identity!==r.storage_identity||q.sha256!==r.style_sha256||q.size!==r.size||!storageId(q.fileId)||r.file_id&&q.fileId!==r.file_id||q.state!==(verb==='reserve'?'reserved':'ready'))fail(503);
+ return q
+}
+async function readPrivateStyle(rpc,owner,r){
+ const q=await styleInvoke(rpc,owner,r,'get'),bytes=q.bytes;
+ if(!(bytes instanceof Uint8Array)||bytes.length!==r.size||await handoffDigest('SHA-256',bytes)!==r.style_sha256||await handoffDigest('MD5',bytes)!==r.md5)fail(503);
+ let text,value;try{text=dec.decode(bytes);value=JSON.parse(text)}catch{fail(503)}
+ if(!obj(value)||Object.keys(value).sort().join(',')!=='account_id,controls,name,schema,source,style_id'||value.schema!=='pidailey.saved_style.v1'||value.account_id!==owner||value.style_id!==r.style_id||value.name!==r.name||styleCanonical(value)+'\n'!==text)fail(503);
+ const source=value.source;
+ if(!obj(source)||Object.keys(source).sort().join(',')!=='creation_instance,head,reference_report_sha256,revision,run,style_manifest_sha256'||!native(source.run)||!hex(source.creation_instance,32)||!hex(source.head,40)||!Number.isSafeInteger(source.revision)||source.revision<1||!hex(source.reference_report_sha256,64)||!hex(source.style_manifest_sha256,64))fail(503);
+ return projectSavedStyleControls(value.controls)
+}
+async function resolveQuality(env,b,owner,auth,f,h){
+ const v=b.visual_quality;if(v===undefined)return null;
+ if(!obj(v))fail(400);
+ if(v.mode==='effort'&&Object.keys(v).sort().join(',')==='level,mode'&&['low','medium','high'].includes(v.level))return {mode:'effort',level:v.level};
+ if(b.format==='clip'||v.mode!=='saved_style'||Object.keys(v).sort().join(',')!=='mode,style_id'||!hex(v.style_id,32)||/^0+$/.test(v.style_id))fail(400);
+ const rpc=styleRPC(env),r=await styleLookup(env,owner.id,v.style_id);if(!r||r.status!=='ready'||!storageId(r.file_id))fail(409);
+ if(!sameOwner(owner,(await principal(env,auth,true)).owner))fail(403);
+ const controls=await readPrivateStyle(rpc,owner.id,r);
+ if(!sameOwner(owner,(await principal(env,auth,true)).owner))fail(403);
+ // Verify selected immutable content again against the current catalog.
+ // Preserve the raw Python numeric lexemes for the canonical genesis digest.
+ const ids=controls.presets,cat=normal(parseNative(await file(env,f,h,'codevideo/presets/index.json'))),records={};
+ if(cat.schema!=='pidailey.catalog.v1')fail(409);
+ for(const k of ['style','motion']){
+  const id=ids[k],path='codevideo/'+(k==='style'?'styles':'motion')+'/learned/'+id+'.json';
+  if(cat.presets?.[id]?.path!==path||cat.archived?.includes(id))fail(409);
+  const text=await file(env,f,h,path),record=parseNative(text);
+  if(record.schema!=='pidailey.'+k+'.v1'||!(await hash(text)).startsWith(id.slice(k.length+1)))fail(409);
+  records[k]=record.controls
+ }
+ const st=records.style,mo=records.motion,raw={mode:'default',presets:ids,captionPreset:ids.style,palette:st.palette,caption:st.captionEstimate,beatSeconds:mo.beatSeconds,zoom:mo.zoom,pan:mo.pan,transitions:mo.transitions,composition:st.composition||{}};
+ const checked=projectSavedStyleControls(normal(raw));
+ if(styleCanonical(checked)!==styleCanonical(controls))fail(409);
+ return {mode:'saved_style',style_id:r.style_id,style_sha256:r.style_sha256,controls:raw}
+}
+export function visualStyleEligible(s){return ['short','video'].includes(s?.format)&&s?.intake?.source_kind==='reference'&&s?.creative?.mode==='reference'&&!!s.creative.style_manifest&&s.steps?.['01-reference']?.state==='done'&&s.approvals?.topic==='approved'&&s.approvals?.storyline==='approved'}
+async function verifiedAnalyzedControls(env,f,h,d){
+ const s=d.state,ref=s.steps?.['01-reference'];
+ if(!['short','video'].includes(s.format)||s.intake?.source_kind!=='reference'||s.creative?.mode!=='reference'||ref?.state!=='done'||s.approvals?.topic!=='approved'||s.approvals?.storyline!=='approved')fail(409);
+ let projected;try{projected=projectRunCreative({...s,artifacts:d.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}))})}catch{fail(409)}
+ const {style_manifest:m,...controls}=projected.creative;
+ if(!m||m.reference_report_sha256!==ref.report_sha256)fail(409);
+ // Read exact bytes at the pinned publication and current source. The style
+ // manifest already proves both records' SHA-256 and report binding.
+ const style=m.records.style,motion=m.records.motion;
+ const [catalogText,styleText,motionText,currentStyle,currentMotion]=await Promise.all([file(env,f,m.revision,'codevideo/presets/index.json'),file(env,f,m.revision,style.path),file(env,f,m.revision,motion.path),file(env,f,h,style.path),file(env,f,h,motion.path)]);
+ if(await hash(catalogText)!==m.catalog_sha256||await hash(styleText)!==style.sha256||await hash(motionText)!==motion.sha256||styleText!==currentStyle||motionText!==currentMotion)fail(409);
+ const catalog=normal(parseNative(catalogText)),st=normal(parseNative(styleText)),mo=normal(parseNative(motionText));
+ if(catalog.schema!=='pidailey.catalog.v1'||catalog.presets?.[style.id]?.path!==style.path||catalog.presets?.[motion.id]?.path!==motion.path||st.schema!=='pidailey.style.v1'||mo.schema!=='pidailey.motion.v1')fail(409);
+ const expected=projectSavedStyleControls({mode:'default',presets:{style:style.id,motion:motion.id},captionPreset:style.id,palette:st.controls.palette,caption:st.controls.captionEstimate,beatSeconds:mo.controls.beatSeconds,zoom:mo.controls.zoom,pan:mo.controls.pan,transitions:mo.controls.transitions,composition:st.controls.composition||{}});
+ const selected=projectSavedStyleControls({...controls,mode:'default'});
+ if(styleCanonical(expected)!==styleCanonical(selected))fail(409);
+ return {controls:selected,reference_report_sha256:m.reference_report_sha256,style_manifest_sha256:m.digest};
+}
+export async function visualQualityRequest(env,method,b,auth,fetcher=fetch){
+ try{
+  if(!['GET','POST'].includes(method)||typeof auth?.actor!=='function'||!env.DB||!env.WORKFLOW_DB)fail(403);
+  const actor=await principal(env,auth,true),owner=actor.owner;if(!owner)fail(403);
+  const rpc=styleRPC(env);
+  const fresh=async()=>{if(!sameOwner(owner,(await principal(env,auth,true)).owner))fail(403)};
+  if(method==='GET'){
+   const rows=(await env.DB.prepare("SELECT style_id,name,style_sha256,created FROM saved_visual_styles WHERE creator_id=? AND status='ready' ORDER BY created DESC,style_id LIMIT 100").bind(owner.id).all()).results;
+   await fresh();return response({available:true,styles:rows.map(styleSummary)})
+  }
+  if(!obj(b)||Object.keys(b).sort().join(',')!=='action,confirmed,creation_instance,expected_head,expected_revision,name,run'||b.action!=='save-style'||b.confirmed!==true||!styleName(b.name)||!native(b.run)||!hex(b.expected_head,40)||!hex(b.creation_instance,32)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1)fail(400);
+  const h=(await head(env,fetcher)).oid;if(h!==b.expected_head)fail(409);
+  const d=await details(env,fetcher,h,'video',b.run);
+  if(!d||d.state.revision!==b.expected_revision||d.state.creation_instance!==b.creation_instance)fail(409);
+  const proof=await receipt(env,'video',b.run,d.state,fetcher,d.text);if(!proof||proof.creator_id!==owner.id)fail(403);
+  const {controls,reference_report_sha256,style_manifest_sha256}=await verifiedAnalyzedControls(env,fetcher,h,d);
+  const source={run:b.run,creation_instance:b.creation_instance,head:h,revision:b.expected_revision,reference_report_sha256,style_manifest_sha256};
+  const style_id=(await hash(canonical({owner:owner.id,name:b.name,source}))).slice(0,32);
+  const bytes=enc.encode(styleCanonical({schema:'pidailey.saved_style.v1',account_id:owner.id,style_id,name:b.name,controls,source})+'\n');
+  if(bytes.length>65536)fail(400);
+  const style_sha256=await handoffDigest('SHA-256',bytes),md5=await handoffDigest('MD5',bytes);
+  const stillCurrent=async()=>{await fresh();if((await head(env,fetcher)).oid!==h)fail(409)};
+  await stillCurrent();
+  let row=await styleLookup(env,owner.id,style_id);
+  if(!row){
+   const identity=await rpc.serverStorageIdentity();
+   if(identity?.ready!==true||!hex(identity.identity,64)||!Number.isSafeInteger(identity.availableBytes)||identity.availableBytes<bytes.length)fail(503);
+   await stillCurrent();
+   await env.DB.prepare("INSERT OR IGNORE INTO saved_visual_styles(creator_id,style_id,name,style_sha256,md5,size,storage_identity,status,created,updated) SELECT ?,?,?,?,?,?,?,'pending',?,? WHERE (SELECT COUNT(*) FROM saved_visual_styles WHERE creator_id=?)<100").bind(owner.id,style_id,b.name,style_sha256,md5,bytes.length,identity.identity,now(),now(),owner.id).run();
+   row=await styleLookup(env,owner.id,style_id);
+  }
+  if(!row||row.style_sha256!==style_sha256||row.md5!==md5||row.size!==bytes.length||row.name!==b.name)fail(409);
+  if(row.status==='ready'){await stillCurrent();return response(styleSummary(row))}
+  const lease=instance(),at=now(),locked=await env.DB.prepare("UPDATE saved_visual_styles SET lease_token=?,lease_until=?,updated=? WHERE creator_id=? AND style_id=? AND lease_until<=? AND status<>'ready' RETURNING style_id").bind(lease,at+90,at,owner.id,style_id,at).first();
+  if(!locked)return response({pending:true,retry_after_seconds:1},202);
+  const current=async()=>{await stillCurrent();const r=await styleLookup(env,owner.id,style_id);if(!r||r.lease_token!==lease||r.lease_until<=now()||r.style_sha256!==style_sha256||r.storage_identity!==row.storage_identity)fail(409);return r};
+  const pending=()=>response({pending:true,retry_after_seconds:1},202);
+  try{
+   row=await current();
+   if(row.status==='pending'){
+    const q=await styleInvoke(rpc,owner.id,row,'reserve');
+    await current();const x=await env.DB.prepare("UPDATE saved_visual_styles SET file_id=?,status='reserved',updated=? WHERE creator_id=? AND style_id=? AND lease_token=? AND lease_until>? AND status='pending' AND file_id IS NULL RETURNING style_id").bind(q.fileId,now(),owner.id,style_id,lease,now()).first();if(!x)fail(409);return pending()
+   }
+   if(row.status==='reserved'){
+    // Treat the external write as potentially committed once attempted.
+    // A lost acknowledgement is recovered by exact-ID readback, never a second PUT.
+    const x=await env.DB.prepare("UPDATE saved_visual_styles SET status='writing',updated=? WHERE creator_id=? AND style_id=? AND lease_token=? AND lease_until>? AND status='reserved' RETURNING style_id").bind(now(),owner.id,style_id,lease,now()).first();if(!x)fail(409);
+    await current();await styleInvoke(rpc,owner.id,row,'put',{bytes});await current();return pending()
+   }
+   if(row.status==='writing'){
+    const saved=await readPrivateStyle(rpc,owner.id,row);if(styleCanonical(saved)!==styleCanonical(controls))fail(503);
+    await current();const done=await env.DB.prepare("UPDATE saved_visual_styles SET status='ready',updated=? WHERE creator_id=? AND style_id=? AND lease_token=? AND lease_until>? AND status='writing' RETURNING style_id,name,style_sha256,created").bind(now(),owner.id,style_id,lease,now()).first();if(!done)fail(409);return response(styleSummary(done))
+   }
+   fail(503)
+  }finally{await env.DB.prepare("UPDATE saved_visual_styles SET lease_token=NULL,lease_until=0 WHERE creator_id=? AND style_id=? AND lease_token=?").bind(owner.id,style_id,lease).run()}
+ }catch(e){const status=e instanceof Reject?e.status:503;return response({error:status===400?'Invalid visual quality request.':status===403?'Verified creator access required.':status===409?'Exact reviewed reference analysis or saved style changed; refresh before retrying.':'Private style storage unavailable or outcome unconfirmed; refresh before retrying.'},status)}
 }
 
 // Manual transport is separate from run mutation. The creator session, exact

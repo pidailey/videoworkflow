@@ -108,7 +108,10 @@ class IntakeStyleTests(unittest.TestCase):
         self.assertEqual(self.topic(),0,self.error)
     def test_original_direction_current_fixed_short_recommendations(self):
         self.assertEqual(self.cmd("init","--format","short","--direction","original","--topic",TOPIC,"--owner-authorized","--quote",QUOTE),0,self.error)
-        rows=self.run_obj().inspect()["steps"]
+        run=self.run_obj();rows=run.inspect()["steps"]
+        self.assertEqual(run.state["version"],7);self.assertEqual(next(iter(run.steps)),"01-reference")
+        self.assertIsNone(run.state.get("route"))
+        self.assertTrue(all(x is None for x in run.state["manual_assignments"].values()))
         self.assertEqual([r["required_agent"] for r in rows],["ChatGPT","Gemini","ChatGPT","Claude"])
         self.assertTrue(all(r["agent"] is None for r in rows))
 

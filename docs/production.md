@@ -17,6 +17,16 @@ For v7 Short, follow the master and exact approved self-contained Gemini brief; 
 ## Reference learning
 For new v7 Shorts, ChatGPT follows the [master reference analysis](../orchestrator/SHORT_MASTER.md), verifies actual evidence before topic approval and prepares the original approved script/voice handoff. New v8 reference Video follows its [master](../orchestrator/VIDEO_MASTER.md) for actual verified Rea Video/supporting tools before original subject research/approved chapter brief. V9 Clip is a rights/source operation, not animation reference learning. The assigned Short 01 or Video reference 01 completes actual [reference learning](../codevideo/presets/README.md) and master evidence before owner topic/storyline approval. Art waits for the approved storyline and completed intake. Otherwise use the pinned creative brief. Only original assets belong in the new work.
 
+## Visual Quality
+
+When creating a native run in the website or SDK, select either **Effort** (Low, Medium or High) or, for Short/Video, a saved **Rea Video style** from an actual verified reference study. The optional choice is immutable for that run; older runs without a selection retain their approved policy. Never edit the run state to change it. Saved styles are private-library receipts pinned at creation; the agent sees only vetted, public-safe renderer controls, not private names, source recordings or raw analysis.
+
+- **Low:** shortest practical visual production budget, focused original visual plan and simple purposeful motion, one planned pass plus required corrections.
+- **Medium:** balanced budget, scene-specific detail, coordinated motion and targeted refinement.
+- **High:** largest relative budget, richer original assets, layered storytelling, polished motion and iterative preview review.
+
+These tiers govern relative production effort, not guaranteed clock-time, media duration, provider entitlement or spending. Saved visual controls guide original art, caption geometry, pacing and motion; they never bypass actual reference evidence, source rights, existing owner approvals, native duration/format, independent QA or final publish approval. Where pinned controls conflict, stop before material changes and obtain owner clarification. Narration and upload stages keep their existing narrow scopes. Every actual visual role receives its current selection in the canonical agent packet.
+
 ## Motion and art
 Purposeful animation; no still pose held over narration; no morph/region-move passed off as character animation; no code shapes over painted plates.
 

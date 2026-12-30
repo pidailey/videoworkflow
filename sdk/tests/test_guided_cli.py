@@ -149,8 +149,13 @@ class GuidedMenuTests(unittest.TestCase):
         nav.module="video"
         client=Mock()
         client.run_lifecycle.return_value={"available":True,"runs":[],"source_head":"a"*40}
-        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["1","PUBLIC","my-run","Topic","Brief"]):
+        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["1","PUBLIC","my-run","Topic","Brief",""]):
             self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"})),["video","create","my-run","short","Topic","Brief","--public-safe"])
+        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["1","PUBLIC","my-run","Topic","Brief","4"]):
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"}))[-2:],["--effort","high"])
+        client.visual_styles.return_value={"available":True,"styles":[{"style_id":"a"*32,"name":"Rea Video"}]}
+        with patch.object(guided_cli.terminal_ui,"menu"), patch.object(guided_cli.terminal_ui,"message"), patch("builtins.input",side_effect=["1","PUBLIC","my-run","Topic","Brief","5","1"]):
+            self.assertEqual(nav.choose("2",client,Mock(return_value={"access":"full"}))[-2:],["--saved-style","a"*32])
         client.create_video_run.assert_not_called()
 
     def test_switch_workflow_and_existing_unscoped_commands(self):

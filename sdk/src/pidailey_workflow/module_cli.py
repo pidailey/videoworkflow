@@ -27,7 +27,9 @@ if set(MODULES) != set(ALIASES):
     raise RuntimeError("CLI modules and starter aliases differ")
 
 VIDEO = {
-    "create": ("native-create", "RUN FORMAT TOPIC BRIEF [--route topic|reference] [--reference URL] [--minutes N] [--direction original|default] --public-safe", "Create a verified native run"),
+    "create": ("native-create", "RUN FORMAT TOPIC BRIEF [--route topic|reference] [--reference URL] [--minutes N] [--direction original|default] [--effort low|medium|high | --saved-style STYLE_ID] --public-safe", "Create a verified native run"),
+    "visual-styles": ("visual-styles", "", "List saved visual styles"),
+    "save-style": ("save-visual-style", "RUN NAME", "Save verified reference style"),
     "delete": ("run-delete", "RUN", "Delete your own verified run"),
     "repair-drive": ("run-repair-drive", "RUN [--creation-instance ID]", "Repair managed storage for a committed run"),
     "repair-list": ("run-repair-list", "", "List pending storage repairs for your runs"),

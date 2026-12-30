@@ -182,7 +182,7 @@ def scope(r,gate,backend=None):
     if gate=="render":kinds={"narration_takes"}|({"narration","timestamps"} if topic_route(r) else set())
     if gate in ("qa","final"):kinds={"narration_takes","narration","timestamps","thumbnail","final_video"}
     arts=sorted((a for a in r.arts["artifacts"] if a["type"] in kinds),key=lambda a:a["id"])
-    return proof_digest({"version":r.state["version"],"route":r.state.get("route"),"format":r.state["format"],"gate":gate,"run":r.name,"topic":r.state["topic"],"brief":r.state.get("brief"),"minutes":r.state.get("minutes"),"creative":r.state.get("creative"),"reference":r.state.get("reference"),
+    return proof_digest({"version":r.state["version"],"route":r.state.get("route"),"format":r.state["format"],"gate":gate,"run":r.name,"topic":r.state["topic"],"brief":r.state.get("brief"),"minutes":r.state.get("minutes"),"creative":r.state.get("creative"),"reference":r.state.get("reference"),**({"visual_quality":r.state["visual_quality"]} if "visual_quality" in r.state else {}),
         "review":{k:q.get(k) for k in sorted(keys)},"files":files,"artifacts":arts,"backend":backend if gate=="render" else r.state.get("render_backend") if gate in ("qa","final") else None,
         "publication":r.state.get("publication") if gate=="final" else None})
 

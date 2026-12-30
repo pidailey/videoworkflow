@@ -21,7 +21,7 @@ export {WorkflowSharedRuns} from './workflow-portal.js';
 export {ArtifactRunResolver} from './artifact-run-resolver.js';
 import {portalAdminApi,consolePortalAdminAccess,installAuthenticationInboxWake,installApiMonitorReader} from './workflow-portal.js';
 import {universalPipelines,pipelineRoute} from './universal-pipelines.js';
-import {runLifecycle,runHandoff,creatorRunAvatar,resumePendingServer} from './run-lifecycle.js';
+import {runLifecycle,runHandoff,creatorRunAvatar,resumePendingServer,visualQualityRequest} from './run-lifecycle.js';
 import {creatorAvatarRoute,creatorAvatarScope,creatorAvatarResponse} from './run-creators-read.js';
 import {assignmentPlanGateway,consoleManualAssignment} from './assignment-plan-gateway.js';
 import {manualAssignmentReadiness} from './canonical-manual-assignment.js';
@@ -33,7 +33,7 @@ import {registrationView,registerCommand} from './discord-command-registration.j
 import {discordPrivacy} from './discord-privacy.js';
 import {authNoticeLocation} from './discord-protocol.js';
 import {aiGatewayApi} from './ai-gateway.js';
-import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson} from './native-sync.js';
+import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson,pruneNativeSyncHistory} from './native-sync.js';
 import {runDriveEnrollmentSchedule,reconcileRegisteredWorkflowOwnerRoles} from './workflow-drive-enrollments.js';
 import {refreshWorkflowKeyMembership,portalSessionGrant} from './workflow-key-auth.js';
 const encoder=new TextEncoder();
@@ -388,8 +388,9 @@ async function githubSnapshot(db,event,fetcher=fetch){
   if(state.run!==run||!Number.isSafeInteger(state.revision)||state.revision<1||!state.steps||typeof state.steps!=='object'||Array.isArray(state.steps)||Object.keys(state.steps).length>12||!Array.isArray(art.artifacts)||art.artifacts.length>250)throw Error('Invalid GitHub run state');
   if(!supportedWorkflow(state))throw Error('Unsupported active native workflow; retire canonical run before reconciliation');
   const previous=map.get(run);if(previous&&(state.version!==previous.version||state.route!==previous.route))throw Error('Invalid creative run projection: run version or route changed');if(previous&&state.revision<previous.revision)throw Error('GitHub revision regressed');
-  const {topic,format,version,route,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake,short_review,format_review}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}));
-  const next=projectRunCreative({run,topic,format,version,...(route!==undefined?{route}:{}),minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),...(short_review!==undefined?{short_review}:{}),...(format_review!==undefined?{format_review}:{}),creative,artifacts});
+  const {topic,format,version,route,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake,short_review,format_review,visual_quality}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}));
+  const next=projectRunCreative({run,topic,format,version,...(route!==undefined?{route}:{}),minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),...(short_review!==undefined?{short_review}:{}),...(format_review!==undefined?{format_review}:{}),creative,artifacts,...(visual_quality!==undefined?{visual_quality}:{})});
+  if(previous&&JSON.stringify(previous.visual_quality??null)!==JSON.stringify(next.visual_quality??null))throw Error('Immutable visual quality preference changed');
   if(previous&&JSON.stringify(previous)===JSON.stringify(next))continue;
   const renderId=version===7||version===8&&route==='reference'?'03-production':version===8?'05-render':'01-autoclip';
   if(steps[renderId]?.state!=='done'||previous?.steps?.[renderId]?.state!=='done'||JSON.stringify(previous?.artifacts?.filter(a=>a.type==='final_video'))!==JSON.stringify(next.artifacts?.filter(a=>a.type==='final_video')))delete qa[run];
@@ -487,6 +488,7 @@ async function workflowIngest(db,data,env,source,actionMarker=null){
  if(new Set(data.runs.map(r=>r.run)).size!==data.runs.length)throw Error('Duplicate runs');
  const old=await currentWorkflow(db);
  if(data.runs.some(r=>(old?.runs||[]).some(o=>o.run===r.run&&o.revision>r.revision)))throw Error('Stale revision');
+ if(data.runs.some(r=>(old?.runs||[]).some(o=>o.run===r.run&&JSON.stringify(o.visual_quality??null)!==JSON.stringify(r.visual_quality??null))))throw Error('Immutable visual quality preference changed');
  const generations=await eventGenerations(db,old,data.runs);
  // The durable run lifecycle is independent of either publisher's clock.
  // A previously deleted ID is eligible again only after genuine native
@@ -1179,6 +1181,7 @@ async function handleRequest(req,env,ctx){
     if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
      if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,scoped))):json({error:'Not found'},404)}
+     if(path==='/api/visual-quality'){if(url.search||url.hash||!['GET','POST'].includes(req.method)||req.method==='POST'&&!sameOrigin(req))return denied(403);return visualQualityRequest(env,req.method,req.method==='POST'?await smallBody(req,4096):null,{actor:async()=>canViewTechnical(scoped)&&canChange(scoped)&&await sameConsoleActor(env.DB,scoped)?{profile:scoped.profile,access:scoped.role}:null})}
      if(path==='/api/run-handoff'){if(url.search||url.hash||req.method!=='POST'||!sameOrigin(req))return denied(403);return runHandoff(env,await smallBody(req,1400000),{actor:async()=>canViewTechnical(scoped)&&canChange(scoped)&&await sameConsoleActor(env.DB,scoped)?{profile:scoped.profile,access:scoped.role}:null})}
      if(path==='/api/run-lifecycle'){if(url.search||url.hash||req.method==='POST'&&!sameOrigin(req))return denied(403);return runLifecycle(env,req.method,req.method==='POST'?await smallBody(req,131072):null,{actor:async write=>canViewTechnical(scoped)&&(!write||canChange(scoped))&&await sameConsoleActor(env.DB,scoped)?{profile:scoped.profile,access:scoped.role}:null})}
      if(pipelineRoute(path)){if(url.search||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);return universalPipelines(env,path,req.method,req.method==='POST'?await smallBody(req,131072):null,{recheck:async write=>canViewTechnical(scoped)&&(!write||canChange(scoped))&&await sameConsoleActor(env.DB,scoped)})}
@@ -1241,6 +1244,6 @@ async function handleRequest(req,env,ctx){
 
 export default {
  async fetch(req,env,ctx){return monitoredFetch(handleRequest,req,env,ctx)},
- async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}}if(t.getUTCMinutes()%30===0){try{await refreshWorkflowKeyMembership(env)}catch{}try{await reconcileRegisteredWorkflowOwnerRoles(env)}catch{}try{await pruneRetiredWorkflowGenerations(env.DB,env.WORKFLOW_DB)}catch{}const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await resumePendingServer(env)}catch{}try{await runDriveEnrollmentSchedule(env,t.getTime())}catch{}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
+ async scheduled(controller,env,ctx){ctx.waitUntil((async()=>{const t=new Date(controller.scheduledTime||Date.now());if(t.getUTCHours()===0&&t.getUTCMinutes()===0){try{await pruneExpiredSessions(env.DB)}catch{}try{await pruneSessionInfo(env.DB)}catch{}try{await pruneStepup(env.DB);await pruneExpiredRateBuckets(env.DB,t.getTime())}catch{}try{await pruneNoticeData(env.DB)}catch{}try{await pruneNativeSyncHistory(env.DB,t.getTime())}catch{}}if(t.getUTCMinutes()%30===0){try{await refreshWorkflowKeyMembership(env)}catch{}try{await reconcileRegisteredWorkflowOwnerRoles(env)}catch{}try{await pruneRetiredWorkflowGenerations(env.DB,env.WORKFLOW_DB)}catch{}const quota=await quotaStatus(env.DB);await queueNative(env,['near_limit','exhausted'].includes(quota.status)?['github']:['github','drive','cloudflare'],Math.floor(t.getTime()/120000));}else if(env.GITHUB_READ_TOKEN&&t.getUTCMinutes()%10===0){await queueNative(env,['github'],Math.floor(t.getTime()/120000));}try{await resumePendingServer(env)}catch{}try{await runDriveEnrollmentSchedule(env,t.getTime())}catch{}try{await cancelInvalidDelegatedRequests(env.DB)}catch{}if(await cronInboxWorkDue(env))await processInbox(env,true)})())}
 };
 export {processInbox,githubRuns,githubSnapshot,driveUi};

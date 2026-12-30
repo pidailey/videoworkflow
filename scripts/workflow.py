@@ -422,6 +422,7 @@ class Run:
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
         self.check_intake()
+        if "visual_quality" in self.state:validate_visual_quality(self.state["visual_quality"],self.state["format"])
         validate_handoff_receipts(self)
         if self.short_cycle():
             if set(self.state.get("approvals",{}))!={"topic","storyline","render","final"} or self.state.get("minutes") is not None:raise Err("invalid Short approval or duration policy")
@@ -530,6 +531,7 @@ class Run:
         arts=sorted((a for a in self.arts["artifacts"] if a["type"] in kinds),key=lambda a:a["id"])
         return digest({"version":SHORT_SCHEMA,"gate":gate,"run":self.name,"format":"short","topic":self.state["topic"],
                        "brief":self.state.get("brief"),"creative":self.state.get("creative"),"reference":self.state.get("reference"),
+                       **({"visual_quality":self.state["visual_quality"]} if "visual_quality" in self.state else {}),
                        "review":review,"files":files,"artifacts":arts,"backend":backend if gate=="render" else self.state.get("render_backend") if gate in ("qa","final") else None,
                        "publication":self.state.get("publication") if gate=="final" else None})
     def short_voice_current(self):
@@ -646,7 +648,7 @@ class Run:
             rows.append({"step":sid,"agent":s["agent"],"state":st["state"],"dependencies":s["deps"],
                          "gate":s["gate"],"blockers":self.blockers(s) if st["state"] in ("pending","blocked") else [],
                          "claim_age_hours":age,"stale":stale,"note":st.get("note",""),**({"required_agent":SHORT_ROLES[sid]} if self.short_cycle() else {"required_agent":native_formats.roles(self.state["version"],self.state.get("route"))[sid]} if self.new_format() else {}),**({'recommended_agent': self.wf.get('intake_policy', {}).get('recommended_agents', {}).get(self.state['format'], {}).get(sid)})})
-        return {"run":self.name,"revision":self.state["revision"],**({"version":SHORT_SCHEMA} if self.short_cycle() else {"version":self.state["version"],**({"route":self.state["route"]} if "route" in self.state else {})} if self.new_format() else {}),"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
+        return {"run":self.name,"revision":self.state["revision"],**({"visual_quality":self.state["visual_quality"]} if "visual_quality" in self.state else {}),**({"version":SHORT_SCHEMA} if self.short_cycle() else {"version":self.state["version"],**({"route":self.state["route"]} if "route" in self.state else {})} if self.new_format() else {}),"steps":rows,**({"intake": {"topic_confirmed": self.state["intake"].get("topic_confirmed"), "style_manifest_sha256":self.style_digest()}} if self.intake() else {}),
                 "revision_log":self.state.get("revision_log",[]),"needs_recovery_review":any(s["stale"] or s["state"]=="blocked" for s in rows)}
     def recover(self, sid, stamp, quote, reason):
         if self.new_format():native_formats.recover(sys.modules[__name__],self,sid,stamp,quote,reason)
@@ -668,6 +670,7 @@ class Run:
         return "\n".join([f"# STATUS — {self.name}", "", "<!-- generated from state.json; do not edit -->", "",
             f"- Topic: {self.state.get('topic','')}", f"- {'Source lead' if self.state.get('format')=='clip' else 'Visual reference'}: {self.state.get('reference') or 'none (topic intake)'}", f"- Format: {self.state.get('format','short')}", f"- Target minutes: {self.state.get('minutes') or 'suggest'}", f"- Brief: {self.state.get('brief','')}",
             *(["- Direction: " + self.state["creative"]["mode"]] if self.state.get("creative") else []),
+            *(["- Visual Quality: " + ("Effort " + self.state["visual_quality"]["level"].capitalize() if self.state["visual_quality"]["mode"]=="effort" else "Saved Rea Video style")] if "visual_quality" in self.state else []),
             "- Approvals: " + " ".join(f"{g}={a.get(g,'pending')}" for g in self.wf["gates"] if g != "render" or self.render_step()["gate"] == "render"),
             f"- Render backend: {self.state.get('render_backend', 'not recorded') if self.render_step()['gate'] else 'not applicable (clip)'}", f"- Revision: {self.state['revision']}", *[f"- {approval_author(e)} on {e['gate']}: {json.dumps(e['quote'], ensure_ascii=False)}" for e in self.state.get("approval_log", [])], "", "| Step | Agent | State | Updated | Note |", "|---|---|---|---|---|", *rows, ""])
 
@@ -813,6 +816,66 @@ def direction(root, mode, selection=None, learned=None, pinned=False):
                 pan=motion["pan"], transitions=motion["transitions"],
                 composition={} if mode == "original" else style.get("composition", {}))
 
+
+VISUAL_EFFORT_LEVELS = ("low", "medium", "high")
+VISUAL_EFFORT_INSTRUCTIONS = {
+    "low": "Use the shortest practical production time: a focused, simple visual plan with readable original assets, clear composition and purposeful motion. Avoid optional elaborate effects. Budget one planned pass plus any corrections required to pass QA.",
+    "medium": "Allow a balanced production-time budget: develop scene-specific visual detail, coordinated motion and deliberate composition. Reserve time for targeted refinement and required QA corrections.",
+    "high": "Allow the largest relative production-time budget: build rich, original scene-specific detail, layered visual storytelling and polished motion. Iterate on visual weak points, compare actual previews and refine until the approved quality and required QA gates pass.",
+}
+
+def validate_visual_quality(value, fmt):
+    """Strict public-safe run metadata; selected before creation/approval."""
+    invalid=lambda: Err("invalid visual quality selection")
+    if not isinstance(value,dict):raise invalid()
+    if value.get("mode")=="effort" and set(value)=={"mode","level"} and value["level"] in VISUAL_EFFORT_LEVELS:
+        return value
+    if (value.get("mode")!="saved_style" or fmt not in ("short","video") or
+        set(value)!={"mode","style_id","style_sha256","controls"} or
+        not manual_policy.hex_value(value["style_id"],32) or not value["style_id"].strip("0") or
+        not manual_policy.hex_value(value["style_sha256"],64) or not value["style_sha256"].strip("0")):
+        raise invalid()
+    c=value["controls"]
+    fields={"mode","presets","captionPreset","palette","caption","beatSeconds","zoom","pan","transitions","composition"}
+    exact=lambda v,keys:isinstance(v,dict) and set(v)==set(keys)
+    match=lambda v,p:isinstance(v,str) and re.fullmatch(p,v) is not None
+    bounded=lambda v,lo,hi:type(v) in (int,float) and lo<=v<=hi
+    if not exact(c,fields) or c["mode"]!="default":raise invalid()
+    presets,name,palette,caption=c["presets"],c["captionPreset"],c["palette"],c["caption"]
+    if (not exact(presets,("style","motion")) or not match(presets["style"],r"style-[a-f0-9]{16}") or
+        not match(presets["motion"],r"motion-[a-f0-9]{16}") or not(name=="brand" or match(name,r"style-[a-f0-9]{16}")) or
+        not isinstance(palette,list) or not 2<=len(palette)<=6 or not all(match(x,r"#[0-9A-F]{6}") for x in palette)):
+        raise invalid()
+    if caption is not None and (not exact(caption,("baseline","letterHeight")) or not bounded(caption["baseline"],0,1) or not bounded(caption["letterHeight"],0,.11)):
+        raise invalid()
+    if name=="brand" and caption is not None:raise invalid()
+    pan,transitions,composition=c["pan"],c["transitions"],c["composition"]
+    composition_fields=("luma","contrast","saturation","edgeDensity","edgeX","edgeY")
+    if (not bounded(c["beatSeconds"],.001,7200) or not bounded(c["zoom"],-.12,.12) or
+        not isinstance(pan,list) or len(pan)!=2 or not all(bounded(x,-.07,.07) for x in pan) or
+        not isinstance(transitions,dict) or any(k not in ("cut","jump","flash","fade","dissolve","wipe","other") or type(n) is not int or not 1<=n<=2**53-1 for k,n in transitions.items()) or
+        not isinstance(composition,dict) or composition and (not exact(composition,composition_fields) or not all(bounded(composition[k],0,1) for k in composition_fields))):
+        raise invalid()
+    return value
+
+def visual_quality_guidance(r,s):
+    if "visual_quality" not in r.state:return ""
+    v=validate_visual_quality(r.state["visual_quality"],r.state["format"])
+    # Narration/upload operators retain narrow approved delivery scopes.
+    voice=s["id"]=="02-voiceover" if r.short_cycle() else native_formats.video(r) and s["id"]==native_formats.voice_id(r)
+    if voice or s["id"]==r.upload_step()["id"]:
+        return "Visual Quality is selected for the visual production stages only. Do not change the approved narration, media, delivery or your assigned scope."
+    if v["mode"]=="effort":
+        text=f"Visual Quality: Effort {v['level'].capitalize()}. "+VISUAL_EFFORT_INSTRUCTIONS[v["level"]]
+    else:
+        text=("Visual Quality: Saved Rea Video style. Use the selected verified public-safe renderer controls below "
+              "as the target for original visual planning, composition, palette, caption geometry, pacing and motion. "
+              "Do not access, reconstruct or copy the original source media of this saved style. Any separately authorized "
+              "current reference still requires its actual intake analysis. The private library selection was pinned "
+              "when this run was created. Where an approved current reference or format requires a different control, "
+              "preserve it, report the conflict and obtain owner clarification before material changes.\n"
+              +json.dumps(v["controls"],ensure_ascii=False,sort_keys=True))
+    return text+"\nThis is relative effort guidance, not an elapsed-time guarantee or permission to extend the approved media duration, spend, skip reviews/QA, or change approved story, rights or publication."
 
 def plan_controls(creative):
     out={k:creative[k] for k in ("presets","captionPreset","palette")}
@@ -1173,6 +1236,7 @@ def context(r, sid, known_policy=None):
                    if known_policy and known_policy == policy_sha
                    else raw_policy.decode("utf-8"))
     approval_evidence = context_approval_evidence(r,s)
+    visual=visual_quality_guidance(r,s)
     if r.new_format():
         voice=native_formats.video(r) and s["id"]==native_formats.voice_id(r)
         upload=s["id"]==r.upload_step()["id"]
@@ -1202,6 +1266,7 @@ def context(r, sid, known_policy=None):
                 if p.is_file():parts.append(f"## From {dep}\n"+(p.read_text(encoding="utf-8") if mode=="full" else section(p.read_text(encoding="utf-8")) or ""))
         arts=_native_packet_artifacts(r,s)
         if arts:parts.append("Selected actual artifact evidence: "+json.dumps(arts,ensure_ascii=False))
+        if visual:parts.append(visual)
         if handoff_text(r,s):parts.append(handoff_text(r,s))
         if r.st(s["id"]).get("note"):parts.append("## Current assigned note\n"+r.st(s["id"])["note"])
         return "\n\n".join(parts)+"\n"
@@ -1210,12 +1275,13 @@ def context(r, sid, known_policy=None):
             f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
             "Use only the exact four approved private handoff files. Do not access or re-analyze the original reference.",
             "Approved private draft proof: "+json.dumps(r.state["short_review"].get("draft"),ensure_ascii=False),handoff_text(r,s),
-            policy_text,(R/s["role_file"]).read_text(encoding="utf-8")])+"\n"
+            *([visual] if visual else []),policy_text,(R/s["role_file"]).read_text(encoding="utf-8")])+"\n"
     fmt = r.state.get("format","short")
     format_note = r.wf["formats"][fmt]["note"]
     out = [f"# Task packet: {r.name} / {s['id']} ({s['agent']})", f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
            f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.render_step()['gate'] else 'not applicable (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
            policy_text, f"## Format\n{format_note} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
+    if visual:out.append(visual)
     if handoff_text(r,s):out.append(handoff_text(r,s))
     if r.state.get("creative"):
         out.insert(3, creative_brief(r))
@@ -1658,6 +1724,9 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
     cmds["format-qa"].add_argument("--quote",required=True)
     cmds["format-qa"].add_argument("--reviewer",choices=("Owner","Claude"),required=True)
     cmds["init"].add_argument("--selection", type=Path)
+    visual=cmds["init"].add_mutually_exclusive_group()
+    visual.add_argument("--visual-effort",choices=VISUAL_EFFORT_LEVELS)
+    visual.add_argument("--visual-quality-file",type=Path,help="detached fixture only: exact canonical visual quality JSON")
     cmds["select-topic"].add_argument("--topic",required=True)
     cmds["select-topic"].add_argument("--quote",required=True)
     cmds["skip-reference"].add_argument("--direction",choices=["original","saved","default"])
@@ -1739,6 +1808,9 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                      "steps":{sid:{"state":"pending"} for sid in r.steps},
                      "manual_assignments":{sid:None for sid in r.steps},
                      "start_authorization":{"quote":x.quote.strip(),"at":now().isoformat()}}
+            if x.visual_effort or x.visual_quality_file:
+                v={"mode":"effort","level":x.visual_effort} if x.visual_effort else jload(x.visual_quality_file)
+                r.state["visual_quality"]=validate_visual_quality(v,x.format)
             if r.short_cycle(): r.state["short_review"]={}
             if r.new_format():
                 r.state["format_review"]={}
@@ -1752,7 +1824,11 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                     raise Err("Supply --reference URL for reference mode only, without --selection")
                 if mode=="reference" and x.topic.strip() and r.short_cycle():
                     raise Err("Ask for the topic after verified reference style publication")
-                r.state["creative"]=direction(r.root,mode,jload(x.selection) if x.selection else None)
+                selected_quality=r.state.get("visual_quality",{})
+                if not ref and selected_quality.get("mode")=="saved_style":
+                    r.state["creative"]={**selected_quality["controls"],"mode":"saved"}
+                else:
+                    r.state["creative"]=direction(r.root,mode,jload(x.selection) if x.selection else None)
                 source_kind="reference" if ref else "topic"
             r.state["intake"]={"version":2,"source_kind":source_kind,
                                "topic_confirmed":bool(x.topic.strip()),"direction_authorized":x.quote.strip()}

@@ -171,7 +171,9 @@ export function createRunLifecycleDialog(deps){
     if(pipeline==='video'){
      const format=field('Format',{choices:[['short','Short'],['video','Long video'],['clip','Clip']],value:'short'}),type=field('Run Type',{choices:[['original','Original'],['reference','Reference']],value:'original'}),topic=field('Topic',{required:true}),reference=field('YouTube URL',{type:'url'});
      reference.caption.className='run-reference-caption';const mark=el('span',undefined,'run-reference-mark');mark.setAttribute('aria-hidden','true');reference.caption.textContent='';reference.caption.append(mark,el('span','YouTube URL'));reference.input.placeholder='https://youtu.be/…';reference.input.inputMode='url';reference.input.autocomplete='off';topic.input.placeholder='Video topic';
-     native={format,type,topic,reference};
+     const desired=deps.visualQualityChoice?.(),visualMode=field('Visual Quality',{choices:[['','Workflow default'],['low','Low · focused · shorter'],['medium','Medium · balanced'],['high','High · extensive · longer'],['saved_style','Saved Rea Video style']],value:desired?.mode==='effort'&&['low','medium','high'].includes(desired.level)?desired.level:desired?.mode==='saved_style'?'saved_style':''}),savedStyle=field('Saved Rea Video style',{choices:[['','Select a saved style']]});
+     const qualityInfo=el('p','Relative effort only. All required quality checks remain.','run-lifecycle-review');fields.append(qualityInfo);
+     native={format,type,topic,reference,visualMode,savedStyle,styles:null,desired,qualityInfo};
      function nativeFields(){const isReference=type.input.value==='reference';topic.wrap.hidden=isReference;reference.wrap.hidden=!isReference;topic.input.required=!isReference;reference.input.required=isReference;}
      format.input.addEventListener('change',nativeFields);type.input.addEventListener('change',nativeFields);nativeFields();
     }else{
@@ -199,7 +201,12 @@ export function createRunLifecycleDialog(deps){
      if(!['short','video','clip'].includes(format)||!['original','reference'].includes(kind)||(kind==='reference'?!reference:!topic))return null;
      if(reference){try{const url=new URL(reference);if(url.protocol!=='https:'||url.username||url.password||url.port)return null;const videoId=url.hostname==='youtu.be'?url.pathname.replace(/^\/+|\/+$/g,''):['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname)?(url.pathname==='/watch'?url.searchParams.get('v'):/^\/(shorts|live)\/([^/]+)/.exec(url.pathname)?.[2]):null;if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))return null}catch{return null}}
      Object.assign(payload,{format,topic,brief,...(reference?{reference}:{}),...(format==='clip'?{}:reference?{direction:'reference'}:{direction:'original'})});
-     if(format==='video')payload.route=route;return payload;
+     if(format==='video')payload.route=route;
+     const mode=native.visualMode.input.value;
+     if(['low','medium','high'].includes(mode))payload.visual_quality={mode:'effort',level:mode};
+     else if(mode==='saved_style'){const id=native.savedStyle.input.value;if(!native.styles?.some(s=>s.style_id===id))return null;payload.visual_quality={mode:'saved_style',style_id:id}}
+     else if(mode!=='')return null;
+     return payload;
     }
     payload.objective=objective.input.value.trim();if(!payload.objective)return null;
     if(custom?.input.value.trim()){
@@ -208,6 +215,27 @@ export function createRunLifecycleDialog(deps){
     return payload;
    }
    getValues=values;const validate=()=>{submit.disabled=!ready||pending||done||!live()||!getValues()};fields.addEventListener('input',validate);fields.addEventListener('change',validate);
+   if(native){
+    const qualityChanged=async()=>{
+     const want=native.visualMode.input.value==='saved_style';native.savedStyle.wrap.hidden=!want;
+     if(!want){native.qualityInfo.textContent='Relative effort only. All required quality checks remain.';validate();return}
+     if(native.styles!==null){validate();return}
+     native.savedStyle.input.disabled=true;native.qualityInfo.textContent='Checking saved styles…';validate();
+     try{
+      const response=await deps.fetch('/api/visual-quality',{credentials:'same-origin',cache:'no-store',method:'GET',signal:AbortSignal.timeout(30000)});
+      if(!live())return;if(response.status===401){deps.authLost?.();return}
+      const j=await response.json();
+      if(!response.ok||j?.available!==true||!Array.isArray(j.styles)||j.styles.length>1000||j.styles.some(x=>!x||!/^[a-f0-9]{32}$/.test(x.style_id||'')||!/^[a-f0-9]{64}$/.test(x.style_sha256||'')||typeof x.name!=='string'||!x.name.trim()||x.name.length>128)||new Set(j.styles.map(x=>x.style_id)).size!==j.styles.length)throw Error('Saved styles unavailable');
+      native.styles=j.styles;native.savedStyle.input.replaceChildren();
+      const empty=el('option','Select a saved style');empty.value='';native.savedStyle.input.append(empty);
+      for(const style of native.styles){const option=el('option',style.name);option.value=style.style_id;native.savedStyle.input.append(option)}
+      const wanted=native.desired?.style_id;native.savedStyle.input.value=native.styles.some(s=>s.style_id===wanted)?wanted:'';
+      native.qualityInfo.textContent=native.styles.length?'Verified saved style · all required quality checks remain.':'No saved styles. Choose effort instead.';
+     }catch{if(live())native.qualityInfo.textContent='Saved styles unavailable. Choose effort or switch away and retry.'}
+     finally{if(live()){native.savedStyle.input.disabled=!native.styles?.length;validate()}}
+    };
+    native.visualMode.input.addEventListener('change',qualityChanged);void qualityChanged();
+   }
    ready=true;tell('Review the selected workflow and type the confirmation. No agent will be dispatched.');validate();(id?.input||confirm.input).focus?.();
   }
   submit.onclick=async()=>{

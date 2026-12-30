@@ -1,3 +1,4 @@
+import {visualQualityCss} from './visual-quality-ui.js';
 // Styles served inline with the authenticated Console page; no extra browser request.
 import {assignmentLayoutCss} from './assignment-layout.js';
 import {activityLayoutCss} from './activity-layout.js';
@@ -647,6 +648,6 @@ html{overflow-x:clip}
 #workflow-shell .uptime-metrics small{color:var(--muted);font-size:11px}
 #workflow-shell .uptime-metrics strong{font-size:16px;overflow-wrap:anywhere}
 
-`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+pipelineDeskCss+providerDirectoryCss;
+`+assignmentLayoutCss+activityLayoutCss+creatorBadgeCss+runLifecycleCss+visualQualityCss+`#workflow-shell .local-file{min-width:0;max-width:100%}#workflow-shell .local-file input[type=file]{box-sizing:border-box;width:100%;min-width:0;max-width:100%}`+pipelineDeskCss+providerDirectoryCss;
 
 export {css};

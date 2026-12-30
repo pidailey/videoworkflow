@@ -5,7 +5,7 @@ import {pipelineLabels,pipelineNavigation} from '../worker/pipeline-navigation.j
 import {client} from '../worker/studio-client.js';
 import {page} from '../worker/studio-page.js';
 import {css} from '../worker/studio-style.js';
-const video=['dashboard','handoffs','assignments','recovery','qa','review'];
+const video=['dashboard','handoffs','assignments','recovery','visual-quality'];
 assert.match(css,/#workflow-shell \.workflow-start\{[^}]*margin:-7px 0 0 clamp\(0px,6%,80px\);padding:0 0 32px/);
 assert.match(css,/#workflow-shell \.workflow-start-icon\{[^}]*width:34px;height:34px[^}]*margin:0 0 18px/);
 assert.match(css,/@media\(max-width:760px\)\{#workflow-shell \.workflow-start\{margin-left:0;margin-top:2px;padding:0 0 28px\}\}/);
@@ -13,6 +13,7 @@ assert.equal(resolveConsoleWorkflowView('/','?app=pidailey',video,pipelineNaviga
 for(const view of ['dashboard','assignments','api','users','pipeline:software:dashboard','pipeline:software:assignments'])assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view='+encodeURIComponent(view),video,pipelineNavigation),{tab:view,normalize:false});
 assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:software:controls',video,pipelineNavigation),{tab:'pipeline:software:dashboard',normalize:true});
 assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view=pipeline:unknown:dashboard',video,pipelineNavigation),{tab:'select',normalize:true});
+for(const view of ['qa','review'])assert.deepEqual(resolveConsoleWorkflowView('/','?app=pidailey&view='+view,video,pipelineNavigation),{tab:'visual-quality',normalize:true});
 assert.equal(consoleWorkflowViewUrl('select'),'/?app=pidailey');assert.equal(consoleWorkflowViewUrl('pipeline:software:dashboard'),'/?app=pidailey&view=pipeline%3Asoftware%3Adashboard');
 const roleCtx=vm.createContext({monitorAccess:()=>roleCtx.role!=='none',role:'full'});
 const va=client.indexOf('const workflowTabs='),vb=client.indexOf('\n\nfunction technicalAccounts',va);

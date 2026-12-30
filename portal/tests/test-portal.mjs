@@ -10,6 +10,7 @@ import {sendCode} from '../worker/mail.js';
 import {currentRun} from '../../console/scripts/current-run-fixture.mjs';
 import {resolveWorkflowKey} from '../../console/worker/workflow-key-auth.js';
 import {applyRoster} from '../../console/worker/studio.js';
+await import('./test-visual-quality.mjs');
 await import('./test-auth-retries.mjs');
 await import('./test-email-auth.mjs');
 await import('./test-drive-enrollments.mjs');

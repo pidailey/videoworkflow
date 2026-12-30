@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .account_tools import HEAD, integer, matches
 from .errors import AccessDeniedError, AuthenticationError, HTTPStatusError, ProtocolError, WorkflowError
 from .pipeline_tools import IDS, RUN, _id, _state, _text, MAX_TEXT
+from .visual_quality import selection, projected_quality
 
 PATH = "/api/run-lifecycle"
 NATIVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
@@ -209,6 +210,9 @@ class RunLifecycleOperations:
                 item["creation_instance"] = row["creation_instance"]
                 if type(row.get("drive_pending")) is bool:
                     item["drive_pending"] = row["drive_pending"]
+            if p == "video" and "visual_quality" in row:
+                item["visual_quality"] = projected_quality(row["visual_quality"])
+                _protocol(row.get("format") != "clip" or item["visual_quality"]["mode"] == "effort")
             safe.append(item)
         repairs = payload.get("repairs", [])
         _protocol(isinstance(repairs,list) and len(repairs) <= 1100)
@@ -242,6 +246,11 @@ class RunLifecycleOperations:
                   and integer(data.get("revision"),1)
                   and data["revision"] == (1 if action == "create" else expected_revision))
         out = {k:data[k] for k in ("action","pipeline","run","publication","execution_authorized","source_head","revision","drive_pending","creation_instance")}
+        if action == "create" and pipeline == "video":
+            if "visual_quality" in fields:
+                out["visual_quality"] = projected_quality(data.get("visual_quality"), fields["visual_quality"])
+            elif "visual_quality" in data:
+                raise ProtocolError("Unexpected visual-quality choice.")
         if action == "create" and pipeline != "video":
             state = _state(data.get("state"), pipeline, run)
             _protocol(state["revision"] == 1 and state["objective"] == fields["objective"] and state["inputs"] == fields["inputs"])
@@ -251,8 +260,13 @@ class RunLifecycleOperations:
         return self._continue_storage(out, data, actor, session)
 
     def create_video_run(self, run, format, topic, brief, quote, *, expected_head, route=None, reference=None,
-                         minutes=None, direction=None, confirmed=False, public_safe=False):
+                         minutes=None, direction=None, visual_quality=None, confirmed=False, public_safe=False):
         fields = _native_fields(format, topic, brief, route, reference, minutes, direction)
+        if visual_quality is not None:
+            choice = selection(visual_quality)
+            if format == "clip" and choice["mode"] == "saved_style":
+                raise ValueError("Saved reference styles are only supported for Short and Video.")
+            fields["visual_quality"] = choice
         return self._lifecycle_write("create","video",run,quote,expected_head,0,fields,
                                      confirmed=confirmed,public_safe=public_safe)
 

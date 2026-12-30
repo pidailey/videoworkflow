@@ -55,6 +55,8 @@ class IntakeTests(unittest.TestCase):
     def test_clip_private_source_requires_actual_qualification(self):
         self.direct("clip");r=self.run_obj()
         self.assertEqual(r.state["version"],9);self.assertEqual(set(r.state["approvals"]),{"topic","final"})
+        self.assertEqual(next(iter(r.steps)),"01-autoclip");self.assertIsNone(r.state.get("route"))
+        self.assertTrue(all(x is None for x in r.state["manual_assignments"].values()))
         self.assertNotIn("creative",r.state)
         self.assign("01-autoclip","Muse");self.assertEqual(self.claim("01-autoclip","Muse"),0,self.error)
         self.assertEqual(self.cmd("approve","--gate","topic","--owner-authorized","--quote",QUOTE,"--expect-revision",str(self.run_obj().state["revision"])),2)
@@ -63,6 +65,8 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.init("video","--topic",TOPIC,"--minutes","25.1"),2)
         self.assertEqual(self.init("video","--topic",TOPIC,"--minutes","25"),0,self.error)
         r=self.run_obj();self.assertEqual((r.state["version"],r.state["route"]),(8,"topic"))
+        self.assertEqual(next(iter(r.steps)),"01-research")
+        self.assertTrue(all(x is None for x in r.state["manual_assignments"].values()))
         self.assertEqual(r.steps["02-storyboard"]["gate"],"topic")
         self.assertEqual(r.steps["03-voiceover"]["gate"],"storyline")
         self.assertEqual(r.steps["05-render"]["gate"],"render")

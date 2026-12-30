@@ -38,7 +38,6 @@ for(const retired of ['better_colab_mcp','colab'])assert.equal((await call('/api
 assert.equal((await call('/api/request','POST',{...req,revision:0})).status,409);
 assert.equal((await call('/api/request','POST',req,'owner','https://attacker.test')).status,403);
 assert.equal((await call('/api/request','POST',req)).status,409);
-assert.equal((await call('/api/request','POST',req)).status,409);
 raw.prepare("INSERT INTO requests(id,actor,profile,run,revision,kind,value,status,created,updated) VALUES('historical-owner-request','owner',?,'r',1,'render_backend','colab','pending',?,?)").run(roster[0].id,new Date().toISOString(),new Date().toISOString());
 assert.equal((await (await call('/api/dashboard?profile=googledrive_a')).json()).requests.length,1);
 assert.equal((await (await call('/api/dashboard?profile=googledrive_b')).json()).requests.length,0);

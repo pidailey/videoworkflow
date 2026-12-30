@@ -1,8 +1,6 @@
 # Pidailey Workflow Python package
 
-Created by **Subhajit Maji**. A Python 3.10+ SDK and interactive terminal
-interface for the existing Workflow website. The package never grants access
-itself; account registration and current access levels are evaluated on the server.
+Created by **Subhajit Maji**. Python 3.10+ SDK and guided CLI for [Workflow](https://workflow.pidailey.workers.dev/). The server, not the package, grants access and validates current roles. The SDK never dispatches agents.
 
 ## Install
 
@@ -12,51 +10,37 @@ python -m pidailey_workflow version
 pidailey
 ```
 
-The `pidailey` distribution includes the SDK and CLI directly. The official Python keyring library enables secure session persistence using a native OS credential store, where supported; it is installed automatically. The import `pidailey_workflow`, executable alias `pidailey-workflow`, and `python -m pidailey_workflow` remain supported.
+The single distribution includes `pidailey_workflow`, the `pidailey` and
+`pidailey-workflow` executables and the native OS keyring dependency. Use
+`python -m pidailey_workflow` if the executables are not on PATH (including
+iPhone terminals). Verify the installed release with `python -m pip show pidailey`;
+use `python -m pip install --upgrade ./sdk` from an exact reviewed source checkout.
 
-For an existing installation from the earlier split packages, use a clean virtual environment or remove the old packages before installing the verified consolidated release:
+To migrate an old split-package installation, use a clean environment or run
+`python -m pip uninstall pidailey pidailey-workflow subhajit-workflow` **before**
+reinstalling `pidailey`. Do not keep or uninstall legacy packages alongside an
+installed consolidated release; shared files may be removed. Reinstall if needed.
 
-```sh
-python -m pip uninstall pidailey pidailey-workflow subhajit-workflow
-python -m pip install --upgrade pidailey
-```
+## A friendlier terminal
 
-Do not install the old distributions alongside the consolidated package or uninstall them after installing it; shared files can be removed. If this occurs, reinstall the consolidated package. The old package names are not part of the consolidated release.
-
-In a real interactive terminal, `pidailey` opens a guided home menu; press Enter to open your workspace. Existing script/no-terminal invocations retain the exact installation confirmation:
+`pidailey` opens the guided menu in a real terminal; Enter opens the workspace.
+The compact animated logo and waiting indicators represent actual operations;
+limited terminals show a static logo. Menus expose Runs, agents and scoped
+commands. Noninteractive launch retains:
 
 ```text
 Installation complete.
 Python package created by Subhajit Maji.
 ```
 
-If the executable is not on your terminal's PATH, use `python -m pidailey_workflow`
-(including iPhone terminals) with the same commands. Check the installed
-release with `python -m pip show pidailey` or `python -m pidailey_workflow version`;
-`pidailey readiness` checks live sign-in availability without sending email.
-
-From the root of an exact reviewed source checkout, use
-`python -m pip install --upgrade ./sdk`. Source version 1.5.11 supports 15 Workflow
-frameworks and the E-commerce module. Use the public install only after its
-matching release is verified.
-
-## A friendlier terminal
-
-Run `pidailey` to open the guided home on a real terminal. The compact left-aligned Pidailey mark appears with a true round golden dot and a curved, eased entrance; reduced-motion and limited terminals use a static mark. Open the workspace and select Workflow or E-commerce, then a framework or feature. Each workflow has a Runs menu,
-agent assignments, and its own command help. Verified Full-access creators can create reviewed runs in all 16 current workflows and delete only their own runs after an exact source/revision review. Run lists show the creator label, or Unknown for historical runs without verified ownership. A private Video assignment draft is never a canonical run. Existing assignment and operational commands retain their
-revision and approval gates. Interactive cards show real progress and agents;
-animations indicate actual waiting, never fake processing. Redirected output
-retains the original JSON/CLI compatibility and emits no terminal escapes.
-For a terminal with reduced motion, set `PIDAILEY_REDUCED_MOTION=1`; set
-`NO_COLOR=1` to disable colors or `PIDAILEY_OUTPUT=json` to force JSON output.
-No graphical desktop or expensive terminal framework is required.
+Set `PIDAILEY_REDUCED_MOTION=1`, `NO_COLOR=1` or `PIDAILEY_OUTPUT=json`
+for reduced motion, no colors or JSON respectively. Redirected output uses no
+terminal escape sequences. The CLI needs no graphical desktop.
 
 ## Module help
 
-`pidailey module` or `pidailey module list` lists only Workflow and E-commerce.
-Inspect their scoped features and commands without signing in:
-
 ```sh
+pidailey module list
 pidailey module workflow
 pidailey module workflow video
 pidailey module workflow education help
@@ -65,190 +49,160 @@ pidailey module e-commerce shopify help
 pidailey account help
 ```
 
-Shopify is the E-commerce planning workflow (canonical ID `e-commerce`). It does
-not authorize direct storefront, order or payment operations. Help, login,
-readiness, logout, account, resources and version remain global. Existing
-direct retained framework commands stay compatible. Retired domains do not
-resolve or reroute historical run IDs: choose Research for knowledge tasks,
-Data Analysis for BI, Marketing for social/SEO, Documents for localization,
-or Projects for productivity explicitly when starting a new run.
+There are 15 Workflow frameworks and Shopify under E-commerce (canonical ID
+`e-commerce`), 16 total. Direct retained framework commands remain compatible.
+Shopify is planning-only, not direct storefront/orders/payments. Retired names
+do not remap historical runs. For new runs use Research for knowledge, Data
+Analysis for BI, Marketing for social/SEO, Documents for localization and Projects
+for productivity. See the [domain catalog](../docs/pipelines.md#domains).
 
-## Generic pipeline domains
-
-The universal client supports 15 non-video domains (14 Workflow frameworks and
-Shopify), alongside native Video. Installation does not grant access or dispatch
-agents. See [generic agent work](../docs/pipelines.md#agent-work).
-
-```text
-pidailey module workflow education list-runs
-pidailey module workflow education definition
-pidailey module workflow education run RUN
-pidailey module workflow education view RUN VIEW
-pidailey module workflow education report RUN STEP
-pidailey module workflow education release RUN REVISION STEP AGENT
-pidailey module workflow education create RUN OBJECTIVE INPUTS_JSON --public-safe
-pidailey module workflow education delete RUN
-pidailey module workflow video create RUN short TOPIC BRIEF --public-safe
-pidailey module workflow video delete RUN
-pidailey module workflow video repair-list
-pidailey module workflow video repair-drive RUN [--creation-instance ID]
-pidailey module workflow education assign RUN REVISION CHANGES_JSON
-pidailey module workflow education claim RUN REVISION STEP AGENT
-pidailey module workflow education complete RUN REVISION STEP AGENT REPORT --public-safe
-pidailey module workflow education approve RUN REVISION STEP QUOTE --public-safe
-```
-
-Replace `education` with a retained Workflow ID, or use `pidailey module e-commerce shopify`.
-Only Builder accepts `--definition-json JSON`; see [custom definitions](../docs/pipelines.md#builder-custom-definitions)
-for dependency, UTF-8 and inert URL validation. `view RUN VIEW` or direct
-`VIEW RUN` aliases expose agents, recovery, quality, handoffs, review, analytics
-or reports. Report reads verify SHA-256. Release recovers an existing claim,
-retains the selected agent and clears stale approval.
-
-`pipeline-resolve REQUEST` resolves exact domain names or documented synonyms,
-optionally with start/open/select/create and workflow/pipeline. Ambiguity is
-rejected. “Start educational workflow” selects Education; “start music workflow”
-selects Audio. Video resolves its native route. No authentication, creation or
-dispatch occurs; both authorization flags are false.
-
-Writes require Full access, explicit confirmation and reviewed IDs/revisions.
-Create/Delete additionally require the verified linked creator identity, current
-source head and exact displayed phrase. Create/approve/complete require
-`public_safe=True` or `--public-safe`. Git is public: omit private records,
-credentials, personal data, unpublished assets and raw private metrics. Use opaque
-safe references; quotes must be the owner's actual authorization.
-
-A committed change with pending storage work must not be retried as a Git
-mutation. Only an explicit healthy central-storage continuation response permits
-up to four storage-only follow-ups under the same reviewed action and active
-creator scope. Generic pending, changed source, auth loss and ambiguous failure
-never trigger automatic repair. Use `repair-drive` after a fresh review; for deleted runs, supply the
-instance ID returned by Delete or `repair-list`. The server selects the recorded
-storage mode and run instance; the SDK takes no managed-storage provider
-credentials, folder IDs or upload URLs.
-
-Methods: `pipelines()`, `pipeline_run(pipeline,run)`, `run_lifecycle()`,
-`create_pipeline_run(...,expected_head=...,public_safe=True,confirmed=False)`,
-`delete_run(...,expected_head=...,expected_revision=...,confirmed=False)`,
-`assign_pipeline_agents(...,expected_revision=...,confirmed=False)`,
-`claim_pipeline_step`, `complete_pipeline_step` and `approve_pipeline_step`.
-Only pass `confirmed=True` after the actual reviewed authorization.
+`pipeline-resolve REQUEST` resolves exact documented names/synonyms without
+sign-in; it neither creates nor dispatches. “Start educational workflow” maps to
+Education and “start music workflow” to Audio; ambiguity is rejected.
 
 ## Video and account commands
 
-```sh
-python -m pidailey_workflow help
-python -m pidailey_workflow login
-```
+Sign in using `pidailey login` with your registered Email and six-digit inbox
+CODE. Both are visible on the terminal: avoid recording/sharing, and never pass a
+code as a command argument. No signup, password or key file. Unavailable accounts
+return `INVALID_CREDENTIALS` without exposing their details. Sign-in/verification
+requests are never retried; for a timeout check your inbox and `pidailey readiness`
+(public connectivity only, no email).
 
-Sign in with your registered email address. Enter the six-digit code delivered
-to your inbox; no signup, password or key file is required. Existing owner-set
-roles and revocations remain authoritative. Use a private terminal: the
-`Email` and `CODE` entries are visible while typing or pasting. Avoid screen
-sharing or terminal recording; never pass codes as command arguments. Authentication
-shows animated status; redirected input works without animation. Unavailable
-accounts return `INVALID_CREDENTIALS` without disclosing account details.
-The SDK never saves the email or code. After verified sign-in it
-can remember only the current HTTPS session in Windows Credential Locker,
-macOS Keychain, the native Apple Keychain in compatible iOS/iPadOS Python hosts,
-or a supported Linux Secret Service. Every new command rechecks
-the server's current session and account role; expiry, revocation and access
-changes are not bypassed. The server session has a fixed seven-day maximum,
-not a renewal on every command. If no supported secure store is available
-(e.g. Linux containers without Secret Service or iOS hosts without Keychain access), the CLI uses an
-in-memory session and signs out when finished. No plaintext cache is created.
-Use `pidailey logout` to revoke the saved session. For a temporary sign-in on
-a shared device, set `PIDAILEY_NO_REMEMBER=1`; it does not read or replace an existing saved session. Inside the interactive app,
-Exit closes it while keeping the valid remembered session; Sign out clears it.
-The Python API remains in-memory unless the calling application manages its
-own session explicitly.
+The CLI remembers only the current HTTPS session in supported Windows Credential
+Locker, macOS or compatible Apple iOS/iPadOS Keychain, or Linux Secret Service.
+The session has a fixed seven-day maximum; commands recheck expiry, revocation and
+roles. Without a supported credential store, the session is in-memory and revoked
+on exit. No plaintext cache, email or code is saved. Set
+`PIDAILEY_NO_REMEMBER=1` for a temporary session without reading/replacing a
+remembered one. Exit retains a valid remembered session; Sign out or
+`pidailey logout` revokes and removes it.
 
-If submission stalls, `pidailey readiness` checks public service connectivity
-without sending a verification email. A timed-out verification request may
-already have reached the server; wait for email before retrying.
+Prefix the following commands with `pidailey`:
 
-- `help`: framework module list.
-- `readiness`: public server connectivity and verification availability only.
-- `login`: authenticate and enter an interactive session.
-- `video list-runs`: shared Video run summaries.
-- `account workspace`: approved workspace and Video run summaries.
-- `video status RUN`: one eligible run and its recorded step states.
-- `video assignments [RUN]`: recorded AI agent assignments and step states.
-- `account resources`: authorized aggregate resource monitor (Full access only).
-- `video plan RUN`: read your account-scoped plan and exact live-source review when available (Read only or Full).
-- `video draft FORMAT`: create/refresh your separate unassigned current Short v7, Video v8 (explicit `--route topic|reference`) or Clip v9 draft (Full; confirm).
-- `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]`: save a reviewed private shadow choice (Full; confirm; never canonical).
-- `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW`: record a canonical manual handoff for a pending shared run (Full; confirm; no automatic dispatch). Use the explicit agent name or `Unassigned` to clear.
-- `account users [all] [CURSOR]`: one page of account status (Workflow owner; default all).
-- `account restore ID REV ROLE`: restore a previously revoked portal user with the chosen role (Workflow owner; confirm).
-- `account set-user-access ID REV ROLE`: change an approved portal user's role (Workflow owner; confirm).
-- `account revoke-user ID REV`: revoke one portal account and its sessions (Workflow owner; confirm).
-- `logout`: revoke the current server session and clear the saved credential.
+| Read / general | Purpose |
+|---|---|
+| `help`, `version`, `readiness`, `login`, `logout` | Local help/version, sign-in and session |
+| `account workspace` | Approved workspace and native run summaries |
+| `video list-runs`, `video run RUN`, `video status RUN` | Native run status |
+| `video assignments [RUN]` | Recorded assignments and step states |
+| `video plan RUN` | Own plan and exact live-source review |
+| `account resources` | Authorized aggregate monitor (Full only) |
+| `account users [all] [CURSOR]` | Verified owner only; paginated accounts |
 
-Read-only accounts can inspect shared runs, recorded assignments and their own
-account-scoped plan. Full access adds the server-authorized aggregate resource
-monitor, own shadow planning and explicitly confirmed canonical manual handoffs. Only the verified registered owner can administer portal accounts, regardless of another user's Full access. None, pending
-and revoked accounts cannot access operational data. Every change requires an
-explicit selection and confirmation, fresh server role checks and the reviewed
-plan/account revision where applicable. A conflict requires refreshing and
-reviewing; the package never retries a mutation automatically.
-
-The shadow planner does not start production runs, dispatch agents, grant
-canonical approvals, access artifacts, or make native assignments. A separate
-canonical manual handoff records the explicitly chosen agent in the shared run;
-it never claims a layer or enables paid provider execution. A genuine current
-GitHub publication is required before the method reports success. The separate
-private Console retains its existing master/Drive authentication.
+Read-only users can inspect shared runs, recorded assignments and own plans.
+Full access adds resources, reviewed private planning and manual handoffs;
+verified linked creators can create runs and delete only their own.
+Historical creator labels may be Unknown. Only the Workflow owner can administer
+accounts. None, pending and revoked accounts cannot access operational data.
+The separate private Console retains master/Drive authentication.
 
 ### Plan and user management
 
-Inside `pidailey login`, the guided menu or explicit commands select separate all-Unassigned private drafts (Full; confirm):
-
-| Command | Exact draft ID |
+| Full-access, confirmed Video command | Effect |
 |---|---|
-| `draft short` | `draft-current-short-v7` |
-| `draft video --route topic` | `draft-current-video-v8-topic` |
-| `draft video --route reference` | `draft-current-video-v8-reference` |
-| `draft clip` | `draft-current-clip-v9` |
+| `video draft short` | `draft-current-short-v7` |
+| `video draft video --route topic` | `draft-current-video-v8-topic` |
+| `video draft video --route reference` | `draft-current-video-v8-reference` |
+| `video draft clip` | `draft-current-clip-v9` |
+| `video assign RUN STEP AGENT PLAN_REV SOURCE_REV [--source-review REVIEW]` | Private shadow choice |
+| `video assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW` | Canonical manual assignment or `Unassigned` to clear |
 
-Video v8 requires the explicit immutable route; no silent fallback or downgrade. Read current source/schema/route and required agents as returned by the reviewed plan. No native run creation or automatic assignment.
+Drafts are separate all-Unassigned private plans, not shared runs. Current
+Video v8 requires its explicit immutable route. Use `plan RUN` for the actual
+graph, eligible agent and reviewed `plan_revision`, `source_revision` and, for
+live-source choices, `source_review`; never guess. The shadow planner cannot
+assign canonically, access artifacts, start production or approve changes.
+Canonical manual assignment requires a pending shared step,
+`manual_available`, exact-head publication and fresh Full access. The websites
+can batch choices via Commit; the SDK supports a confirmed single-role action.
+Both ask `CONFIRM`, never authorize execution or dispatch, and require fresh
+review after conflicts or uncertain outcomes.
 
-Use `plan DRAFT_ID` to inspect the actual `plan_revision`, `source_revision`, layers, required and recorded agents and availability. Choose only the designated eligible agent for each step. For example, review and substitute actual revisions first:
+| Sole-owner confirmed command | Effect |
+|---|---|
+| `account restore ID REV ROLE` | Restore previously revoked account |
+| `account set-user-access ID REV ROLE` | Update approved account role |
+| `account revoke-user ID REV` | Revoke account and its sessions |
 
-```text
-assign draft-current-short-v7 01-reference ChatGPT PLAN_REV SOURCE_REV
+Roles: `full`, `read_only`, `none`. Review the current target and revision from
+`users all` (or its returned `next` cursor). Registered accounts onboard
+automatically; pending `awaiting_key` rows have no active session. The owner is
+protected against demotion/revocation; authority is refreshed after each change.
+
+## Generic pipeline domains
+
+Use prefix `pidailey module workflow education` (replace `education` with
+another non-video framework ID, or use `pidailey module e-commerce shopify`).
+
+| Command | Purpose |
+|---|---|
+| `list-runs`, `definition`, `run RUN`, `status RUN` | Scoped catalog and run |
+| `view RUN VIEW` or `VIEW RUN` | Agents, recovery, quality, handoffs, review, analytics, reports |
+| `report RUN STEP` | SHA-256 verified report |
+| `create RUN OBJECTIVE INPUTS_JSON --public-safe` | Reviewed new run |
+| `delete RUN` | Delete only creator-owned run |
+| `repair-list`, `repair-drive RUN [--creation-instance ID]` | Reviewed managed storage repair |
+| `assign RUN REVISION CHANGES_JSON` | Batch reviewed assignment |
+| `claim RUN REVISION STEP AGENT` | Record actual manual claim |
+| `complete RUN REVISION STEP AGENT REPORT --public-safe` | Record actual completion |
+| `approve RUN REVISION STEP QUOTE --public-safe` | Record exact owner's approval |
+| `release RUN REVISION STEP AGENT` | Recover claim; retain agent, clear stale approval |
+
+Only Builder accepts `--definition-json JSON`; see [custom definitions](../docs/pipelines.md#builder-custom-definitions), [agent work](../docs/pipelines.md#agent-work)
+and [owner run lifecycle](../docs/pipelines.md#owner-run-lifecycle).
+
+## Native run lifecycle
+
+```sh
+pidailey video create RUN short TOPIC BRIEF --public-safe
+pidailey video create RUN video TOPIC BRIEF --route topic --minutes 8 --public-safe
+pidailey video create RUN video TOPIC BRIEF --route reference --reference URL --public-safe
+pidailey video delete RUN
+pidailey video repair-list
+pidailey video repair-drive RUN [--creation-instance ID]
 ```
 
-No example is a default selection, real assignment or capability. Only use the returned reviewed revisions.
-Planned choices need separate canonical review and may be unverified. No agent
-is dispatched. The CLI asks for exact `CONFIRM` before a draft or assignment change.
+Other native options: `clip` format; `--reference URL` for reference Short/Clip;
+`--direction original|default` for eligible non-reference Short/Video;
+`--minutes 1..25` for Video only. Reference Short uses an empty topic.
+Create/Delete for all frameworks require verified creator identity, exact
+current head/revision and displayed confirmation phrase. Create/approve/complete
+require `--public-safe` (Python `public_safe=True`). Git is public: never include
+credentials, private information, unpublished material or raw private metrics.
+Only owner-authorized quotes and public-safe opaque references belong there.
 
-For a shared run, `plan RUN` returns its actual graph and current
-`source_revision`, `source_review`, recorded `canonical_agent`, and
-`manual_available` when the server has the required GitHub publication capability.
-The two web interfaces stage multiple pending changes and publish them atomically with Commit. The existing SDK/CLI retains the explicit single-role action for compatibility. Review the pending layer and its exact source. Only then use:
+A verified Git change with pending storage is not a reason to repeat the Git
+mutation. Up to four storage-only continuations are permitted only after an
+explicit healthy acknowledgment matching the same scope. Generic pending or
+ambiguous outcomes require fresh review, not a blind retry. Deleted run repairs
+use the exact instance returned by deletion or `repair-list`. No provider
+credentials, folder IDs or upload URLs are needed. See [server storage](../docs/server-drive.md).
 
-```text
-assign-live RUN STEP AGENT SOURCE_REV SOURCE_REVIEW
+### Private agent packages
+
+Authenticated creators can use `pidailey handoff-put` and `pidailey handoff-get`
+for native Short, Video and Clip only. The exact current run instance, reviewed
+head/revision, checksum and producer claim epoch bind the package. Upload and
+independent readback must attest the same epoch. See [verified package handoff](../docs/server-drive.md#verified-manual-agent-package-handoff)
+for exact syntax, limits and recovery; raw private URLs/credentials never enter Git.
+
+### Visual Quality
+
+```sh
+pidailey video visual-styles
+pidailey video save-style RUN "Rea Video"
+pidailey video create RUN short TOPIC BRIEF --effort high --public-safe
+pidailey video create RUN short TOPIC BRIEF --saved-style STYLE_ID --public-safe
 ```
 
-Replace all placeholders with the displayed run, pending step, actual eligible
-agent (designated by the current Short v7, Video v8 or Clip v9 step), and reviewed source fields; use
-`Unassigned` only to explicitly clear a pending choice. Do not use a draft or
-reuse stale review data. The canonical handoff requires `CONFIRM`, fresh Full
-access, and the server's exact-head write guard. A failed, unavailable or
-ambiguous result requires a fresh plan review; no automatic retry. A confirmed
-response explicitly says `execution_authorized: false`. Private shadow choices
-against a live plan still use `assign ... --source-review REVIEW`, not
-`assign-live`. Neither operation starts an AI model, purchases API credits,
-or substitutes a different agent.
-
-The verified Workflow owner can use `users` (all), or `users all` and the
-returned `next` cursor for another page. Copy the intended account ID and its
-current revision from the listing. The roles are `full`, `read_only`, `none`.
-For example, use `restore ACCOUNT_ID REVISION read_only` only after reviewing a revoked target. Each restoration, permission change or revocation asks for explicit
-`CONFIRM`. New registered accounts onboard automatically; pending registration rows (`awaiting_key`) have no active session until verification. The owner's own account is protected from revocation or demotion. The CLI refreshes live authority after each change.
-These operations affect only the Workflow portal account system.
+The guided creation menu offers Default, Low, Medium, High and Saved style
+(except saved style for source-only Clip). Effort is guidance, not a model,
+compute allocation or automatic render setting. Saved styles are creator-private
+and require a reviewed, completed reference analysis. Saving uses the exact
+instance, head and revision without changing the run; creating pins the validated
+controls and digest. Existing approvals are unchanged. See [Visual Quality](../docs/production.md#visual-quality)
+and [private reusable styles](../docs/server-drive.md#reusable-analyzed-visual-styles).
 
 ## Python API
 
@@ -259,51 +213,48 @@ client = WorkflowClient()
 challenge = client.begin_login(input("Email: "))
 client.verify(challenge["challenge"], input("CODE: ").strip())
 try:
-    workspace = client.workspace()
-    if workspace["status"] == "approved" and workspace["access"] != "none":
-        print(client.list_runs())
-        print(client.assignments())
-        if workspace["access"] == "full":
-            print(client.resources())
-            if workspace.get("can_admin_users") is True:
-                print(client.list_users("pending"))
+    print(client.list_runs())
+    print(client.assignments())
 finally:
     client.logout()
 ```
 
-The methods `assignment_plan(run)`, `create_assignment_draft(format, route=..., confirmed=True)` (explicit topic/reference route for current Video v8; omit route for Short/Clip),
-`assign_agent(run, assignment_id, agent_id, expected_plan_revision=...,
-expected_source_revision=..., expected_source_review=..., confirmed=True)`
-(the source review is only supplied for a live private plan),
-`assign_live_agent(run, assignment_id, agent_id, expected_source_revision=...,
-expected_source_review=..., confirmed=True)` (use `None` to explicitly clear),
-`list_users(status, after=...)` and
-`update_user(account_id, revision=..., action=..., access=..., confirmed=True)`
-use the same role-scoped portal routes; user administration requires an exact owner capability from the current server session. Review the exact account or plan before
-passing literal `confirmed=True`; omit `access` for revoke. The server remains
-authoritative and independently validates roles, revision and account scope.
-For `assign_live_agent`, copy both review fields directly from the reviewed
-`assignment_plan(run)`; never guess or regenerate them.
+The Python API uses an in-memory session unless the calling application manages
+it. Equivalent methods:
 
-Email verification grants the current registered role; owner overrides and revocations remain enforceable. All operations use the approved portal,
-not the private Console. The SDK sends a descriptive versioned User-Agent,
-never pretending to be a browser or weakening protections. Assigned or
-claimed step status is recorded workflow state, not live model telemetry.
+- **Reads:** `workspace()`, `list_runs()`, `assignments(name=None)`, `resources()`,
+  `pipelines()`, `pipeline_run(pipeline,run)`, `run_lifecycle()`,
+  `assignment_plan(run)`.
+- **Lifecycle:** `create_video_run(..., expected_head=..., public_safe=True, confirmed=False)`,
+  `create_pipeline_run(..., expected_head=..., public_safe=True, confirmed=False)`,
+  `delete_run(..., expected_head=..., expected_revision=..., confirmed=False)`,
+  `repair_run_drive(..., creation_instance=..., expected_head=..., expected_revision=..., confirmed=False)`.
+- **Assignments/approvals:** `assign_pipeline_agents(..., expected_revision=..., confirmed=False)`,
+  `claim_pipeline_step`, `complete_pipeline_step`, `approve_pipeline_step`;
+  `create_assignment_draft(format, route=..., confirmed=False)`,
+  `assign_agent(run, assignment_id, agent_id, expected_plan_revision=..., expected_source_revision=..., expected_source_review=..., confirmed=False)`,
+  `assign_live_agent(run, assignment_id, agent_id, expected_source_revision=..., expected_source_review=..., confirmed=False)`.
+  Only supply a source review for a live private plan; use `None` to clear a
+  canonical assignment. Copy exact review fields from `assignment_plan(run)`.
+- **Account owner:** `list_users(status, after=...)`,
+  `update_user(account_id, revision=..., action=..., access=..., confirmed=False)`.
+  Omit access for revoke; require current `can_admin_users`.
+- **Private packages:** `handoff_put`, `handoff_get` (same verified contracts as CLI).
+- **Visual Quality:** `visual_styles()`, `save_visual_style(run, creation_instance, expected_head, expected_revision, name, confirmed=False)`,
+  `create_video_run(..., visual_quality={"mode":"effort","level":"high"})` or
+  `visual_quality={"mode":"saved_style","style_id":STYLE_ID}`.
+
+Pass literal `confirmed=True` only after actual human review. All operations use
+the approved portal and a versioned User-Agent, never simulate a browser, claim
+model telemetry or weaken authentication.
 
 ## Errors and development
 
-Catch `WorkflowError` for request or role failures. `HTTPStatusError.status`
-identifies HTTP status; `RateLimitError.retry_after` gives a retry delay
-when present. Sign-in and verification-code requests are never automatically retried.
+Catch `WorkflowError` for request/role failures; `HTTPStatusError.status`
+identifies HTTP status, and `RateLimitError.retry_after` the delay when present.
+Tests use mock responses and synthetic credentials, not live account writes.
 
 ```sh
 python -m pip install ./sdk
 python -m unittest discover -s sdk/tests -v
 ```
-
-Tests use synthetic credentials and mock responses; no email or live account
-writes. The separate backend enforces role checks on every operation.
-
-### Private agent packages
-
-Authenticated run creators may use `pidailey handoff-put` and `pidailey handoff-get` for native Short, Video or Clip with the current exact run instance, head and revision. New receipts bind the producer’s exact claim epoch; the upload and independent readback must attest the same epoch. See [verified package handoff](../docs/server-drive.md#verified-manual-agent-package-handoff). No raw private URLs or credentials are placed in public Git.

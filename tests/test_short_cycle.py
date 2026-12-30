@@ -129,12 +129,6 @@ class ShortCycleTests(unittest.TestCase):
             self.assertNotIn(self.script, json.dumps(run.state))
             self.assertFalse((run.dir / "script.md").exists())
 
-    def test_retired_state_is_not_migrated_or_loaded(self):
-        p=self.root/"runs/fixture/state.json";p.parent.mkdir(parents=True);p.write_text('{"version":6,"format":"short"}')
-        before=p.read_bytes()
-        with self.assertRaisesRegex(W.Err,"retired"):self.run_obj()
-        self.assertEqual(p.read_bytes(),before)
-
     def test_fixed_assignment_and_draft_private(self):
         self.begin()
         r=self.run_obj();head=self.commit()
@@ -144,6 +138,8 @@ class ShortCycleTests(unittest.TestCase):
         plan=W.context_files(self.run_obj(),"02-voiceover")
         self.assertEqual(plan["inputs"],{})
         self.assertEqual(set(plan["private_handoff_files"]),set(SC.DRAFT_FILES))
+        self.assertNotIn("presets",plan)
+        self.assertNotIn((self.draft/"script.md").read_text(),W.context(self.run_obj(),"02-voiceover"))
         self.assertEqual(self.claim("02-voiceover","Gemini"),0,self.error)
         self.assertNotIn(self.script, (r.dir/"state.json").read_text())
         self.assertFalse((r.dir/"script.md").exists())

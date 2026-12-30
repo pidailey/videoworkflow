@@ -127,6 +127,7 @@ function projectManual(run){
  const out={run:run.run,topic:run.topic,format:run.format,version:run.version,...(run.version===8?{route:run.route}:{})};
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,run.version===8?25:20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
+ if(run.visual_quality!==undefined)out.visual_quality=projectVisualQuality(run.visual_quality,run.format);
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
  if(run.version===9&&(run.render_backend!==undefined||!exact(run.approvals,['topic','final'])))fail();
  if(run.version===8&&!exact(run.approvals,['topic','storyline','render','final']))fail();
@@ -211,6 +212,15 @@ function projectCreative(v){
  if(!plain(v.transitions)||!Object.entries(v.transitions).every(([k,n])=>transitionKeys.includes(k)&&Number.isSafeInteger(n)&&n>=1))fail();
  if(!plain(v.composition)||!(Object.keys(v.composition).length===0||exact(v.composition,compositionKeys)&&compositionKeys.every(k=>range(v.composition[k],0,1))))fail();
  return {mode:v.mode,presets:{style:v.presets.style,motion:v.presets.motion},captionPreset:v.captionPreset,palette:[...v.palette],caption:v.caption===null?null:{baseline:v.caption.baseline,letterHeight:v.caption.letterHeight},beatSeconds:v.beatSeconds,zoom:v.zoom,pan:[...v.pan],transitions:Object.fromEntries(transitionKeys.filter(k=>own(v.transitions,k)).map(k=>[k,v.transitions[k]])),composition:Object.fromEntries(compositionKeys.filter(k=>own(v.composition,k)).map(k=>[k,v.composition[k]]))};
+}
+export function projectSavedStyleControls(v){
+ if(v?.mode!=='default')fail();
+ return projectCreative(v);
+}
+export function projectVisualQuality(v,format){
+ if(exact(v,['mode','level'])&&v.mode==='effort'&&['low','medium','high'].includes(v.level))return {mode:'effort',level:v.level};
+ if(format!=='clip'&&exact(v,['mode','style_id','style_sha256','controls'])&&v.mode==='saved_style'&&nonzero(v.style_id,32)&&nonzero(v.style_sha256,64))return {mode:'saved_style',style_id:v.style_id,style_sha256:v.style_sha256,controls:projectSavedStyleControls(v.controls)};
+ fail();
 }
 export function projectRunCreative(run){
  if(!supportedWorkflow(run))fail();

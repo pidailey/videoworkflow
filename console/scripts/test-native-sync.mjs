@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{processInbox,githubSnapshot} from '../worker/index.js';
-import {readJson,githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,runFreshness} from '../worker/native-sync.js';
+import {readJson,githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,runFreshness,pruneNativeSyncHistory,NATIVE_RETENTION_SELECT} from '../worker/native-sync.js';
 import {ingest} from '../worker/studio.js';
 import {projectRunCreative} from '../worker/creative-projection.js';
 import {projectCloudflare} from '../worker/monitor.js';
@@ -416,9 +416,8 @@ putCF.run(JSON.stringify(directStats),directStats.checkedAt);
 const deniedD1=await cloudflareReconcile(directEnv,(url,opts)=>new URL(url).pathname.endsWith('/d1/database')?fake({},403):direct(url,opts));
 assert.equal(deniedD1.sections.d1Inventory.status,'retained');assert.equal(deniedD1.sections.d1Analytics.status,'ok');
 assert.equal(deniedD1.d1.storageBytes,directStats.d1.storageBytes);
-let authDenials=0;
-await assert.rejects(cloudflareReconcile(directEnv,async()=>{authDenials++;return fake({error:'denied'},401)}),/Provider returned HTTP 401/);
-assert.equal(authDenials,1);
+// Full HTTP 401 rejection and the one-read preflight are covered below
+// through the actual inbox processor, including durable cooldown and retention.
 await assert.rejects(cloudflareReconcile(directEnv,async()=>fake({error:'denied'},403)),/Provider returned HTTP 403/);
 // Historical terminal authorization failures back off the Cloudflare lane only.
 const blockedAt=new Date().toISOString();
@@ -453,4 +452,42 @@ console.log('PASS: native GitHub exact commit, independent queue, owner-only rou
  put.run('workflow',pNew,newStamp);put.run('github_observation',JSON.stringify({sha:'b'.repeat(40),observedAt:newStamp,source:'native',runs}),newStamp);assert.equal((await runFreshness(db,runs,{payload:pOld,updated:stamp})).source_head,undefined);assert.equal((await runFreshness(db,runs,{payload:pNew,updated:newStamp})).source_head,'b'.repeat(40));
  put.run('workflow',pNew,stamp);assert.equal((await runFreshness(db,runs,{payload:pNew,updated:stamp})).source_head,undefined);assert.equal((await runFreshness(db,runs)).source_head,undefined);raw.close();
  console.log('PASS coherent native source head; stale same-revision run cannot borrow recreated identity.');
+}
+
+// Daily native history retention is a bounded time-slot-only FIFO. Preserve
+// the latest request, latest nonpartial success, active work, cooldowns and
+// signed delivery/reconciliation replay guards even if very old.
+{
+ const local=new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())local.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ const db={prepare(sql){const p=local.prepare(sql);return {bind(...args){return {run:async()=>({meta:p.run(...args)}),first:async()=>p.get(...args)}}}}};
+ const at=Date.now(),old=new Date(at-3*864e5).toISOString(),older=new Date(at-4*864e5).toISOString(),recent=new Date(at-3600000).toISOString(),future=new Date(at+3600000).toISOString(),cutoff=new Date(at-864e5).toISOString(),stamp=new Date(at).toISOString();
+ const insert=local.prepare("INSERT INTO sync_inbox(id,payload,status,created,updated,result,next_attempt,failure_kind) VALUES(?,'{}',?,?,?,?,?,?)");
+ const row=(id,status,created=old,updated=created,result='{"ok":true}',next=null,failure=null)=>insert.run(id,status,created,updated,result,next,failure);
+ const ids=()=>new Set(local.prepare("SELECT id FROM sync_inbox").all().map(x=>x.id));
+ row('native:github:1','done',older);row('native:github:2','failed',older);
+ row('native:github:3','done',old);row('native:github:4','done',old); // tied latest full successes
+ row('native:github:5','done',recent,recent,'{"partial":true}');
+ row('native:github:6','failed',recent);
+ row('native:drive:1','failed',older);row('native:drive:2','done',old,old,'{"partial":true}');
+ row('native:drive:3','pending',older);row('native:drive:4','processing',older);
+ row('native:drive:5','failed',older,older,'{}',future,'transient');
+ row('native:drive:6','failed',older,older,'{}','unknown-time','transient');
+ row('native:drive:7','done',older,recent);
+ row('native:drive:8','done','unknown-time',older);
+ row('native:cloudflare:1','done',older);row('native:cloudflare:2','done',old);
+ row('native:cloudflare:3','failed',recent,recent,'{}',future,'permission');
+ row('native:github:action-removal-deadbeef','failed',older);row('github:delivery','done',older);row('snapshot:sequence','done',older);row('coordinator:seed','failed',older);
+ row('native:drive:bad-id','done',older); // not an ordinary numeric slot
+ const candidates=local.prepare(NATIVE_RETENTION_SELECT).all(cutoff,cutoff,stamp,384).map(x=>x.id);
+ assert.deepEqual(candidates,['native:github:1','native:github:2','native:drive:1','native:cloudflare:1'].sort());
+ assert.equal(await pruneNativeSyncHistory(db,at),4);
+ const kept=ids();for(const id of ['native:github:3','native:github:4','native:github:5','native:github:6','native:drive:2','native:drive:3','native:drive:4','native:drive:5','native:drive:6','native:drive:7','native:drive:8','native:cloudflare:2','native:cloudflare:3','native:github:action-removal-deadbeef','github:delivery','snapshot:sequence','coordinator:seed','native:drive:bad-id'])assert(kept.has(id),id);
+ // The batch is at most 384 regardless of backlog and selects oldest first.
+ for(let i=1000;i<1400;i++)row('native:cloudflare:'+i,'failed',older);
+ assert.equal(await pruneNativeSyncHistory(db,at),384);
+ assert(!ids().has('native:cloudflare:1000'));assert(ids().has('native:cloudflare:1399'));
+ assert.equal(await pruneNativeSyncHistory(db,at),16);
+ local.close();
+ console.log('PASS bounded native retention: preserves latest and complete success, partial/active/cooldown/replay jobs, rejects malformed times, FIFO batch cap.');
 }

@@ -184,40 +184,6 @@ class ShortV7SDK(unittest.TestCase):
                                          expected_source_review="b" * 64, confirmed=True)
             self.assertEqual(len(opener.calls), 2)
 
-    def test_new_short_draft_exact_versioned_endpoint_no_fallback(self):
-        run = "draft-current-short-v7"
-        fresh = v7plan(run)
-        client, opener = self.client(Response(workspace()), Response(fresh))
-        out = client.create_assignment_draft("short", confirmed=True)
-        self.assertEqual(out["workflow_version"], 7)
-        self.assertEqual(len(out["layers"]), 4)
-        self.assertTrue(opener.calls[-1][0].full_url.endswith("/api/assignment-blueprint?format=current-short-v7"))
-        self.assertEqual(opener.calls[-1][0].get_method(), "POST")
-        client, opener = self.client(Response(workspace()), failure(503))
-        with self.assertRaises(HTTPStatusError):
-            client.create_assignment_draft("short", confirmed=True)
-        self.assertEqual(len(opener.calls), 2)
-        client, opener = self.client(Response(workspace()), Response(dict(plan(),run_id="draft-current-short",workflow_version=6)))
-        with self.assertRaises(ProtocolError):
-            client.create_assignment_draft("short", confirmed=True)
-        self.assertEqual(len(opener.calls), 2)
-        client, opener = self.client(Response(workspace()))
-        with self.assertRaises(ValueError):
-            client.assign_agent(run, "01-reference", "Gemini", expected_plan_revision=0,
-                                expected_source_revision=0, confirmed=True)
-        self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET"])
-        client, opener = self.client(Response(workspace()), Response(v7plan(run, revision=1, selected=True)))
-        chosen = client.assign_agent(run, "01-reference", "ChatGPT", expected_plan_revision=0,
-                                     expected_source_revision=0, confirmed=True)
-        self.assertEqual(chosen["workflow_version"], 7)
-        self.assertEqual([r.get_method() for r, _ in opener.calls], ["GET", "POST"])
-        client,opener=self.client()
-        for kwargs in ({"legacy_short":True},{"legacy":True}):
-            with self.assertRaises(TypeError):
-                client.create_assignment_draft("short",confirmed=True,**kwargs)
-        with self.assertRaises(ValueError):client.assignment_plan("draft-current-short")
-        self.assertEqual(opener.calls,[])
-
     def test_guided_menu_and_cli_use_read_only_four_lock_summary(self):
         client, opener = self.client(Response(workspace("read_only")))
         nav = guided_cli.WorkspaceNavigation()

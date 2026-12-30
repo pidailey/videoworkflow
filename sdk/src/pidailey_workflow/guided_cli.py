@@ -239,6 +239,27 @@ class WorkspaceNavigation:
                             terminal_ui.message("Invalid duration.",kind="error")
                             return []
                         parts += ["--minutes",minutes]
+                choices = [("Default", "Keep existing production policy.", "default"),
+                           ("Low", "Visual guidance", "low"),
+                           ("Medium", "Visual guidance", "medium"),
+                           ("High", "Visual guidance", "high")]
+                if format != "clip":
+                    choices.append(("Saved style", "Reuse a verified reference style.", "saved"))
+                visual = _pick("Visual Quality", choices, hint="Enter keeps the existing policy. Back cancels.", default="default")
+                if visual is None:
+                    return []
+                if visual == "saved":
+                    styles = terminal_ui.spinner(client.visual_styles, label="Loading saved visual styles")["styles"]
+                    if not styles:
+                        terminal_ui.message("No saved visual styles are available.",kind="warning")
+                        return []
+                    style = _pick("Saved styles", [(terminal_ui.line(v["name"]), "", v["style_id"]) for v in styles],
+                                  hint="Choose a style. Back cancels.")
+                    if style is None:
+                        return []
+                    parts += ["--saved-style", style]
+                elif visual != "default":
+                    parts += ["--effort",visual]
                 return parts
             except EOFError:
                 return []

@@ -17,6 +17,7 @@ from urllib import error, request
 from .pipeline_tools import PipelineOperations
 from .run_lifecycle import RunLifecycleOperations, creator_label
 from .handoff import HandoffOperations, PATH as HANDOFF_PATH, MAX_HANDOFF_JSON
+from .visual_quality import VisualQualityOperations, PATH as VISUAL_QUALITY_PATH
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
@@ -172,7 +173,7 @@ def _resource_summary(payload):
     return result
 
 
-class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperations):
+class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperations, VisualQualityOperations):
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
@@ -215,10 +216,13 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperatio
         """The fixed, trusted origin for this session."""
         return self._origin
 
-    def _request(self, method, path, expected, *, body=None, authenticated=False, handoff_continuation=False):
+    def _request(self, method, path, expected, *, body=None, authenticated=False, handoff_continuation=False, style_continuation=False):
         if handoff_continuation and (path != HANDOFF_PATH or method != "POST" or expected != 200
                 or not authenticated or not isinstance(body, dict) or body.get("action") != "handoff-put"):
             raise ValueError("Invalid handoff continuation request.")
+        if style_continuation and (path != VISUAL_QUALITY_PATH or method != "POST" or expected != 200
+                or not authenticated or not isinstance(body, dict) or body.get("action") != "save-style"):
+            raise ValueError("Invalid saved style continuation request.")
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if method == "POST":
             headers["Origin"] = self.origin
@@ -227,7 +231,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperatio
             try:
                 # Pipeline fields are bounded in UTF-8 bytes by the server.
                 # ASCII escaping can inflate valid non-ASCII reports past its body cap.
-                data = json.dumps(body, ensure_ascii=not (path.startswith("/api/pipelines/") or path == "/api/run-lifecycle"), separators=(",", ":")).encode("utf-8")
+                data = json.dumps(body, ensure_ascii=not (path.startswith("/api/pipelines/") or path in ("/api/run-lifecycle", VISUAL_QUALITY_PATH)), separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("Invalid request fields") from None
             if len(data) > (MAX_HANDOFF_JSON if path == HANDOFF_PATH else 131072 if path.startswith("/api/pipelines/") or path == "/api/run-lifecycle" else 4096):
@@ -244,7 +248,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperatio
                 if resp.geturl() != url:
                     raise ProtocolError("Unexpected response URL; redirects are disabled.")
                 response_status = resp.status
-                if response_status != expected and not (handoff_continuation and response_status == 202):
+                if response_status != expected and not ((handoff_continuation or style_continuation) and response_status == 202):
                     raise HTTPStatusError(response_status)
                 if resp.headers.get_content_type() != "application/json":
                     raise ProtocolError("Expected a JSON response.")
@@ -283,15 +287,15 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperatio
                 result = {}
                 for key, value in pairs:
                     if key in result:
-                        raise ValueError("Duplicate handoff response field")
+                        raise ValueError("Duplicate response field")
                     result[key] = value
                 return result
-            result = json.loads(raw.decode("utf-8"), **({"object_pairs_hook": unique_pairs} if path == HANDOFF_PATH else {}))
+            result = json.loads(raw.decode("utf-8"), **({"object_pairs_hook": unique_pairs} if path in (HANDOFF_PATH, VISUAL_QUALITY_PATH, "/api/run-lifecycle") else {}))
         except (ValueError, UnicodeError, RecursionError):
             raise ProtocolError("Invalid JSON response.") from None
         if not isinstance(result, dict):
             raise ProtocolError("Expected an object response.")
-        return (result, response_headers, response_status) if handoff_continuation else (result, response_headers)
+        return (result, response_headers, response_status) if handoff_continuation or style_continuation else (result, response_headers)
 
     def readiness(self):
         """Check public email-code authentication availability."""

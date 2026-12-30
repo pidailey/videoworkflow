@@ -52,16 +52,13 @@ class CurrentControllerSafetyTests(unittest.TestCase):
         self.assertEqual(self.cmd("inspect"),2,self.error);self.assertIn("journal",self.error)
         p.write_bytes(raw);state=json.loads(raw);state["version"]=6;W.jdump(p,state)
         self.assertEqual(self.cmd("inspect"),2);self.assertIn("retired",self.error)
+        # Minimal historic states must fail with the same retired-schema
+        # diagnostic, and must never be silently migrated on load.
+        retired=b'{"version":6,"format":"short"}';p.write_bytes(retired)
+        with self.assertRaisesRegex(W.Err,"retired"):self.run_obj()
+        self.assertEqual(p.read_bytes(),retired)
         p.write_bytes(raw)
         self.assertEqual(self.cmd("claim","--step","01-reference","--agent","ChatGPT","--expect-revision","1"),2)
-    def test_narrow_role_packet_safe_private_handoff(self):
-        self.reference();self.approve("topic");draft=self.scratch/"draft";make_draft(draft);self.approve("storyline","--draft-dir",str(draft))
-        self.assertEqual(self.cmd("complete","--step","01-reference","--agent","ChatGPT","--expect-revision",self.rev()),0,self.error)
-        self.assign("02-voiceover","Gemini")
-        r=self.run_obj();plan=W.context_files(r,"02-voiceover")
-        self.assertEqual(set(plan["private_handoff_files"]),set(W.SHORT_DRAFT_FILES))
-        self.assertEqual(plan["inputs"],{});self.assertNotIn("presets",plan)
-        self.assertNotIn((draft/"script.md").read_text(),W.context(r,"02-voiceover"))
     def test_current_catalog_has_exact_four_supported_graphs(self):
         c=W.definition(self.root);self.assertEqual(c["schema"],W.CATALOG_SCHEMA)
         self.assertNotIn("steps",c);self.assertNotIn("version",c)

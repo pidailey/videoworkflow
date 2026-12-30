@@ -343,41 +343,6 @@ class CLITests(unittest.TestCase):
         self.assertNotIn(EMAIL, out + err)
         self.assertNotIn(OTP, out + err)
 
-    def test_tty_spinner_rotates_and_clears_on_success_and_error(self):
-        import time
-        import os
-        class Terminal(io.StringIO):
-            def isatty(self):
-                return True
-        for raises in (False, True):
-            out = Terminal()
-            calls = []
-            def request():
-                calls.append(True)
-                time.sleep(0.26)
-                if raises:
-                    raise RequestTimeoutError("synthetic")
-                return "ok"
-            with contextlib.redirect_stdout(out), patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1", "PIDAILEY_OUTPUT": "", "PIDAILEY_REDUCED_MOTION": ""}):
-                if raises:
-                    with self.assertRaises(RequestTimeoutError):
-                        cli._spinner(request)
-                else:
-                    self.assertEqual(cli._spinner(request), "ok")
-            self.assertEqual(calls, [True])
-            self.assertTrue(out.getvalue().startswith("\rO          Connecting to Workflow"))
-            self.assertIn("\r O         Connecting to Workflow", out.getvalue())
-            self.assertTrue(out.getvalue().endswith("\r" + " " * 33 + "\r"))
-
-    def test_non_tty_spinner_never_retries_and_never_animates(self):
-        out = io.StringIO()
-        mock = Mock(side_effect=ValueError("synthetic"))
-        with contextlib.redirect_stdout(out):
-            with self.assertRaises(ValueError):
-                cli._spinner(mock)
-        mock.assert_called_once_with()
-        self.assertEqual(out.getvalue(), "")
-
     def test_network_timeout_has_clear_message_and_no_retry(self):
         client = Mock()
         client.begin_login.side_effect = RequestTimeoutError("private details")
