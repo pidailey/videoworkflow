@@ -10,11 +10,11 @@
 - Direction: original
 - Approvals: topic=pending storyline=pending render=pending final=pending
 - Render backend: not recorded
-- Revision: 1
+- Revision: 2
 
 | Step | Agent | State | Updated | Note |
 |---|---|---|---|---|
-| 01-reference | Unassigned | pending |  |  |
-| 02-voiceover | Unassigned | pending |  |  |
-| 03-production | Unassigned | pending |  |  |
-| 04-upload | Unassigned | pending |  |  |
+| 01-reference | ChatGPT | pending |  |  |
+| 02-voiceover | Gemini | pending |  |  |
+| 03-production | ChatGPT | pending |  |  |
+| 04-upload | Claude | pending |  |  |
