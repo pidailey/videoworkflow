@@ -2,7 +2,7 @@
  "approvals": {
   "final": "pending",
   "render": "pending",
-  "storyline": "pending",
+  "storyline": "approved",
   "topic": "approved"
  },
  "assignment_log": [
@@ -140,7 +140,7 @@
   }
  },
  "minutes": null,
- "revision": 5,
+ "revision": 7,
  "revision_log": [
   {
    "action": "init",
@@ -176,6 +176,20 @@
    "at": "2026-12-30T06:41:00+00:00",
    "state_sha256": "7a5e1a4ddebb1973ca2cdacddf33c0b1f01327f4b2dcbb77a95d008c1e9ff665",
    "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 6,
+   "action": "approve",
+   "at": "2026-12-30T06:42:26+00:00",
+   "state_sha256": "939025cfc07c72975b43ddb0c201098cd6177cbf7e6fa7ad1b6ddde7f584a3e5",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
+  },
+  {
+   "revision": 7,
+   "action": "complete",
+   "at": "2026-12-30T06:42:35+00:00",
+   "state_sha256": "c6bcddc37d693a8884fe32613fa00b5275856945319ebccd0fcecd10fb7243fb",
+   "artifacts_sha256": "bf551427bb93b2762e29fc326bedde7a8e2cac4e25b3126cea8fc66f46d2e55b"
   }
  ],
  "run": "walter-white-balls",
@@ -183,6 +197,22 @@
   "reference": {
    "report_sha256": "6dde0372daa67fb263dd2a5be87758cdeeecf5ec0251d5e91275a728720f1fc7",
    "analysis_sha256": null
+  },
+  "draft": {
+   "schema": 1,
+   "draft_sha256": "ebec7439b98195b3aafebf1b05126cdaaffb3fb0c654b2f097344529ed979c9a",
+   "files": {
+    "script.md": "c6f0d3aa719a7b5b4802426cfad24a25aa750be478b9b60346b3aa0b38486780",
+    "voice-direction.md": "136fd43e972597d04983f8fafb1ad1fade84d9fb3fdd547ec445fc8d41637d60",
+    "beat-sheet.json": "9da05f9a412d41f124677627fbf7ef0ba4deaaabb805ef8351836cd8353c5801",
+    "gemini-prompt.md": "d57558b5512a33c5aa47e3c7db6830330f3ef7399db79c08a7c196f5a2488c7f"
+   },
+   "language": "English",
+   "word_count": 89,
+   "target_duration_seconds": 40,
+   "estimated_duration_seconds": 40,
+   "beat_count": 8,
+   "timing_status": "estimated"
   }
  },
  "start_authorization": {
@@ -192,10 +222,12 @@
  "started_by": "Owner",
  "steps": {
   "01-reference": {
-   "state": "claimed",
+   "state": "done",
    "agent": "ChatGPT",
    "claimed_at": "2026-12-30T06:40:05+00:00",
-   "updated": "2026-12-30T06:40:05+00:00"
+   "updated": "2026-12-30T06:42:35+00:00",
+   "note": "",
+   "report_sha256": "6dde0372daa67fb263dd2a5be87758cdeeecf5ec0251d5e91275a728720f1fc7"
   },
   "02-voiceover": {
    "state": "pending"
@@ -216,6 +248,13 @@
    "at": "2026-12-30T06:41:00+00:00",
    "revision": 4,
    "scope_sha256": "af84e42b43eac59f1fdfa8f23bf04549ae982dd27e8fb0416566d1c4d9f48f4b"
+  },
+  {
+   "gate": "storyline",
+   "quote": "I approve",
+   "at": "2026-12-30T06:42:26+00:00",
+   "revision": 5,
+   "scope_sha256": "eb79dd709b44213466a9525ac97ad4256fcb8b45dbd283e113d135ad0271ec6f"
   }
  ]
 }
