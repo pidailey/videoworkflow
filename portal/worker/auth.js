@@ -20,7 +20,7 @@ export const cookie=(t,age=TTL)=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameS
 export function readCookie(req){let list=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(COOKIE+'='));if(list.length!==1)return null;const t=list[0].slice(COOKIE.length+1);return validToken(t)?t:null}
 function validOrigin(req,env){return new URL(req.url).origin===env.WORKFLOW_ORIGIN&&req.headers.get('origin')===env.WORKFLOW_ORIGIN}
 async function body(req,keys){
- if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json')||Number(req.headers.get('content-length')||0)>4096)return null;
+ if(req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'||Number(req.headers.get('content-length')||0)>4096)return null;
  const stream=req.body?.getReader();if(!stream)return null;let size=0,parts=[];
  while(true){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>4096){await stream.cancel();return null}parts.push(value)}
  try{const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.byteLength}const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));return data&&typeof data==='object'&&!Array.isArray(data)&&Object.keys(data).sort().join(',')===keys?data:null}catch{return null}
@@ -66,9 +66,16 @@ async function currentKeyGrant(env,row){
 }
 export async function currentAccount(req,env){
  if(!portalReady(env))return null;const t=readCookie(req);if(!t)return null;
- const a=await env.WORKFLOW_DB.prepare("SELECT a.id,a.email,a.drive_profile,a.owner_ref,a.status,a.access,a.revision,s.key_created FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sessionHash(env,t),now()).first();
+ const sid=sessionHash(env,t),db=env.WORKFLOW_DB;
+ const a=await db.prepare("SELECT a.id,a.email,a.drive_profile,a.owner_ref,a.status,a.access,a.revision,s.key_created FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND a.status IN ('pending','approved')").bind(sid,now()).first();
  if(!a)return null;
  const grant=await currentKeyGrant(env,a);if(!grant)return null;
+ // The Console grant lookup crosses a service/D1 boundary. A successful
+ // reply cannot revive a locally logged-out, expired, rebound or revoked
+ // session, or authorize an obsolete local account revision/role. Keep the
+ // final fence local and indexed; never repeat the provider/service lookup.
+ const live=await db.prepare("SELECT 1 AS present FROM portal_key_sessions s JOIN portal_key_accounts a ON a.id=s.account_id WHERE s.id=? AND s.expires>? AND s.key_created=? AND a.id=? AND a.email=? AND a.drive_profile=? AND a.owner_ref=? AND a.status=? AND a.access=? AND a.revision=?").bind(sid,now(),a.key_created,a.id,a.email,a.drive_profile,a.owner_ref,a.status,a.access,a.revision).first();
+ if(live?.present!==1)return null;
  // A portal grant cannot outrank the live Drive role; no key generation or
  // private source identity is projected into public workspace/UK responses.
  return {...a,access:a.status==='approved'&&Object.hasOwn(roles,a.access)?(roles[a.access]<=roles[grant.access]?a.access:grant.access):'none'};
@@ -139,8 +146,9 @@ export async function begin(req,env,ctx,send=sendCode){
  // is required before the UI claims which exact account actually received it.
  try{
   if(!await limit(db,'global-mail',86400,30,t)){await db.prepare("DELETE FROM portal_key_challenges WHERE id=? AND status='sending'").bind(otpId).run();return limited()}
-  if(!await currentKeyGrant(env,row))throw Error('Key grant changed');
+  if(!await currentKeyGrant(env,row)||!(await accountForGrant(env,grant)).allowed)throw Error('Key grant changed');
   if(await send(env,grant.email,code,'login')!==true)throw Error('Delivery acknowledgement missing');
+  if(!await currentKeyGrant(env,row)||!(await accountForGrant(env,grant)).allowed)throw Error('Key grant changed');
   const sent=await db.prepare("UPDATE portal_key_challenges SET status='sent' WHERE id=? AND status='sending' AND expires>?").bind(otpId,now()).run();
   if(sent.meta?.changes!==1)throw Error('OTP expired before delivery acknowledgement');
  }catch{

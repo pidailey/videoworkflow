@@ -15,9 +15,10 @@ export const authMarkup=`<main class="auth-shell" id="auth" hidden>
    <form id="verification" hidden>
      <p id="verification-email" class="verification-copy"></p>
      <div id="otp-boxes" class="otp-boxes" role="group" aria-label="Six digit verification code">${Array.from({length:6},(_,i)=>'<input type="text" inputmode="numeric" id="otp-'+i+'" aria-label="Digit '+(i+1)+' of 6" autocomplete="'+(i===0?'one-time-code':'off')+'" maxlength="'+(i===0?6:1)+'" spellcheck="false" autocapitalize="off" pattern="[0-9]" required>').join('')}</div>
-     <p class="hint otp-note">Expires in 10 minutes.</p>
+     <p id="otp-expiry" class="hint otp-note">Expires in 10 minutes.</p>
    </form>
    <p id="status" role="status" aria-live="polite"></p>
+   <button type="button" id="auth-retry" class="auth-retry" hidden>Start again</button>
  </section>
 </main>`;
 
@@ -53,6 +54,9 @@ export const authCss=`#auth{overflow-x:clip;place-items:start center;padding:cla
 #auth .otp-note{margin:1px 0 0;font-size:13px;text-align:left}
 #auth #status{margin:14px 0 0;padding:0;border:0;background:transparent;font-size:13px;text-align:left}
 #auth #status[data-error=true]{color:var(--danger)}
+#auth .auth-retry{display:block;width:max-content;max-width:100%;min-height:44px;background:transparent;border:0;color:var(--yellow);font:inherit;font-size:13px;text-align:left;padding:0 2px;cursor:pointer}
+#auth .auth-retry[hidden]{display:none}
+#auth .auth-retry:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
 @media(max-width:760px){#auth{padding:28px 15px 32px}#auth .auth-heading{padding:0 0 20px}#auth .auth-box form{padding:0;gap:12px}#auth #auth-email,#auth .primary{height:44px;min-height:44px}#auth .primary[data-verifying=true]{width:44px}#auth .otp-boxes input{height:44px}#auth #status{margin:14px 0 0}}
 @media(prefers-reduced-motion:reduce){#auth .auth-box,.otp-boxes.invalid{animation:none}#auth .otp-boxes.invalid input,#auth .primary[data-verifying=true]::after{animation:none}#auth .otp-boxes input,#auth .primary{transition:none}#auth .primary:active:not(:disabled){transform:none}}
 `;
@@ -61,14 +65,17 @@ export const authCss=`#auth{overflow-x:clip;place-items:start center;padding:cla
 // function. Email and code never enter durable client storage or URLs.
 export function createPortalAuth({$,request,message,onSuccess,transitionView}){
  const email=$('auth-email'),submit=$('submit'),announcement=$('auth-announcement'),credentials=$('credentials'),verification=$('verification'),boxes=$('otp-boxes');
- const digits=Array.from({length:6},(_,i)=>$('otp-'+i)),card=$('auth-card'),heading=$('auth-heading');
- let ready=null,busy=false,challenge=null,epoch=0;
+ const digits=Array.from({length:6},(_,i)=>$('otp-'+i)),card=$('auth-card'),heading=$('auth-heading'),retry=$('auth-retry'),expiry=$('otp-expiry');
+ let ready=null,busy=false,challenge=null,epoch=0,expiresAt=0,expiryTimer=null,readyBusy=false;
  const normalizedEmail=value=>String(value??'').trim().toLowerCase();
  const validEmail=value=>value.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
  function controls(){
   email.disabled=busy;
   submit.disabled=busy||ready!==true||!validEmail(normalizedEmail(email.value));
-  for(const input of digits)input.disabled=busy;
+  for(const input of digits)input.disabled=busy||!challenge;
+  retry.hidden=verification.hidden&&ready!==false;
+  retry.textContent=verification.hidden?'Retry connection':'Start again';
+  retry.disabled=busy||readyBusy;
   const verifying=busy&&!credentials.hidden;
   if(verifying){
    submit.textContent='';submit.setAttribute('data-verifying','true');submit.setAttribute('aria-label','Sending verification code');submit.setAttribute('aria-busy','true');
@@ -93,8 +100,20 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
  }
  function stage(step){card.setAttribute('data-step',String(step))}
  function clearCode(){for(const input of digits)input.value='';boxes.classList.remove('invalid');for(const input of digits)input.removeAttribute('aria-invalid')}
+ function clearExpiry(){if(expiryTimer!==null)clearTimeout(expiryTimer);expiryTimer=null;expiresAt=0}
+ function expire(){
+  if(!challenge||busy)return;
+  clearExpiry();challenge=null;clearCode();expiry.textContent='Code expired.';
+  message('Start again to request a new code.',true);controls();
+ }
+ function checkExpiry(){if(challenge&&expiresAt&&Date.now()>=expiresAt){expire();return !challenge}return false}
+ async function boundedRequest(path,body,limit=30000){
+  const controller=new AbortController();let timer;
+  try{return await Promise.race([request(path,body,controller.signal),new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('Authentication request timed out'))},limit)})])}
+  finally{clearTimeout(timer)}
+ }
  function reset(){
-  stopAuthMotion();stage(1);epoch++;challenge=null;busy=false;email.value='';email.removeAttribute('aria-invalid');clearCode();
+  stopAuthMotion();stage(1);epoch++;clearExpiry();challenge=null;busy=false;readyBusy=false;email.value='';email.removeAttribute('aria-invalid');clearCode();
   $('verification-email').textContent='';$('form-title').textContent='Enter your email.';
   document.title='Authenticate · Pidailey Workflow';credentials.hidden=false;verification.hidden=true;
   message(ready===false?'Email verification is not available yet. Please check back later.':'');controls();
@@ -106,14 +125,17 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
   if(!validEmail(address)){email.setAttribute('aria-invalid','true');message('Enter a valid email address.',true);controls();return}
   const at=epoch;busy=true;controls();message('');
   try{
-   const {r,j}=await request('/api/auth/email/start',{email:address});if(at!==epoch)return;
+   const {r,j}=await boundedRequest('/api/auth/email/start',{email:address});if(at!==epoch)return;
    if(r.status!==202||j?.ok!==true||typeof j.challenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(j.challenge)||j.email!==address||!Number.isSafeInteger(j.expiresIn)||j.expiresIn<1||j.expiresIn>600){message(j?.error||'Unable to send the verification code. Please retry.',true);return}
    const previousHeight=cardHeight();challenge=j.challenge;email.value='';credentials.hidden=true;verification.hidden=false;clearCode();stage(2);
    $('form-title').textContent='Verification code';
    $('verification-email').textContent='Verification code has been sent to '+j.email+'. Please check your inbox for the six digit code.';
+   expiresAt=Date.now()+j.expiresIn*1000;
+   expiry.textContent=j.expiresIn>=60?'Expires in '+Math.ceil(j.expiresIn/60)+' minute'+(Math.ceil(j.expiresIn/60)===1?'':'s')+'.':'Expires in '+j.expiresIn+' second'+(j.expiresIn===1?'':'s')+'.';
+   expiryTimer=setTimeout(()=>{if(at===epoch)expire()},j.expiresIn*1000);
    message('');animateStage(verification,1,previousHeight);
   }catch{if(at===epoch)message('Connection interrupted. Try again.',true)}
-  finally{if(at===epoch){busy=false;controls();if(challenge)digits[0].focus()}}
+  finally{if(at===epoch){busy=false;checkExpiry();controls();if(challenge)digits[0].focus()}}
  };
  function codeValue(){return digits.map(x=>x.value).join('')}
  function removeError(){boxes.classList.remove('invalid');for(const input of digits)input.removeAttribute('aria-invalid');message('')}
@@ -125,21 +147,22 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
   return maybeVerify();
  }
  async function maybeVerify(){
-  if(busy||!challenge||!digits.every(x=>/^[0-9]$/.test(x.value)))return;
+  if(busy||!challenge||checkExpiry()||!digits.every(x=>/^[0-9]$/.test(x.value)))return;
   const at=epoch,code=codeValue();
   busy=true;controls();message('Verifying…');
   try{
-   const {r,j}=await request('/api/auth/email/verify',{challenge,code});if(at!==epoch)return;
+   const {r,j}=await boundedRequest('/api/auth/email/verify',{challenge,code});if(at!==epoch)return;
    clearCode();
-   if(r.ok&&j?.ok===true){challenge=null;stopAuthMotion();verification.hidden=true;$('verification-email').textContent='';$('form-title').textContent='Authenticated';message('Opening Workflow…');await onSuccess();return}
+   if(r.ok&&j?.ok===true){clearExpiry();challenge=null;stopAuthMotion();verification.hidden=true;$('verification-email').textContent='';$('form-title').textContent='Authenticated';message('Opening Workflow…');await onSuccess();return}
    if(r.status===400){boxes.classList.add('invalid');for(const input of digits)input.setAttribute('aria-invalid','true')}
-   message(j?.error||'Verification failed. Please retry.',true);
+   if(r.status===429){clearExpiry();challenge=null;expiry.textContent='Code unavailable.'}
+   message(r.status===400?'The code is invalid or expired. Try again or start again.':j?.error||'Verification failed. Please retry.',true);
   }catch{if(at===epoch){clearCode();message('Connection interrupted. Try again.',true)}}
-  finally{if(at===epoch){busy=false;controls();if(challenge)digits[0].focus()}}
+  finally{if(at===epoch){busy=false;checkExpiry();controls();if(challenge)digits[0].focus()}}
  }
  digits.forEach((input,i)=>{
   input.oninput=()=>{
-   if(busy)return;
+   if(busy||!challenge||checkExpiry())return;
    removeError();
    // Some SMS autofill implementations insert the entire code into the
    // first field. Distribute it into the individual visible digit boxes.
@@ -150,13 +173,13 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
    return maybeVerify();
   };
   input.onpaste=e=>{
-   e.preventDefault();if(busy)return;
+   e.preventDefault();if(busy||!challenge||checkExpiry())return;
    const value=e.clipboardData?.getData('text')||'',clean=value.replace(/[\s-]/g,'');
    if(!/^[0-9]{1,6}$/.test(clean))return;
    removeError();return setValues(value,i);
   };
   input.onkeydown=e=>{
-   if(busy)return;
+   if(busy||!challenge||checkExpiry())return;
    if(e.key==='Backspace'&&!input.value&&i>0){e.preventDefault();removeError();digits[i-1].value='';digits[i-1].focus()}
    else if(e.key==='ArrowLeft'&&i>0){e.preventDefault();digits[i-1].focus()}
    else if(e.key==='ArrowRight'&&i<5){e.preventDefault();digits[i+1].focus()}
@@ -165,8 +188,10 @@ export function createPortalAuth({$,request,message,onSuccess,transitionView}){
  });
  verification.onsubmit=e=>{e.preventDefault();return maybeVerify()};
  async function readiness(){
-  try{const {r,j}=await request('/api/readiness');ready=r.ok&&j.emailCode===true}catch{ready=false}
-  controls();if(!$('auth').hidden&&!challenge&&ready===false)message('Email verification is not available yet. Please check back later.');
+  if(readyBusy)return;const at=epoch;readyBusy=true;controls();
+  try{const {r,j}=await boundedRequest('/api/readiness',undefined,15000);if(at===epoch)ready=r.ok&&j.emailCode===true}catch{if(at===epoch)ready=false}
+  finally{if(at===epoch){readyBusy=false;controls();if(!$('auth').hidden&&!challenge)message(ready===false?'Email verification is temporarily unavailable. Retry connection.':'')}}
  }
+ retry.onclick=async()=>{if(busy||readyBusy)return;if(!verification.hidden){reset();email.focus();return}message('Checking connection…');await readiness()};
  return {reset,readiness};
 }

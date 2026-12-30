@@ -6,11 +6,12 @@ import portal from '../worker/index.js';
 import {mac,randomToken} from '../worker/crypto.js';
 import {prune} from '../worker/auth.js';
 import {authenticationLocation} from '../worker/auth-notices.js';
+import {sendCode} from '../worker/mail.js';
 
 const db=new DatabaseSync(':memory:');
 for(const f of ['0010_key_auth.sql','0013_drive_enrollments.sql','0014_drive_provisioning.sql','0015_drive_connection_authorizations.sql','0017_auth_notice_receipts.sql','0019_server_profiles.sql','0021_pointer_outbox.sql','0022_profile_continuations.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const epoch=1800*1_000_000;
-let t=epoch,sends=[],fetches=0,allowSend=true;
+let t=epoch,sends=[],fetches=0,allowSend=true,mutateDuringSend=null;
 const realNow=Date.now,realFetch=globalThis.fetch;
 const origin='https://workflow.example.test',secret='a3'.repeat(32);
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -43,9 +44,11 @@ try{
   if(String(url).endsWith('GMAIL_GET_PROFILE'))return Response.json({successful:true,data:{emailAddress:'youtube.pidailey@gmail.com'}});
   const a=call.arguments;assert.equal(a.from_email,'youtube.pidailey@gmail.com');assert.equal(a.is_html,true);assert.equal(a.include_signature,false);
   if(!allowSend)return Response.json({successful:false,error:'fixture delivery failure'});
-  const code=a.body.match(/code is: (\d{6})/)[1];sends.push({email:a.recipient_email,code});return Response.json({successful:true,data:{id:'fixture-mail'}});
+  const code=a.body.match(/code is: (\d{6})/)[1];sends.push({email:a.recipient_email,code});mutateDuringSend?.();return Response.json({successful:true,data:{id:'fixture-mail'}});
  };
  const [first,second,third,fourth]=identities;
+ assert.equal((await request('resolve',{filename:'auth.subhajitkey',key:first.key},'192.0.2.90',{'content-type':'application/json-invalid'})).status,401);
+ assert.equal(fetches,0,'lookalike JSON type cannot trigger authentication delivery');
  // Ten verified requests, followed by uniform rate limiting. No unknown
  // address or unverified proof ever receives an email.
  let latest;
@@ -128,6 +131,21 @@ try{
  await invalid(await check(revoked.token,revoked.code,'192.0.2.21'));rpc.workflowKeyGrant=savedGrant;
  assert.equal(noticeCalls.length,priorCalls,'failed post-commit grant recheck emits nothing');
  assert.equal(db.prepare('SELECT count(*) n FROM portal_auth_notice_receipts').get().n,0);
+ // Acknowledged provider delivery is not sufficient if the registered key
+ // is rotated during the legacy send itself. Discard the stale challenge
+ // rather than exposing a code screen that can never be authenticated.
+ db.exec('DELETE FROM portal_key_limits');
+ const generationBefore=fourth.keyCreated;mutateDuringSend=()=>{fourth.keyCreated='fixture-rotated-after-mail'};
+ const deliveryRace=await begin(fourth,'192.0.2.23');mutateDuringSend=null;fourth.keyCreated=generationBefore;
+ assert.equal(deliveryRace.status,503);assert.equal((await deliveryRace.json()).challenge,undefined);
+ assert.equal(deliveryRace.headers.get('set-cookie'),null);
+ assert.equal(db.prepare("SELECT count(*) n FROM portal_key_challenges WHERE email=? AND status='sending'").get(fourth.email).n,0);
+ // Streaming provider responses are not trusted to declare Content-Length.
+ // A response beyond the actual byte cap must be canceled before dispatch.
+ let pulls=0,cancelled=false,providerCalls=0;
+ const oversized=new ReadableStream({pull(controller){pulls++;controller.enqueue(new Uint8Array(32768))},cancel(){cancelled=true}});
+ await assert.rejects(sendCode(env,'target@example.test','123456','login',async()=>{providerCalls++;return new Response(oversized)}),/Email response unavailable/);
+ assert(cancelled);assert(pulls<=4);assert.equal(providerCalls,1,'oversized sender profile must not send mail');
  // Bounded existing daily prune: only expired, unlocked operation fields.
  const profileAccount=i=>'profile-prune-'+String(i).padStart(4,'0');
  const addAccount=db.prepare('INSERT INTO portal_key_accounts(id,email,drive_profile,owner_ref,created,updated) VALUES(?,?,?,?,?,?)');

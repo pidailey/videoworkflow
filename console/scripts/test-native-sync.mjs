@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{processInbox,githubSnapshot} from '../worker/index.js';
-import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,runFreshness} from '../worker/native-sync.js';
+import {readJson,githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,runFreshness} from '../worker/native-sync.js';
 import {ingest} from '../worker/studio.js';
 import {projectRunCreative} from '../worker/creative-projection.js';
 import {projectCloudflare} from '../worker/monitor.js';
@@ -102,6 +102,18 @@ await assert.rejects(githubReconcile(DB,githubSnapshot,async(url,opts)=>{
 
 
 await assert.rejects(githubReconcile(DB,githubSnapshot,async(url,opts)=>url.endsWith('/artifacts.json')?new Response(' '.repeat(500001)):gh(url,opts)),/exceeds safety limit/);
+// Enforce actual UTF-8 byte limits on provider replies, including chunks
+// that arrive without a Content-Length, instead of buffering an unbounded
+// body or counting only JS string code units.
+const boundedUrl='https://api.github.com/provider-fixture',utf8=new TextEncoder();
+let emitted=0,cancelled=false;
+const chunked=new ReadableStream({pull(c){emitted++;c.enqueue(utf8.encode('xxxx'));if(emitted===6)c.close()},cancel(){cancelled=true}});
+await assert.rejects(readJson(boundedUrl,{},async()=>new Response(chunked),10),/exceeds safety limit/);
+assert(cancelled&&emitted<6,'oversized stream must be cancelled before reading its entire body');
+await assert.rejects(readJson(boundedUrl,{},async()=>new Response('"ééé"'),7),/exceeds safety limit/);
+await assert.rejects(readJson(boundedUrl,{},async()=>new Response(Uint8Array.of(34,0xff,34)),100),/Invalid provider response/);
+assert.equal(await readJson(boundedUrl,{},async()=>new Response(new ReadableStream({start(c){c.enqueue(Uint8Array.of(34,0xc3));c.enqueue(Uint8Array.of(0xa9,34));c.close()}})),4),'é','valid split UTF-8 must survive chunk boundaries');
+
 // Enforce the exact existing bound. A complete 15-run snapshot needs 34
 // reads; 16 entries fail after only four metadata reads with no file reads.
 let total=15,bulkCalls=0;
@@ -381,7 +393,54 @@ for(const [sourceEnv,fetcher] of [[directEnv,direct],[privateEnv,composio]]){
 }
 d1Days=[];console.log('PASS: D1 missing or invalid sizes remain unknown, true zero retained, numeric metrics bounded and ambiguous GraphQL account rejected.');
 
+// A missing optional privilege must not discard the independently verified
+// analytics. Retain only previously pinned observations with exact timestamps.
+const putCF=raw.prepare("INSERT INTO workspace(id,payload,updated) VALUES('cloudflare_stats',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated");
+putCF.run(JSON.stringify(directStats),directStats.checkedAt);
+let deniedReads=0;
+const partialFetcher=(url,opts)=>new URL(url).pathname.endsWith('/builds/account/limits')||new URL(url).pathname.endsWith('/schedules')?(deniedReads++,fake({secret:'provider-private-error'},403)):direct(url,opts);
+const cfPartial=await cloudflareReconcile(directEnv,partialFetcher);
+assert.equal(deniedReads,2);assert.equal(cfPartial.partial,true);
+assert.equal(cfPartial.workers.last24h.requests,25);
+assert.equal(cfPartial.sections.build.status,'retained');assert.equal(cfPartial.sections.build.observedAt,directStats.checkedAt);
+assert.equal(cfPartial.sections.cron.status,'retained');assert.deepEqual(cfPartial.cron,JSON.parse(JSON.stringify(directStats.cron)));assert.deepEqual(cfPartial.build,JSON.parse(JSON.stringify(directStats.build)));
+const cfProjected=projectCloudflare({payload:JSON.stringify(cfPartial),updated:cfPartial.checkedAt});
+assert.equal(cfProjected.partial,true);assert.equal(cfProjected.sections.cron.httpStatus,403);
+assert(!Object.hasOwn(cfProjected,'identity'));assert(!JSON.stringify(cfProjected).includes('provider-private-error'));
+putCF.run(JSON.stringify({...directStats,identity:'different-account'}),directStats.checkedAt);
+const cfUnpinned=await cloudflareReconcile(directEnv,partialFetcher);
+assert.equal(cfUnpinned.sections.cron.status,'unavailable');assert.equal(cfUnpinned.cron,undefined);assert.equal(cfUnpinned.build,undefined);
+const unpinnedProjected=projectCloudflare({payload:JSON.stringify(cfUnpinned),updated:cfUnpinned.checkedAt});
+assert(!Object.hasOwn(unpinnedProjected,'cron'));assert(!Object.hasOwn(unpinnedProjected,'build'));
+putCF.run(JSON.stringify(directStats),directStats.checkedAt);
+const deniedD1=await cloudflareReconcile(directEnv,(url,opts)=>new URL(url).pathname.endsWith('/d1/database')?fake({},403):direct(url,opts));
+assert.equal(deniedD1.sections.d1Inventory.status,'retained');assert.equal(deniedD1.sections.d1Analytics.status,'ok');
+assert.equal(deniedD1.d1.storageBytes,directStats.d1.storageBytes);
+let authDenials=0;
+await assert.rejects(cloudflareReconcile(directEnv,async()=>{authDenials++;return fake({error:'denied'},401)}),/Provider returned HTTP 401/);
+assert.equal(authDenials,1);
 await assert.rejects(cloudflareReconcile(directEnv,async()=>fake({error:'denied'},403)),/Provider returned HTTP 403/);
+// Historical terminal authorization failures back off the Cloudflare lane only.
+const blockedAt=new Date().toISOString();
+raw.prepare("INSERT INTO sync_inbox(id,payload,status,created,updated,attempts,failure_kind) VALUES('native:cloudflare:denied','{}','failed',?,?,1,'permission')").run(blockedAt,blockedAt);
+const cfCooldown=(await queueNative(directEnv,['cloudflare'],'permission-guard'))[0];assert.equal(cfCooldown.status,'deferred_backoff');assert.equal(Date.parse(cfCooldown.nextAttempt),Date.parse(blockedAt)+30*60000);
+assert.equal((await nativeStatus(directEnv,['cloudflare'])).sources[0].failureKind,'permission');
+raw.prepare("DELETE FROM sync_inbox WHERE id='native:cloudflare:denied'").run();
+// Exercise the actual inbox processor, preserving the prior metrics and
+// persisting a terminal denial's horizon rather than retrying aggressively.
+const beforeDenied=raw.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats'").get();
+assert.equal((await queueNative(directEnv,['cloudflare'],'live-denial'))[0].status,'queued');
+let deniedCalls=0;globalThis.fetch=async()=>{deniedCalls++;return fake({secret:'private-denial'},401)};
+try{await processInbox(directEnv)}finally{globalThis.fetch=saved}
+const deniedRecord=raw.prepare("SELECT status,result,next_attempt,failure_kind FROM sync_inbox WHERE id='native:cloudflare:live-denial'").get();
+assert.equal(deniedCalls,1);assert.equal(deniedRecord.status,'failed');assert.equal(deniedRecord.failure_kind,'permission');
+assert.match(deniedRecord.result,/Provider access denied \(HTTP 401\)/);
+assert(!deniedRecord.result.includes('private-denial'));assert(Date.parse(deniedRecord.next_attempt)>Date.now());
+assert.deepEqual(raw.prepare("SELECT payload,updated FROM workspace WHERE id='cloudflare_stats'").get(),beforeDenied);
+assert.equal((await queueNative(directEnv,['cloudflare'],'next-denied'))[0].status,'deferred_backoff');
+raw.prepare("DELETE FROM sync_inbox WHERE id='native:cloudflare:live-denial'").run();
+raw.prepare("DELETE FROM workspace WHERE id='cloudflare_stats'").run();
+console.log('PASS: optional Cloudflare permission failures preserve only pinned prior data, unknown stays unknown, total denial uses one read and bounded source-local cooldown.');
 
 console.log('PASS: native GitHub exact commit, independent queue, owner-only routes, source-specific setup gating, owner-scoped Drive reconciliation, partial retention, provider metrics normalization and secret isolation.');
 

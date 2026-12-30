@@ -36,7 +36,7 @@ release with `python -m pip show pidailey` or `python -m pidailey_workflow versi
 `pidailey readiness` checks live sign-in availability without sending email.
 
 From the root of an exact reviewed source checkout, use
-`python -m pip install --upgrade ./sdk`. Source version 1.5.10 supports 15 Workflow
+`python -m pip install --upgrade ./sdk`. Source version 1.5.11 supports 15 Workflow
 frameworks and the E-commerce module. Use the public install only after its
 matching release is verified.
 
@@ -306,4 +306,4 @@ writes. The separate backend enforces role checks on every operation.
 
 ### Private agent packages
 
-Authenticated run creators may use `pidailey handoff-put` and `pidailey handoff-get` with the current exact run instance, head and revision. See [verified package handoff](../docs/server-drive.md#verified-manual-agent-package-handoff). No raw private URLs or credentials are placed in public Git.
+Authenticated run creators may use `pidailey handoff-put` and `pidailey handoff-get` for native Short, Video or Clip with the current exact run instance, head and revision. New receipts bind the producer’s exact claim epoch; the upload and independent readback must attest the same epoch. See [verified package handoff](../docs/server-drive.md#verified-manual-agent-package-handoff). No raw private URLs or credentials are placed in public Git.

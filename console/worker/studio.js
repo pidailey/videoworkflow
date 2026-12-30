@@ -68,7 +68,15 @@ function statusFor(s){
   return [{id,label:stepTitle(s,id),agent:displayAgent(manualAssignment(s,id)?.agent)||"Unassigned",...(s.version>=7?{required_agent:fixedStepAgent(s.version,id,s.route)}:{}),state:v.state,claimed_at:v.claimed_at,updated:v.updated,note:v.note||"",deps,gate,unmet,gateWaiting,ready:!intakeWaiting&&v.state==="pending"&&!unmet.length&&!gateWaiting&&manualReady(s,id)}];
  });
  const next=steps.find(x=>x.state==="claimed")||steps.find(x=>x.ready)||steps.find(x=>x.state==="pending"&&!x.unmet.length&&x.gateWaiting)||steps.find(x=>x.state==="blocked")||steps.find(x=>x.state==="pending"&&!x.unmet.length)||steps.find(x=>x.state==="pending");
- const stale=steps.filter(x=>x.state==="claimed"&&x.claimed_at&&Date.now()-Date.parse(x.claimed_at)>6*3600000);
+ // A resumed claim retains its original immutable handoff epoch. Its active
+ // age is measured from the latest valid claimed-state transition.
+ const stale=steps.filter(x=>{
+  if(x.state!=="claimed")return false;
+  const claimed=Date.parse(x.claimed_at),updated=Date.parse(x.updated);
+  if(!Number.isFinite(claimed))return false;
+  const active=Number.isFinite(updated)&&updated>=claimed?updated:claimed;
+  return Date.now()-active>=6*3600000;
+ });
  const waiting=s?.steps?.['01-reference']?.state==="done"&&!s.intake?.topic_confirmed?"Confirm topic after intake":next?.state==="pending"&&next.gateWaiting&&!next.unmet.length?({render:"Internal Hardware approval required",final:"Final approval required",topic:"Topic approval required",storyline:"Storyline approval required"}[next.gate]||null):null;
  const done=steps.filter(x=>x.state==="done").length;
  return {steps,next,stale,waiting,done,completed:done,skipped:0,total:steps.length,percent:steps.length?Math.round(done/steps.length*100):0};

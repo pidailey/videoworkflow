@@ -167,12 +167,15 @@ class WorkspaceNavigation:
         if isinstance(reviewed,dict):
             matches = {r["run"]:r for r in reviewed["runs"] if r["pipeline"] == self.module}
         annotated = []
+        current_runs = set()
         for row in rows:
             name = row.get("name" if self.module == "video" else "run")
             current = matches.get(name)
             # Never attribute a stale snapshot to a new incarnation of its run.
             valid = current and (row.get("revision") == current["revision"]
                                  if self.module == "video" else head == reviewed["source_head"])
+            if valid:
+                current_runs.add(name)
             annotated.append(dict(row, creator=current["creator"] if valid else row.get("creator","Unknown")))
         run = _run_choice(annotated, self.module)
         if run is None:
@@ -180,7 +183,7 @@ class WorkspaceNavigation:
         if assignment:
             return ["video", "assignments", run] if self.module == "video" else [*_commands(self.module), "agents", run]
         if workspace.get("access") == "full":
-            eligible = bool(isinstance(reviewed,dict) and reviewed["available"] and run in matches and matches[run]["can_delete"])
+            eligible = bool(isinstance(reviewed,dict) and reviewed["available"] and run in current_runs and matches[run]["can_delete"])
             actions = [("Open run", "View current progress and details.", "open")]
             if eligible:
                 actions.append(("Delete run", "Permanently delete your own verified run.", "delete"))

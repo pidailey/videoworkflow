@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pidailey run controller (stdlib only). state.json is authoritative; STATUS.md is generated."""
-import argparse, datetime as dt, hashlib, io, json, math, os, re, shutil, stat, subprocess, sys, tempfile, zipfile
+import argparse, datetime as dt, hashlib, io, json, math, os, re, shutil, stat, subprocess, sys, tempfile, zipfile, zlib
 from urllib.parse import urlparse,parse_qs
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -108,14 +108,28 @@ def handoff_name(name):
             ".." not in part and not part.endswith(".") and part.lower()!="auth.subhajitkey" and not re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?",part,re.I) and not re.search(r"(?:auth[._-]?(?:key|token)|secret|credential|password|\.key$|\.pem$|\.env$)",part,re.I)
             for part in name.split("/")))
 
+def bounded_private_file(path,maximum):
+    # Bound bytes from the opened descriptor, not a pre-open stat.
+    p=Path(path)
+    try:
+        source=p.lstat()
+        if not stat.S_ISREG(source.st_mode):raise Err("regular private file required")
+        fd=os.open(p,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
+        with os.fdopen(fd,"rb") as f:
+            info=os.fstat(f.fileno())
+            if not os.path.samestat(source,info) or not stat.S_ISREG(info.st_mode):raise Err("private file changed")
+            if not 0<info.st_size<=maximum:raise Err("private file size limit exceeded")
+            raw=f.read(maximum+1)
+        if not 0<len(raw)<=maximum:raise Err("private file size limit exceeded")
+        return raw
+    except OSError as exc:raise Err("invalid private file") from exc
+
 def handoff_archive(path):
     p=Path(path)
-    if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=HANDOFF_MAX:
-        raise Err("private handoff ZIP must be 1 MiB or smaller")
-    raw=p.read_bytes()
-    if not 0<len(raw)<=HANDOFF_MAX:raise Err("handoff ZIP changed")
     files={}; total=0
     try:
+        raw=bounded_private_file(p,HANDOFF_MAX)
+        if not raw.startswith(b"PK\x03\x04"):raise Err("private handoff ZIP must start with a local ZIP header")
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             entries=z.infolist()
             if not 0<len(entries)<=HANDOFF_FILES:raise Err("invalid handoff file count")
@@ -134,7 +148,7 @@ def handoff_archive(path):
                     data=f.read(e.file_size+1)
                 if len(data)!=e.file_size:raise Err("handoff file size differs")
                 files[name]=hashlib.sha256(data).hexdigest()
-    except (OSError,RuntimeError,zipfile.BadZipFile,NotImplementedError) as exc:
+    except (OSError,RuntimeError,zipfile.BadZipFile,NotImplementedError,zlib.error,EOFError,UnicodeError) as exc:
         raise Err("invalid private handoff ZIP") from exc
     return {"sha256":hashlib.sha256(raw).hexdigest(),"md5":hashlib.md5(raw).hexdigest(),"size":len(raw),"files":dict(sorted(files.items()))}
 
@@ -151,20 +165,29 @@ def handoff_receipts(r):
 def validate_handoff_receipts(r):
     rows=handoff_receipts(r)
     if not isinstance(rows,list) or len(rows)>128:raise Err("invalid handoff registry")
-    observed=set()
+    observed=set();by_digest={}
     for v in rows:
-        if (not isinstance(v,dict) or set(v)!={"pipeline","run","creation_instance","step","sha256","md5","size","files"} or
+        legacy_fields={"pipeline","run","creation_instance","step","sha256","md5","size","files"}
+        if (not isinstance(v,dict) or set(v) not in (legacy_fields,legacy_fields|{"claimed_at","receipt_version"}) or
             v["pipeline"]!="video" or v["run"]!=r.name or v["creation_instance"]!=r.state.get("creation_instance") or
             not manual_policy.hex_value(v["creation_instance"],32) or v["step"] not in r.steps or
             not manual_policy.hex_value(v["sha256"],64) or not manual_policy.hex_value(v["md5"],32) or
-            type(v["size"]) is not int or not 0<v["size"]<=HANDOFF_MAX or
+            type(v["size"]) is not int or not 4<=v["size"]<=HANDOFF_MAX or
             not isinstance(v["files"],dict) or not 0<len(v["files"])<=HANDOFF_FILES or
             any(not handoff_name(k) or not manual_policy.hex_value(h,64) for k,h in v["files"].items()) or
             len({k.casefold() for k in v["files"]})!=len(v["files"])):
             raise Err("invalid private handoff receipt")
+        if "claimed_at" in v and (type(v["receipt_version"]) is not int or v["receipt_version"]!=2 or not isinstance(v["claimed_at"],str) or not v["claimed_at"] or v["claimed_at"]!=r.st(v["step"]).get("claimed_at")):
+            raise Err("stale private handoff claim epoch")
         key=(v["step"],v["sha256"])
         if key in observed:raise Err("duplicate private handoff receipt")
         observed.add(key)
+        names={k.casefold() for k in v["files"]}
+        if any("/".join(name.split("/")[:i]) in names for name in names for i in range(1,len(name.split("/")))):
+            raise Err("conflicting handoff file path")
+        content=(v["md5"],v["size"],v["files"])
+        if by_digest.setdefault(v["sha256"],content)!=content:
+            raise Err("inconsistent private handoff content metadata")
 
 def draft_handoff_current(r):
     if not r.state.get("creation_instance"):return True # detached historical/test-only runs
@@ -224,18 +247,26 @@ def handoff_pack(r,x):
         total+=p.stat().st_size;selected.append((p,rel))
         if total>HANDOFF_EXPANDED or len(selected)>HANDOFF_FILES:raise Err("handoff input limit exceeded")
     if not selected:raise Err("no handoff input files")
-    created=False
+    created=None
     try:
-        with zipfile.ZipFile(out,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-            created=True
+        fd=os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o600)
+        created=os.fstat(fd)
+        total=0
+        with os.fdopen(fd,"wb") as f, zipfile.ZipFile(f,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
             for p,rel in selected:
                 info=zipfile.ZipInfo(rel);info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=(stat.S_IFREG|0o600)<<16
-                z.writestr(info,p.read_bytes())
+                data=bounded_private_file(p,HANDOFF_EXPANDED-total)
+                total+=len(data)
+                z.writestr(info,data)
         meta=handoff_archive(out)
         if s["id"]==handoff_producer(r) and (not handoff_draft(r) or not all(meta["files"].get(k)==h for k,h in handoff_draft(r).items())):
             raise Err("ZIP does not contain the exact approved draft")
-    except BaseException:
-        if created:out.unlink(missing_ok=True)
+    except BaseException as exc:
+        if created is not None:
+            try:
+                if os.path.samestat(created,out.lstat()):out.unlink()
+            except OSError:pass
+        if isinstance(exc,OSError):raise Err("could not create private handoff ZIP") from exc
         raise
     print(json.dumps(meta,ensure_ascii=False))
 
@@ -247,10 +278,10 @@ def handoff_register(r,x):
     # admissible. The receipt is public-safe metadata, not an auth token.
     path=private_short_path(r,x.archive,maximum=HANDOFF_MAX)
     meta=handoff_archive(path)
-    receipt=jload(private_short_path(r,x.receipt,maximum=8192))
-    expected={"pipeline":"video","run":r.name,"creation_instance":r.state["creation_instance"],"step":s["id"],
+    receipt,_=private_short_json(private_short_path(r,x.receipt,maximum=8192),maximum=8192)
+    expected={"pipeline":"video","run":r.name,"creation_instance":r.state["creation_instance"],"step":s["id"],"receipt_version":2,"claimed_at":r.st(s["id"]).get("claimed_at"),
         **{k:meta[k] for k in ("sha256","md5","size")}}
-    if receipt!=expected:raise Err("private server receipt does not match current run and exact ZIP")
+    if not expected["claimed_at"] or receipt!=expected or type(receipt.get("size")) is not int or type(receipt.get("receipt_version")) is not int:raise Err("private server receipt does not match current run, claim epoch and exact ZIP; use the current SDK to store/read back")
     if s["id"]==handoff_producer(r):
         required=handoff_draft(r)
         if not required or not r.gate_approved({"gate":"storyline"}) or not all(meta["files"].get(k)==h for k,h in required.items()):
@@ -258,8 +289,29 @@ def handoff_register(r,x):
     row={**expected,"files":meta["files"]}
     old=handoff_receipts(r)
     if row in old:print("Private package already registered.");return
-    r.arts["handoff_packages"]=[*old,row];validate_handoff_receipts(r)
+    upgraded=[v for v in old if v["step"]==row["step"] and v["sha256"]==row["sha256"]]
+    if any("claimed_at" in v or any(v[k]!=row[k] for k in ("md5","size","files")) for v in upgraded):
+        raise Err("conflicting private handoff receipt")
+    r.arts["handoff_packages"]=[v for v in old if v not in upgraded]+[row];validate_handoff_receipts(r)
     jdump(r.dir/"artifacts.json",r.arts);r.save();print(handoff(r))
+
+def claim_entry(r,s,stamp):
+    prior=r.st(s["id"])
+    claimed_at=stamp
+    if s["id"]!=r.upload_step()["id"]:
+        if prior["state"]=="blocked" and prior.get("claimed_at"):
+            # Storage receipts are indexed by this claim epoch. Resume the
+            # same agent's interrupted attempt without invalidating its files.
+            check_agent(s,prior.get("agent"))
+            claimed_at=prior["claimed_at"]
+        else:
+            claimed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")
+            stamp=claimed_at
+    return {"state":"claimed","agent":s["agent"],"claimed_at":claimed_at,"updated":stamp}
+
+def require_no_stage_artifacts_for_release(r,s):
+    if any(a.get("type") in s.get("produces",[]) for a in r.arts["artifacts"]):
+        raise Err("recorded stage outputs exist; use owner-authorized recovery before releasing or reassigning")
 
 def drop_handoffs(r,affected):
     if "handoff_packages" in r.arts:
@@ -357,6 +409,7 @@ class Run:
         return self.state.get("creative",{}).get("style_manifest",{}).get("digest") if self.reference_intake() else None
     def load(self):
         self.state = jload(self.dir / "state.json")
+        if self.state.get("run")!=self.name:raise Err("workflow run identity mismatch")
         version=self.state.get("version")
         if type(version) is not int or version not in SUPPORTED_SCHEMAS:
             raise Err("unsupported or retired native run integrity schema")
@@ -585,7 +638,7 @@ class Run:
             sid=s["id"]; st=self.st(sid); stale=False; age=None
             if st["state"]=="claimed":
                 try:
-                    when=dt.datetime.fromisoformat(st["claimed_at"])
+                    when=dt.datetime.fromisoformat(st.get("updated") or st["claimed_at"])
                     if when.tzinfo is not None:
                         age=round(max(0,(now()-when).total_seconds()/3600),2)
                         stale=age>=self.wf["stale_claim_hours"]
@@ -1328,7 +1381,7 @@ def private_short_path(r,value,*,directory=False,maximum=None):
         raise Err("invalid private Short evidence size")
     return p.resolve()
 
-def private_short_json(p):
+def private_short_json(p,*,maximum=None):
     def unique(pairs):
         out={}
         for k,v in pairs:
@@ -1336,7 +1389,7 @@ def private_short_json(p):
             out[k]=v
         return out
     def nonfinite(_): raise Err("invalid nonfinite private Short evidence")
-    raw=p.read_bytes()
+    raw=bounded_private_file(p,maximum) if maximum is not None else p.read_bytes()
     return json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=nonfinite),hashlib.sha256(raw).hexdigest()
 
 def short_contract_module():
@@ -1790,7 +1843,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                     if pub.get("mode")=="schedule" and dt.datetime.fromisoformat(pub["at"].replace("Z","+00:00"))<=now():
                         raise Err("approved schedule passed; fresh owner approval required before upload")
                 if r.blockers(s): raise Err("; ".join(r.blockers(s)))
-                r.state["steps"][s["id"]] = {"state": "claimed", "agent": s["agent"], "claimed_at": stamp, "updated": stamp}; r.save(); print("claimed", s["id"])
+                r.state["steps"][s["id"]] = claim_entry(r,s,stamp); r.save(); print("claimed", s["id"])
             elif x.cmd == "complete":
                 s = r.step(x.step); check_agent(s, x.agent); v = r.st(s["id"])
                 reconciling=s["id"]=="04-upload" and v["state"]=="blocked" and v.get("claimed_at") and x.publication_evidence
@@ -1834,10 +1887,11 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 if not x.owner_authorized: raise Err("release needs --owner-authorized")
                 if v["state"] not in ("claimed", "blocked"): raise Err("nothing to release")
                 if s["id"]=="04-upload" and v.get("claimed_at"): raise Err("uncertain upload claim; reconcile actual channel result, never retry")
+                require_no_stage_artifacts_for_release(r,s)
                 if s["id"]=="03-production":
                     r.state["short_review"].pop("qa",None);r.state["short_review"].pop("voice",None)
                 if v["state"] == "claimed" and not x.force:
-                    age = now() - dt.datetime.fromisoformat(v["claimed_at"])
+                    age = now() - dt.datetime.fromisoformat(v.get("updated") or v["claimed_at"])
                     if age < dt.timedelta(hours=r.wf["stale_claim_hours"]): raise Err("claim is not stale (use --force)")
                 drop_handoffs(r,[s["id"]]);jdump(r.dir/"artifacts.json",r.arts)
                 r.state["steps"][s["id"]] = {"state": "pending", "updated": stamp, "note": "released by owner"}; r.save()

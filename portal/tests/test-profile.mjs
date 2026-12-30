@@ -182,6 +182,46 @@ beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_key_account_profiles(accou
 assert.equal((await photo(d,'image/png',bytes.PNG)).status,403);
 await checkProfile(d,{username:'Original',hasAvatar:false});
 
+// Logout removes an exact session, but need not change account revision.
+// A last-moment logout must guard all legacy profile writes, not just the
+// response after a write has already changed the database.
+const dSessionHash=sessionHash(env,'D'.repeat(43)),removeDSession=()=>raw.prepare('DELETE FROM portal_key_sessions WHERE id=?').run(dSessionHash);
+const restoreDSession=()=>raw.prepare('INSERT INTO portal_key_sessions VALUES(?,?,?,?,?)').run(dSessionHash,'D'.repeat(22),'fixture-generation',now()+3600,now());
+clearLimits();
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_key_account_profiles(account_id,username')){beforeRun=null;removeDSession()}};
+assert.equal((await setName(d,{username:'LoggedOutWrite'})).status,403);
+restoreDSession();await checkProfile(d,{username:'Original',hasAvatar:false});
+beforeRun=sql=>{if(sql.startsWith('INSERT INTO portal_key_account_profiles(account_id,avatar_mime')){beforeRun=null;removeDSession()}};
+assert.equal((await photo(d,'image/png',bytes.PNG)).status,403);
+restoreDSession();await checkProfile(d,{username:'Original',hasAvatar:false});
+assert.equal((await photo(d,'image/png',bytes.PNG)).status,200);
+beforeRun=sql=>{if(sql.startsWith('UPDATE portal_key_account_profiles SET avatar_mime=NULL')){beforeRun=null;removeDSession()}};
+assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:d})).status,403);
+restoreDSession();
+assert.deepEqual(Buffer.from(await(await call('/api/profile/avatar',{session:d})).arrayBuffer()),bytes.PNG);
+assert.equal((await call('/api/profile/avatar',{method:'DELETE',session:d})).status,200);
+
+// A successful remote Console grant must not validate a local session
+// revoked, expired or role-changed while that lookup itself is pending.
+// Check the final workspace grant specifically: its RPC is the last await
+// before emitting the authenticated response, including an ETag response.
+const originalGrant=env.CONSOLE_SHARED.workflowKeyGrant;
+env.CONSOLE_SHARED.listSharedRuns=async()=>({runs:[]});
+const initialWorkspace=await call('/api/workspace',{session:d});assert.equal(initialWorkspace.status,200);
+const workspaceEtag=initialWorkspace.headers.get('etag');assert(workspaceEtag);
+for(const mutate of [removeDSession,()=>raw.prepare('UPDATE portal_key_sessions SET expires=? WHERE id=?').run(now()-1,dSessionHash)]){
+ let calls=0;env.CONSOLE_SHARED.workflowKeyGrant=async b=>{const grant=await originalGrant(b);if(++calls===2)mutate();return grant};
+ const response=await portal.fetch(new Request(origin+'/api/workspace',{headers:{cookie:d,'if-none-match':workspaceEtag}}),env);
+ assert.equal(response.status,403);assert.equal(response.headers.get('etag'),null);assert(!JSON.stringify(await response.json()).includes('d@example.test'));
+ removeDSession();restoreDSession();
+}
+let roleChecks=0;
+env.CONSOLE_SHARED.workflowKeyGrant=async b=>{const grant=await originalGrant(b);if(++roleChecks===2)raw.prepare("UPDATE portal_key_accounts SET access='read_only',revision=revision+1 WHERE id=?").run('D'.repeat(22));return grant};
+assert.equal((await call('/api/workspace',{session:d})).status,403);
+raw.prepare("UPDATE portal_key_accounts SET access='full',revision=revision+1 WHERE id=?").run('D'.repeat(22));
+env.CONSOLE_SHARED.workflowKeyGrant=originalGrant;
+delete env.CONSOLE_SHARED.listSharedRuns;
+
 // Race: revision changes after private row read; do not send the stale profile.
 afterRead=sql=>{if(sql.includes('AS legacy_has_avatar')&&!sql.includes('AS legacy_avatar_bytes')){afterRead=null;raw.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run('C'.repeat(22))}};
 assert.equal((await call('/api/profile',{session:c})).status,403);

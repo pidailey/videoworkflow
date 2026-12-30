@@ -66,6 +66,16 @@ assert.deepEqual(Object.keys(layout),['thumbnails','captions','packages','videos
 assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'missing');
 for(let i=0;i<4;i++){const before=providerCalls;const result=await run('createLayout',{folderId:second,layout});assert.equal(result.state,i===3?'ready':'partial');assert(providerCalls-before<35,'layout request budget: '+(providerCalls-before));}assert.equal((await run('inspectLayout',{folderId:second,layout})).state,'ready');
 const saved=mutations;await run('createLayout',{folderId:second,layout});assert.equal(mutations,saved);
+// Quota exhaustion must prohibit new writes but not prevent reconciling
+// a previously completed, verified layout after a lost acknowledgement.
+usage=limit;
+assert.equal((await run('createLayout',{folderId:second,layout})).state,'ready');assert.equal(mutations,saved);
+const savedManifest=files.get(layout.manifest);files.delete(layout.manifest);
+await assert.rejects(()=>run('createLayout',{folderId:second,layout}));assert.equal(mutations,saved);files.set(layout.manifest,savedManifest);
+const savedChild=files.get(layout.thumbnails);files.delete(layout.thumbnails);
+await assert.rejects(()=>run('createLayout',{folderId:second,layout}));assert.equal(mutations,saved);files.set(layout.thumbnails,savedChild);
+usage='100';
+
 const manifest=JSON.parse(new TextDecoder().decode(contents.get(layout.manifest)));assert.equal(manifest.creation_instance,scope.creation_instance);assert.equal(manifest.run,scope.run);
 const accountId='a'.repeat(22),profile=(verb,more={})=>serverStorageProfile(env,{accountId},verb,{...args,...more},fetcher);
 assert.equal((await profile('prepare')).state,'missing');const folderId=(await profile('reserve')).folderId;await profile('create',{folderId});assert.equal((await profile('inspect',{folderId})).state,'ready');

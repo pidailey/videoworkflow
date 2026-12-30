@@ -5,7 +5,13 @@ export function mailReady(env){return !!(typeof env.WORKFLOW_COMPOSIO_API_KEY===
 async function execute(env,slug,args,fetcher){
  const r=await fetcher('https://backend.composio.dev/api/v3.1/tools/execute/'+slug,{method:'POST',headers:{'content-type':'application/json','x-api-key':env.WORKFLOW_COMPOSIO_API_KEY},body:JSON.stringify({user_id:env.WORKFLOW_COMPOSIO_USER_ID,connected_account_id:env.WORKFLOW_GMAIL_CONNECTION_ID,arguments:args}),signal:AbortSignal.timeout(10000),redirect:'error'});
  if(!r.ok)throw Error('Email delivery unavailable');
- const raw=await r.text();if(raw.length>65536)throw Error('Email response unavailable');
+ // Bound the actual provider response bytes before buffering; an oversized
+ // or malformed upstream must not exhaust a Worker's memory while signing in.
+ const reader=r.body?.getReader();if(!reader)throw Error('Email response unavailable');
+ let size=0,parts=[];
+ try{while(true){const {done,value}=await reader.read();if(done)break;if((size+=value.byteLength)>65536)throw Error('Email response unavailable');parts.push(value)}}finally{await reader.cancel().catch(()=>{})}
+ const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.byteLength}
+ const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
  const result=JSON.parse(raw);if(result.successful!==true||result.error)throw Error('Email delivery unavailable');return result.data;
 }
 // Only fixed URLs and whitelisted purpose text are interpolated. The code is

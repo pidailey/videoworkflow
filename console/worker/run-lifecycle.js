@@ -6,7 +6,8 @@ import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAva
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
 import {supportedWorkflow,workflowGraph} from './creative-projection.js';
-import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,creatorRunStorageConnection,pinCentralRunCreation,healthyDriveContinuation,connectExistingServer} from './creator-run-storage.js';
+import {queueNative} from './native-sync.js';
+import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageConnection,creatorRunStorageConnections,pinCentralRunCreation,healthyDriveContinuation,connectExistingServer} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','prototype','__proto__'].includes(s);
@@ -17,6 +18,7 @@ const hash=async(s,algorithm='SHA-256')=>Array.from(new Uint8Array(await crypto.
 const instance=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const b64=s=>{let text='',b=enc.encode(s);for(let i=0;i<b.length;i+=8192)text+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(text)};
 class Reject extends Error{constructor(status){super('Run lifecycle unavailable');this.status=status}}
+class BatchTooLarge extends Reject{constructor(){super(503)}}
 const fail=s=>{throw new Reject(s)};
 const response=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 const valid=(p,r)=>p==='video'?native(r):domains.has(p)&&generic(r);
@@ -28,7 +30,7 @@ async function graph(env,fetcher,op,q,vars={},write=false){
  if(!/^github_pat_[A-Za-z0-9_]{20,250}$/.test(env.GITHUB_TOKEN||''))fail(503);
  let r;try{r=await fetcher('https://api.github.com/graphql',{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(write?12000:8000),headers:{authorization:'Bearer '+env.GITHUB_TOKEN,'content-type':'application/json','user-agent':'Pidailey-Run-Lifecycle/1.0'},body:JSON.stringify({operationName:op,query:q,variables:vars})})}catch{fail(503)}
  if(!r.ok)fail(r.status===409?409:503);
- let d;try{const reader=r.body.getReader();let parts=[],n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>2000000){await reader.cancel();fail(503)}parts.push(value)}let a=new Uint8Array(n),at=0;for(const p of parts){a.set(p,at);at+=p.length}d=JSON.parse(dec.decode(a))}catch{fail(503)}
+ let d;try{const reader=r.body.getReader();let parts=[],n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>2000000){await reader.cancel();throw new BatchTooLarge()}parts.push(value)}let a=new Uint8Array(n),at=0;for(const p of parts){a.set(p,at);at+=p.length}d=JSON.parse(dec.decode(a))}catch(e){if(e instanceof BatchTooLarge)throw e;fail(503)}
  if(d.errors?.length)fail(write&&d.errors.some(e=>['STALE_DATA','EXPECTED_HEAD_OID_MISMATCH'].includes(e.type))?409:503);
  if(!obj(d.data))fail(503);return d.data
 }
@@ -39,6 +41,9 @@ async function file(env,f,h,path){const r=await read(env,f,'LifecycleFile','item
 async function details(env,f,h,p,r){
  const base=prefix(p,r),fields={tree:base,state:base+'/state.json',...(p==='video'?{arts:base+'/artifacts.json'}:{})};
  const x=await read(env,f,'LifecycleDetail',Object.keys(fields).map(k=>k+':object(expression:$'+k+'){'+(k==='tree'?T:B)+'}').join(' '),Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,h+':'+v])));
+ return decodeDetails(x,p,r,base)
+}
+async function decodeDetails(x,p,r,base=prefix(p,r)){
  if(x.tree===null&&x.state===null&&(p!=='video'||x.arts===null))return null;
  if(!Array.isArray(x.tree?.entries)||!x.tree.entries.some(e=>e.name==='state.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.state?.oid))fail(503);
  let text=await verifiedBlob(x.state),s,raw,handoffPackages;
@@ -54,6 +59,27 @@ async function details(env,f,h,p,r){
  }
  return {state:s,text,base,tree:x.tree,handoffPackages}
 }
+// Pin every object expression to the same reviewed source or exact historic
+// creation commit. Only transport batching changes: each blob and controller
+// journal is validated by the same decoder as a single-run lifecycle action.
+async function batchedDetails(env,f,targets,budget){
+ const results=[];
+ const batch=async group=>{
+  if(!group.length)return [];
+  if(--budget.remaining<0)fail(503);
+  const vars={},selection=[];
+  for(const [i,{h,p,r}] of group.entries()){
+   const base=prefix(p,r),fields={tree:base,state:base+'/state.json',...(p==='video'?{arts:base+'/artifacts.json'}:{})};
+   for(const [k,path] of Object.entries(fields)){const n='r'+i+k;vars[n]=h+':'+path;selection.push(n+':object(expression:$'+n+'){'+(k==='tree'?T:B)+'}')}
+  }
+  let response;
+  try{response=await read(env,f,'LifecycleDetails',selection.join(' '),vars)}
+  catch(e){if(!(e instanceof BatchTooLarge)||group.length===1)throw e;const mid=Math.ceil(group.length/2);return [...await batch(group.slice(0,mid)),...await batch(group.slice(mid))]}
+  return Promise.all(group.map(({p,r},i)=>{const x={tree:response['r'+i+'tree'],state:response['r'+i+'state']};if(p==='video')x.arts=response['r'+i+'arts'];return decodeDetails(x,p,r)}))
+ };
+ for(let i=0;i<targets.length;i+=20)results.push(...await batch(targets.slice(i,i+20)));
+ return results
+}
 async function principal(env,auth,write){
  const a=await auth.actor(write);if(!a||!['full','read_only'].includes(a.access)||write&&a.access!=='full')fail(403);
  if(!a.profile)return {access:a.access,owner:null};
@@ -63,17 +89,37 @@ async function principal(env,auth,write){
  return {access:a.access,owner:{id,profile:a.profile,generation:row.created}}
 }
 const sameOwner=(a,b)=>a?.id===b?.id&&a?.profile===b?.profile&&a?.generation===b?.generation&&!!a?.id&&!!a?.generation;
-async function receipt(env,p,r,s,f,currentText){
- if(!hex(s.creation_instance,32))return null;
- const row=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,status,creation_commit FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=? AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions d WHERE d.pipeline=run_ownership.pipeline AND d.run=run_ownership.run AND d.creation_instance=run_ownership.creation_instance)").bind(p,r,s.creation_instance).first();
- if(!row||row.status!=='verified'||!hex(row.creator_id,64)||!hex(row.state_sha256,64)||!hex(row.creation_commit,40)||row.creation_commit===row.base_head)return null;
+const ownershipFields='o.pipeline,o.run,o.creation_instance,o.creator_id,o.drive_profile,o.base_head,o.state_sha256,o.status,o.creation_commit';
+const noDeletion="NOT EXISTS(SELECT 1 FROM run_ownership_deletions d WHERE d.pipeline=o.pipeline AND d.run=o.run AND d.creation_instance=o.creation_instance)";
+const scopeKey=(p,r,instance)=>JSON.stringify([p,r,instance]);
+const validOwnership=(row,p,r,s)=>row?.pipeline===p&&row.run===r&&row.creation_instance===s.creation_instance&&row.status==='verified'&&hex(row.creator_id,64)&&hex(row.state_sha256,64)&&hex(row.creation_commit,40)&&row.creation_commit!==row.base_head;
+async function verifyOwnership(row,p,r,s,currentText,original=null){
+ if(!validOwnership(row,p,r,s))return null;
  if(p==='video'){
   // Native journal truncation prevents reconstruction; the original verified
   // single-parent creation blob and current opaque instance bind ownership.
   if(s.revision===1){if(await hash(currentText)!==row.state_sha256)return null}
-  else{const original=await details(env,f,row.creation_commit,p,r);if(!original||original.state.revision!==1||original.state.creation_instance!==s.creation_instance||await hash(original.text)!==row.state_sha256)return null}
+  else if(!original||original.state.revision!==1||original.state.creation_instance!==s.creation_instance||await hash(original.text)!==row.state_sha256)return null;
  }else if((await creatorMember(s))?.state_sha256!==row.state_sha256)return null;
  return row
+}
+async function receipt(env,p,r,s,f,currentText){
+ if(!hex(s.creation_instance,32))return null;
+ const row=await env.WORKFLOW_DB.prepare("SELECT "+ownershipFields+" FROM run_ownership o WHERE o.pipeline=? AND o.run=? AND o.creation_instance=? AND "+noDeletion).bind(p,r,s.creation_instance).first();
+ if(!validOwnership(row,p,r,s))return null;
+ const original=p==='video'&&s.revision!==1?await details(env,f,row.creation_commit,p,r):null;
+ return verifyOwnership(row,p,r,s,currentText,original)
+}
+async function batchedReceipts(env,f,targets,decoded,budget){
+ const selection=JSON.stringify(targets.flatMap(({p,r},i)=>hex(decoded[i]?.state.creation_instance,32)?[[p,r,decoded[i].state.creation_instance]]:[]));
+ const data=await env.WORKFLOW_DB.prepare("WITH wanted AS (SELECT DISTINCT json_extract(value,'$[0]') AS pipeline,json_extract(value,'$[1]') AS run,json_extract(value,'$[2]') AS creation_instance FROM json_each(?)) SELECT "+ownershipFields+" FROM run_ownership o JOIN wanted w ON o.pipeline=w.pipeline AND o.run=w.run AND o.creation_instance=w.creation_instance WHERE o.status='verified' AND "+noDeletion).bind(selection).all();
+ if(!Array.isArray(data?.results))fail(503);
+ const byScope=new Map(data.results.map(row=>[scopeKey(row.pipeline,row.run,row.creation_instance),row]));
+ const rows=targets.map(({p,r},i)=>{const st=decoded[i].state,row=byScope.get(scopeKey(p,r,st.creation_instance));return validOwnership(row,p,r,st)?row:null});
+ const historical=[],positions=[];
+ for(const [i,row] of rows.entries())if(row&&targets[i].p==='video'&&decoded[i].state.revision!==1){historical.push({h:row.creation_commit,p:row.pipeline,r:row.run});positions.push(i)}
+ const originals=await batchedDetails(env,f,historical,budget),byPosition=new Map(positions.map((i,j)=>[i,originals[j]]));
+ return Promise.all(targets.map(({p,r},i)=>verifyOwnership(rows[i],p,r,decoded[i].state,decoded[i].text,byPosition.get(i))))
 }
 const inactive=s=>Object.values(s.steps).every(v=>v.state!=='claimed'&&!(v.state==='blocked'&&v.claimed_at));
 async function creator(env,row,profiles){
@@ -85,17 +131,15 @@ async function creator(env,row,profiles){
  }catch{}
  return {id:row.creator_id,label:'Drive creator '+row.creator_id.slice(0,8)};
 }
-async function storageStatus(env,p,r,ci,creator){return creatorRunStorageStatus(env,{pipeline:p,run:r,creation_instance:ci,creator_id:creator})}
 async function repairable(env,actor,rows){
  if(actor.access!=='full'||!actor.owner)return [];
  // Only the exact creator's durable tombstones; never expose unrelated
  // deletions or IDs, and don't repair a slug while a new instance exists.
  const q=await env.WORKFLOW_DB.prepare("SELECT pipeline,run,creation_instance FROM run_ownership_deletions WHERE creator_id=? ORDER BY deleted DESC LIMIT 100").bind(actor.owner.id).all();
  const own=rows.filter(r=>r.creation_instance&&r.drive_pending).map(r=>({pipeline:r.pipeline,run:r.run,creation_instance:r.creation_instance,revision:r.revision}));
- for(const x of q.results||[]){
-  if(!valid(x.pipeline,x.run)||!hex(x.creation_instance,32)||rows.some(r=>r.pipeline===x.pipeline&&r.run===x.run))continue;
-  if(await storageStatus(env,x.pipeline,x.run,x.creation_instance,actor.owner.id)!=='trashed')own.push({pipeline:x.pipeline,run:x.run,creation_instance:x.creation_instance,revision:0})
- }
+ const absent=(q.results||[]).filter(x=>valid(x.pipeline,x.run)&&hex(x.creation_instance,32)&&!rows.some(r=>r.pipeline===x.pipeline&&r.run===x.run));
+ const storage=await creatorRunStorageConnections(env,absent.map(x=>({...x,creator_id:actor.owner.id})));
+ for(const x of absent)if(storage.get(scopeKey(x.pipeline,x.run,x.creation_instance))?.status!=='trashed')own.push({pipeline:x.pipeline,run:x.run,creation_instance:x.creation_instance,revision:0});
  return own
 }
 async function listing(env,f,h,actor){
@@ -111,16 +155,18 @@ async function listing(env,f,h,actor){
  }
  if(new Set(refs.map(x=>x.join('/'))).size!==refs.length)fail(503);
  if(refs.length>300)fail(503);
- const runs=[],labels=new Map();
+ const labels=new Map(),targets=refs.map(([p,r])=>({h,p,r})),budget={remaining:44};
+ const decoded=await batchedDetails(env,f,targets,budget);if(decoded.some(d=>!d))fail(503);
+ const receipts=await batchedReceipts(env,f,targets,decoded,budget);
+ const mine=row=>!!(row&&actor.access==='full'&&row.creator_id===actor.owner?.id);
+ const allStorage=await creatorRunStorageConnections(env,receipts.filter(mine));
  // Within a reviewed list only, reuse each verified creator label lookup.
- // No cross-request identity or grant cache is kept.
- const labelFor=row=>creator(env,row,labels);
- // Bounded parallel source reads. A malformed run is not silently omitted.
- for(let i=0;i<refs.length;i+=8)runs.push(...await Promise.all(refs.slice(i,i+8).map(async([p,r])=>{
-  const d=await details(env,f,h,p,r);if(!d)fail(503);
-  const s=d.state,row=await receipt(env,p,r,s,f,d.text),own=!!(row&&actor.access==='full'&&row.creator_id===actor.owner?.id);
-  const storage=own?await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:row.creation_instance,creator_id:row.creator_id}):null;
-  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active',...(storage?.centralPending?{server_pending:true,server_retry_after_seconds:storage.retryAfter}:{})}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
+ // No cross-request identity or grant cache is kept. A malformed run never
+ // disappears from a partially successful projection.
+ const runs=[];
+ for(let i=0;i<targets.length;i+=8)runs.push(...await Promise.all(targets.slice(i,i+8).map(async({p,r},n)=>{
+  const j=i+n,s=decoded[j].state,row=receipts[j],own=mine(row),storage=own?allStorage.get(scopeKey(p,r,row.creation_instance)):null;
+  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await creator(env,row,labels),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active',...(storage?.centralPending?{server_pending:true,server_retry_after_seconds:storage.retryAfter}:{})}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
  })));
  return runs
 }
@@ -219,6 +265,20 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
    return response({action:b.action,pipeline:p,run:r,creation_instance:b.creation_instance,source_head:h,revision:0,publication:'unchanged',execution_authorized:false,drive_pending:pending})
   }
   if(b.action==='create'?(d!==null||b.expected_revision!==0):(!d||d.state.revision!==b.expected_revision))fail(409);
+  // Native snapshots use a durable per-slug revision/event generation.
+  // If the previous incarnation was deleted in Git but is still published in
+  // the Console, reusing its slug now would make honest revision 1 look
+  // regressed (or borrow its event generation). Wait for the normal native
+  // current-main reconciliation to observe removal; never weaken revision
+  // checks or synthesize a deletion from a lifecycle request.
+  if(b.action==='create'&&p==='video'){
+   const prior=await env.DB.prepare("SELECT 1 AS present FROM workspace w,json_each(CASE WHEN json_valid(w.payload) THEN w.payload ELSE '{}' END,'$.runs') r WHERE w.id='workflow' AND json_extract(r.value,'$.run')=? LIMIT 1").bind(r).first();
+   if(prior){
+    if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner))fail(403);
+    try{await queueNative(env,['github'])}catch{} // normal scheduled reconciliation remains authoritative
+    return response({error:'This run ID is still in the last verified dashboard. Wait for Workflow sync to confirm deletion, then refresh and retry, or choose another run ID.'},409);
+   }
+  }
   let ci,state,files,changes,revision;
   if(b.action==='create'){
    ci=instance();
@@ -300,7 +360,7 @@ async function validPackage(bytes,b){
  return sha===b.sha256&&md5===b.md5
 }
 function checkedHandoff(b){
- const fields=['action','agent','creation_instance','expected_head','expected_revision','md5','pipeline','run','sha256','size','step',b?.action==='handoff-put'?'bytes_base64':'consumer_step'].sort().join(',');
+ const fields=['action','agent','creation_instance','expected_head','expected_revision','md5','pipeline','run','sha256','size','step',b?.action==='handoff-put'?'bytes_base64':'consumer_step',...(b?.receipt_version===2?['receipt_version']:[])].sort().join(',');
  if(!obj(b)||!['handoff-put','handoff-get'].includes(b.action)||Object.keys(b).sort().join(',')!==fields||b.pipeline!=='video'||!native(b.run)||!hex(b.creation_instance,32)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1||typeof b.step!=='string'||!/^\d{2}-[a-z][a-z0-9-]{0,40}$/.test(b.step)||!['ChatGPT','Gemini','Claude','Muse','Muse/Subhajit'].includes(b.agent)||b.action==='handoff-get'&&(typeof b.consumer_step!=='string'||!/^\d{2}-[a-z][a-z0-9-]{0,40}$/.test(b.consumer_step))||!hex(b.sha256,64)||!hex(b.md5,32)||!Number.isSafeInteger(b.size)||b.size<4||b.size>handoffMax)fail(400);
  return b
 }
@@ -332,14 +392,17 @@ export async function runHandoff(env,body,auth,fetcher=fetch){
     const deps=new Set(graph.find(x=>x.id===b.consumer_step)?.deps||[]);
     if(draft&&b.consumer_step.endsWith('-voiceover')){deps.clear();deps.add(draft)}
     else if(draft&&!b.consumer_step.endsWith('-upload')&&ids.indexOf(b.consumer_step)>ids.indexOf(draft))deps.add(draft);
-    if(st.state!=='done'||!deps.has(b.step)||!['pending','claimed','done'].includes(consumer.state)||consumer.state!=='pending'&&displayAgent(consumer.agent)!==displayAgent(assignment.agent))fail(403);
+    if(st.state!=='done'||!deps.has(b.step)||!['pending','claimed','blocked','done'].includes(consumer.state)||consumer.state!=='pending'&&displayAgent(consumer.agent)!==displayAgent(assignment.agent))fail(403);
     const packages=d.handoffPackages;
-    if(!Array.isArray(packages)||packages.length>128||packages.filter(v=>v?.pipeline===b.pipeline&&v.run===b.run&&v.creation_instance===b.creation_instance&&v.step===b.step&&v.sha256===b.sha256&&v.size===b.size&&v.md5===b.md5).length!==1)fail(409)
+    if(!Array.isArray(packages)||packages.length>128)fail(409);
+    const matching=packages.filter(v=>v?.pipeline===b.pipeline&&v.run===b.run&&v.creation_instance===b.creation_instance&&v.step===b.step&&v.sha256===b.sha256&&v.size===b.size&&v.md5===b.md5);
+    if(matching.length!==1)fail(409);
+    const registered=matching[0];if(!(registered.receipt_version===2?registered.claimed_at===st.claimed_at:!Object.hasOwn(registered,'receipt_version')&&!Object.hasOwn(registered,'claimed_at')))fail(409)
    }
   }
   const storage=await handoffStorage(env,b,proof);
   const scope={pipeline:b.pipeline,run:b.run,creation_instance:b.creation_instance};
-  const meta={...scope,step:b.step,sha256:b.sha256,size:b.size,md5:b.md5};
+  const meta={...scope,step:b.step,sha256:b.sha256,size:b.size,md5:b.md5,...(b.receipt_version===2?{receipt_version:2,claimed_at:st.claimed_at}:{})};
   const key=[b.pipeline,b.run,b.creation_instance,b.step,b.sha256,a.agent,st.claimed_at],params={sha256:b.sha256,size:b.size,md5:b.md5,...storage};
   const lookup=()=>env.DB.prepare('SELECT * FROM manual_run_handoff WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=?').bind(...key).first();
   const matches=r=>r&&r.creator_id===proof.creator_id&&r.agent===a.agent&&r.claimed_at===st.claimed_at&&r.storage_identity===storage.expectedIdentity&&r.sha256===b.sha256&&r.md5===b.md5&&r.size===b.size&&storageId(r.file_id);
@@ -423,7 +486,12 @@ export async function creatorRunAvatar(env,scope,recheck,fetcher=fetch){
 // Drain only one due row per existing scheduler wake; no provider calls idle.
 export async function resumePendingServer(env,fetcher=fetch){
  if(env.SERVER_DRIVE_STORAGE_ENABLED!=='true')return;
- const row=await env.DB.prepare("SELECT pipeline,run,creation_instance,creator_id,source_head FROM server_run_drive WHERE status='pending' AND lease_until<=? AND updated<=? ORDER BY updated LIMIT 1").bind(now(),now()-10).first();
+ // Record the scheduler's attempt atomically before checking Git or the
+ // provider. A stale/tombstoned/replaced run may return before taking its
+ // storage lease; without this rotation it stays oldest forever and prevents
+ // all later pending runs from progressing. The timestamp is not readiness
+ // or ownership proof, and no file/lease/immutable receipt is changed here.
+ const t=now(),row=await env.DB.prepare("UPDATE server_run_drive SET updated=? WHERE (pipeline,run,creation_instance)=(SELECT pipeline,run,creation_instance FROM server_run_drive WHERE status='pending' AND lease_until<=? AND updated<=? ORDER BY updated,pipeline,run,creation_instance LIMIT 1) AND status='pending' AND lease_until<=? AND updated<=? RETURNING pipeline,run,creation_instance,creator_id,source_head").bind(t,t,t-10,t,t-10).first();
  if(!row||!valid(row.pipeline,row.run)||!hex(row.creation_instance,32)||!hex(row.creator_id,64))return;
  try{
   const {oid:h}=await head(env,fetcher),d=await details(env,fetcher,h,row.pipeline,row.run);

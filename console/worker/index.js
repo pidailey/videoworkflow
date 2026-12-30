@@ -648,7 +648,7 @@ async function processOne(env){
     source='cloudflare';retryable=true;
     const stats=await cloudflareReconcile(env,fetcher);
     await db.prepare("INSERT INTO workspace(id,payload,updated) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated WHERE excluded.updated>=workspace.updated").bind('cloudflare_stats',JSON.stringify(stats),stats.checkedAt).run();
-    record={ok:true,source,message:'Cloudflare provider metrics refreshed.'};
+    record={ok:true,source,partial:stats.partial,message:stats.partial?'Cloudflare analytics refreshed; some optional metadata reads denied. Retained verified sections are marked.':'Cloudflare provider metrics refreshed.'};
    }else throw Error('Invalid native sync source');
   }else{
    const pushed=job.id.startsWith('snapshot:')&&queued.githubPush===true;
@@ -667,9 +667,9 @@ async function processOne(env){
   const providerDelay=Number(error?.retryAfterMs)||0,nowAt=Date.now();
   const requested=providerDelay>0&&Number.isFinite(providerDelay)&&Number.isFinite(new Date(nowAt+providerDelay).getTime())?providerDelay:0;
   const delay=Math.max((retry?Math.min(20,2**attempts):30)*60000,requested);
-  // A terminal transient job is dead-lettered but retains the provider's
-  // retry horizon. A fresh scheduled/manual/webhook job cannot evade it.
-  const next=retryable&&fail.kind==='transient'?new Date(nowAt+delay).toISOString():null;
+  // A terminal transient job or denied Cloudflare credential is dead-lettered
+  // with a bounded cooldown. Fresh scheduled/manual work cannot evade it.
+  const next=retryable&&(fail.kind==='transient'||(source==='cloudflare'&&fail.kind==='permission'))?new Date(nowAt+delay).toISOString():null;
   // Only a validated native or signed webhook retry retains its small reference
   // payload. Terminal failures and coordinator jobs never retain private snapshots.
   await db.prepare("UPDATE sync_inbox SET status=?,payload=?,result=?,updated=?,next_attempt=?,failure_kind=? WHERE id=? AND status='processing'").bind(retry?'pending':'failed',retry?job.payload:'{}',JSON.stringify({ok:false,source,error:fail.error,retry}),iso(),next,fail.kind,job.id).run();
@@ -820,11 +820,11 @@ function usage(used,limit){used=nonneg(used);limit=nonneg(limit);return {used,li
 async function quotaStatus(db){
  const row=await db.prepare("SELECT payload FROM workspace WHERE id='cloudflare_stats'").first(),m=parse(row?.payload,{});
  const today=iso().slice(0,10),fresh=isTime(m.checkedAt)&&Date.now()-Date.parse(m.checkedAt)<70*60000&&m.window?.todayUTC===today;
- const days=Array.isArray(m.d1?.days)?m.d1.days.filter(x=>x.date===today):[];
+ const days=(!m.sections||m.sections.d1Analytics?.status==='ok')&&Array.isArray(m.d1?.days)?m.d1.days.filter(x=>x.date===today):[];
  const sum=k=>days.length&&days.every(x=>nonneg(x[k])!==null)?days.reduce((n,x)=>n+x[k],0):null;
  const workersRequests=usage(m.workers?.today?.requests,m.limits?.requestsDaily),d1RowsRead=usage(sum('rowsRead'),m.limits?.d1ReadsDaily),d1RowsWritten=usage(sum('rowsWritten'),m.limits?.d1WritesDaily);
- const rates=[workersRequests,d1RowsRead,d1RowsWritten].map(x=>x.percent).filter(x=>x!==null),max=Math.max(-1,...rates),sameDay=m.window?.todayUTC===today,status=sameDay&&max>=100?'exhausted':sameDay&&max>=80?'near_limit':!fresh||max<0?'unknown':'ok';
- return {basis:'Published free-tier reference only; actual billing plan not verified.',checkedAt:m.checkedAt||null,status,stale:!fresh,workersRequests,d1RowsRead,d1RowsWritten,buildLimitReached:typeof m.build?.has_reached_build_minutes_limit==='boolean'?m.build.has_reached_build_minutes_limit:null};
+ const rates=[workersRequests,d1RowsRead,d1RowsWritten].map(x=>x.percent).filter(x=>x!==null),max=Math.max(-1,...rates),sameDay=m.window?.todayUTC===today,status=sameDay&&max>=100?'exhausted':sameDay&&max>=80?'near_limit':!fresh||max<0||m.sections&&m.sections.d1Analytics?.status!=='ok'?'unknown':'ok';
+ return {basis:'Published free-tier reference only; actual billing plan not verified.',checkedAt:m.checkedAt||null,status,stale:!fresh,workersRequests,d1RowsRead,d1RowsWritten,buildLimitReached:(!m.sections||m.sections.build?.status==='ok')&&typeof m.build?.has_reached_build_minutes_limit==='boolean'?m.build.has_reached_build_minutes_limit:null};
 }
 // Only bounded connected-account metadata, never account IDs, labels, emails
 // or credential material. A connector connection does not prove API health.

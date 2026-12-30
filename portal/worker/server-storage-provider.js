@@ -203,7 +203,7 @@ async function layoutRun(c,raw,s,verb,args,identity,availableBytes,fetcher){
  let done=0,created=0;
  for(const k of LAYOUT.slice(0,-1)){
   if(await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,false)){done++;continue}
-  if(verb==='createLayout'&&created<2){await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,true);created++;done++}
+  if(verb==='createLayout'&&created<2){if(availableBytes<=0)throw denied();await child(c,layout[k],k,folderId,s.marker+' '+k,fetcher,true);created++;done++}
  }
  const {bytes,o}=manifestObject(raw,s,folderId,layout.manifest);
  if(await objectReadback(c,o,fetcher,false,true))done++;
@@ -429,7 +429,7 @@ export async function serverStorageRun(env,raw,verb,args={},fetcher=fetch){
  if(verb==='prepare'?!(exact(args,'expectedIdentity')||exact(args,'expectedIdentity,folderId')&&!forbidden(c,args.folderId)):verb==='reserve'?!exact(args,'expectedIdentity'):!exact(args,layout?'expectedIdentity,folderId,layout':'expectedIdentity,folderId')||forbidden(c,args.folderId))throw denied();
  const a=await verified(c,fetcher),identity=a.identity;
  if(args.expectedIdentity!==identity)throw denied();
- if(layout||verb==='reserveLayout'){if(verb!=='inspectLayout'&&a.availableBytes<=0)throw denied();return layoutRun(c,raw,s,verb,args,identity,a.availableBytes,fetcher);}
+ if(layout||verb==='reserveLayout'){if(verb==='reserveLayout'&&a.availableBytes<=0)throw denied();return layoutRun(c,raw,s,verb,args,identity,a.availableBytes,fetcher);}
  if(verb==='prepare'){
   if(Object.hasOwn(args,'folderId')){const folderId=args.folderId,state=await inspect(c,s,folderId,fetcher,true);return {state:state||'missing',identity,folderId};}
   const result=(await upstream(c,'GET','/files'+q({q:`trashed = false and mimeType = '${FOLDER}' and '${c.run}' in parents and name = '${s.name}'`,fields:'nextPageToken,incompleteSearch,files('+FIELDS+')',pageSize:'100',corpora:'user'}),null,fetcher)).data;

@@ -18,4 +18,14 @@ const native=currentRun({run:'fixture',format:'clip',revision:2});
 assert.equal(projectSharedRuns(JSON.stringify({runs:[native]})).runs[0].steps[0].agent,'Muse');
 const invalid={...native,assignment_log:[]};assert.equal(statusFor(invalid).steps[0].ready,false);assert.equal(projectSharedRuns(JSON.stringify({runs:[invalid]})),null);
 for(const version of [undefined,1,2,3,4,5,6,7,8]){assert.equal(statusFor({...native,version}).steps.length,0);assert.equal(projectSharedRuns(JSON.stringify({runs:[{...native,version}]})),null)}
-console.log('PASS current four route dependency order, fixed signed roles, missing log and retired versions denied');
+// Resuming a blocked claim preserves claimed_at for handoff identity but
+// should not appear immediately stale in the current run dashboard.
+const {id:claimId}=workflowGraph(native.format,native.version,native.route)[0];
+const oldClaim=new Date(Date.now()-7*3600000).toISOString(),recent=new Date(Date.now()-5000).toISOString();
+const withClaim=updated=>({...native,steps:{...native.steps,[claimId]:{...native.steps[claimId],state:'claimed',claimed_at:oldClaim,updated}}});
+assert.equal(statusFor(withClaim(recent)).stale.length,0);
+assert.equal(statusFor(withClaim(recent)).steps[0].claimed_at,oldClaim);
+assert.equal(statusFor(withClaim(oldClaim)).stale.length,1);
+assert.equal(statusFor(withClaim(undefined)).stale.length,1);
+assert.equal(statusFor(withClaim('invalid')).stale.length,1);
+console.log('PASS current four route dependency order, fixed signed roles, missing log, retired versions denied and resumed claim age');

@@ -13,6 +13,11 @@ const unavailable = () => reply({error:'Account profiles are temporarily unavail
 const changed = () => reply({error:'Account access changed.'},403);
 const validUsername = value => value===null || (typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(value));
 const sameAccount = (a,b) => !!b && a.id===b.id && a.revision===b.revision && a.status===b.status && a.access===b.access;
+// Fence legacy D1 profile mutations at the database write itself. Account
+// revision alone does not change on logout, so a last-moment logout would
+// otherwise allow an old authenticated request to change a private profile.
+const sessionGuard = "EXISTS(SELECT 1 FROM portal_key_sessions s WHERE s.id=? AND s.account_id=? AND s.key_created=? AND s.expires>unixepoch())";
+const sessionArgs=(req,env,a)=>[sessionHash(env,readCookie(req)),a.id,a.key_created];
 
 // Stream and bound bytes regardless of Content-Length.
 async function boundedBody(req,max){
@@ -95,8 +100,8 @@ export async function profile(req,env){
  if(!sameAccount(a,await currentAccount(req,env)))return changed();
  const central=await centralWrite(req,env,a,{username:value.username});if(central)return central;
  const result=await env.WORKFLOW_DB.prepare(
-  "INSERT INTO portal_key_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
- ).bind(value.username,now(),a.id,a.revision,a.id).run();
+  "INSERT INTO portal_key_account_profiles(account_id,username,updated) SELECT id,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) AND "+sessionGuard+" ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated=excluded.updated"
+ ).bind(value.username,now(),a.id,a.revision,a.id,...sessionArgs(req,env,a)).run();
  if(result.meta?.changes!==1)return await serverProfileRow(env.WORKFLOW_DB,a.id)?unavailable():changed();
  return checkedSummary(req,env,a);
 }
@@ -128,8 +133,8 @@ export async function avatar(req,env){
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
   const central=await centralWrite(req,env,a,{avatar:null});if(central)return central;
   await db.prepare(
-   "UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved')) AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?)"
-  ).bind(now(),a.id,a.id,a.revision,a.id).run();
+   "UPDATE portal_key_account_profiles SET avatar_mime=NULL,avatar_bytes=NULL,updated=? WHERE account_id=? AND EXISTS(SELECT 1 FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved')) AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) AND "+sessionGuard
+  ).bind(now(),a.id,a.id,a.revision,a.id,...sessionArgs(req,env,a)).run();
   if(await serverProfileRow(db,a.id))return unavailable();
   return checkedSummary(req,env,a);
  }
@@ -141,8 +146,8 @@ export async function avatar(req,env){
  const central=await centralWrite(req,env,a,{avatar:{mime,bytes:body.bytes}});if(central)return central;
  // Atomic quota and account revision guard; one private BLOB per account.
  const result=await db.prepare(
-  "INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_key_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
- ).bind(mime,body.bytes,now(),a.id,a.revision,a.id,a.id,body.bytes.length,AVATAR_BUDGET).run();
+  "INSERT INTO portal_key_account_profiles(account_id,avatar_mime,avatar_bytes,updated) SELECT id,?,?,? FROM portal_key_accounts WHERE id=? AND revision=? AND status IN ('pending','approved') AND NOT EXISTS(SELECT 1 FROM portal_server_profiles WHERE account_id=?) AND "+sessionGuard+" AND (SELECT COALESCE(SUM(length(avatar_bytes)),0) FROM portal_key_account_profiles WHERE account_id<>?)+?<=? ON CONFLICT(account_id) DO UPDATE SET avatar_mime=excluded.avatar_mime,avatar_bytes=excluded.avatar_bytes,updated=excluded.updated"
+ ).bind(mime,body.bytes,now(),a.id,a.revision,a.id,...sessionArgs(req,env,a),a.id,body.bytes.length,AVATAR_BUDGET).run();
  if(result.meta?.changes!==1){
   if(!sameAccount(a,await currentAccount(req,env)))return changed();
   if(await serverProfileRow(db,a.id))return unavailable();

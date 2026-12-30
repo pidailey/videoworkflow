@@ -27,13 +27,15 @@ def zipped(entries=None, *, compression=zipfile.ZIP_DEFLATED):
 
 
 INSTANCE = "d" * 32
+CLAIMED_AT = "2026-12-30T12:30:45.123456+00:00"
 SCOPE = ("video", "Run-1", INSTANCE, "01-reference", "ChatGPT", HEAD, 7)
 DOWNLOAD_SCOPE = ("video", "Run-1", INSTANCE, "01-reference", "Gemini", HEAD, 8)
 
 
 def receipt(data):
     return dict(pipeline="video", run="Run-1", creation_instance=INSTANCE, step="01-reference",
-                sha256=hashlib.sha256(data).hexdigest(), size=len(data), md5=hashlib.md5(data).hexdigest())
+                sha256=hashlib.sha256(data).hexdigest(), size=len(data), md5=hashlib.md5(data).hexdigest(),
+                receipt_version=2, claimed_at=CLAIMED_AT)
 
 
 def encoded(data):
@@ -63,8 +65,8 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(r, c.handoff_put(*SCOPE, data))
         self.assertEqual(len(o.calls), 3)
         put, get = (q for q, _ in o.calls if q.get_method() == "POST")
-        scope = {"action": "handoff-put", **r, "agent": "ChatGPT", "expected_head": HEAD,
-                 "expected_revision": 7}
+        scope = {"action": "handoff-put", **{k:v for k,v in r.items() if k != "claimed_at"},
+                 "agent": "ChatGPT", "expected_head": HEAD, "expected_revision": 7}
         self.assertEqual(json.loads(put.data), {**scope, "bytes_base64": encoded(data)})
         self.assertEqual(json.loads(get.data), {**scope, "action": "handoff-get", "consumer_step": "01-reference"})
         for req in (put, get):
@@ -117,6 +119,11 @@ class HandoffTests(unittest.TestCase):
         r = receipt(data)
         for responses in [
             (Response({"receipt": {**r, "size": r["size"] + 1}}),),
+            (Response({"receipt": {k:v for k,v in r.items() if k not in ("claimed_at", "receipt_version")}}),),
+            (Response({"receipt": {**r, "receipt_version": 2.0}}),),
+            (Response({"receipt": {**r, "claimed_at": "2026-02-30T12:00:00Z"}}),),
+            (Response({"receipt": {**r, "claimed_at": "2026-12-30T12:00:00"}}),),
+            (Response({"receipt": r}), response(data, receipt={**r, "claimed_at": "2026-12-30T12:30:46.123456+00:00"})),
             (Response({"receipt": r, "provider_file_id": "must-not-pass"}),),
             (Response({"receipt": r}), response(data, bytes_base64=encoded(data[:-1]+b"x"))),
             (Response({"receipt": r}), response(data, receipt={**r, "creation_instance": "e"*32})),
@@ -161,6 +168,28 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(AccessDeniedError):
             c.handoff_put(*SCOPE, data)
         self.assertEqual(len(o.calls), 1)
+
+    def test_rejects_non_native_scope_prefixed_archive_and_impossible_size_locally(self):
+        data = zipped()
+        c, o = self.client()
+        # Both inputs were previously accepted by the SDK despite the API
+        # admitting native pipeline/stage names and ZIP local headers only.
+        for scope in (("education", "run-1", *SCOPE[2:]),
+                      (*SCOPE[:3], "generic-stage", *SCOPE[4:])):
+            with self.assertRaises(ValueError):
+                c.handoff_put(*scope, data)
+        with self.assertRaises(ValueError):
+            c.handoff_put(*SCOPE, b"#!/usr/bin/python\n" + data)
+        r = receipt(data)
+        for size in (1, 2, 3):
+            with self.assertRaises(ValueError):
+                c.handoff_get(*DOWNLOAD_SCOPE, r["sha256"], size, r["md5"], "02-voiceover")
+        with self.assertRaises(ValueError):
+            c.handoff_get(*DOWNLOAD_SCOPE, r["sha256"], r["size"], r["md5"], "generic-stage")
+        self.assertFalse(o.calls)
+        with patch("sys.stderr", new=io.StringIO()), self.assertRaises(SystemExit):
+            cli._parser().parse_args(["handoff-put", "run-1", INSTANCE, "01-reference",
+                                     "ChatGPT", HEAD, "7", "package.zip", "--pipeline", "education"])
 
     def test_symlink_rejected(self):
         link = zipfile.ZipInfo("link")
@@ -215,6 +244,58 @@ class HandoffCLITests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handoff_cli.execute(client, get.command, get, emit)
             self.assertEqual(output.read_bytes(), data)
+
+    def test_failed_local_write_does_not_leave_partial_output_or_delete_existing(self):
+        # A failure after bytes have reached the file must allow a safe retry.
+        real_fdopen = os.fdopen
+
+        class ShortWriter:
+            def __init__(self, fd, mode):
+                self.stream = real_fdopen(fd, mode)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stream.close()
+
+            def write(self, data):
+                self.stream.write(data[:2])
+                raise OSError("simulated disk failure")
+
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "handoff.zip"
+            with patch.object(handoff_cli.os, "fdopen", side_effect=ShortWriter):
+                with self.assertRaises(ValueError):
+                    handoff_cli._safe_write(target, b"verified bytes")
+            self.assertFalse(target.exists())
+            handoff_cli._safe_write(target, b"verified bytes")
+            with self.assertRaises(ValueError):
+                handoff_cli._safe_write(target, b"unrelated")
+            self.assertEqual(target.read_bytes(), b"verified bytes")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink behavior")
+    def test_archive_rejects_symlink_before_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.zip"
+            source.write_bytes(zipped())
+            link = Path(td) / "link.zip"
+            link.symlink_to(source)
+            self.assertEqual(handoff_cli._archive(source), source.read_bytes())
+            with self.assertRaises(ValueError):
+                handoff_cli._archive(link)
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "mkfifo"), "POSIX FIFO behavior")
+    def test_replaced_archive_fifo_does_not_block_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.zip"
+            source.write_bytes(zipped())
+            reviewed = source.lstat()
+            source.unlink()
+            os.mkfifo(source)
+            # Simulate replacement precisely after the initial lstat.
+            with patch.object(Path, "lstat", return_value=reviewed), self.assertRaises(ValueError):
+                handoff_cli._archive(source)
 
     def test_failed_readback_writes_no_receipt_or_zip(self):
         data = zipped()

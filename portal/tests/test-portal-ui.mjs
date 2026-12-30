@@ -248,7 +248,7 @@ function makeHarness(html,path,ready,initialWorkspace){
   },
   addEventListener:(n,fn)=>events[n]=fn
  };
- let lifecycleResult={status:503,json:{error:'Unavailable'}},readyData=ready,authStartResult=null,resourceResult={status:200,json:{status:'pending'}},uptimeResult={status:200,json:{status:'unavailable',stale:true,observedAt:null,monitors:[]}},apiMonitorResult={status:200,json:{status:'ok',checkedAt:'2026-12-29T19:00:00Z',workers:{today:{requests:42,errors:0,subrequests:5}}}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
+ let lifecycleResult={status:503,json:{error:'Unavailable'}},readyData=ready,authStartResult=null,verifyWorkspaceResult=null,resourceResult={status:200,json:{status:'pending'}},uptimeResult={status:200,json:{status:'unavailable',stale:true,observedAt:null,monitors:[]}},apiMonitorResult={status:200,json:{status:'ok',checkedAt:'2026-12-29T19:00:00Z',workers:{today:{requests:42,errors:0,subrequests:5}}}},profile={username:null,hasAvatar:false},profileResponse=null,assignmentResult={status:503,json:{error:'unavailable'}},assignmentWrite=null,manualWrite=null,blueprintResult=null,userResult={status:403,json:{error:'denied'}},userWrite=null;
  async function fetch(path,opts){
   requests.push([path,opts]);
   let r;
@@ -267,14 +267,14 @@ function makeHarness(html,path,ready,initialWorkspace){
   else if(path==='/api/users'&&opts.method==='POST')r=await userWrite;
   else if(path==='/api/readiness')r={status:200,json:readyData};
   else if(path==='/api/auth/email/start')r=authStartResult?await authStartResult:{status:202,json:{ok:true,challenge:'S'.repeat(43),email:'fixture@example.test',expiresIn:600}};
-  else if(path==='/api/auth/email/verify'){if(JSON.parse(opts.body).code==='123456'){result={status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}else r={status:400,json:{error:'The code is invalid or expired.'}}}
+  else if(path==='/api/auth/email/verify'){if(JSON.parse(opts.body).code==='123456'){result=verifyWorkspaceResult??{status:200,json:{status:'pending',email:'fixture@example.test',runs:[]}};r={status:200,json:{ok:true}}}else r={status:400,json:{error:'The code is invalid or expired.'}}}
   else if(path==='/api/auth/logout'){result={status:401,json:{error:'Sign in required'}};r={status:200,json:{ok:true}}}
   else throw Error('Unexpected request '+path);
   return {ok:r.status>=200&&r.status<300,status:r.status,headers:{get:key=>key==='etag'?r.etag||null:null},json:async()=>r.json};
  }
  let timerSerial=0,timers=new Map(),timerIntervals=0,navigator={onLine:true},context=createContext({document,location:loc,navigator,crypto:webcrypto,TextEncoder,btoa,Blob,AbortController,setInterval:()=>{timerIntervals++;return 1},setTimeout:(fn,ms)=>{const id=++timerSerial;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),window:{addEventListener:(n,fn)=>ls[n]=fn},matchMedia:q=>({matches:q!=='(prefers-reduced-motion: reduce)',addEventListener(){}}),history:{pushState:(_,__,p)=>updatePath(p),replaceState:(_,__,p)=>updatePath(p)},URLSearchParams,fetch,console});
  new Script(client,{filename:'served-app.js'}).runInContext(context);
- return {nodes,buttons,loc,requests,events,setApiProviderOpen:(flag,name='github')=>{apiProviderOpen=flag;apiProviderName=name;events.toggle?.({target:{matches:()=>true}})},visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setWorkspace:r=>result=r,setLifecycle:r=>lifecycleResult=r,setResources:r=>resourceResult=r,setApiMonitor:r=>apiMonitorResult=r,setUptime:r=>uptimeResult=r,pollUptime:force=>new Script('readUptimeMonitor('+String(!!force)+')').runInContext(context),setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
+ return {nodes,buttons,loc,requests,events,setApiProviderOpen:(flag,name='github')=>{apiProviderOpen=flag;apiProviderName=name;events.toggle?.({target:{matches:()=>true}})},visibility:value=>{document.visibilityState=value;events.visibilitychange?.()},workflowPoll:async(due=false)=>{if(due)new Script('workflowReadNextAt=Date.now()-1').runInContext(context);return new Script('refreshWorkflowSaved()').runInContext(context)},workflowDue:()=>new Script('workflowReadNextAt-Date.now()').runInContext(context),pollAssignments:async()=>{new Script('kickPortalReads()').runInContext(context);await flush()},timerStats:()=>({intervals:timerIntervals,active:[...timers.values()].map(t=>t.ms),poll:new Script('portalTimer===null?null:portalTimerDue-Date.now()').runInContext(context)}),online:value=>{navigator.onLine=value;ls[value?'online':'offline']?.()},forceUsersDue:()=>new Script('userAdminLastAt=0').runInContext(context),resourcePanelHidden:flag=>{new Script('if(resourcePanelElement)resourcePanelElement.hidden='+String(flag)).runInContext(context)},pollResources:async()=>new Script('scheduleVisibleResources(true)').runInContext(context),back:p=>{updatePath(p);ls.popstate()},setAuthStart:r=>authStartResult=r,setVerifyWorkspace:r=>verifyWorkspaceResult=r,setReadiness:r=>readyData=r,fireTimer:ms=>{const e=[...timers].find(([,t])=>t.ms===ms);assert(e,'missing timer '+ms);timers.delete(e[0]);e[1].fn()},setWorkspace:r=>result=r,setLifecycle:r=>lifecycleResult=r,setResources:r=>resourceResult=r,setApiMonitor:r=>apiMonitorResult=r,setUptime:r=>uptimeResult=r,pollUptime:force=>new Script('readUptimeMonitor('+String(!!force)+')').runInContext(context),setProfileResponse:r=>profileResponse=r,setAssignment:r=>assignmentResult=r,setAssignmentWrite:r=>assignmentWrite=r,setManualWrite:r=>manualWrite=r,setBlueprint:r=>blueprintResult=r,setUsers:r=>userResult=r,setUsersWrite:r=>userWrite=r,
   open:async(id,evt={button:0,preventDefault(){}})=>nodes[id].onclick(evt),
   submit:async(id)=>nodes[id].onsubmit({preventDefault(){}})};
 }
@@ -524,6 +524,13 @@ assert.equal(metric('Errors today (UTC)').dataset.tone,'error');
 let aggregate=find(n['workspace-content'],el=>el.getAttribute('aria-label')==='Aggregate request outcomes: 8 without recorded errors, 2 errors');assert(aggregate);assert.deepEqual(aggregate.children.map(e=>[e.dataset.kind,e.style.width]),[['done','80%'],['blocked','20%']]);
 let period=find(n['workspace-content'],el=>el.getAttribute('aria-label')==='Resource reporting period');period.value='last';period.onchange();
 assert.equal(metric('Errors last 24h').dataset.tone,'neutral');assert.match(n['workspace-content'].textContent,/No requests recorded in this reporting period/);assert(!find(n['workspace-content'],el=>el.getAttribute('aria-label')?.startsWith('Aggregate request outcomes:')));
+// Partial native observations cannot silently present previous data as current.
+h.setResources({status:200,json:{status:'ok',partial:true,sections:{workerAnalytics:{status:'retained',observedAt:'2026-01-01T00:00:00Z'},workerInventory:{status:'unavailable'},d1Inventory:{status:'ok'},cron:{status:'unavailable'}},workers:{count:99,today:{requests:10,errors:2},last24h:{requests:5,errors:1}},d1:{count:2,storageBytes:0},cron:{count:77}}});
+await h.open('refresh');
+assert.match(n['workspace-content'].textContent,/Partial observation/);assert.match(n['workspace-content'].textContent,/Last observed request outcomes/);
+assert.equal(metric('Errors last 24h').dataset.tone,'neutral');assert.match(metric('Errors last 24h').textContent,/1 · Last observed/);
+assert.match(metric('Workers').textContent,/Unavailable/);assert(!metric('Workers').textContent.includes('99'));assert.match(metric('Cron triggers').textContent,/Unavailable/);
+h.setResources({status:200,json:{status:'ok',checkedAt:'2026-01-01T00:00:00Z',workers:{count:6,today:{requests:10,errors:2},last24h:{requests:0,errors:0}},d1:{count:2,storageBytes:0}}});await h.open('refresh');
 await h.open('nav-runs');let searchStates=find(n['workspace-content'],e=>e.type==='search');searchStates.value='truthful-states';searchStates.oninput();let stateFilter=find(n['workspace-content'],e=>e.getAttribute('aria-label')==='Filter run status');stateFilter.value='all';stateFilter.onchange();assert.equal(find(n['workspace-content'],e=>e.dataset.state==='pending'&&e.classList.contains('status-label')).dataset.kind,'other');const pendingRow=find(n['workspace-content'],e=>e.dataset.activityStep==='01-reference'&&e.dataset.state==='pending');assert(pendingRow&&pendingRow.children[0].classList.contains('assignment-layout-agent')&&pendingRow.children[1].classList.contains('assignment-layout-task'));assert(find(pendingRow,e=>e.classList.contains('activity-step-dot')&&e.getAttribute('aria-hidden')==='true'));assert(find(pendingRow,e=>e.classList.contains('activity-step-title')&&e.textContent==='01 Reference'));assert(find(pendingRow,e=>e.classList.contains('assignment-agent')&&e.textContent==='Gemini'));const activeRow=find(n['workspace-content'],e=>e.dataset.activityStep==='02-voiceover'&&e.dataset.state==='claimed');assert(find(activeRow,e=>e.classList.contains('activity-step-title')&&e.textContent==='02 Voiceover'));assert(find(activeRow,e=>e.classList.contains('assignment-agent')&&e.textContent==='ChatGPT'));assert.equal(find(n['workspace-content'],e=>e.dataset.state==='claimed'&&e.classList.contains('status-label')).dataset.kind,'active');assert.equal(find(n['workspace-content'],e=>e.dataset.state==='failed'&&e.classList.contains('status-label')).dataset.kind,'blocked');assert.equal(find(n['workspace-content'],e=>e.getAttribute('role')==='progressbar').getAttribute('aria-valuenow'),'2');
 await h.open('nav-overview');
 h.setWorkspace({status:200,json:{status:'approved',access:'read_only',email:'fixture@example.test',runs:[run]}});
@@ -569,6 +576,43 @@ await unconfigured.submit('credentials');assert(!unconfigured.requests.some(([p]
  assert.equal(invalid.requests.filter(([p])=>p==='/api/auth/email/verify').length,1);
 }
 console.log('PASS: email-only readiness and exact canonical delivery response; no code verification before acknowledged delivery.');
+// Successful OTP is consumed by the server. A temporarily unavailable first
+// workspace response must put the user on the session retry screen rather
+// than strand them in an Authenticated auth card with no remaining controls.
+{
+ const ui=makeHarness(login,'/login',{emailCode:true});await flush();const e=ui.nodes;
+ e['auth-email'].value=address;await e['auth-email'].oninput();await ui.submit('credentials');
+ ui.setVerifyWorkspace({status:503,json:{error:'Unavailable'}});
+ e['otp-0'].value='123456';await e['otp-0'].oninput();assert(e.auth.hidden&&e.workspace.hidden&&!e['session-check'].hidden&&!e['session-check-retry'].hidden);
+ ui.setWorkspace({status:200,json:{status:'approved',access:'none',email:address,runs:[]}});
+ await ui.open('session-check-retry');await flush();assert(!e.workspace.hidden&&e.auth.hidden&&e['session-check'].hidden);
+ assert.equal(ui.requests.filter(([p])=>p==='/api/auth/email/verify').length,1,'workspace retry never consumes the OTP again');
+}
+// Locally expired OTPs must stop submitting, and a user-controlled restart
+// must return to email entry without requesting any new email automatically.
+{
+ const ui=makeHarness(login,'/login',{emailCode:true});await flush();const e=ui.nodes;
+ e['auth-email'].value=address;await e['auth-email'].oninput();
+ ui.setAuthStart({status:202,json:{ok:true,challenge:'S'.repeat(43),email:address,expiresIn:1}});
+ await ui.submit('credentials');assert.equal(e['otp-expiry'].textContent,'Expires in 1 second.');
+ ui.fireTimer(1000);assert.equal(e['otp-expiry'].textContent,'Code expired.');assert(e['otp-0'].disabled);
+ e['otp-0'].value='123456';await e['otp-0'].oninput();assert(!ui.requests.some(([p])=>p==='/api/auth/email/verify'));
+ await ui.open('auth-retry');assert(!e.credentials.hidden&&e.verification.hidden&&e['auth-email'].focused);
+ assert.equal(ui.requests.filter(([p])=>p==='/api/auth/email/start').length,1,'start again never automatically sends another code');
+}
+// Readiness is retryable after a transient failure, and a hung code delivery
+// releases the disabled controls after its bounded request timeout.
+{
+ const ui=makeHarness(login,'/login',{emailCode:false});await flush();const e=ui.nodes;
+ assert(!e['auth-retry'].hidden&&e.submit.disabled);ui.setReadiness({emailCode:true});
+ await ui.open('auth-retry');assert(e['auth-retry'].hidden);
+ e['auth-email'].value=address;await e['auth-email'].oninput();assert(!e.submit.disabled);
+ let finish;ui.setAuthStart(new Promise(r=>finish=r));const sent=ui.submit('credentials');await flush();
+ assert(e.submit.disabled);ui.fireTimer(30000);await sent;assert(!e.submit.disabled&&e.verification.hidden);
+ finish({status:202,json:{ok:true,challenge:'S'.repeat(43),email:address,expiresIn:600}});await flush();assert(e.verification.hidden,'late timed-out delivery never opens an old verification stage');
+}
+console.log('PASS: remembered session recovery after OTP, expiry restart, readiness retry, and bounded authentication timeout.');
+
 const staleProfile=makeHarness(login,'/login',{emailCode:true,oauthProviders:[]});await flush();
 staleProfile.setWorkspace({status:200,json:{status:'approved',access:'none',email:'fixture@example.test'}});
 let resolveProfile;staleProfile.setProfileResponse(new Promise(r=>resolveProfile=r));

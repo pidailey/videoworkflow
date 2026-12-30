@@ -508,14 +508,15 @@ def handle(W,r,x,stamp,rev,verifier):
             require(not v.get("claimed_at"),"uncertain upload claim; reconcile receipt, never retry")
             pub=r.state.get("publication",{})
             if pub.get("mode")=="schedule":require(dt.datetime.fromisoformat(pub["at"].replace("Z","+00:00"))>W.now(),"approved schedule passed; fresh owner approval required")
-        r.state["steps"][sid]={"state":"claimed","agent":s["agent"],"claimed_at":stamp,"updated":stamp};r.save()
+        r.state["steps"][sid]=W.claim_entry(r,s,stamp);r.save()
     elif action=="block":
         s=r.step(x.step);W.check_agent(s,x.agent);v=r.st(s["id"]);require(v["state"]=="claimed","claim actual stage before reporting block")
         v.update(state="blocked",note=x.reason,updated=stamp);r.save()
     elif action=="release":
         s=r.step(x.step);sid=s["id"];v=r.st(sid);require(x.owner_authorized and v["state"] in ("claimed","blocked"),"owner release of claimed/blocked stage required")
         require(sid!=upload_id(r) or not v.get("claimed_at"),"uncertain upload; receipt-only reconciliation required")
-        if v["state"]=="claimed" and not x.force:require(W.now()-dt.datetime.fromisoformat(v["claimed_at"])>=dt.timedelta(hours=r.wf["stale_claim_hours"]),"claim not stale")
+        if v["state"]=="claimed" and not x.force:require(W.now()-dt.datetime.fromisoformat(v.get("updated") or v["claimed_at"])>=dt.timedelta(hours=r.wf["stale_claim_hours"]),"claim not stale")
+        W.require_no_stage_artifacts_for_release(r,s)
         if video(r) and sid==assembly_id(r) and review(r).get("voice"):
             raise ValueError("verified voice proof already exists; use owner recovery before changing the assigned reviewer")
         if sid==render_id(r):review(r).pop("qa",None)

@@ -25,6 +25,19 @@ class NativeFormats(unittest.TestCase):
     def rev(self):return str(self.run_obj().state["revision"])
     def ok(self,action,*args,**kw):self.assertEqual(self.cmd(action,*args,"--expect-revision",self.rev(),**kw),0,self.error)
     def approve(self,g,*args,quote=fixture.QUOTE):self.ok("approve","--owner-authorized","--quote",quote,"--gate",g,*args)
+    def test_native_block_resume_preserves_storage_epoch_and_fresh_lease(self):
+        self.assertEqual(self.init("video","--topic",fixture.TOPIC,"--minutes","25"),0,self.error)
+        self.begin("01-research","Gemini")
+        r=self.run_obj();r.st("01-research")["claimed_at"]="2000-01-01T00:00:00+00:00";r.save("fixture-old-claim")
+        self.ok("block","--step","01-research","--agent","Gemini","--reason","Temporary fixture")
+        self.assertEqual(self.claim("01-research","Gemini"),0,self.error)
+        resumed=self.run_obj()
+        self.assertEqual(resumed.st("01-research")["claimed_at"],"2000-01-01T00:00:00+00:00")
+        self.assertFalse(resumed.inspect()["steps"][0]["stale"])
+        self.assertEqual(self.cmd("release","--step","01-research","--owner-authorized","--expect-revision",self.rev()),2)
+        self.ok("release","--step","01-research","--owner-authorized","--force")
+        self.assertEqual(self.claim("01-research","Gemini"),0,self.error)
+        self.assertNotEqual(self.run_obj().st("01-research")["claimed_at"],"2000-01-01T00:00:00+00:00")
     def approve_internal_render(self):
         prior=self.rev()
         with self.assertRaises(SystemExit) as rejected:

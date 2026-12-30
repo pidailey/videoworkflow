@@ -30,8 +30,19 @@ export async function readJson(url,options={},fetcher=fetch,maxLength=1500000){
   if((limited||r.status===429)&&Number.isFinite(reset)&&reset*1000>Date.now())err.retryAfterMs=Math.max(err.retryAfterMs||0,reset*1000-Date.now());
   throw err;
  }
- const body=await r.text();if(body.length>maxLength)throw Error('Provider response exceeds safety limit');
- try{return JSON.parse(body)}catch{throw Error('Invalid provider response')}
+ // Reject oversized replies while streaming rather than buffering all of a
+ // provider's advertised or chunked response. Limits are bytes, not UTF-16
+ // code units (multi-byte input used to bypass the bound).
+ const declared=r.headers.get('content-length');
+ if(declared!==null&&/^\d+$/.test(declared)&&Number(declared)>maxLength){
+  await r.body?.cancel().catch(()=>{});throw Error('Provider response exceeds safety limit');
+ }
+ const reader=r.body?.getReader();if(!reader)throw Error('Invalid provider response');
+ const decoder=new TextDecoder('utf-8',{fatal:true});let body='',length=0;
+ try{
+  for(;;){const {value,done}=await reader.read();if(done)break;length+=value.byteLength;if(length>maxLength)throw Error('Provider response exceeds safety limit');try{body+=decoder.decode(value,{stream:true})}catch{throw Error('Invalid provider response')}}
+  try{return JSON.parse(body+decoder.decode())}catch{throw Error('Invalid provider response')}
+ }finally{await reader.cancel().catch(()=>{})}
 }
 const GIT_SHA=/^[a-f0-9]{40}$/;
 const gitSHA=s=>typeof s==='string'&&s.length===40&&GIT_SHA.test(s);
@@ -287,6 +298,8 @@ async function directCloudflareRead(env,slug,args,fetcher){
  // GraphQL provider returns an unwrapped body. Other endpoints return REST envelopes.
  return r;
 }
+// Keep independent metadata observations useful when a narrowly scoped token
+// cannot read optional endpoints. Never retry with another credential.
 export async function cloudflareReconcile(env,fetcher=fetch){
  let read;
  if(hasScopedCloudflareToken(env))read=(slug,args)=>directCloudflareRead(env,slug,args,fetcher);
@@ -296,22 +309,60 @@ export async function cloudflareReconcile(env,fetcher=fetch){
  }
  const a=accountID(env);if(!a)throw Error('Cloudflare account identity not configured');
  const end=date(),start=new Date(Date.parse(end)-864e5).toISOString(),today=end.slice(0,10)+'T00:00:00Z';
+ const provider=hasScopedCloudflareToken(env)?'Direct scoped metadata API':'Composio read-only tools';
+ // Pin retained observations to this exact account and transport. Old unpinned
+ // snapshots are not eligible for per-section reuse after a partial refresh.
+ const identity=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([a,provider,provider==='Composio read-only tools'?connectionID(env):null])))),b=>b.toString(16).padStart(2,'0')).join('');
+ const oldRow=await env.DB.prepare("SELECT payload FROM workspace WHERE id='cloudflare_stats' AND length(payload)<=500000").first();
+ let old;try{old=JSON.parse(oldRow?.payload)}catch{}
+ if(old?.status!=='ok'||old.identity!==identity)old=null;
+ const sections={};
+ async function optional(name,operation,prior){
+  try{const value=await operation();sections[name]={status:'ok',observedAt:end};return value}
+  catch(error){
+   const status=/^Provider returned HTTP (401|403)$/.exec(String(error?.message||''))?.[1];if(!status)throw error;
+   const stamp=old?.sections?.[name]?.observedAt;
+   const retained=prior!==undefined&&typeof stamp==='string'&&Number.isFinite(Date.parse(stamp))&&Date.parse(stamp)<=Date.parse(end);
+   sections[name]={status:retained?'retained':'unavailable',observedAt:retained?stamp:null,httpStatus:Number(status)};
+   return retained?prior:undefined;
+  }
+ }
  async function q(s,dimensions='',filter='',fields='sum{requests errors subrequests} quantiles{cpuTimeP50 cpuTimeP99}'){
   const r=await read('QUERY_GRAPHQL_ANALYTICS',{query:`query Q($a:string,$s:string,$e:string){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:100,filter:{datetime_geq:$s,datetime_leq:$e${filter}}){${fields} ${dimensions}}}}}`,variables:{a,s,e:end}});
   const data=r.data?.viewer?.accounts;if(r.errors?.length||!Array.isArray(data)||data.length!==1||!Array.isArray(data[0].workersInvocationsAdaptive))throw Error('Cloudflare analytics response invalid');return data[0].workersInvocationsAdaptive;
  }
  const unwrap=r=>{if(r.success!==true||!Object.hasOwn(r,'result'))throw Error('Cloudflare inventory response invalid');return r.result};
- const [daily,rolling,hourly,outcomes,studio,d1raw,workersRaw,dbRaw,deployRaw,cronRaw,buildRaw]=await Promise.all([
-  q(today),q(start),q(start,'dimensions{datetimeHour}'),q(start,'dimensions{status}',',scriptName:"console"','sum{requests errors}'),q(start,'',',scriptName:"console"'),
-  read('QUERY_GRAPHQL_ANALYTICS',{query:'query D1($a:string!,$s:Date,$e:Date){viewer{accounts(filter:{accountTag:$a}){d1AnalyticsAdaptiveGroups(limit:100,filter:{date_geq:$s,date_leq:$e},orderBy:[date_DESC]){sum{readQueries writeQueries rowsRead rowsWritten} quantiles{queryBatchTimeMsP90} dimensions{date databaseId}}}}}',variables:{a,s:new Date(Date.parse(end)-6*864e5).toISOString().slice(0,10),e:end.slice(0,10)}}),
-  read('LIST_WORKERS',{account_id:a,per_page:100}),read('LIST_D1_DATABASES',{account_id:a,per_page:100}),read('LIST_WORKER_DEPLOYMENTS',{account_id:a,script_name:'console',per_page:10}),read('MANAGE_WORKER_SCHEDULES',{account_id:a,script_name:'console'}),read('GET_ACCOUNT_BUILD_LIMITS',{account_id:a})]);
- const workers=unwrap(workersRaw),dbs=unwrap(dbRaw),deployment=unwrap(deployRaw),cron=unwrap(cronRaw),build=unwrap(buildRaw),d1Accounts=d1raw.data?.viewer?.accounts,days=Array.isArray(d1Accounts)&&d1Accounts.length===1?d1Accounts[0]?.d1AnalyticsAdaptiveGroups:null;
- if(!Array.isArray(days)||d1raw.errors?.length||!Array.isArray(workers)||!Array.isArray(dbs)||workersRaw.result_info?.total_count>workers.length||dbRaw.result_info?.total_count>dbs.length||dbs.length>10)throw Error('Incomplete Cloudflare inventory');
- const details=await Promise.all(dbs.map(d=>read('GET_D1_DATABASE',{account_id:a,database_id:d.uuid}).then(unwrap)));
- // Incomplete provider size observations must not be mistaken for zero or a partial total.
- const storageSizes=details.map(x=>Number.isSafeInteger(x?.file_size)?observedMetric(x.file_size):null);
- const storageTotal=storageSizes.every(x=>x!==null)?storageSizes.reduce((sum,n)=>sum+n,0):null;
- return {status:'ok',checkedAt:end,window:{start,end,todayUTC:today.slice(0,10)},workers:{count:workers.length,today:agg(daily[0]),last24h:agg(rolling[0]),hourly:hourly.map(x=>({time:x.dimensions.datetimeHour,...agg(x)})).sort((x,y)=>x.time.localeCompare(y.time)),outcomes:outcomes.map(x=>({status:x.dimensions.status,requests:observedMetric(x?.sum?.requests),errors:observedMetric(x?.sum?.errors)})),studio:agg(studio[0]),items:workers.map(x=>({name:x.name,createdAt:x.created_on,deployedAt:x.deployed_on,url:x.subdomain?.url,publicEndpoint:x.subdomain?.enabled,previewsEnabled:x.subdomain?.previews_enabled,observability:x.observability?.enabled}))},d1:{count:details.length,items:details.map((x,i)=>({name:x.name,createdAt:x.created_at,storageBytes:storageSizes[i],region:x.running_in_region,tables:Number.isInteger(x.num_tables)?x.num_tables:null})),days:days.map(x=>({date:x.dimensions.date,database:details.find(d=>d.uuid===x.dimensions.databaseId)?.name||'Unknown database',readQueries:observedMetric(x?.sum?.readQueries),writeQueries:observedMetric(x?.sum?.writeQueries),rowsRead:observedMetric(x?.sum?.rowsRead),rowsWritten:observedMetric(x?.sum?.rowsWritten),p90Ms:observedMetric(x?.quantiles?.queryBatchTimeMsP90)})),storageBytes:storageTotal},deployments:deployment.deployments.map(x=>({at:x.created_on,source:x.source,message:x.annotations?.['workers/message']||'Deployment',versions:x.versions.map(v=>({id:v.version_id.slice(0,8),percent:v.percentage}))})),cron:cron.schedules.map(x=>({schedule:x.cron,createdAt:x.created_on})),build:{has_reached_build_minutes_limit:build.has_reached_build_minutes_limit,build_minutes_refresh_on:build.build_minutes_refresh_on},limits:{basis:'Published Workers Free tier reference; billing plan not independently verified.',requestsDaily:100000,workers:100,d1ReadsDaily:5000000,d1WritesDaily:100000,d1StorageBytes:5000000000,d1Databases:10,d1SingleBytes:500000000,cronTriggers:5,cpuMs:10},sources:{provider:hasScopedCloudflareToken(env)?'Direct scoped metadata API':'Composio read-only tools',workers:'Cloudflare GraphQL Analytics API (adaptive sampling; rolling 24h and UTC day)',d1:'Cloudflare GraphQL D1 analytics and REST inventory',deployments:'Cloudflare Workers deployments and Cron REST APIs'}};
+ // Authenticate against the required analytics endpoint before spending the
+ // remaining read budget on inventories. A revoked token causes one failed read.
+ const daily=await q(today);
+ const [rolling,hourly,outcomes,studio,workerInventory,d1Inventory,d1days,deployments,cron,build]=await Promise.all([
+  q(start),q(start,'dimensions{datetimeHour}'),q(start,'dimensions{status}',',scriptName:"console"','sum{requests errors}'),q(start,'',',scriptName:"console"'),
+  optional('workerInventory',async()=>{
+   const raw=await read('LIST_WORKERS',{account_id:a,per_page:100}),workers=unwrap(raw);
+   if(!Array.isArray(workers)||raw.result_info?.total_count>workers.length)throw Error('Incomplete Cloudflare inventory');
+   return {count:workers.length,items:workers.map(x=>({name:x.name,createdAt:x.created_on,deployedAt:x.deployed_on,url:x.subdomain?.url,publicEndpoint:x.subdomain?.enabled,previewsEnabled:x.subdomain?.previews_enabled,observability:x.observability?.enabled}))};
+  },old?.workers?.items?{count:old.workers.count,items:old.workers.items}:undefined),
+  optional('d1Inventory',async()=>{
+   const raw=await read('LIST_D1_DATABASES',{account_id:a,per_page:100}),dbs=unwrap(raw);
+   if(!Array.isArray(dbs)||raw.result_info?.total_count>dbs.length||dbs.length>10)throw Error('Incomplete Cloudflare inventory');
+   const details=await Promise.all(dbs.map(d=>read('GET_D1_DATABASE',{account_id:a,database_id:d.uuid}).then(unwrap)));
+   const sizes=details.map(x=>Number.isSafeInteger(x?.file_size)?observedMetric(x.file_size):null);
+   return {count:details.length,items:details.map((x,i)=>({name:x.name,createdAt:x.created_at,storageBytes:sizes[i],region:x.running_in_region,tables:Number.isInteger(x.num_tables)?x.num_tables:null})),storageBytes:sizes.every(x=>x!==null)?sizes.reduce((sum,n)=>sum+n,0):null,names:Object.fromEntries(details.map(x=>[x.uuid,x.name]))};
+  },old?.d1?.items?{count:old.d1.count,items:old.d1.items,storageBytes:old.d1.storageBytes}:undefined),
+  optional('d1Analytics',async()=>{
+   const raw=await read('QUERY_GRAPHQL_ANALYTICS',{query:'query D1($a:string!,$s:Date,$e:Date){viewer{accounts(filter:{accountTag:$a}){d1AnalyticsAdaptiveGroups(limit:100,filter:{date_geq:$s,date_leq:$e},orderBy:[date_DESC]){sum{readQueries writeQueries rowsRead rowsWritten} quantiles{queryBatchTimeMsP90} dimensions{date databaseId}}}}}',variables:{a,s:new Date(Date.parse(end)-6*864e5).toISOString().slice(0,10),e:end.slice(0,10)}});
+   const accounts=raw.data?.viewer?.accounts,days=Array.isArray(accounts)&&accounts.length===1?accounts[0]?.d1AnalyticsAdaptiveGroups:null;
+   if(!Array.isArray(days)||raw.errors?.length)throw Error('Incomplete Cloudflare inventory');
+   return days.map(x=>({date:x.dimensions.date,databaseId:x.dimensions.databaseId,readQueries:observedMetric(x?.sum?.readQueries),writeQueries:observedMetric(x?.sum?.writeQueries),rowsRead:observedMetric(x?.sum?.rowsRead),rowsWritten:observedMetric(x?.sum?.rowsWritten),p90Ms:observedMetric(x?.quantiles?.queryBatchTimeMsP90)}));
+  },old?.d1?.days),
+  optional('deployments',async()=>unwrap(await read('LIST_WORKER_DEPLOYMENTS',{account_id:a,script_name:'console',per_page:10})).deployments.map(x=>({at:x.created_on,source:x.source,message:x.annotations?.['workers/message']||'Deployment',versions:x.versions.map(v=>({id:v.version_id.slice(0,8),percent:v.percentage}))})),old?.deployments),
+  optional('cron',async()=>unwrap(await read('MANAGE_WORKER_SCHEDULES',{account_id:a,script_name:'console'})).schedules.map(x=>({schedule:x.cron,createdAt:x.created_on})),old?.cron),
+  optional('build',async()=>{const b=unwrap(await read('GET_ACCOUNT_BUILD_LIMITS',{account_id:a}));return {has_reached_build_minutes_limit:b.has_reached_build_minutes_limit,build_minutes_refresh_on:b.build_minutes_refresh_on}},old?.build)
+ ]);
+ sections.workerAnalytics={status:'ok',observedAt:end};
+ const {names,...d1}=d1Inventory||{};
+ const days=sections.d1Analytics.status==='retained'?d1days:d1days?.map(({databaseId,...metrics})=>({...metrics,database:names?.[databaseId]||'Unknown database'}));
+ return {status:'ok',checkedAt:end,identity,sections,partial:Object.values(sections).some(x=>x.status!=='ok'),window:{start,end,todayUTC:today.slice(0,10)},workers:{...workerInventory,today:agg(daily[0]),last24h:agg(rolling[0]),hourly:hourly.map(x=>({time:x.dimensions.datetimeHour,...agg(x)})).sort((x,y)=>x.time.localeCompare(y.time)),outcomes:outcomes.map(x=>({status:x.dimensions.status,requests:observedMetric(x?.sum?.requests),errors:observedMetric(x?.sum?.errors)})),studio:agg(studio[0])},d1:{...d1,days},deployments,cron,build,limits:{basis:'Published Workers Free tier reference; billing plan not independently verified.',requestsDaily:100000,workers:100,d1ReadsDaily:5000000,d1WritesDaily:100000,d1StorageBytes:5000000000,d1Databases:10,d1SingleBytes:500000000,cronTriggers:5,cpuMs:10},sources:{provider,workers:'Cloudflare GraphQL Analytics API (adaptive sampling; rolling 24h and UTC day)',d1:'Cloudflare GraphQL D1 analytics and REST inventory',deployments:'Cloudflare Workers deployments and Cron REST APIs'}};
 }
 // All jobs for one source share the provider's retry horizon, including
 // terminal rate-limit failures and signed GitHub webhook reads. Old v4
@@ -321,14 +372,14 @@ export async function providerCooldown(db,source){
  if(!sources.includes(source))return null;
  // The longest valid horizon may belong to an older transient record.
  // Aggregate in D1, not a recent-row window; match the atomic queue guard.
- const row=await db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',MAX(COALESCE(julianday(next_attempt),CASE WHEN status='failed' THEN julianday(updated,'+30 minutes') END))) AS until FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND failure_kind='transient' AND status IN ('pending','failed')").bind('native:'+source+':%',source==='github'?'github:%':'').first();
+ const row=await db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',MAX(COALESCE(julianday(next_attempt),CASE WHEN status='failed' THEN julianday(updated,'+30 minutes') END))) AS until FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND (failure_kind='transient' OR (id LIKE 'native:cloudflare:%' AND failure_kind='permission')) AND status IN ('pending','failed')").bind('native:'+source+':%',source==='github'?'github:%':'').first();
  const end=Date.parse(row?.until||'');
  return Number.isFinite(end)&&end>Date.now()?new Date(end).toISOString():null;
 }
 // The preflight lookups are advisory only: another cron/manual request may
 // enqueue or defer the source between SELECT and INSERT. Keep the authoritative
 // same-source and cooldown predicates in the actual D1 write transaction.
-const NATIVE_INSERT_GUARD="NOT EXISTS(SELECT 1 FROM sync_inbox WHERE id LIKE ? AND status IN ('pending','processing')) AND NOT EXISTS(SELECT 1 FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND failure_kind='transient' AND status IN ('pending','failed') AND (julianday(next_attempt)>julianday('now') OR (status='failed' AND julianday(next_attempt) IS NULL AND julianday(updated,'+30 minutes')>julianday('now'))))";
+const NATIVE_INSERT_GUARD="NOT EXISTS(SELECT 1 FROM sync_inbox WHERE id LIKE ? AND status IN ('pending','processing')) AND NOT EXISTS(SELECT 1 FROM sync_inbox WHERE (id LIKE ? OR id LIKE ?) AND (failure_kind='transient' OR (id LIKE 'native:cloudflare:%' AND failure_kind='permission')) AND status IN ('pending','failed') AND (julianday(next_attempt)>julianday('now') OR (status='failed' AND julianday(next_attempt) IS NULL AND julianday(updated,'+30 minutes')>julianday('now'))))";
 export async function queueNative(env,requested=sources,slot=Math.floor(Date.now()/120000),monitorGrant=null){
  const out=[];for(const source of requested){if(!sources.includes(source))throw Error('Invalid sync source');if(!configured(env,source)){out.push({source,status:'needs_setup'});continue}
   const pattern='native:'+source+':%',webhook=source==='github'?'github:%':'';

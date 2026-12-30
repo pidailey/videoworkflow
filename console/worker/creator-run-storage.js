@@ -172,16 +172,44 @@ async function storageReceipt(env,s){
  const legacy=await record(env.DB,s);if(central&&legacy)throw err();
  return {central,legacy};
 }
+const unknownConnection=()=>({status:null,serverConnected:false,retryAfter:0});
+const connectionKey=s=>JSON.stringify([s.pipeline,s.run,s.creation_instance]);
+function connectionFor(env,s,central,legacy){
+ if(central&&legacy)return unknownConnection();
+ const r=central||legacy;
+ if(r?.creator_id!==s.creator_id)return unknownConnection();
+ let serverConnected=false;
+ if(central&&centralEnabled(env)&&central.status==='active'&&HEX64.test(central.storage_identity||'')&&DRIVE_ID.test(central.folder_id||'')&&central.layout_attempted===1){
+  try{serverConnected=!!exactLayout(JSON.parse(central.layout_json),central.folder_id)}catch{}
+ }
+ return {status:r.status,serverConnected,centralPending:!!central&&central.status==='pending'&&centralEnabled(env),retryAfter:Math.min(180,Math.max(0,(r.lease_until||0)-epoch()))};
+}
 export async function creatorRunStorageConnection(env,s){
+ try{const {central,legacy}=await storageReceipt(env,s);return connectionFor(env,s,central,legacy)}catch{return unknownConnection()}
+}
+// The listing read is not an authorization or provider check. Reuse the
+// identical exact-instance/creator projection, but bound database queries
+// independently of the count of the caller's runs and deletion receipts.
+export async function creatorRunStorageConnections(env,scopes){
+ const out=new Map();
+ if(!Array.isArray(scopes)||scopes.length>400)return out;
+ const validScopes=scopes.filter(s=>s&&ID.test(s.pipeline||'')&&(s.pipeline==='video'?NATIVE_RUN:ID).test(s.run||'')&&HEX32.test(s.creation_instance||'')&&HEX64.test(s.creator_id||''));
+ for(const s of validScopes)out.set(connectionKey(s),unknownConnection());
+ if(!validScopes.length)return out;
+ const selection=JSON.stringify(validScopes.map(s=>[s.pipeline,s.run,s.creation_instance]));
+ const query=table=>"WITH wanted AS (SELECT DISTINCT json_extract(value,'$[0]') AS pipeline,json_extract(value,'$[1]') AS run,json_extract(value,'$[2]') AS creation_instance FROM json_each(?)) SELECT r.* FROM "+table+" r JOIN wanted w ON r.pipeline=w.pipeline AND r.run=w.run AND r.creation_instance=w.creation_instance";
+ const rows=async table=>{
+  const data=await env.DB.prepare(query(table)).bind(selection).all();
+  if(!Array.isArray(data?.results))throw err();
+  return new Map(data.results.map(r=>[connectionKey(r),r]));
+ };
  try{
-  const {central,legacy}=await storageReceipt(env,s),r=central||legacy;
-  if(r?.creator_id!==s.creator_id)return {status:null,serverConnected:false,retryAfter:0};
-  let serverConnected=false;
-  if(central&&centralEnabled(env)&&central.status==='active'&&HEX64.test(central.storage_identity||'')&&DRIVE_ID.test(central.folder_id||'')&&central.layout_attempted===1){
-   try{serverConnected=!!exactLayout(JSON.parse(central.layout_json),central.folder_id)}catch{}
-  }
-  return {status:r.status,serverConnected,centralPending:!!central&&central.status==='pending'&&centralEnabled(env),retryAfter:Math.min(180,Math.max(0,(r.lease_until||0)-epoch()))};
- }catch{return {status:null,serverConnected:false,retryAfter:0}}
+  let central;
+  try{central=await rows('server_run_drive')}catch(e){if(centralEnabled(env)||!/no such table: server_run_drive/i.test(String(e?.message)))throw e;central=new Map()}
+  const legacy=await rows('creator_run_drive');
+  for(const s of validScopes){const k=connectionKey(s);out.set(k,connectionFor(env,s,central.get(k),legacy.get(k)))}
+ }catch{} // Unknown is safer than treating an unavailable journal as ready.
+ return out
 }
 export async function creatorRunStorageStatus(env,s){return (await creatorRunStorageConnection(env,s)).status}
 

@@ -7,7 +7,6 @@ from pathlib import Path
 from . import terminal_ui
 from .account_tools import MANUAL_AGENTS, canonical_agent
 from .handoff import MAX_ARCHIVE
-from .pipeline_tools import IDS
 
 COMMANDS = frozenset(("handoff-put", "handoff-get"))
 
@@ -22,7 +21,8 @@ def register(sub):
         p.add_argument("agent", type=canonical_agent, choices=MANUAL_AGENTS, metavar="AGENT")
         p.add_argument("expected_head", metavar="HEAD")
         p.add_argument("expected_revision", type=int, metavar="REVISION")
-        p.add_argument("--pipeline", choices=sorted(IDS | {"video"}), default="video")
+        p.add_argument("--pipeline", choices=("video",), default="video",
+                       help="Native Short, Video or Clip only; other modules do not support private ZIP transfers.")
         if put:
             p.add_argument("archive", type=Path, metavar="ZIP")
             p.add_argument("--receipt", type=Path, metavar="FILE")
@@ -44,20 +44,47 @@ def _safe_write(path, data):
     # Exclusive create even if another process races the preflight. Private
     # mode applies on POSIX; Windows uses the user's own directory ACL.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    created = None
+    fd = None
     try:
         fd = os.open(path, flags, stat.S_IRUSR | stat.S_IWUSR)
+        created = os.fstat(fd)
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-    except OSError:
+            fd = None  # stream owns the descriptor
+            if stream.write(data) != len(data):
+                raise OSError("Incomplete write")
+    except (OSError, KeyboardInterrupt) as exc:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        # A failed disk write must not leave a corrupt ZIP/receipt blocking
+        # the next attempt, nor remove a pre-existing output or a replacement.
+        if created is not None:
+            try:
+                if os.path.samestat(created, os.lstat(path)):
+                    os.unlink(path)
+            except OSError:
+                pass
+        if isinstance(exc, KeyboardInterrupt):
+            raise
         raise ValueError("Could not save the new private handoff file.") from None
 
 
 def _archive(path):
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
+        source = path.lstat()
+        if not stat.S_ISREG(source.st_mode):
             raise ValueError("Choose a regular ZIP file.")
-        with path.open("rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        # A substituted FIFO must not block the CLI; reject redirected input
+        # and verify the opened file is the same ordinary file as the review.
+        flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            actual = os.fstat(stream.fileno())
+            if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(source, actual):
                 raise ValueError("Choose a regular ZIP file.")
             data = stream.read(MAX_ARCHIVE + 1)
         if len(data) > MAX_ARCHIVE:

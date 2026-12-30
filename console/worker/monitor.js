@@ -62,6 +62,14 @@ export function projectCloudflare(row){
  let m;try{if(typeof row?.payload==='string'&&row.payload.length<=500000)m=JSON.parse(row.payload)}catch{}
  if(m?.status!=='ok')return {status:'pending',message:'Awaiting the first verified Cloudflare metrics snapshot.'};
  const out={status:'ok',checkedAt:time(m.checkedAt),syncedAt:time(row.updated)};
+ if(m.sections&&typeof m.sections==='object'){
+  out.sections={};
+  for(const key of ['workerAnalytics','workerInventory','d1Analytics','d1Inventory','deployments','cron','build']){
+   const x=m.sections[key];if(!x||!['ok','retained','unavailable'].includes(x.status))continue;
+   out.sections[key]={status:x.status,observedAt:time(x.observedAt),...(x.status!=='ok'&&[401,403].includes(x.httpStatus)?{httpStatus:x.httpStatus}:{})};
+  }
+  out.partial=Object.values(out.sections).some(x=>x.status!=='ok');
+ }
  if(m.window&&typeof m.window==='object')out.window={start:time(m.window.start),end:time(m.window.end),todayUTC:time(m.window.todayUTC)};
  const w=m.workers;
  if(w&&typeof w==='object'){
@@ -86,5 +94,5 @@ export function projectCloudflare(row){
  return out
 }
 export function projectMonitorStatus(value){
- return {sources:bounded(value?.sources,3,x=>({source:['github','drive','cloudflare'].includes(x?.source)?x.source:'unknown',configured:x?.configured===true,status:['needs_setup','not_yet_synced','pending','processing','done','failed'].includes(x?.status)?x.status:'not_yet_synced',updated:time(x?.updated),lastSuccessAt:time(x?.lastSuccessAt),stale:x?.stale!==false,nextAttempt:time(x?.nextAttempt),cooldownUntil:time(x?.cooldownUntil),attempts:number(x?.attempts),partial:x?.partial===true})),intervalMinutes:30}
+ return {sources:bounded(value?.sources,3,x=>({source:['github','drive','cloudflare'].includes(x?.source)?x.source:'unknown',configured:x?.configured===true,status:['needs_setup','not_yet_synced','pending','processing','done','failed'].includes(x?.status)?x.status:'not_yet_synced',updated:time(x?.updated),lastSuccessAt:time(x?.lastSuccessAt),stale:x?.stale!==false,nextAttempt:time(x?.nextAttempt),cooldownUntil:time(x?.cooldownUntil),attempts:number(x?.attempts),...(x?.failureKind==='permission'?{failureKind:'permission'}:{}),partial:x?.partial===true})),intervalMinutes:30}
 }

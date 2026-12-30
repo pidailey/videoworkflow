@@ -23,3 +23,22 @@ for(const controllerFactory of [consoleController,portalController])for(const fo
  assert(!submit.disabled);await submit.onclick();await flush();assert.equal(calls.length,1);const expected={action:'create',pipeline:'video',run:'fixture',expected_head:head,expected_revision:0,confirmed:true,public_safe:true,quote:'Create video/fixture',format,topic:kind==='original'?'Original subject':'',brief:'',...(kind==='reference'?{reference:'https://youtu.be/ABCDEFGHIJK'}:{}),...(format==='clip'?{}:{direction:kind}),...(format==='video'?{route:kind==='reference'?'reference':'topic'}:{})};assert.deepEqual(calls[0],expected);variants.push([format,kind]);
 }
 assert.equal(variants.length,12);assert(consoleCss.includes('prefers-reduced-motion:reduce'));assert(consoleCss.includes('dvh'));assert(consoleCss.includes('.run-lifecycle-dialog [hidden]'));console.log('PASS both lifecycle controllers, all six native intake combinations, no hidden-field leakage, exact URL and consent validation, compact responsive CSS.');
+
+// Snapshot reads recover from transient failures even when the dashboard head
+// hasn't changed; stale scope responses must not revoke the active session.
+for(const factory of [consoleController,portalController]){
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,timers=new Map();let seq=0;
+ globalThis.setTimeout=(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id};
+ globalThis.clearTimeout=id=>timers.delete(id);
+ try{
+  let scope='first',calls=0,lost=0,changed=0,respond,respondHung;
+  const pending=new Promise(r=>respond=r),hung=new Promise(r=>respondHung=r),head='a'.repeat(40),plan={ok:true,json:async()=>({available:true,source_head:head,runs:[]})};
+  const ctrl=factory({document:{},scope:()=>scope,canRead:()=>scope!==null,canWrite:()=>true,authLost:()=>lost++,changed:()=>changed++,fetch:async()=>{calls++;return calls===1?{ok:false,status:503,json:async()=>({})}:calls===3?pending:calls===5?hung:plan}});
+  ctrl.sync();await flush();assert(!ctrl.mayCreate());ctrl.sync();assert.equal(calls,1);
+  const [id,retry]=Array.from(timers.entries()).find(([,t])=>t.delay===30000);timers.delete(id);retry.fn();await flush();assert(ctrl.mayCreate());assert.equal(calls,2);
+  scope='old';ctrl.sync();assert.equal(calls,3);scope='new';ctrl.sync();await flush();assert(ctrl.mayCreate());respond({ok:false,status:401,json:async()=>({})});await flush();assert.equal(lost,0);assert(ctrl.mayCreate());assert.equal(calls,4);
+  scope='hung';ctrl.sync();assert.equal(calls,5);const [deadlineId,deadline]=Array.from(timers.entries()).find(([,t])=>t.delay===30000);timers.delete(deadlineId);deadline.fn();await flush();assert(!ctrl.mayCreate());assert.equal(timers.size,1);respondHung({ok:false,status:401,json:async()=>({})});await flush();assert.equal(lost,0);
+  scope=null;ctrl.sync();assert(!ctrl.mayCreate());assert.equal(timers.size,0);
+ }finally{globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear}
+}
+console.log('PASS transient snapshot retry, stale-account rejection isolation and scoped read cancellation for both lifecycle controllers.');

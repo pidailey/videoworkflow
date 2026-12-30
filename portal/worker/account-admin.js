@@ -1,7 +1,7 @@
 import {currentAccount,readCookie,sessionHash,json} from './auth.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 async function requestBody(req){
- if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json')||Number(req.headers.get('content-length')||0)>1024)return null;
+ if(req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'||Number(req.headers.get('content-length')||0)>1024)return null;
  const reader=req.body?.getReader();if(!reader)return null;
  let size=0,parts=[];for(;;){const {done,value}=await reader.read();if(done)break;if((size+=value.byteLength)>1024){await reader.cancel();return null}parts.push(value)}
  try{const bytes=new Uint8Array(size);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.byteLength}return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}catch{return null}

@@ -45,6 +45,7 @@ export function projectSharedResources(row){
  const m=projectCloudflare(row);if(m.status!=='ok')return {status:'pending'};
  const {status,checkedAt,syncedAt,window}=m;const out={status,checkedAt,syncedAt};
  if(window)out.window=window;
+ if(m.sections){out.sections=m.sections;out.partial=m.partial===true;}
  if(m.workers){const {count,today,last24h}=m.workers;out.workers={...(count===undefined?{}:{count}),...(today?{today}:{}),...(last24h?{last24h}:{})}}
  if(m.d1){const {count,storageBytes}=m.d1;out.d1={...(count===undefined?{}:{count}),...(storageBytes===undefined?{}:{storageBytes})}}
  const raw=JSON.parse(row.payload);

@@ -37,7 +37,7 @@ export const runLifecycleCss=`
 `;
 export function createRunLifecycleDialog(deps){
  const doc=deps.document||document,path='/api/run-lifecycle',headPattern=/^[a-f0-9]{40}$/,pipelinePattern=/^[a-z0-9][a-z0-9-]{0,63}$/,validRun=(pipeline,run)=>typeof run==='string'&&(pipeline==='video'?/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/:/^[a-z0-9][a-z0-9-]{0,63}$/).test(run)&&(pipeline!=='video'||!run.startsWith('draft-'))&&!['__proto__','constructor','prototype'].includes(run);
- let scope=null,snapshot=null,seq=0,dialog=null,autoTimer=null,autoRunning=false;
+ let scope=null,snapshot=null,seq=0,dialog=null,autoTimer=null,autoRunning=false,readTimer=null,readController=null;
  const el=(tag,txt,cls)=>{const n=doc.createElement(tag);if(txt!==undefined)n.textContent=String(txt);if(cls)n.className=cls;return n};
  function current(key=deps.scope()){return key!==null&&scope===key&&deps.canRead()?snapshot:null}
  function row(pipeline,run,revision){const result=current()?.runs.find(r=>r.pipeline===pipeline&&r.run===run);return result&&(!Number.isSafeInteger(revision)||result.revision===revision)?result:null}
@@ -74,14 +74,36 @@ export function createRunLifecycleDialog(deps){
   }}
   return {available:j.available,source_head:j.source_head,runs,repairs};
  }
- async function request(body,signal){
+ async function request(body,signal,owns){
   const options={credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})};
   const r=await deps.fetch(path,options);let j=null;try{j=await r.json()}catch{}
-  if(!r.ok){if(r.status===401)deps.authLost?.();throw Error(r.status===409?'The repository changed. Refresh and review again.':r.status===403?'This account is not authorized for that run.':r.status===429?'Too many requests. Please wait before retrying.':r.status===503?'Run management is temporarily unavailable.':'Request was not verified. Refresh before retrying.')}
+  if(!r.ok){if(r.status===401&&owns())deps.authLost?.();const error=Error(r.status===409?'The repository changed. Refresh and review again.':r.status===403?'This account is not authorized for that run.':r.status===429?'Too many requests. Please wait before retrying.':r.status===503?'Run management is temporarily unavailable.' :'Request was not verified. Refresh before retrying.');error.status=r.status;throw error}
   return j;
  }
  function dismiss(){if(dialog){const d=dialog;dialog=null;try{if(d.open)d.close()}finally{d.remove()}}}
- function reset(){seq++;scope=null;snapshot=null;clearTimeout(autoTimer);autoTimer=null;dismiss()}
+ function cancelRead(){clearTimeout(readTimer);readTimer=null;readController?.abort();readController=null}
+ function reset(){seq++;scope=null;snapshot=null;cancelRead();clearTimeout(autoTimer);autoTimer=null;dismiss()}
+ function ownsScope(key,at){return at===seq&&scope===key&&key!==null&&deps.scope()===key&&deps.canRead()}
+ function readPlan(key,at,delay=0){
+  if(!ownsScope(key,at))return;
+  cancelRead();
+  if(delay){readTimer=setTimeout(()=>readPlan(key,at),delay);return}
+  const controller=new AbortController();readController=controller;
+  const live=()=>ownsScope(key,at)&&readController===controller&&!controller.signal.aborted;
+  void(async()=>{
+   let deadline;
+   try{
+    const plan=normalize(await Promise.race([request(undefined,controller.signal,live),new Promise((_,reject)=>{deadline=setTimeout(()=>{reject(Error('Request timed out'));controller.abort()},30000)})]));
+    if(live()){snapshot=plan;deps.changed?.();autoConnect()}
+   }catch(e){
+    if(ownsScope(key,at)&&readController===controller){
+     snapshot=null;
+     if(!e.status||e.status===429||e.status>=500)readPlan(key,at,30000);
+     deps.changed?.();
+    }
+   }finally{clearTimeout(deadline);if(readController===controller)readController=null}
+  })();
+ }
  // Continue only a server-projected central reservation from the current
  // authenticated creator. No confirmation text is synthesized, no new run
  // is made and no deleted or legacy folder is touched by this operation.
@@ -93,23 +115,23 @@ export function createRunLifecycleDialog(deps){
   autoTimer=setTimeout(async()=>{
    if(!live()||autoRunning)return;autoRunning=true;let failed=false;
    try{
-    const result=await request({action:'connect-server',pipeline:r.pipeline,run:r.run,creation_instance:r.creation_instance,expected_head:p.source_head,expected_revision:r.revision},AbortSignal.timeout(90000));
+    const result=await request({action:'connect-server',pipeline:r.pipeline,run:r.run,creation_instance:r.creation_instance,expected_head:p.source_head,expected_revision:r.revision},AbortSignal.timeout(90000),live);
     if(result?.action!=='connect-server'||result.pipeline!==r.pipeline||result.run!==r.run||result.creation_instance!==r.creation_instance||result.revision!==r.revision||result.source_head!==p.source_head||result.publication!=='unchanged'||result.execution_authorized!==false)throw Error('Server state changed');
     if(result.drive_pending&&result.drive_pending_reason!=='continuation_required')failed=true;
    }catch{failed=true}
-   try{if(live()){const plan=normalize(await request(undefined,AbortSignal.timeout(30000)));if(live()){snapshot=plan;deps.changed?.()}}}catch{failed=true}
+   try{if(live()){const plan=normalize(await request(undefined,AbortSignal.timeout(30000),live));if(live()){snapshot=plan;deps.changed?.()}}}catch{if(live()){snapshot=null;readPlan(key,at,30000);deps.changed?.()}failed=true}
    autoRunning=false;
-   if(live()){if(failed)autoTimer=setTimeout(autoConnect,30000);else autoConnect()}else autoConnect()
+   if(live()){if(failed&&snapshot)autoTimer=setTimeout(autoConnect,30000);else autoConnect()}else autoConnect()
   },Math.max(500,r.server_retry_after_seconds*1000+250));
  }
  function sync(){
   const key=deps.canRead()?deps.scope():null;
   if(key===null){if(scope!==null||dialog)reset();return}
   if(scope===key)return;
-  if(dialog)dismiss();scope=key;snapshot=null;const at=++seq;
-  void (async()=>{try{const plan=normalize(await request());if(at===seq&&scope===key&&deps.scope()===key&&deps.canRead()){snapshot=plan;deps.changed?.();autoConnect()}}catch{if(at===seq&&scope===key&&deps.scope()===key){snapshot=null;deps.changed?.()}}})();
+  if(dialog)dismiss();cancelRead();clearTimeout(autoTimer);autoTimer=null;scope=key;snapshot=null;const at=++seq;
+  readPlan(key,at);
  }
- function invalidate(){clearTimeout(autoTimer);autoTimer=null;scope=null;snapshot=null;++seq;dismiss();sync()}
+ function invalidate(){reset();sync()}
  function creatorLabel(pipeline,run,revision){return row(pipeline,run,revision)?.creator?.label||'Unknown'}
  function creatorRecord(pipeline,run,revision,sourceHead){const display=Number.isSafeInteger(revision)&&headPattern.test(sourceHead||'')&&current()?.source_head===sourceHead&&row(pipeline,run,revision)?.display;return display?{creator:display}:null}
  function open(target){
@@ -191,7 +213,7 @@ export function createRunLifecycleDialog(deps){
   submit.onclick=async()=>{
    if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;submit.setAttribute('aria-busy','true');submit.textContent=action==='create'?'Creating…':action==='delete'?'Deleting…':revision===0?'Cleaning up…':'Connecting…';tell(action==='repair-drive'&&revision>0?'Connecting to the server…':'Submitting the reviewed operation…');
    try{
-    const initialController=new AbortController(),initialDeadline=setTimeout(()=>initialController.abort(),90000);let j;try{j=await request(body,initialController.signal)}finally{clearTimeout(initialDeadline)}
+    const initialController=new AbortController(),initialDeadline=setTimeout(()=>initialController.abort(),90000);let j;try{j=await request(body,initialController.signal,live)}finally{clearTimeout(initialDeadline)}
     if(!live())return close();
     const repaired=body.action==='repair-drive';
     if(!j||j.publication!==(repaired?'unchanged':'committed')||j.action!==body.action||j.pipeline!==body.pipeline||j.run!==body.run||j.execution_authorized!==false||!headPattern.test(j.source_head||'')||(repaired?(j.source_head!==body.expected_head||j.revision!==body.expected_revision||j.creation_instance!==body.creation_instance||typeof j.drive_pending!=='boolean'):j.source_head===body.expected_head)||body.action==='create'&&!Number.isSafeInteger(j.revision))throw Error('Publication could not be confirmed. Refresh before retrying.');
@@ -211,7 +233,7 @@ export function createRunLifecycleDialog(deps){
       // Timeout is ambiguous, not a retry signal. Stop while preserving the
       // verified Git outcome, and let the user review Repair Drive later.
       let q;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),90000);
-      try{q=await request(next,controller.signal)}catch{break}finally{clearTimeout(deadline)}
+      try{q=await request(next,controller.signal,live)}catch{break}finally{clearTimeout(deadline)}
       if(!live())return close();
       if(!q||q.action!=='repair-drive'||q.publication!=='unchanged'||q.pipeline!==fixedPipeline||q.run!==fixedRun||q.source_head!==fixedHead||q.revision!==fixedRevision||q.creation_instance!==fixedInstance||q.execution_authorized!==false||typeof q.drive_pending!=='boolean')break;
       phase=q;result={...j,drive_pending:q.drive_pending,server_connected:q.server_connected===true,drive_pending_reason:q.drive_pending_reason,retry_after_seconds:q.retry_after_seconds};
@@ -235,7 +257,7 @@ export function createRunLifecycleDialog(deps){
    }catch(e){if(live()){done=true;tell(e.message||'Request was not confirmed. Refresh before retrying.',true);cancel.disabled=false;cancel.textContent='Close';snapshot=null;scope=null;++seq}}
    finally{pending=false;if(live()){cancel.disabled=false;submit.removeAttribute?.('aria-busy');submit.textContent=verb}}
   };
-  void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
+  void (async()=>{try{const p=normalize(await request(undefined,AbortSignal.timeout(30000),live));if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
   return true;
  }
  return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,serverConnected,serverConnecting,repairs,open};

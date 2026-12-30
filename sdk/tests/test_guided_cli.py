@@ -77,6 +77,40 @@ class GuidedMenuTests(unittest.TestCase):
         self.assertEqual([entry[1] for entry in menu.call_args.args[1]], ["Open run"])
         client.delete_run.assert_not_called()
 
+    def test_stale_picker_cannot_offer_delete_of_newer_incarnation(self):
+        for module, current_head, workspace_runs, pipeline_rows in (
+            ("video", "a"*40, [{"name":"same-run", "format":"short", "revision":2}], []),
+            ("education", "b"*40, [], [{"pipeline":"education", "run":"same-run"}]),
+        ):
+            with self.subTest(module=module):
+                nav = guided_cli.WorkspaceNavigation()
+                nav.module = module
+                client = Mock()
+                client.pipelines.return_value = {"source_head":"a"*40, "runs":pipeline_rows}
+                client.run_lifecycle.return_value = {
+                    "available":True, "source_head":current_head,
+                    "runs":[{"pipeline":module, "run":"same-run", "revision":1,
+                             "creator":"Latest", "can_delete":True}]}
+                authorize = Mock(return_value={"access":"full", "runs":workspace_runs})
+                with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", side_effect=["1","1"]):
+                    self.assertEqual(nav.choose("1",client,authorize), [module,"run","same-run"])
+                    self.assertEqual([item[1] for item in menu.call_args.args[1]], ["Open run"])
+                client.delete_run.assert_not_called()
+
+    def test_current_picker_still_offers_explicit_delete(self):
+        nav = guided_cli.WorkspaceNavigation()
+        nav.module = "video"
+        client = Mock()
+        client.run_lifecycle.return_value = {"available":True, "source_head":"a"*40,
+            "runs":[{"pipeline":"video", "run":"same-run", "revision":1,
+                     "creator":"Current", "can_delete":True}]}
+        authorize = Mock(return_value={"access":"full",
+            "runs":[{"name":"same-run", "format":"short", "revision":1}]})
+        with patch.object(guided_cli.terminal_ui, "menu") as menu, patch("builtins.input", side_effect=["1","2"]):
+            self.assertEqual(nav.choose("1",client,authorize), ["video","delete","same-run"])
+            self.assertEqual([item[1] for item in menu.call_args.args[1]], ["Open run", "Delete run"])
+        client.delete_run.assert_not_called()
+
     def test_generic_run_filter_and_agent_view(self):
         client = Mock()
         client.run_lifecycle.return_value = {"available":True,"runs":[],"source_head":"a"*40}

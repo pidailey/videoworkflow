@@ -12,6 +12,14 @@ res=await assignmentPlanGateway(get(),{...env,ORCHESTRATION_OWNER_ACCOUNT_ID:'ac
 res=await assignmentPlanGateway(get(),{...env,ORCHESTRATION_OWNER_ACCOUNT_ID:undefined},actor,null,check);assert.equal(res.status,503);assert.equal(captures.length,2);
 res=await assignmentPlanGateway(get(),env,{...actor,scope:'drive'},null,check);assert.equal(res.status,403);
 const body={assignment_id:'01-reference',agent_id:'ChatGPT',expected_plan_revision:0,expected_source_revision:1,confirmed:true};
+// Missing and ambiguous query identifiers must fail before the private planner
+// boundary (URLSearchParams.get() yields null when no run is provided).
+for(const q of ['', '?other=anything', '?run=', '?run=draft-current-short-v7&run=draft-current-short-v7', '?run=draft-legacy&extra=1']){
+ const bad=await assignmentPlanGateway(new Request(origin+'/api/assignment-plan'+q),env,actor,null,check);
+ assert.equal(bad.status,400);assert.equal((await bad.json()).error,'Invalid run');
+}
+assert.equal(captures.length,2,'invalid requests must not reach the planner');
+
 const post=o=>new Request(origin+'/api/assignment-plan?run=draft-current-short-v7',{method:'POST',headers:{origin:o}});
 assert.equal((await assignmentPlanGateway(post('https://evil.example.test'),env,actor,body,check)).status,400);
 assert.equal((await assignmentPlanGateway(post(origin),env,actor,{...body,account_id:'account-B'},check)).status,400);

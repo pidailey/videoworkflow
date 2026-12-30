@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {nativeGenesis,runLifecycle,runHandoff} from '../worker/run-lifecycle.js';
+import {nativeGenesis,runLifecycle,runHandoff,resumePendingServer} from '../worker/run-lifecycle.js';
 import {canonical,parseNative} from '../worker/canonical-manual-assignment.js';
 import {universalPipelines,pipelineTransition} from '../worker/universal-pipelines.js';
 import catalog from '../worker/pipeline-catalog.js';
@@ -33,6 +33,7 @@ const fetcher=async(url,req)=>{
  else if(o==='LifecycleTree')r.item=tree(v.path);
  else if(o==='LifecycleFile')r.item=file(v.path);
  else if(o==='LifecycleDetail'){r.tree=tree(v.tree);r.state=file(v.state);if(v.arts)r.arts=file(v.arts)}
+ else if(o==='LifecycleDetails'){for(const [k,expr] of Object.entries(v))r[k]=k.endsWith('tree')?tree(expr):file(expr)}
  else if(o==='LifecycleVerify')r.commit={oid:failVerify?'f'.repeat(40):v.commit,parents:{nodes:[{oid:commits.get(v.commit)}]}};
  else if(o==='PipelineEvidence')for(const [i,x] of Object.values(v).entries())r['r'+i]=file(x);
  else if(o==='LifecycleCommit'){
@@ -44,7 +45,7 @@ const fetcher=async(url,req)=>{
  return Response.json({data:{repository:r}})
 };
 function adapter(raw){return {prepare(sql){const p=raw.prepare(sql);const bind=(...args)=>({first:async()=>p.get(...args)||null,all:async()=>({results:p.all(...args)}),run:async()=>({meta:p.run(...args)})});return {bind,...bind()}}}}
-const accounts=new DatabaseSync(':memory:');accounts.exec('CREATE TABLE drive_profiles(id TEXT,email TEXT,payload TEXT,active INT);CREATE TABLE drive_access_keys(profile TEXT,email TEXT,folder_id TEXT,key_file_id TEXT,created TEXT);');
+const accounts=new DatabaseSync(':memory:');accounts.exec('CREATE TABLE drive_profiles(id TEXT,email TEXT,payload TEXT,active INT);CREATE TABLE drive_access_keys(profile TEXT,email TEXT,folder_id TEXT,key_file_id TEXT,created TEXT);CREATE TABLE workspace(id TEXT PRIMARY KEY,payload TEXT,updated TEXT);CREATE TABLE sync_inbox(id TEXT PRIMARY KEY,payload TEXT,status TEXT,created TEXT,updated TEXT,next_attempt TEXT,failure_kind TEXT);');
 for(const [id,email,folder] of [['googledrive_a','a@example.test','A'],['googledrive_b','b@example.test','B']]){accounts.prepare('INSERT INTO drive_profiles VALUES(?,?,?,1)').run(id,email,'{}');accounts.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?)').run(id,email,folder,'K','generation-1')}
 const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../../portal/migrations/0011_run_ownership.sql',import.meta.url),'utf8'));
 const env={GITHUB_TOKEN:'github_pat_'+'x'.repeat(40),DB:adapter(accounts),WORKFLOW_DB:adapter(db)};
@@ -101,6 +102,23 @@ for(const d of catalog.pipelines){
 const n=await call(action('create','video','Native_1',0,{format:'short',topic:'Topic',brief:'Public brief'}));assert.equal(n.status,200,await n.clone().text());const native=await (await call(null)).json();assert(native.runs.some(x=>x.run==='Native_1'&&x.can_delete));
 assert.equal((await call(action('delete','video','Native_1',1),actor('googledrive_b'))).status,403);
 assert.equal((await call(action('delete','video','Native_1',1))).status,200);
+// Exact slug reuse before the last published run's removal is observed
+// causes revision regression and stale event epochs. Queue native sync but
+// never create a second incarnation before its old projection is removed.
+const putWorkflow=accounts.prepare("INSERT INTO workspace(id,payload,updated) VALUES('workflow',?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated");
+putWorkflow.run(JSON.stringify({runs:[{run:'Native_1',revision:8},{run:'Native_10',revision:4}]}),new Date().toISOString());
+const beforeReuse=writes;
+const reusedEarly=await call(action('create','video','Native_1',0,{format:'short',topic:'Second topic',brief:'Public brief'}));
+assert.equal(reusedEarly.status,409);assert.match((await reusedEarly.json()).error,/Wait for Workflow sync to confirm deletion/);assert.equal(writes,beforeReuse);
+assert.equal(accounts.prepare("SELECT COUNT(*) AS n FROM sync_inbox WHERE id LIKE 'native:github:%' AND status='pending'").get().n,1);
+const retryEarly=await call(action('create','video','Native_1',0,{format:'short',topic:'Second topic',brief:'Public brief'}));
+assert.equal(retryEarly.status,409);assert.equal(accounts.prepare("SELECT COUNT(*) AS n FROM sync_inbox WHERE id LIKE 'native:github:%'").get().n,1);
+putWorkflow.run(JSON.stringify({runs:[{run:'Native_10',revision:4}]}),new Date().toISOString());
+const reuse=await call(action('create','video','Native_1',0,{format:'short',topic:'Second topic',brief:'Public brief'}));
+assert.equal(reuse.status,200,await reuse.clone().text());assert.notEqual((await reuse.json()).creation_instance,(await n.json()).creation_instance);
+assert.equal((await call(action('delete','video','Native_1',1))).status,200);
+accounts.exec("DELETE FROM workspace WHERE id='workflow'; DELETE FROM sync_inbox");
+
 
 // Creator identity survives alias/key changes only for the same verified root
 // and email. A different root/account cannot become the historical creator.
@@ -166,6 +184,20 @@ assert.equal((await call(auto,actor('googledrive_b'))).status,403);
 assert.equal((await call({...auto,expected_revision:2})).status,409);
 assert.equal((await call({...auto,confirmed:true})).status,400);
 const automatic=await call(auto);assert.equal(automatic.status,200);assert.equal((await automatic.json()).drive_pending,true);assert.equal(writes,beforeAuto);
+// A permanently missing old canonical run must not monopolize the
+// bounded scheduler wake or cause creation/deletion work on any other run.
+const realCentral=accounts.prepare("SELECT * FROM server_run_drive WHERE run='central-revoked'").get();
+accounts.prepare("UPDATE server_run_drive SET updated=2 WHERE run='central-revoked'").run();
+accounts.prepare("INSERT INTO server_run_drive(pipeline,run,creation_instance,creator_id,source_head,created,updated) VALUES(?,?,?,?,?,0,1)").run('research','missing-cron','0'.repeat(32),realCentral.creator_id,realCentral.source_head);
+await resumePendingServer(env,fetcher);
+assert(accounts.prepare("SELECT updated FROM server_run_drive WHERE run='missing-cron'").get().updated>2);
+assert.equal(accounts.prepare("SELECT updated FROM server_run_drive WHERE run='central-revoked'").get().updated,2);
+await resumePendingServer(env,fetcher);
+assert(accounts.prepare("SELECT updated FROM server_run_drive WHERE run='central-revoked'").get().updated>2);
+const beforeIdle=graphCalls.length;await resumePendingServer(env,fetcher);
+assert.equal(graphCalls.length,beforeIdle,'no source calls when no row is due');
+assert.equal(writes,beforeAuto,'scheduler never publishes canonical changes');
+
 
 env.SERVER_DRIVE_STORAGE_ENABLED='false';
 const repairCentral=await call(action('repair-drive','research','central-revoked',1,{creation_instance:centralResult.creation_instance}));
@@ -240,7 +272,10 @@ assert.equal(accounts.prepare("SELECT status FROM manual_run_handoff").get().sta
 const hPut=await hCall(hBody);assert.equal(hPut.status,200,await hPut.clone().text());
 const hReceipt={pipeline:'video',run:'handoff-test',creation_instance:hci,step:'01-reference',sha256:hBody.sha256,size:hBody.size,md5:hBody.md5};
 assert.deepEqual(await hPut.json(),{receipt:hReceipt});
-assert.deepEqual(providerOps,['reserve','put']);
+const receipt2={...hReceipt,receipt_version:2,claimed_at:assignedAt};
+assert.equal((await hCall({...hBody,receipt_version:1})).status,400);
+assert.deepEqual(await (await hCall({...hGet,receipt_version:2})).json(),{receipt:receipt2,bytes_base64:hBody.bytes_base64});
+assert.deepEqual(providerOps,['reserve','put','get']);
 assert.deepEqual(await (await hCall(hGet)).json(),{receipt:hReceipt,bytes_base64:hBody.bytes_base64});
 assert.equal((await hCall({...hGet,consumer_step:'02-voiceover',agent:'Gemini'})).status,403,'not done yet');
 assert.equal((await hCall(hBody)).status,200);assert.equal(providerOps.filter(x=>x==='put').length,1,'retry must read only');
@@ -250,6 +285,15 @@ const next={...hGet,consumer_step:'02-voiceover',agent:'Gemini',expected_revisio
 assert.equal((await hCall(next)).status,409,'recipient may only retrieve canonical registered receipts');
 hArts.handoff_packages=[{...hReceipt,files:{'script.md':'e'.repeat(64)}}];handoffState();
 assert.deepEqual(await (await hCall(next)).json(),{receipt:hReceipt,bytes_base64:hBody.bytes_base64});
+// The controller requires the input archive before a blocked consumer can
+// reclaim. A currently assigned same-agent blocked claim must be readable.
+const pendingVoice=hState.steps['02-voiceover'];
+hState.steps['02-voiceover']={state:'blocked',agent:'Gemini',claimed_at:assignedAt,updated:assignedAt};handoffState();
+assert.deepEqual(await (await hCall(next)).json(),{receipt:hReceipt,bytes_base64:hBody.bytes_base64});
+hState.steps['02-voiceover'].agent='Claude';handoffState();
+assert.equal((await hCall(next)).status,403,'blocked claim cannot borrow another agent assignment');
+hState.steps['02-voiceover']=pendingVoice;handoffState();
+
 assert.equal((await hCall({...next,agent:'Claude'})).status,403);
 assert.equal((await hCall({...next,agent:'Claude',consumer_step:'04-upload'})).status,403,'upload receives only direct producer');
 assert.equal((await hCall({...next,agent:'ChatGPT',consumer_step:'03-production'})).status,200,'production receives draft and direct dependency');
@@ -267,6 +311,15 @@ assert.equal((await hCall({...hGet,expected_revision:6})).status,409);
 assert.equal((await hCall({...hBody,expected_revision:6})).status,202);
 assert.equal((await hCall({...hBody,expected_revision:6})).status,200);
 assert.equal(accounts.prepare("SELECT COUNT(*) n FROM manual_run_handoff").get().n,2);
+const reclaimed={...hGet,expected_revision:6,receipt_version:2};
+assert.deepEqual((await (await hCall(reclaimed)).json()).receipt,{...receipt2,claimed_at:hState.steps['01-reference'].claimed_at});
+hState.steps['01-reference'].state='done';hArts.handoff_packages=[{...receipt2,files:{'script.md':'e'.repeat(64)}}];handoffState();
+assert.equal((await hCall({...reclaimed,consumer_step:'02-voiceover',agent:'Gemini'})).status,409,'stale epoch canonical receipt denied');
+hArts.handoff_packages[0].claimed_at=hState.steps['01-reference'].claimed_at;handoffState();
+assert.equal((await hCall({...reclaimed,consumer_step:'02-voiceover',agent:'Gemini'})).status,200);
+hArts.handoff_packages.push({...receipt2,files:{'script.md':'e'.repeat(64)}});handoffState();
+assert.equal((await hCall({...reclaimed,consumer_step:'02-voiceover',agent:'Gemini'})).status,409,'duplicate identity cannot be hidden by stale claim epoch');
+hState.steps['01-reference'].state='claimed';hArts.handoff_packages=[];handoffState();
 // Cross-check the worker's MD5 compatibility checksum at MD5 padding
 // boundaries and the maximum supported package size against Node test crypto.
 for(const size of [55,56,63,64,65,1048576]){
@@ -275,3 +328,32 @@ for(const size of [55,56,63,64,65,1048576]){
  assert.equal((await hCall(b)).status,202,'MD5/SHA256 boundary '+size);assert.equal((await hCall(b)).status,200);
 }
 console.log('Private handoff: immutable reservation, exact full creator and assigned stages, revision/link isolation, readback, replay denial, no Git writes: PASS');
+// A busy dashboard must not perform two GitHub and three D1 requests per
+// run. Exercise exact historical genesis checks for 30 revised native runs.
+for(let i=0;i<30;i++){
+ const run='batch-'+i,ci=hash('batch-instance-'+i).slice(0,32),genesis=hash('batch-genesis-'+i);
+ const q=await nativeGenesis(env,fetcher,h,action('create','video',run,0,{format:'short',topic:'Synthetic',brief:'Public fixture'}),ci);
+ const paths=Object.fromEntries(Object.entries(q.files).map(([path,text])=>['runs/'+run+'/'+path,text]));
+ snapshots.set(genesis,paths);Object.assign(files,paths);
+ const genesisHash=i===29?'f'.repeat(64):hash(q.files['state.json'],'sha256');
+ db.prepare("INSERT INTO run_ownership(pipeline,run,creation_instance,creator_id,drive_profile,base_head,state_sha256,created) VALUES('video',?,?,?,?,?,?,0)").run(run,ci,hOwner.creator_id,'googledrive_a','a'.repeat(40),genesisHash);
+ db.prepare("UPDATE run_ownership SET status='verified',creation_commit=?,verified=1 WHERE pipeline='video' AND run=? AND creation_instance=?").run(genesis,run,ci);
+ const st=JSON.parse(q.files['state.json']);st.revision=2;
+ const clean=Object.fromEntries(Object.entries(st).filter(([k])=>k!=='revision_log'));
+ st.revision_log=[{revision:2,state_sha256:hash(canonical(parseNative(JSON.stringify(clean))),'sha256'),artifacts_sha256:hash(canonical(parseNative(q.files['artifacts.json'])),'sha256')}];
+ files['runs/'+run+'/state.json']=canonical(parseNative(JSON.stringify(st)));
+ accounts.prepare("INSERT INTO server_run_drive(pipeline,run,creation_instance,creator_id,source_head,created,updated) VALUES('video',?,?,?,?,0,1)").run(run,ci,hOwner.creator_id,genesis);
+}
+graphCalls=[];
+const bulk=await call(null);assert.equal(bulk.status,200,await bulk.clone().text());
+const bulkRows=(await bulk.json()).runs.filter(r=>r.run.startsWith('batch-'));
+assert.equal(bulkRows.length,30);
+assert.equal(bulkRows.filter(r=>r.can_delete&&r.drive_pending&&r.creator?.id===hOwner.creator_id).length,29);
+assert.equal(bulkRows.find(r=>r.run==='batch-29').can_delete,false);
+assert.equal(bulkRows.find(r=>r.run==='batch-29').creator,null);
+assert.equal(graphCalls.filter(o=>o==='LifecycleDetail').length,0);
+assert(graphCalls.filter(o=>o==='LifecycleDetails').length<=5);
+const otherRows=(await (await call(null,actor('googledrive_b'))).json()).runs.filter(r=>r.run.startsWith('batch-'));
+assert.equal(otherRows.length,30);assert(otherRows.every(r=>!r.can_delete&&!Object.hasOwn(r,'creation_instance')&&!Object.hasOwn(r,'drive_pending')));
+assert.equal(writes,hWrites);
+console.log('Busy dashboard: 30 exact historical native genesis listings with bounded transport, invalid genesis and other-creator access denied: PASS');
