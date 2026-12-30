@@ -54,7 +54,7 @@ There are 15 Workflow frameworks and Shopify under E-commerce (canonical ID
 Shopify is planning-only, not direct storefront/orders/payments. Retired names
 do not remap historical runs. For new runs use Research for knowledge, Data
 Analysis for BI, Marketing for social/SEO, Documents for localization and Projects
-for productivity. See the [domain catalog](../docs/pipelines.md#domains).
+for productivity. See the [domain catalog](https://github.com/pidailey/workflow/blob/main/docs/pipelines.md#domains).
 
 `pipeline-resolve REQUEST` resolves exact documented names/synonyms without
 sign-in; it neither creates nor dispatches. “Start educational workflow” maps to
@@ -149,8 +149,8 @@ another non-video framework ID, or use `pidailey module e-commerce shopify`).
 | `approve RUN REVISION STEP QUOTE --public-safe` | Record exact owner's approval |
 | `release RUN REVISION STEP AGENT` | Recover claim; retain agent, clear stale approval |
 
-Only Builder accepts `--definition-json JSON`; see [custom definitions](../docs/pipelines.md#builder-custom-definitions), [agent work](../docs/pipelines.md#agent-work)
-and [owner run lifecycle](../docs/pipelines.md#owner-run-lifecycle).
+Only Builder accepts `--definition-json JSON`; see [custom definitions](https://github.com/pidailey/workflow/blob/main/docs/pipelines.md#builder-custom-definitions), [agent work](https://github.com/pidailey/workflow/blob/main/docs/pipelines.md#agent-work)
+and [owner run lifecycle](https://github.com/pidailey/workflow/blob/main/docs/pipelines.md#owner-run-lifecycle).
 
 ## Native run lifecycle
 
@@ -177,14 +177,14 @@ mutation. Up to four storage-only continuations are permitted only after an
 explicit healthy acknowledgment matching the same scope. Generic pending or
 ambiguous outcomes require fresh review, not a blind retry. Deleted run repairs
 use the exact instance returned by deletion or `repair-list`. No provider
-credentials, folder IDs or upload URLs are needed. See [server storage](../docs/server-drive.md).
+credentials, folder IDs or upload URLs are needed. See [server storage](https://github.com/pidailey/workflow/blob/main/docs/server-drive.md).
 
 ### Private agent packages
 
 Authenticated creators can use `pidailey handoff-put` and `pidailey handoff-get`
 for native Short, Video and Clip only. The exact current run instance, reviewed
 head/revision, checksum and producer claim epoch bind the package. Upload and
-independent readback must attest the same epoch. See [verified package handoff](../docs/server-drive.md#verified-manual-agent-package-handoff)
+independent readback must attest the same epoch. See [verified package handoff](https://github.com/pidailey/workflow/blob/main/docs/server-drive.md#verified-manual-agent-package-handoff)
 for exact syntax, limits and recovery; raw private URLs/credentials never enter Git.
 
 ### Visual Quality
@@ -201,8 +201,8 @@ The guided creation menu offers Default, Low, Medium, High and Saved style
 compute allocation or automatic render setting. Saved styles are creator-private
 and require a reviewed, completed reference analysis. Saving uses the exact
 instance, head and revision without changing the run; creating pins the validated
-controls and digest. Existing approvals are unchanged. See [Visual Quality](../docs/production.md#visual-quality)
-and [private reusable styles](../docs/server-drive.md#reusable-analyzed-visual-styles).
+controls and digest. Existing approvals are unchanged. See [Visual Quality](https://github.com/pidailey/workflow/blob/main/docs/production.md#visual-quality)
+and [private reusable styles](https://github.com/pidailey/workflow/blob/main/docs/server-drive.md#reusable-analyzed-visual-styles).
 
 ## Python API
 

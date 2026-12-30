@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {draftHandoffPresentation} from '../worker/draft-handoff-ui.js';
+import {draftHandoffPresentation as consoleDraft} from '../../console/worker/draft-handoff-ui.js';
 import {universalPortal} from '../worker/universal-portal.js';
 import {createCreatorBadges} from '../worker/creator-badge.js';
 import {pipelineNavigation,pipelineLabels,pipelineIcons} from '../worker/pipeline-navigation.js';
@@ -12,12 +14,12 @@ globalThis.document={getElementById:id=>ids[id]};
 const findAll=(node,p)=>[...(p(node)?[node]:[]),...node.children.flatMap(c=>findAll(c,p))],byClass=(node,name)=>findAll(node,x=>x.className.split(' ').includes(name));
 const area=new E('main'),badges=createCreatorBadges(),make=(...a)=>new E(...a);
 const long='long-run-name-'+('a'.repeat(70));
-const first={name:long,format:'short',version:7,revision:4,steps:[{id:'01-reference',state:'done',agent:'ChatGPT',deps:[]},{id:'02-voiceover',state:'pending',agent:'Gemini',deps:['01-reference']}]};
+const first={name:long,format:'short',version:7,revision:4,draft_handoff:'registered',steps:[{id:'01-reference',state:'done',agent:'ChatGPT',deps:[]},{id:'02-voiceover',state:'pending',agent:'Gemini',deps:['01-reference']}]};
 const second={name:'second-video',format:'clip',version:9,revision:7,creator:{kind:'portal',username:'real_owner',avatar_url:null,profile_revision:1},steps:[{id:'01-autoclip',state:'claimed',agent:'Muse',deps:[]},{id:'02-upload',state:'pending',agent:'Claude',deps:['01-autoclip']}]};
 const fallback={creator:{kind:'portal',username:'verified_fallback',avatar_url:null,profile_revision:2}};
 let running=false,access='full',controller,calls=0,records=[];
 const render=()=>{area.replaceChildren();controller.render(area)};
-controller=universalPortal({navigation:pipelineNavigation,pipelineLabels,pipelineIcons,make,creatorBadge:(record,pipeline,run,slot,revision)=>{
+controller=universalPortal({draftHandoff:draftHandoffPresentation,navigation:pipelineNavigation,pipelineLabels,pipelineIcons,make,creatorBadge:(record,pipeline,run,slot,revision)=>{
  records.push({pipeline,run,slot,revision});return badges.badge(make,record,{pipeline,run,slot,allowed:access!=='none',fallback:revision===4&&run===long?fallback:null})
 },role:()=>access,identity:()=>access,active:()=>running,open:()=>{running=true;controller.syncNav('');render()},openVideo:()=>{running=false;controller.syncNav('')},videoRuns:()=>[first,second],paint:render,authLost:()=>{},request:async()=>{calls++;throw Error('unexpected network request')}});
 controller.syncNav('');ids['workflow-select-options'].children.find(x=>x.dataset.workflow==='video').onclick();
@@ -35,6 +37,14 @@ for(const link of links){
 }
 links.find(x=>x.dataset.pipelineTab==='handoffs').onclick();assert.equal(byClass(area,'video-handoff').length,1);
 const path=byClass(area,'video-handoff-path')[0];assert.deepEqual(path.children.map(c=>c.textContent),['Reference / Intake','→','Voiceover']);assert.equal(byClass(area,'video-handoff-status')[0].dataset.complete,'true');
+assert(findAll(area,x=>x.textContent==='Private draft receipt registered · physical access not verified').length===1);
+for(const mode of ['missing',undefined]){first.draft_handoff=mode;render();const status=byClass(area,'video-handoff-status')[0];assert.equal(status.dataset.complete,'false');assert.match(status.textContent,/Private draft package (not registered|unverified)/);assert(!findAll(area,x=>x.textContent==='Upstream complete').length)}
+first.draft_handoff='registered';render();assert.equal(byClass(area,'video-handoff-status')[0].dataset.complete,'true');
+assert.equal(consoleDraft.toString(),draftHandoffPresentation.toString());
+const longTopic={version:8,format:'video',route:'topic',draft_handoff:'missing',steps:[{id:'01-research',state:'done'},{id:'02-storyboard',state:'done'},{id:'03-voiceover',state:'pending'},{id:'04-assembly',state:'pending'}]};
+assert.deepEqual(draftHandoffPresentation(longTopic),{blocked:true,message:'Private draft package not registered',pending:['03-voiceover','04-assembly']});
+assert.equal(draftHandoffPresentation({...longTopic,draft_handoff:'not_required'}),null);assert.equal(draftHandoffPresentation({...longTopic,version:9,format:'clip'}),null);assert.equal(draftHandoffPresentation({...longTopic,steps:longTopic.steps.map(s=>({...s,state:'done'}))}),null);
+
 findAll(area,x=>x.tagName==='button'&&x.textContent==='second-video')[0].onclick();
 assert.equal(byClass(area,'creator-badge').length,1);assert.equal(findAll(area,x=>x.textContent==='Created by real_owner').length,1);
 assert.equal(byClass(area,'video-handoff-status')[0].dataset.complete,'false');assert.equal(calls,0);

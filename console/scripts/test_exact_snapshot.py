@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from exact_snapshot import build, main, SnapshotError, project_run, project_creative_run
+from exact_snapshot import build, main, SnapshotError, project_run, project_creative_run, draft_handoff_projection
 
 CATALOG = json.loads((Path(__file__).resolve().parents[2] / "workflow.json").read_text())
 STAMP = "2026-01-01T00:00:00+00:00"
@@ -492,6 +492,23 @@ class ShortV7ProjectionTest(unittest.TestCase):
         for change in (lambda r:r.update(format="video"),lambda r:r.pop("short_review"),lambda r:r["steps"].update({"02-research":{"state":"pending"}}),lambda r:r["steps"]["02-voiceover"].update(state="done",agent="Gemini"),lambda r:r["short_review"].update(qa={"quote":"private"})):
             bad=copy.deepcopy(state);change(bad)
             with self.assertRaises(SnapshotError): project_creative_run(bad)
+
+class DraftHandoffProjectionTest(unittest.TestCase):
+    def test_owned_receipt_scalar_all_native_routes(self):
+        for fmt,route,producer in (("short",None,"01-reference"),("video","topic","02-storyboard"),("video","reference","01-reference")):
+            s=fixture(fmt,route)
+            self.assertEqual(project_run(s["run"],s,{"artifacts":[]})["draft_handoff"],"not_required")
+            s["creation_instance"]="a"*32
+            self.assertEqual(project_run(s["run"],s,{"artifacts":[]})["draft_handoff"],"missing")
+            s["steps"][producer]={"state":"claimed","claimed_at":STAMP}
+            review=s["short_review" if fmt=="short" else "format_review"]
+            review["draft"]={"files":{"script.md":"b"*64,"voice-direction.md":"c"*64}}
+            q={"pipeline":"video","run":s["run"],"creation_instance":s["creation_instance"],"step":producer,"sha256":"e"*64,"md5":"f"*32,"size":100,"files":review["draft"]["files"],"receipt_version":2,"claimed_at":STAMP}
+            self.assertEqual(draft_handoff_projection(s,{"handoff_packages":[q]}),"registered")
+            for rows in ([],[dict(q,claimed_at="old")],[dict(q,files={"script.md":"b"*64})],[q,q]):
+                self.assertEqual(draft_handoff_projection(s,{"handoff_packages":rows}),"missing")
+            s["steps"][producer]={"state":"pending"}
+            self.assertEqual(draft_handoff_projection(s,{"handoff_packages":[q]}),"missing")
 
 if __name__ == "__main__":
     unittest.main()

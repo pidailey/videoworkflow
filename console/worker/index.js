@@ -13,7 +13,7 @@ import {driveLifecycleApi} from './drive-lifecycle.js';
 import {recordSessionInfo,listSessionInfo,pruneSessionInfo} from './session-info.js';
 import {MONITOR_MODES,monitorSession,monitorSnapshotRows,projectCloudflare,projectMonitorStatus,technicalGuard,technicalBindings,technicalAllowed,technicalLabel} from './monitor.js';
 import {plannerDraftApi} from './planner-drafts.js';
-import {projectRunCreative,supportedWorkflow} from './creative-projection.js';
+import {projectRunCreative,supportedWorkflow,draftHandoffProjection} from './creative-projection.js';
 import {validateGenericObservation} from './generic-notice-observation.js';
 import {policyReady,issueSetupCode,ownerNoticeConfig,updateNoticeConfig,queueNoticeTest,queueAuthenticationNotice,drainNotice,deleteNoticeData,pruneNoticeData,noticeCooldownActive,noticeWorkProbe} from './discord-notifications.js';
 export {DiscordSetup} from './discord-setup-entry.js';
@@ -307,7 +307,7 @@ async function exactActionAlreadyObserved(db,head){
   const rows=(await db.prepare("SELECT id,payload FROM workspace WHERE id IN ('github_action_observation','github_observation','workflow') AND length(payload)<=500000").all()).results;
   const data=Object.fromEntries(rows.map(r=>[r.id,JSON.parse(r.payload)])),action=data.github_action_observation,obs=data.github_observation,w=data.workflow;
   const when=Date.parse(obs?.observedAt||'');
-  return action?.head===head&&obs?.sha===head&&obs.source==='action'&&obs.creativeProjection===3&&action.observedAt===obs.observedAt&&Number.isSafeInteger(action.sequence)&&action.sequence>0&&Number.isFinite(when)&&when<=Date.now()+5000&&Date.now()-when<=300000&&Array.isArray(w?.runs)&&w.runs.length<=50&&Array.isArray(obs.runs)&&sameIDs(w.runs,obs.runs)&&w.runs.every(r=>Number.isSafeInteger(r.revision)&&r.revision>=1&&obs.runs.some(x=>x.run===r.run&&x.revision===r.revision))&&JSON.stringify(w.runs.map(projectRunCreative))===JSON.stringify(w.runs);
+  return action?.head===head&&obs?.sha===head&&obs.source==='action'&&obs.creativeProjection===3&&action.observedAt===obs.observedAt&&Number.isSafeInteger(action.sequence)&&action.sequence>0&&Number.isFinite(when)&&when<=Date.now()+5000&&Date.now()-when<=300000&&Array.isArray(w?.runs)&&w.runs.length<=50&&Array.isArray(obs.runs)&&sameIDs(w.runs,obs.runs)&&w.runs.every(r=>(r.format==='clip'||r.draft_handoff!==undefined)&&Number.isSafeInteger(r.revision)&&r.revision>=1&&obs.runs.some(x=>x.run===r.run&&x.revision===r.revision))&&JSON.stringify(w.runs.map(projectRunCreative))===JSON.stringify(w.runs);
  }catch{return false}
 }
 async function receiveGithub(req,env,ctx){
@@ -355,7 +355,7 @@ async function receiveGithubSnapshot(req,env,ctx){
  if(!['delivery,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence','delivery,generic,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence','delivery,generic,genericComplete,head,observedAt,owner_id,ref,repository_id,runs,schema,sequence'].includes(Object.keys(d).sort().join(','))||d.schema!==1||!Number.isSafeInteger(d.sequence)||d.sequence<1||!(/^[a-f0-9]{40}$/.test(d.head||''))||!(/^[A-Za-z0-9_-]{1,80}$/.test(d.delivery||''))||!isTime(d.observedAt)||new Date(d.observedAt).toISOString()!==d.observedAt||Date.parse(d.observedAt)>Date.now()+5000||Date.now()-Date.parse(d.observedAt)>300000)return denied(400);
  let runs,generic,genericComplete;try{if(Object.hasOwn(d,'generic')){if(Object.hasOwn(d,'genericComplete')&&d.genericComplete!==false)throw Error('Invalid generic coverage');generic=validateGenericObservation(d.generic);genericComplete=d.genericComplete!==false}}catch{generic=[];genericComplete=false}
  try{validateSnapshot({runs:d.runs});
-  const fields=new Set(['run','topic','format','version','minutes','revision','steps','approvals','render_backend','agent_overrides','reference','reference_url','creative','artifacts','manual_assignments','assignment_log','intake','route','short_review','format_review']);
+  const fields=new Set(['run','topic','format','version','minutes','revision','steps','approvals','render_backend','agent_overrides','reference','reference_url','creative','artifacts','manual_assignments','assignment_log','intake','route','short_review','format_review','visual_quality','draft_handoff']);
   if(d.runs.some(r=>Object.keys(r).some(k=>!fields.has(k))))throw Error('Unexpected snapshot field');
   runs=d.runs.map(projectRunCreative);if(new Set(runs.map(r=>r.run)).size!==runs.length)throw Error('Duplicate runs')}catch{return denied(400)}
  const prior=await githubActionObservation(env.DB);
@@ -389,7 +389,7 @@ async function githubSnapshot(db,event,fetcher=fetch){
   if(!supportedWorkflow(state))throw Error('Unsupported active native workflow; retire canonical run before reconciliation');
   const previous=map.get(run);if(previous&&(state.version!==previous.version||state.route!==previous.route))throw Error('Invalid creative run projection: run version or route changed');if(previous&&state.revision<previous.revision)throw Error('GitHub revision regressed');
   const {topic,format,version,route,minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,creative,manual_assignments,assignment_log,intake,short_review,format_review,visual_quality}=state;const artifacts=art.artifacts.map(({type,file,location,verified,duration,short_contract,format_contract})=>({type,file,location,verified,duration,...(short_contract!==undefined?{short_contract}:{}),...(format_contract!==undefined?{format_contract}:{})}));
-  const next=projectRunCreative({run,topic,format,version,...(route!==undefined?{route}:{}),minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),...(short_review!==undefined?{short_review}:{}),...(format_review!==undefined?{format_review}:{}),creative,artifacts,...(visual_quality!==undefined?{visual_quality}:{})});
+  const next=projectRunCreative({run,topic,format,version,...(route!==undefined?{route}:{}),minutes,revision,steps,approvals,render_backend,agent_overrides,reference,reference_url,...(manual_assignments!==undefined?{manual_assignments}:{}),...(assignment_log!==undefined?{assignment_log}:{}),...(intake!==undefined?{intake}:{}),...(short_review!==undefined?{short_review}:{}),...(format_review!==undefined?{format_review}:{}),creative,artifacts,...(visual_quality!==undefined?{visual_quality}:{}),draft_handoff:draftHandoffProjection(state,art)});
   if(previous&&JSON.stringify(previous.visual_quality??null)!==JSON.stringify(next.visual_quality??null))throw Error('Immutable visual quality preference changed');
   if(previous&&JSON.stringify(previous)===JSON.stringify(next))continue;
   const renderId=version===7||version===8&&route==='reference'?'03-production':version===8?'05-render':'01-autoclip';
@@ -512,6 +512,7 @@ async function queueSignedRemoval(db,stamp){
  await db.prepare("INSERT OR IGNORE INTO sync_inbox(id,payload,status,created,updated,next_attempt) SELECT ?,?,'pending',?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_inbox WHERE id LIKE 'native:github:%' AND status IN ('pending','processing'))").bind(id,JSON.stringify({native:'github'}),t,t,until).run();
 }
 async function settleActionCoveredWebhooks(db,data){
+ if(data.runs.some(r=>r.format!=='clip'&&r.draft_handoff===undefined))return;
  // The successful signed publisher observed this exact head after these
  // ordinary webhook deliveries were received. Only never-attempted
  // matching duplicates can be settled; keep all native/deletion/forced work
@@ -543,7 +544,14 @@ async function mergeCoordinator(env,queued,job,fetcher,pushed=false){
    throw Error('Stale or unverified run removal; native current-main reconciliation required');
   }
   if(pushed){
-   const canonical=verified?.sha===stamp.sha&&old&&verified.creativeProjection===3?old.runs.map(projectRunCreative):queued.runs;
+   // One additive projection upgrade from the trusted exact-head publisher.
+   // Once known, immutable readiness cannot be overwritten by an older
+   // publisher or a same-head contradictory summary.
+   const canonical=verified?.sha===stamp.sha&&old&&verified.creativeProjection===3?old.runs.map(r=>{
+    const prior=projectRunCreative(r),incoming=queued.runs.find(x=>x.run===r.run);
+    if(prior.draft_handoff===undefined&&incoming?.draft_handoff!==undefined&&JSON.stringify(projectRunCreative({...incoming,draft_handoff:undefined}))===JSON.stringify(prior))return projectRunCreative({...prior,draft_handoff:incoming.draft_handoff});
+    return prior;
+   }):queued.runs;
    return {...queued,runs:canonical,qa:verifiedRetainedQa(old,verified,canonical),githubHead:stamp.sha,observedAt:stamp.observedAt};
   }
   // Same immutable HEAD/revision cannot describe different workflow data.

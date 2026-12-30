@@ -390,6 +390,11 @@ def project_current(run):
         out["minutes"]=run["minutes"]
     out.update(revision=run["revision"],steps={},approvals={},manual_assignments={},assignment_log=[])
     if "visual_quality" in run:out["visual_quality"]=project_visual_quality(run["visual_quality"],run["format"])
+    if "draft_handoff" in run:
+        v=run["draft_handoff"]
+        producer="02-storyboard" if run["format"]=="video" and run.get("route")=="topic" else "01-reference"
+        if v not in ("registered","missing","not_required") or run["format"]=="clip" and v!="not_required" or v=="registered" and steps.get(producer,{}).get("state") not in ("claimed","blocked","done"): creative_error()
+        out["draft_handoff"]=v
     for k,v in run["approvals"].items():
         if k not in ("topic","storyline","render","final") or v not in ("pending","approved"): creative_error()
         out["approvals"][k]=v
@@ -504,6 +509,41 @@ def project_creative_run(run):
     return project_current(run)
 
 
+def draft_handoff_projection(state, registry):
+    # A bounded scalar derived from exact canonical registration metadata,
+    # never evidence of physical Drive availability or a download.
+    if state.get("format")=="clip" or "creation_instance" not in state: return "not_required"
+    ci=state.get("creation_instance")
+    producer="02-storyboard" if state.get("format")=="video" and state.get("route")=="topic" else "01-reference"
+    steps=state.get("steps",{})
+    review=state.get("short_review" if state.get("format")=="short" else "format_review",{})
+    draft=review.get("draft",{}) if isinstance(review,dict) else {}
+    required=draft.get("files") if isinstance(draft,dict) else None
+    rows=registry.get("handoff_packages",[])
+    hex_value=lambda v,n: isinstance(v,str) and bool(re.fullmatch(r"[a-f0-9]{"+str(n)+r"}",v))
+    def name(v):
+        return isinstance(v,str) and 0<len(v)<=160 and all(
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}",part) and ".." not in part and not part.endswith(".")
+            and part.lower()!="auth.subhajitkey" and not re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?",part,re.I)
+            and not re.search(r"(?:auth[._-]?(?:key|token)|secret|credential|password|\.key$|\.pem$|\.env$)",part,re.I) for part in v.split("/"))
+    if not hex_value(ci,32) or steps.get(producer,{}).get("state") not in ("claimed","blocked","done") or not isinstance(required,dict) or not required or not all(hex_value(v,64) for v in required.values()) or not isinstance(rows,list) or len(rows)>128:return "missing"
+    legacy={"pipeline","run","creation_instance","step","sha256","md5","size","files"}
+    observed=set();by_digest={};matches=False
+    for row in rows:
+        if (not isinstance(row,dict) or set(row) not in (legacy,legacy|{"claimed_at","receipt_version"}) or row.get("pipeline")!="video"
+            or row.get("run")!=state["run"] or row.get("creation_instance")!=ci or not isinstance(row.get("step"),str) or row["step"] not in steps
+            or not hex_value(row.get("sha256"),64) or not hex_value(row.get("md5"),32) or type(row.get("size")) is not int or not 4<=row["size"]<=1048576
+            or not isinstance(row.get("files"),dict) or not 0<len(row["files"])<=128 or any(not name(k) or not hex_value(v,64) for k,v in row["files"].items())):return "missing"
+        if "claimed_at" in row and (type(row["receipt_version"]) is not int or row["receipt_version"]!=2 or not isinstance(row["claimed_at"],str) or not row["claimed_at"] or row["claimed_at"]!=steps[row["step"]].get("claimed_at")):return "missing"
+        names={k.casefold() for k in row["files"]}
+        if len(names)!=len(row["files"]) or any("/".join(k.split("/")[:i]) in names for k in names for i in range(1,len(k.split("/")))):return "missing"
+        key=(row["step"],row["sha256"]);content=(row["md5"],row["size"],row["files"])
+        if key in observed or by_digest.setdefault(row["sha256"],content)!=content:return "missing"
+        observed.add(key)
+        if row["step"]==producer and all(row["files"].get(k)==v for k,v in required.items()):matches=True
+    return "registered" if matches else "missing"
+
+
 def project_run(run, state, registry):
     revision = state.get("revision")
     steps = state.get("steps")
@@ -540,6 +580,7 @@ def project_run(run, state, registry):
     out = {k: state[k] for k in STATE_FIELDS if k in state}
     out.update({k:state[k] for k in ("manual_assignments","assignment_log","intake") if k in state})
     out["artifacts"] = [{k: a[k] for k in ARTIFACT_FIELDS if k in a} for a in artifacts]
+    out["draft_handoff"] = draft_handoff_projection(state, registry)
     return project_creative_run(out)
 
 

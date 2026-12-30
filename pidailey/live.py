@@ -527,9 +527,27 @@ class Session:
                 # superseded completion. Its committed result is still known,
                 # but there is no verified continuation of that result.
                 self.source.require_ancestor(completed["commit"],run.head)
+                if "creation_instance" not in completed:
+                    raise ValueError("completion is missing run incarnation evidence")
+                instance=completed["creation_instance"]
+                if instance is None:
+                    # Historic runs have no immutable incarnation marker. The
+                    # exact verified completion commit is safe, but later main
+                    # could contain a same-named recreation; don't infer lineage.
+                    if "creation_instance" in run.state or run.head!=completed["commit"]:
+                        raise ValueError("historic run lineage cannot be verified after main changed")
+                elif (not wf.manual_policy.hex_value(instance,32) or not instance.strip("0")
+                      or run.state.get("creation_instance")!=instance):
+                    raise ValueError("completion belongs to a different run incarnation")
                 row = run.st(completed["step"])
+                epoch=completed.get("claimed_at")
+                if not isinstance(epoch,str) or not epoch or row.get("claimed_at")!=epoch:
+                    raise ValueError("completion belongs to a different claim epoch")
+                report=run.dir/run.step(completed["step"])["report"]
                 if (run.state["revision"] < completed["revision"] or row["state"] != "done"
-                        or row.get("report_sha256") != completed["report_sha256"]):
+                        or row.get("report_sha256") != completed["report_sha256"]
+                        or not report.is_file() or report.is_symlink()
+                        or wf.file_sha256(report)!=completed["report_sha256"]):
                     raise ValueError("completion no longer present in current run")
             message = wf.handoff(run)
             if self.source.current() != run.head:
@@ -645,6 +663,8 @@ class Session:
             if report is not None:
                 saved = json.loads(files[f"runs/{name}/state.json"])
                 completed = {"step":s["id"],"revision":saved["revision"],
+                             "creation_instance":saved.get("creation_instance"),
+                             "claimed_at":saved["steps"][s["id"]].get("claimed_at"),
                              "report_sha256":saved["steps"][s["id"]]["report_sha256"]}
             commit = self.source.publish(
                 run.head, files, f"{name} {agent} {s['id']} at revision {revision}"

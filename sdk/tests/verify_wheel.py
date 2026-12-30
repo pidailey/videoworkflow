@@ -1,6 +1,7 @@
 """Check self-contained Pidailey wheel package identity, files and entrypoints."""
 import configparser
 import email
+import re
 import sys
 import zipfile
 from pathlib import PurePosixPath
@@ -21,6 +22,10 @@ def verify(path, version="2.1.0"):
         requirements=metadata.get_all("Requires-Dist",[])
         assert len(requirements)==1 and requirements[0].replace(" ","") in ("keyring<26,>=25","keyring>=25,<26"), "Expected only the OS keyring dependency"
         assert metadata["Requires-Python"].replace(" ","")==">=3.10"
+        # PyPI renders the packaged README at a different origin, so relative
+        # Markdown links resolve to nonexistent PyPI documentation paths.
+        links=re.findall(r"\]\(([^)]+)\)",metadata.get_payload())
+        assert links and all(link.startswith("https://") for link in links), "Packaged README links must be absolute HTTPS URLs"
         entries=configparser.ConfigParser()
         entries.read_string(wheel.read(root+"/entry_points.txt").decode("utf-8"))
         assert entries.sections()==["console_scripts"] and dict(entries["console_scripts"])=={

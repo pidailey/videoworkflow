@@ -53,6 +53,24 @@ sharedRun={...sourceRun,visual_style_eligible:false};r=await call({path:'/api/wo
 sharedRun={...sourceRun,visual_quality:{mode:'effort',level:'high',provider:'PRIVATE_ID'}};assert.equal((await call({path:'/api/workspace'})).status,503);
 sharedRun={...sourceRun,visual_style_eligible:'true'};assert.equal((await call({path:'/api/workspace'})).status,503);
 sharedRun={...sourceRun,visual_style_eligible:true,steps:sourceRun.steps.map(s=>({...s,state:'pending'}))};assert.equal((await call({path:'/api/workspace'})).status,503);
+// Only the documented draft registry status may cross the Portal RPC boundary.
+for(const status of ['registered','missing','not_required']){
+ sharedRun={...sourceRun,draft_handoff:status,handoff_packages:[{provider_file_id:'SECRET_FILE',path:'PRIVATE_PATH',sha256:'a'.repeat(64)}]};
+ r=await call({path:'/api/workspace'});assert.equal(r.status,200);
+ const projected=(await r.json()).runs[0];assert.equal(projected.draft_handoff,status);assert(!JSON.stringify(projected).includes('SECRET_FILE'));assert(!JSON.stringify(projected).includes('PRIVATE_PATH'));assert(!Object.hasOwn(projected,'handoff_packages'));
+}
+sharedRun={...sourceRun};r=await call({path:'/api/workspace'});assert.equal(r.status,200);assert(!Object.hasOwn((await r.json()).runs[0],'draft_handoff'));
+for(const bad of [true,'ready',null,{status:'registered',provider_file_id:'SECRET'}]){
+ sharedRun={...sourceRun,draft_handoff:bad};assert.equal((await call({path:'/api/workspace'})).status,503);
+}
+sharedRun={...sourceRun,draft_handoff:'registered',steps:sourceRun.steps.map(s=>({...s,state:'pending'}))};assert.equal((await call({path:'/api/workspace'})).status,503);
+const clip={name:'clip-source',format:'clip',version:9,revision:9,steps:[
+ {id:'01-autoclip',state:'done',agent:'Muse',required_agent:'Muse',deps:[]},
+ {id:'02-upload',state:'pending',agent:'Claude',required_agent:'Claude',deps:['01-autoclip']}
+]};
+sharedRun={...clip,draft_handoff:'missing'};assert.equal((await call({path:'/api/workspace'})).status,503);
+sharedRun={...clip,draft_handoff:'not_required'};r=await call({path:'/api/workspace'});assert.equal(r.status,200);assert.equal((await r.json()).runs[0].draft_handoff,'not_required');
+
 inFlight=()=>db.prepare('UPDATE portal_key_accounts SET access=? WHERE id=?').run('read_only',id);assert.equal((await call()).status,403,'role changed during RPC');
 db.prepare('UPDATE portal_key_accounts SET access=? WHERE id=?').run('full',id);
 inFlight=()=>db.prepare('UPDATE portal_key_accounts SET revision=revision+1 WHERE id=?').run(id);assert.equal((await call({method:'POST'})).status,403,'revision changed during RPC');

@@ -121,6 +121,30 @@ function reviewFormat(run,out){
  if(done(render)||started(upload)){if(!review.qa||video.length!==1||!video[0].format_contract||verified('thumbnail').length!==1||['audio_sha256','alignment_sha256','takes_manifest_sha256','draft_sha256'].some(k=>video[0].format_contract[k]!==voice[0]?.format_contract?.[k]))fail()}
  return review;
 }
+// Only the enum crosses the public projection boundary. This verifies
+// canonical registration and approved draft hashes, never physical Drive
+// bytes, links, names or receipts. Legacy detached runs are not subject to
+// the controller's owned-native private handoff requirement.
+export function draftHandoffProjection(state,registry){
+ if(state?.format==='clip'||!Object.hasOwn(state||{},'creation_instance'))return 'not_required';
+ const ci=state.creation_instance,producer=state.format==='video'&&state.route==='topic'?'02-storyboard':'01-reference';
+ const required=state[state.format==='short'?'short_review':'format_review']?.draft?.files,rows=registry?.handoff_packages??[];
+ if(!hex(ci,32)||!['claimed','blocked','done'].includes(state.steps?.[producer]?.state)||!plain(required)||!Object.keys(required).length||!Object.values(required).every(v=>hex(v,64))||!Array.isArray(rows)||rows.length>128)return 'missing';
+ const name=v=>typeof v==='string'&&v.length>0&&v.length<=160&&v.split('/').every(part=>validID(part,/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/)&&!part.includes('..')&&!part.endsWith('.')&&part.toLowerCase()!=='auth.subhajitkey'&&!/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(part)&&!/(?:auth[._-]?(?:key|token)|secret|credential|password|\.key$|\.pem$|\.env$)/i.test(part));
+ const seen=new Set(),byDigest=new Map();let matches=false;
+ const legacy=['pipeline','run','creation_instance','step','sha256','md5','size','files'];
+ for(const row of rows){
+  if(!(exact(row,legacy)||exact(row,[...legacy,'claimed_at','receipt_version']))||row.pipeline!=='video'||row.run!==state.run||row.creation_instance!==ci||typeof row.step!=='string'||!Object.hasOwn(state.steps||{},row.step)||!hex(row.sha256,64)||!hex(row.md5,32)||!Number.isSafeInteger(row.size)||row.size<4||row.size>1048576||!plain(row.files)||!Object.keys(row.files).length||Object.keys(row.files).length>128||!Object.entries(row.files).every(([k,v])=>name(k)&&hex(v,64)))return 'missing';
+  if(own(row,'claimed_at')&&(row.receipt_version!==2||typeof row.claimed_at!=='string'||!row.claimed_at||row.claimed_at!==state.steps[row.step]?.claimed_at))return 'missing';
+  const names=Object.keys(row.files).map(k=>k.toLowerCase()),folded=new Set(names);
+  if(folded.size!==names.length||names.some(k=>k.split('/').some((_,i,parts)=>i>0&&folded.has(parts.slice(0,i).join('/')))))return 'missing';
+  const key=row.step+':'+row.sha256,content=canon([row.md5,row.size,row.files]);
+  if(seen.has(key)||byDigest.has(row.sha256)&&byDigest.get(row.sha256)!==content)return 'missing';
+  seen.add(key);byDigest.set(row.sha256,content);
+  if(row.step===producer&&Object.entries(required).every(([k,v])=>row.files[k]===v))matches=true;
+ }
+ return matches?'registered':'missing';
+}
 function projectManual(run){
  const referenceId=workflowStepIds(run.format,run.version,run.route)[0];
  if(!plain(run.steps)||!plain(run.manual_assignments)||!exact(run.manual_assignments,Object.keys(run.steps))||!Object.keys(run.steps).length||Object.keys(run.steps).length>12||!integer(run.revision,1)||!['short','video','clip'].includes(run.format)||typeof run.run!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(run.run)||typeof run.topic!=='string'||[...run.topic].length>10000||!plain(run.approvals)||!Array.isArray(run.artifacts)||run.artifacts.length>250)fail();
@@ -130,6 +154,7 @@ function projectManual(run){
  if(run.minutes!==undefined){if(run.minutes!==null&&!range(run.minutes,0,run.version===8?25:20))fail();out.minutes=run.minutes}
  out.revision=run.revision;out.steps={};out.approvals={};out.manual_assignments={};out.assignment_log=[];
  if(run.visual_quality!==undefined)out.visual_quality=projectVisualQuality(run.visual_quality,run.format);
+ if(run.draft_handoff!==undefined){if(!['registered','missing','not_required'].includes(run.draft_handoff)||run.format==='clip'&&run.draft_handoff!=='not_required'||run.draft_handoff==='registered'&&!['claimed','blocked','done'].includes(run.steps[run.format==='video'&&run.route==='topic'?'02-storyboard':'01-reference']?.state))fail();out.draft_handoff=run.draft_handoff}
  for(const [k,v] of Object.entries(run.approvals)){if(!['topic','storyline','render','final'].includes(k)||!['pending','approved'].includes(v))fail();out.approvals[k]=v}
  if(run.version===9&&(run.render_backend!==undefined||!exact(run.approvals,['topic','final'])))fail();
  if(run.version===8&&!exact(run.approvals,['topic','storyline','render','final']))fail();

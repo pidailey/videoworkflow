@@ -65,7 +65,7 @@ async function matchesNativeEvidence(source,old,sha){
  if(!source||!gitSHA(sha)||source.sha!==sha||source.nativeEvidence?.schema!==1||source.nativeEvidence.creativeProjection!==3||!gitSHA(source.nativeEvidence.runsTree)||typeof source.nativeEvidence.projectionSha256!=='string'||!/^[a-f0-9]{64}$/.test(source.nativeEvidence.projectionSha256)||!Array.isArray(source.runs)||!Array.isArray(old?.runs)||old.runs.length!==source.runs.length||source.runs.length>15)return false;
  if(source.nativeEvidence.runTrees!==undefined&&(!Array.isArray(source.nativeEvidence.runTrees)||source.nativeEvidence.runTrees.length!==source.runs.length||new Set(source.nativeEvidence.runTrees.map(x=>x?.run)).size!==source.runs.length||source.nativeEvidence.runTrees.some(x=>!x||!gitSHA(x.sha)||!source.runs.some(r=>r.run===x.run))))return false;
  if(new Set(source.runs.map(x=>x?.run)).size!==source.runs.length||new Set(old.runs.map(x=>x?.run)).size!==old.runs.length)return false;
- try{if(JSON.stringify(old.runs.map(projectRunCreative))!==JSON.stringify(old.runs))return false}catch{return false}
+ try{if(old.runs.some(r=>r.format!=='clip'&&!Object.hasOwn(r,'draft_handoff'))||JSON.stringify(old.runs.map(projectRunCreative))!==JSON.stringify(old.runs))return false}catch{return false}
  return old.runs.every(r=>r&&validRunID(r.run)&&Number.isSafeInteger(r.revision)&&r.revision>0&&source.runs.some(x=>x?.run===r.run&&x.revision===r.revision))&&await projectionDigest(old.runs)===source.nativeEvidence.projectionSha256;
 }
 // Choose the configured transport exactly once per reconciliation. Never

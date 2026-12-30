@@ -46,7 +46,7 @@ export function noticeStepLabel(format,total,id,route=undefined){
 }
 const agents=new Set(['Gemini','ChatGPT','Claude','Muse']);
 const states=new Set(['pending','claimed','blocked']);
-const waits=new Set(['Confirm topic after intake','Internal Hardware approval required','Final approval required','Topic approval required','Storyline approval required']);
+const waits=new Set(['Confirm topic after intake','Internal Hardware approval required','Final approval required','Topic approval required','Storyline approval required','Private draft package not registered','Private draft package unverified — refresh source']);
 const exact=(x,k)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(i=>Object.hasOwn(x,i));
 const step=x=>typeof x==='string'&&Object.hasOwn(steps,x);
 const agent=x=>x===null||agents.has(x);
@@ -118,7 +118,7 @@ export function noticeEmbed(n){
   if(d.stage!==null){const done=d.completed.find(x=>x.step===d.stage);fields.push({name:'Completed now',value:stepLabel(done.step)+' — '+done.agent,inline:false})}
   if(d.completed.length)fields.push({name:'Completed steps',value:d.completed.map(x=>'✓ '+stepLabel(x.step)+' — '+x.agent).join('\n'),inline:false});
   const target=d.next;
-  fields.push({name:'Next / handoff',value:target?stepLabel(target.step)+' — '+displayName(target.agent)+'\n'+(d.waiting?'Approval required':target.state==='claimed'?'In progress':target.state==='blocked'?'Blocked':target.ready?'Ready for assigned agent':target.agent===null?'Owner assignment required':'Awaiting prerequisites or assignment authorization'):d.completed.length===d.total?'Run complete':'Awaiting prerequisites',inline:false});
+  fields.push({name:'Next / handoff',value:target?stepLabel(target.step)+' — '+displayName(target.agent)+'\n'+(d.waiting?(d.waiting.startsWith('Private draft')?d.waiting:'Approval required'):target.state==='claimed'?'In progress':target.state==='blocked'?'Blocked':target.ready?'Ready for assigned agent':target.agent===null?'Owner assignment required':'Awaiting prerequisites or assignment authorization'):d.completed.length===d.total?'Run complete':'Awaiting prerequisites',inline:false});
   return {title:titles[n.category],color:colors[n.category],fields,footer:{text:'Pidailey Workflow · Revision '+d.revision}};
  }
  fields.push({name:'Run',value:'`'+d.run+'`',inline:false},{name:'Format',value:graph(d.format,d.total,d.schema===2?d.route:undefined).formatLabel,inline:true},{name:'Progress',value:d.completed.length+' / '+d.total+' steps · '+Math.round(d.completed.length/d.total*100)+'%',inline:true},{name:'Run owner',value:d.owner?'\`'+d.owner.username+'\`':'Creator not recorded',inline:true});

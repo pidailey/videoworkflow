@@ -280,6 +280,22 @@ try{
  const pushDash=await(await req('/api/dashboard','GET',null,ownerHeaders())).json();
  assert.equal(pushDash.runFreshness.observedAt,newer.observedAt);assert.equal(pushDash.runFreshness.source,'action');assert.equal(pushDash.runFreshness.stale,false);assert.equal(pushDash.runFreshness.cooldownUntil,apicool);
  assert.equal((await signedSnapshot(newer)).status,202);await processInbox(env);assert.equal(status('snapshot:ci-revision-3').attempts,1);
+ // One additive trusted publisher upgrade on an already verified immutable
+ // head/revision. Keep the result against an old publisher that omits it, and
+ // never synthesize new historical completion or approval notifications.
+ const legacyHandoff=workflow();delete legacyHandoff.runs[0].draft_handoff;
+ raw.prepare("UPDATE workspace SET payload=? WHERE id='workflow'").run(JSON.stringify(legacyHandoff));
+ const historicalEvents=raw.prepare('SELECT COUNT(*) AS n FROM handoffs').get().n;
+ await new Promise(r=>setTimeout(r,3));
+ const handoffUpgrade={...newer,delivery:'ci-handoff-upgrade',observedAt:new Date().toISOString(),runs:[{...newer.runs[0],draft_handoff:'missing'}]};
+ assert.equal((await signedSnapshot(handoffUpgrade)).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-handoff-upgrade').status,'done');
+ assert.equal(workflow().runs[0].draft_handoff,'missing');assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM handoffs').get().n,historicalEvents);
+ const olderRun={...newer.runs[0]};delete olderRun.draft_handoff;
+ await new Promise(r=>setTimeout(r,3));
+ assert.equal((await signedSnapshot({...newer,delivery:'ci-old-handoff-projection',observedAt:new Date().toISOString(),runs:[olderRun]})).status,202);await processInbox(env);
+ assert.equal(status('snapshot:ci-old-handoff-projection').status,'done');assert.equal(workflow().runs[0].draft_handoff,'missing');assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM handoffs').get().n,historicalEvents);
+
  const staleAt=new Date(Date.parse(pushedAt)-100).toISOString();
  assert.equal((await signedSnapshot({...snap,sequence:1,head:shaA,observedAt:new Date().toISOString(),delivery:'ci-old',runs:[]})).status,409);assert.equal(workflow().runs.length,1);
  assert.equal((await signedSnapshot({...snap,sequence:4,head:shaA,observedAt:new Date().toISOString(),delivery:'ci-conflict',runs:[]})).status,409);

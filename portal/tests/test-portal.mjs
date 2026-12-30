@@ -84,7 +84,7 @@ try{
  assert.equal((await portalAdminApi(new Request(consoleOrigin+'/api/workflow-portal/users'),cenv,{scope:'drive',role:'full',id:'a'.repeat(64)},null)).status,403);
  craw.prepare("UPDATE monitor_permissions SET mode='full' WHERE profile=?").run(profile);
  r=await admin(undefined,'POST',{id:a.id,action:'access',revision:a.revision,confirmed:true,access:'read_only'});assert.equal(r.status,200);
- const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:7,revision:9,steps:[
+ const summary=await(await call('/api/workspace','GET',undefined,session)).json();assert.equal(summary.status,'approved');assert.equal(summary.access,'read_only');assert.equal((await call('/api/resources','GET',undefined,session)).status,403);assert.deepEqual(summary.runs,[{name:'demo-run',format:'short',version:7,revision:9,draft_handoff:'not_required',steps:[
   {id:'01-reference',state:'done',agent:'ChatGPT',required_agent:'ChatGPT',deps:[]},
   {id:'02-voiceover',state:'pending',agent:'Gemini',required_agent:'Gemini',deps:['01-reference']},
   {id:'03-production',state:'pending',agent:'Unassigned',required_agent:'ChatGPT',deps:['02-voiceover']},
@@ -144,9 +144,11 @@ try{
  assert.equal((await call('/api/run-handoff','POST',transport)).status,401);
  assert.equal((await call('/api/run-handoff','GET',undefined,session)).status,403);
  assert.equal((await call('/api/run-handoff','POST',transport,session,{origin:'https://evil.test'})).status,403);
+ assert.equal((await call('/api/run-handoff','POST',transport,session,{'content-type':'application/json-invalid'})).status,400);
+ assert.equal((await call('/api/run-handoff','POST',transport,session,{'content-type':'application/jsonp'})).status,400);
  assert.equal((await call('/api/run-lifecycle','POST',transport,session)).status,413);
  assert.equal(transportCalls,0);
- const transportPending=await call('/api/run-handoff','POST',transport,session);assert.equal(transportPending.status,202);assert.deepEqual(await transportPending.json(),{pending:true});
+ const transportPending=await call('/api/run-handoff','POST',transport,session,{'content-type':'application/json; charset=utf-8'});assert.equal(transportPending.status,202);assert.deepEqual(await transportPending.json(),{pending:true});
  env.CONSOLE_SHARED=overridden({handoffRequest:async()=>{praw.prepare("UPDATE portal_key_accounts SET access='read_only' WHERE id=?").run(a.id);return {status:200,body:{receipt:'PRIVATE'}}}});
  const transportDenied=await call('/api/run-handoff','POST',transport,session);assert.equal(transportDenied.status,403);assert(!JSON.stringify(await transportDenied.json()).includes('PRIVATE'));
  assert.equal((await call('/api/run-handoff','POST',transport,session)).status,403);

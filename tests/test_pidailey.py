@@ -117,16 +117,56 @@ class LiveTests(Sandbox):
             with self.session.snapshot("demo"):self.fail("old native schema accepted")
     def test_atomic_and_fresh_current_native_transaction(self):
         p=self.session.prepare("demo","01-research","Gemini",budget=1);self.assertGreater(p["budget"]["over_by"],0)
+        self.assertNotIn("creation_instance",p)
         self.assertIn("Task packet",p["packet"]);self.assertNotIn("roles/short/03-production.md",str(p));self.transaction()
         with self.assertRaisesRegex(ValueError,"stale"):self.session.transact("demo","01-research","Gemini",self.base_revision,p["head"])
         fresh=self.prepare();self.assertEqual(fresh["revision"],self.base_revision+1)
         bad=self.home/"incomplete.md";bad.write_text("missing handoff")
         with self.assertRaises(ValueError),contextlib.redirect_stderr(io.StringIO()):self.transaction(bad)
         self.assertEqual(self.session.source.current(),fresh["head"])
-        result=self.transaction(self.report());self.assertEqual(len(result["files"]),2);self.assertTrue(result["handoff_verified"]);self.assertEqual(result["handoff_head"],self.session.source.current());self.assertEqual(result["handoff_revision"],self.base_revision+2)
+        with patch.object(self.session,"fresh_handoff",wraps=self.session.fresh_handoff) as verified:
+            result=self.transaction(self.report())
+        completed=verified.call_args.kwargs["completed"];self.assertIsNone(completed["creation_instance"])
+        self.assertEqual(len(result["files"]),2);self.assertTrue(result["handoff_verified"]);self.assertEqual(result["handoff_head"],self.session.source.current());self.assertEqual(result["handoff_revision"],self.base_revision+2)
         self.assertEqual(self.session.fresh_handoff("demo")["handoff"],result["handoff"])
         with self.session.snapshot("demo") as run:self.assertEqual(run.st("01-research")["state"],"done")
         p=self.session.prepare("demo","02-storyboard","ChatGPT");self.assertIn("topic",str(p["blockers"]));self.assertIn("Synthetic topic",p["packet"]);self.assertEqual(self.run_state().state["revision"],self.base_revision)
+        self.session.source.publish(result["commit"],{"synthetic-unrelated.md":b"Test unrelated commit"},"Synthetic main advancement")
+        with self.assertRaisesRegex(ValueError,"historic run lineage"):
+            self.session.fresh_handoff("demo",completed=completed)
+        self.assertTrue(self.session.fresh_handoff("demo")["handoff_verified"])
+    def test_handoff_rejects_same_report_in_recreated_run(self):
+        r=self.run_state();r.state["creation_instance"]="a"*32;r.save("synthetic-original-instance");self.commit()
+        self.assertEqual(self.prepare()["creation_instance"],"a"*32)
+        self.transaction()
+        with patch.object(self.session,"fresh_handoff",wraps=self.session.fresh_handoff) as verified:
+            result=self.transaction(self.report())
+        self.assertTrue(result["handoff_verified"])
+        completed=verified.call_args.kwargs["completed"]
+        self.assertEqual(completed["creation_instance"],"a"*32)
+        advanced=self.session.source.publish(result["commit"],{"synthetic-unrelated.md":b"Test unrelated commit"},"Synthetic main advancement")
+        continued=self.session.fresh_handoff("demo",completed=completed)
+        self.assertTrue(continued["handoff_verified"]);self.assertEqual(continued["handoff_head"],advanced)
+        with self.session.snapshot("demo") as run:
+            self.assertEqual(completed["claimed_at"],run.st("01-research")["claimed_at"])
+            # Re-completion of identical report bytes after a recovery has a
+            # distinct claim epoch, even in the same run incarnation.
+            run.st("01-research")["claimed_at"]="2000-01-01T00:00:00+00:00"
+            run.save("synthetic-recompleted-claim")
+            path=run.dir/"state.json"
+            self.session.source.publish(run.head,{path.relative_to(run.root).as_posix():path.read_bytes()},"Synthetic re-completion")
+        with self.assertRaisesRegex(ValueError,"different claim epoch"):
+            self.session.fresh_handoff("demo",completed=completed)
+        with self.session.snapshot("demo") as run:
+            # Reproduce a same-named recreation: canonical descendant, same
+            # report, revision at least old completion, new incarnation.
+            self.assertEqual(run.st("01-research")["report_sha256"],completed["report_sha256"])
+            run.state["creation_instance"]="b"*32;run.save("synthetic-recreated-instance")
+            path=run.dir/"state.json"
+            self.session.source.publish(run.head,{path.relative_to(run.root).as_posix():path.read_bytes()},"Synthetic recreated run")
+        with self.assertRaisesRegex(ValueError,"different run incarnation"):
+            self.session.fresh_handoff("demo",completed=completed)
+
     def test_completion_verified_even_if_current_handoff_read_fails(self):
         self.transaction()
         with patch.object(self.session,"fresh_handoff",side_effect=ValueError("refresh unavailable")):result=self.transaction(self.report())

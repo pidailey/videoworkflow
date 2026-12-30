@@ -264,6 +264,16 @@ export async function workspace(req,env){
   try{const q=r.visual_quality===undefined?{}:{visual_quality:projectVisualQuality(r.visual_quality,r.format)};
    if(r.visual_style_eligible!==undefined&&typeof r.visual_style_eligible!=='boolean')throw Error('Invalid visual style eligibility');
    if(r.visual_style_eligible===true){if(!(r.version===7&&r.format==='short'||r.version===8&&r.format==='video'&&r.route==='reference')||!r.steps.some(s=>s.id==='01-reference'&&s.state==='done'))throw Error('Invalid visual style eligibility');q.visual_style_eligible=true}
+   // Canonical registry evidence only; absent older snapshots remain
+   // unknown to the UI. Never expose receipt digests, source paths or IDs.
+   if(r.draft_handoff!==undefined){
+    if(!['registered','missing','not_required'].includes(r.draft_handoff)||r.format==='clip'&&r.draft_handoff!=='not_required')throw Error('Invalid draft handoff status');
+    if(r.draft_handoff==='registered'){
+     const producer=r.version===8&&r.route==='topic'?'02-storyboard':'01-reference';
+     if(!r.steps.some(s=>s.id===producer&&['claimed','blocked','done'].includes(s.state)))throw Error('Invalid draft handoff status')
+    }
+    q.draft_handoff=r.draft_handoff;
+   }
    visual.set(r,q)
   }catch{return json({error:'Shared workflow data is temporarily unavailable'},503)}
  }

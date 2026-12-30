@@ -17,7 +17,7 @@ export function currentRun({run='example',topic='Synthetic fixture',format='shor
  assigned=true,states={},approvals={},creative=fixtureCreative,render_backend,artifacts=[]}={}){
  if(format==='video'&&route===undefined)route='topic';
  const version={short:7,video:8,clip:9}[format],graph=workflowGraph(format,version,version===8?route:undefined),ids=graph.map(x=>x.id);if(doneThrough!==undefined&&!ids.includes(doneThrough))throw Error('Unknown fixture step '+doneThrough);const spec={run,topic,format,version,...(version===8?{route}:{}),revision,steps:{},approvals:version===9?{topic:'pending',final:'pending'}:{topic:'pending',storyline:'pending',render:'pending',final:'pending'},
-  manual_assignments:{},assignment_log:[],intake:{version:2,topic_confirmed:!!topic.trim(),direction_authorized:true,source_kind:creative?.mode==='reference'?'reference':'topic'},artifacts};
+  manual_assignments:{},assignment_log:[],draft_handoff:'not_required',intake:{version:2,topic_confirmed:!!topic.trim(),direction_authorized:true,source_kind:creative?.mode==='reference'?'reference':'topic'},artifacts};
  if(format!=='clip')spec.creative=structuredClone(creative);
  if(render_backend!==undefined)spec.render_backend=render_backend;
  const doneIndex=doneThrough===undefined?-1:ids.indexOf(doneThrough);

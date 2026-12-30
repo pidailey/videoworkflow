@@ -60,6 +60,8 @@ Use the producer's authorized private directory outside Git, not only a chat att
 
 Dynamic ZIP paths are bounded, safe and unique; fixed approved contract files/hashes still required. Hash-only legacy runs are not ready. Other native stages use same scoped packages. Human-controlled creator session, not automatic dispatch or agent identity issuer.
 
+Dashboard and notification readiness reflect the current registered draft receipt, not live Drive bytes. A missing or unverified receipt blocks the downstream handoff; the consumer must independently download and hash the package before claiming. The green Server status describes the recorded run layout, not every file's current availability.
+
 ## Cutover and recovery
 
 1. Follow [private binding/lineage verification](#private-staged-bindings); only dedicated server credentials. Apply additive schema; preserve ownership/deletion evidence. Verify ready roots/ACL/quota, bounded idempotent create/read/repair and independently authorized canary; enable only after new-run mapping verified.

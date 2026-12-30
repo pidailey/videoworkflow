@@ -71,6 +71,9 @@ def packet(run, sid, budget=6000, known=None):
         skills={},
         sources=plan["inputs"],
     )
+    instance=run.state.get("creation_instance")
+    if wf.manual_policy.hex_value(instance,32) and instance.strip("0"):
+        bundle["creation_instance"]=instance
     for name, mode in plan["inputs"].items():
         p = root / name
         if p.is_file():

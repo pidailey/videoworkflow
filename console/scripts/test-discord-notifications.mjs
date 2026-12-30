@@ -3,7 +3,8 @@ import {currentRun} from './current-run-fixture.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker,{DiscordSetup,processInbox} from '../worker/index.js';
-import {ingest} from '../worker/studio.js';
+import {ingest,statusFor} from '../worker/studio.js';
+import {draftHandoffProjection,projectRunCreative} from '../worker/creative-projection.js';
 import {pruneNoticeData,drainNotice,issueSetupCode,acceptSignedSetup,queueAuthenticationNotice,queueOpaqueNotice,opaqueNoticeStatement} from '../worker/discord-notifications.js';
 const raw=new DatabaseSync(':memory:');
 for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -174,7 +175,6 @@ for(const r of routeNotices){
 console.log('PASS: exact native-format route labels and schema-1 history compatibility; invalid schema/count or cross-route stage/agent denied.');
 
 
-import {statusFor} from '../worker/studio.js';
 for(const f of [
  {version:8,format:'video',route:'topic',ids:['01-research','02-storyboard','03-voiceover','04-assembly','05-render','06-upload'],labels:['Research and chaptered story','Storyboard and voice brief','Chapter voiceover','Narration review and assembly','Render and QA','Upload']},
  {version:8,format:'video',route:'reference',ids:['01-reference','02-voiceover','03-production','04-upload'],labels:['Reference and chaptered production brief','Chapter voiceover','Narration review, assembly and render','Upload']},
@@ -247,3 +247,45 @@ assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE eve
 const delayedGeneric='generic:'+'e'.repeat(64);assert.equal(await queueOpaqueNotice(DB,delayedGeneric,'stage_completed',true,authTime,genericDetails),true);assert.equal(raw.prepare('SELECT COUNT(*) n FROM discord_notice_outbox WHERE event_id=?').get(delayedGeneric).n,0,'Prior or same-second generic observation cannot reach rebound destination');
 for(const r of routeNotices){const routes=r.format==='short'?['topic','reference']:r.format==='video'?[r.total===6?'topic':'reference']:[null];for(const route of routes){const n=scopedNotice(r);n.details={...n.details,schema:2,route};assert(validNotice(n));assert.equal(noticeEmbed(n).fields.find(x=>x.name==='Format').value,r.format==='clip'?'Clip':(r.format==='short'?'Short':'Long')+' ('+(route==='topic'?'Topic':'Reference')+')');assert(!validNotice({...n,details:{...n.details,route:'private-text'}}))}}
 console.log('PASS: exact Discord migration preservation, anonymous auth receipts, no rebind/backfill, schema-1/2 native and bounded schema-3 generic cards');
+
+// An approved draft is not a ready downstream handoff until its exact
+// current canonical private ZIP receipt is registered. Synthetic state and
+// isolated in-memory DB only; no Drive physical read or notification delivery.
+{
+ const r= new DatabaseSync(':memory:');
+ for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())r.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ const d={prepare(q){const p=r.prepare(q),bind=(...a)=>({first:async()=>p.get(...a),all:async()=>({results:p.all(...a)}),run:async()=>({meta:p.run(...a)})});return {bind,...bind()}},batch:async items=>{r.exec('BEGIN');try{for(const i of items)await i.run();r.exec('COMMIT')}catch(e){r.exec('ROLLBACK');throw e}}};
+ r.exec("UPDATE discord_notification_config SET enabled=1,category_mask=31,details_enabled=1,guild_id='123456789012345679',channel_id='123456789012345680' WHERE id=1");
+ const localEnv={DB:d,DISCORD_NOTIFICATION_POLICY_READY:'true',DISCORD_INTERACTIONS_READY:'true',DISCORD_APPLICATION_ID:app,DISCORD_PUBLIC_KEY:pub};
+ const before=currentRun({run:'pre-fix-owned',revision:1}),after=currentRun({run:before.run,revision:2,doneThrough:'02-voiceover',approvals:{topic:'approved',storyline:'approved'}});
+ const rawState={...after,creation_instance:'a'.repeat(32),steps:{...after.steps,'01-reference':{...after.steps['01-reference'],claimed_at:'2026-12-30T01:02:03Z'},'02-voiceover':{state:'pending'}},artifacts:[]};
+ const owned={...rawState};delete owned.draft_handoff;
+ const registry={artifacts:[]};
+ const project=(s,reg)=>projectRunCreative({...s,draft_handoff:draftHandoffProjection(s,reg)});
+ const legacy=projectRunCreative(owned),missing=project(owned,registry);
+ assert.equal(statusFor(legacy).next.ready,false);assert.equal(statusFor(legacy).waiting,'Private draft package unverified — refresh source');
+ assert.equal(statusFor(missing).next.ready,false);assert.equal(statusFor(missing).waiting,'Private draft package not registered');
+ await ingest(d,{runs:[before]},localEnv);await ingest(d,{runs:[legacy]},localEnv);
+ const eventCount=r.prepare('SELECT COUNT(*) AS n FROM handoffs').get().n;
+ assert.equal(r.prepare("SELECT COUNT(*) AS n FROM discord_notice_outbox WHERE category='handoff'").get().n,0);
+ // Same revision exact snapshot upgrade changes readiness summary only.
+ await ingest(d,{runs:[missing]},localEnv);assert.equal(r.prepare('SELECT COUNT(*) AS n FROM handoffs').get().n,eventCount);
+ const receipt={pipeline:'video',run:owned.run,creation_instance:owned.creation_instance,step:'01-reference',sha256:'e'.repeat(64),md5:'f'.repeat(32),size:100,files:{...owned.short_review.draft.files},receipt_version:2,claimed_at:owned.steps['01-reference'].claimed_at};
+ for(const invalid of [[{...receipt,claimed_at:'2025-12-01T00:00:00Z'}],[{...receipt,files:{...receipt.files,'script.md':'c'.repeat(64)}}],[{...receipt,files:{'script.md':receipt.files['script.md']}}],[receipt,receipt],[receipt,{...receipt,step:['03-production'],sha256:'1'.repeat(64)}]])assert.equal(draftHandoffProjection(owned,{handoff_packages:invalid}),'missing');
+ const registered=project({...owned,revision:3},{handoff_packages:[receipt]});assert.equal(registered.draft_handoff,'registered');assert.equal(statusFor(registered).next.ready,true);
+ assert(!Object.hasOwn(registered,'handoff_packages'));assert(!Object.hasOwn(registered,'creation_instance'));assert(!JSON.stringify(registered).includes(receipt.sha256));
+ await ingest(d,{runs:[registered]},localEnv);await ingest(d,{runs:[registered]},localEnv);
+ const readyRows=r.prepare("SELECT category,details_json FROM discord_notice_outbox WHERE category='handoff'").all();
+ assert.equal(readyRows.length,1);assert.equal(JSON.parse(readyRows[0].details_json).next.ready,true);
+ assert.equal(JSON.parse(readyRows[0].details_json).waiting,null);assert.equal(JSON.parse(readyRows[0].details_json).next.step,'02-voiceover');
+ // Topic Long draft is storyboard; reference Long and Short draft is
+ // reference. Earlier research is untouched by a missing draft receipt.
+ for(const [format,route,producer] of [['short',undefined,'01-reference'],['video','topic','02-storyboard'],['video','reference','01-reference']]){
+  const stepState={run:'shape-'+(route||format),format,route,creation_instance:'b'.repeat(32),steps:{[producer]:{state:'done',claimed_at:receipt.claimed_at}},[format==='short'?'short_review':'format_review']:{draft:{files:receipt.files}}};
+  const q={...receipt,run:stepState.run,creation_instance:stepState.creation_instance,step:producer};
+  assert.equal(draftHandoffProjection(stepState,{handoff_packages:[q]}),'registered');
+  assert.equal(draftHandoffProjection(stepState,{}),'missing');
+  assert.equal(draftHandoffProjection({...stepState,steps:{[producer]:{state:'pending'}}},{handoff_packages:[q]}),'missing');
+ }
+ r.close();console.log('PASS owned private draft receipt readiness: legacy unknown/missing, same revision no notices, verified matching registration unlocks exactly one handoff, invalid/duplicate/old epoch blocked.');
+}
