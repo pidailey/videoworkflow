@@ -132,6 +132,25 @@ try{
  assert.equal((await change(2,'root')).status,400);
  assert.equal((await change(1,'full')).status,409);
  assert.equal((await change(2,'full')).status,200);
+ // Handoff proxy has a distinct larger bound, Full session + same-origin
+ // checks, and returns only the authenticated RPC result; other lifecycle
+ // calls keep their existing request/status limits.
+ const transport={action:'handoff-put',bytes_base64:'A'.repeat(150000)};let transportCalls=0;
+ env.CONSOLE_SHARED=overridden({handoffRequest:async(body,auth)=>{
+  transportCalls++;assert.deepEqual(body,transport);assert.equal(auth.id,a.id);assert.match(auth.sessionHash,/^[a-f0-9]{64}$/);
+  return {status:202,body:{pending:true}}
+ }});
+ assert.equal((await call('/api/run-handoff','POST',transport)).status,401);
+ assert.equal((await call('/api/run-handoff','GET',undefined,session)).status,403);
+ assert.equal((await call('/api/run-handoff','POST',transport,session,{origin:'https://evil.test'})).status,403);
+ assert.equal((await call('/api/run-lifecycle','POST',transport,session)).status,413);
+ assert.equal(transportCalls,0);
+ const transportPending=await call('/api/run-handoff','POST',transport,session);assert.equal(transportPending.status,202);assert.deepEqual(await transportPending.json(),{pending:true});
+ env.CONSOLE_SHARED=overridden({handoffRequest:async()=>{praw.prepare("UPDATE portal_key_accounts SET access='read_only' WHERE id=?").run(a.id);return {status:200,body:{receipt:'PRIVATE'}}}});
+ const transportDenied=await call('/api/run-handoff','POST',transport,session);assert.equal(transportDenied.status,403);assert(!JSON.stringify(await transportDenied.json()).includes('PRIVATE'));
+ assert.equal((await call('/api/run-handoff','POST',transport,session)).status,403);
+ praw.prepare("UPDATE portal_key_accounts SET access='full' WHERE id=?").run(a.id);env.CONSOLE_SHARED=shared;
+
  assert.deepEqual(await (await call('/api/resources','GET',undefined,session)).json(),{status:'pending'});
  const stamp=new Date().toISOString();
  craw.prepare('INSERT INTO workspace(id,payload,updated) VALUES(?,?,?)').run('composio_usage',JSON.stringify({schema:2,source:'dashboard_observation',observedAt:stamp,accounts:[{id:'account-1',observedAt:stamp,toolCallsTotal:7,toolCallsPeriod:'last_7_days',walletBalanceUsdCents:200,private:'DO_NOT_COPY'}]}),stamp);

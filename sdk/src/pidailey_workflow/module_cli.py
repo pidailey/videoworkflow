@@ -121,6 +121,7 @@ def top_help():
     return ("Pidailey Workflow\n\n" + category_list() +
             "\n\nGeneral: pidailey login | readiness | logout | account | help\n"
             "pidailey resources | version\n"
+            "Private file transfers: pidailey handoff-put --help | pidailey handoff-get --help\n"
             "Operational commands require a registered email, verification code and current access.\n"
             "Help is local; it does not access runs or dispatch agents.\n"
             "Run pidailey in a terminal for the guided menu.")

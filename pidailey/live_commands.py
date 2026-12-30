@@ -53,6 +53,7 @@ def execute_live(a, session, j, cfg, data):
             artifacts=wf.jload(a.artifacts) if getattr(a, "artifacts", None) else [],
             publication_evidence=getattr(a,"publication_evidence",None),
             analysis_evidence=getattr(a,"analysis_evidence",None),
+            handoff_inputs=getattr(a,"handoff_input",()),
         )
     if t == "dispatch":
         return operations.dispatch(session, j, cfg, a.run, a.execute)

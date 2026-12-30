@@ -537,7 +537,7 @@ class Session:
             return {"handoff":message,"handoff_verified":True,"handoff_head":run.head,
                     "handoff_revision":run.state["revision"]}
 
-    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None):
+    def transact(self, name, step, agent, revision, expected_head, *, report=None, artifacts=(), publication_evidence=None, analysis_evidence=None, handoff_inputs=()):
         """Claim or atomically complete a claimed step. Never manufacture approvals."""
         if not isinstance(self.source, (Git, Composio)):
             raise ValueError("atomic writes require a trusted expected-head transport")
@@ -555,6 +555,7 @@ class Session:
                         "report_sha256"
                     ):
                         raise ValueError("changed upstream evidence: " + sid)
+            if handoff_inputs and report is not None:raise ValueError("Private handoff inputs apply only to a claim")
             if artifacts and report is None:
                 raise ValueError("artifacts require completion")
             if (publication_evidence is not None or analysis_evidence is not None) and report is None:
@@ -620,7 +621,10 @@ class Session:
             if artifacts:
                 changed.append(run.dir / "artifacts.json")
             if report is None:
-                apply("claim", "--step", step)
+                from .short_runtime import _private
+                inputs=[]
+                for archive in handoff_inputs:inputs.extend(["--handoff-input",str(_private(archive,Path(self.source.repo)))])
+                apply("claim", "--step", step, *inputs)
             else:
                 if publication_evidence is not None and s["id"]!=run.upload_step()["id"]:
                     raise ValueError("Publication evidence is only valid for the current native upload")

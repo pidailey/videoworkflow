@@ -334,6 +334,37 @@ export async function serverStorageRelay(env,raw,verb,args,stream=null,fetcher=f
 async function checkArtifactContainer(c,s,args,fetcher){
  if(forbidden(c,args.folderId)||forbidden(c,args.containerId)||args.folderId===args.containerId||await inspect(c,s,args.folderId,fetcher)!=='ready'||!await child(c,args.containerId,args.kind,args.folderId,s.marker+' '+args.kind,fetcher))throw denied();
 }
+// Small immutable native handoff packages. This named RPC is reachable only
+// through a trusted broker that independently checks live account, run and
+// assignment authorization and journals the reserved ID before put. No raw
+// file locator or caller-controlled name, marker, MIME, URL or ACL is exposed.
+export async function serverStorageHandoff(env,raw,verb,args,fetcher=fetch){
+ const s=runScope(raw),c=config(env);
+ const base='containerId,expectedIdentity,folderId,md5,sha256,size';
+ const keys=verb==='reserve'?base:verb==='put'?'bytes,containerId,expectedIdentity,fileId,folderId,md5,sha256,size':verb==='get'?'containerId,expectedIdentity,fileId,folderId,md5,sha256,size':null;
+ if(raw.pipeline!=='video'||!keys||!exact(args,keys)||typeof args.expectedIdentity!=='string'||!SHA.test(args.expectedIdentity)||typeof args.sha256!=='string'||!SHA.test(args.sha256)||typeof args.md5!=='string'||!MD5.test(args.md5)||!Number.isSafeInteger(args.size)||args.size<1||args.size>CHUNK||forbidden(c,args.folderId)||forbidden(c,args.containerId)||args.folderId===args.containerId||verb!=='reserve'&&(forbidden(c,args.fileId)||[args.folderId,args.containerId].includes(args.fileId)))throw denied();
+ if(verb==='put'){
+  if(!(args.bytes instanceof Uint8Array)||args.bytes.length!==args.size)throw denied();
+  const h=hashes(args.bytes);if(h.sha256!==args.sha256||h.md5!==args.md5)throw denied();
+ }
+ const a=await verified(c,fetcher),identity=a.identity;
+ if(args.expectedIdentity!==identity)throw denied();
+ await checkArtifactContainer(c,s,{folderId:args.folderId,containerId:args.containerId,kind:'packages'},fetcher);
+ const value={identity,sha256:args.sha256,size:args.size};
+ if(verb==='reserve'){
+  if(a.availableBytes<args.size)throw denied();
+  const [fileId]=await generated(c,1,fetcher);if([args.folderId,args.containerId].includes(fileId))throw denied();
+  return {...value,fileId,state:'reserved'};
+ }
+ const o={id:args.fileId,parent:args.containerId,name:'handoff-'+args.sha256+'.zip',marker:s.marker+' handoff '+args.sha256,mime:'application/zip',size:args.size,sha256:args.sha256,md5:args.md5};
+ if(verb==='put'&&!await objectReadback(c,o,fetcher,false,true)){
+  if(a.availableBytes<o.size)throw denied();
+  await putSmall(c,o,args.bytes,fetcher);
+ }
+ const bytes=await readSmall(c,o,fetcher);
+ if(hashes(bytes).md5!==o.md5)throw denied();
+ return {...value,fileId:o.id,state:'ready',...(verb==='get'?{bytes}:{})};
+}
 async function initiateArtifact(c,o,fetcher){
  const res=await json(c,'/api/v3.1/tools/execute/proxy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({connected_account_id:c.account,user_id:c.user,endpoint:'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',method:'POST',body:{id:o.id,name:o.name,parents:[o.parent],description:o.marker,mimeType:o.mime},parameters:[{name:'Content-Type',value:'application/json; charset=UTF-8',type:'header'},{name:'X-Upload-Content-Type',value:o.mime,type:'header'},{name:'X-Upload-Content-Length',value:String(o.size),type:'header'}]})},fetcher);
  if(res.status!==200||!object(res.headers))throw denied();const locations=Object.entries(res.headers).filter(([name])=>name.toLowerCase()==='location');if(locations.length!==1)throw denied();return uploadSession(locations[0][1]);

@@ -210,7 +210,7 @@ def blockers(r,s):
         if not current_art(r,k):out.append("verified "+k+" missing or stale")
     if video(r) and ((topic_route(r) and sid=="05-render") or sid==upload_id(r)) and not voice_current(r):out.append("independently reviewed actual narration/alignment missing or stale")
     if sid==upload_id(r) and (not qa_current(r) or video(r) and not gate(r,"render")):out.append("independent current QA/render proof required")
-    return out
+    return out+r.handoff_blockers(s)
 
 def handoff(W,r):
     u=r.st(upload_id(r))
@@ -244,6 +244,7 @@ def recover(W,r,sid,stamp,quote,reason):
     if render_id(r) in affected:q.pop("qa",None)
     r.state["approvals"]["final"]="pending";r.state.pop("publication",None)
     r.arts["artifacts"]=[a for a in r.arts["artifacts"] if a["type"] not in kinds]
+    W.drop_handoffs(r,affected)
     r.state.setdefault("recovery_log",[]).append({"step":sid,"from_revision":r.state["revision"],"reset":affected,"quote":quote,"reason":reason,"at":stamp})
     W.jdump(r.dir/"artifacts.json",r.arts);r.save()
 
@@ -518,6 +519,7 @@ def handle(W,r,x,stamp,rev,verifier):
         if video(r) and sid==assembly_id(r) and review(r).get("voice"):
             raise ValueError("verified voice proof already exists; use owner recovery before changing the assigned reviewer")
         if sid==render_id(r):review(r).pop("qa",None)
+        W.drop_handoffs(r,[sid]);W.jdump(r.dir/"artifacts.json",r.arts)
         r.state["steps"][sid]={"state":"pending","updated":stamp,"note":"released by owner"};r.save()
     elif action in ("recover","reject"):
         require(x.owner_authorized and x.quote and x.quote.strip() and x.reason.strip(),"exact owner recovery authorization required")

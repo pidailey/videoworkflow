@@ -25,11 +25,14 @@ try{
    if(path==='/key.js')return route.fulfill({contentType:'application/javascript',body:script});
    if(path==='/auth/drive-challenge'){posts.push(route.request().postDataJSON());return route.fulfill({json:{eligible:true,salt:'a'.repeat(64),scheme:'sha256-token-v2'}})}
    if(path==='/studio')return route.fulfill({contentType:'text/html',body:studioPage.replace(/<script[^>]*src="\/app\.js[^>]*><\/script>/g,'')});
+   if(path.startsWith('/fonts/')){const r=await get(path);return route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())})}
    if(path==='/icon.png')return route.fulfill({status:204,body:''});
    return route.fulfill({status:404,body:''});
   });
   await page.goto(fixtureOrigin);
   await page.locator('#drive-mode').waitFor({state:'visible'});
+  await page.evaluate(async()=>{await document.fonts.load('600 18px "Google Sans"','Encryption Key');await document.fonts.ready});
+  assert(await page.evaluate(()=>document.fonts.check('600 18px "Google Sans"','Encryption Key')&&[...document.fonts].some(f=>f.family==='Google Sans'&&f.status==='loaded')&&['body','h1','#key','#go'].every(q=>getComputedStyle(document.querySelector(q)).fontFamily.includes('Google Sans'))));
   const check=()=>page.evaluate(()=>{
    const main=document.querySelector('main'),heading=main.querySelector('h1'),go=document.querySelector('#go'),r=main.getBoundingClientRect(),button=go.getBoundingClientRect();
    return {align:getComputedStyle(main).textAlign,heading:getComputedStyle(heading).fontSize,accent:getComputedStyle(go).backgroundColor,masterMasked:document.querySelector('#key').type==='password',compact:button.height>=44&&button.width<r.width,overflow:document.documentElement.scrollWidth>innerWidth,contained:[...main.querySelectorAll('input:not([hidden]),button:not([hidden])')].filter(x=>x.getClientRects().length).every(x=>{const a=x.getBoundingClientRect();return a.left>=r.left-1&&a.right<=r.right+1})}
@@ -42,6 +45,8 @@ try{
   assert((await check()).contained);
   await page.locator('#drive-mode').click();await page.waitForTimeout(320);assert.equal(await page.locator('#key').isVisible(),true);
   await page.goto(fixtureOrigin+'/studio');
+  await page.evaluate(async()=>{await document.fonts.load('400 16px "Google Sans"','Workflow');await document.fonts.ready});
+  assert(await page.evaluate(()=>document.fonts.check('400 16px "Google Sans"','Workflow')&&[...document.fonts].some(f=>f.family==='Google Sans'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.includes('Google Sans')));
   const nav=await page.evaluate(source=>{
    const home=document.getElementById('console-home'),shell=document.getElementById('workflow-shell');home.hidden=true;shell.hidden=false;
    const motion=eval('(()=>{const $=q=>document.querySelector(q);'+source+';return {animateSectionChange,sectionDirection}})()');

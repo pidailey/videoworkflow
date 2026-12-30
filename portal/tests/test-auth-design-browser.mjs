@@ -38,6 +38,8 @@ try{
   await context.addInitScript(()=>{window.motionLog=[];const original=Element.prototype.animate;Element.prototype.animate=function(frames,options){if(['auth-heading','auth-card','credentials','verification','workspace-content'].includes(this.id))window.motionLog.push({id:this.id,frames,options});return original.call(this,frames,options)}});
   const page=await context.newPage(),pageErrors=[];page.on('pageerror',e=>pageErrors.push(e.message));
   await page.goto(origin+'/login');assert.equal(await page.locator('body').evaluate(el=>Number(getComputedStyle(el).zoom)),scale);await page.waitForFunction(()=>document.querySelector('#auth-email')&&!document.querySelector('#auth-email').disabled);
+  await page.evaluate(async()=>{await document.fonts.load('600 18px "Google Sans"','Enter your email.');await document.fonts.ready});
+  assert(await page.evaluate(()=>document.fonts.check('600 18px "Google Sans"','Enter your email.')&&[...document.fonts].some(f=>f.family==='Google Sans'&&f.status==='loaded')&&['body','#form-title','#auth-email','#submit'].every(q=>getComputedStyle(document.querySelector(q)).fontFamily.includes('Google Sans'))));
   assert.equal(await page.locator('#form-title').innerText(),'Enter your email.');
   assert.equal(await page.locator('#credentials label').innerText(),'Email');
   assert.equal(await page.locator('#auth-step').count(),0);

@@ -7,7 +7,7 @@ import sys
 
 from .client import WorkflowClient
 from .session_store import open_session_store, SessionStoreError
-from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli
+from . import pipeline_cli, module_cli, terminal_ui, guided_cli, lifecycle_cli, handoff_cli
 from .account_tools import MANUAL_AGENTS, assignment_rows, canonical_agent, new_draft_id
 from .errors import (
     AccessDeniedError, AuthenticationError, HTTPStatusError, InvalidCredentialsError, InvalidVerificationCodeError, ProtocolError, RateLimitError,
@@ -17,8 +17,8 @@ from .errors import (
 BANNER = "Installation complete.\nPython package created by Subhajit Maji."
 _COMMANDS = "Choose a module: pidailey help"
 _OPERATIONS = frozenset(("workspace", "list-runs", "status", "run", "assignments", "resources",
-                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS
-_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS
+                         "plan", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.COMMANDS | module_cli.INTERNAL_READS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS
+_FULL_COMMANDS = frozenset(("resources", "draft", "assign", "assign-live", "users", "restore-user", "set-user-access", "revoke-user")) | pipeline_cli.WRITE_COMMANDS | lifecycle_cli.COMMANDS | handoff_cli.COMMANDS
 _OWNER_COMMANDS = frozenset(("users", "restore-user", "set-user-access", "revoke-user"))
 _SCOPED_READS = frozenset(("resources", "plan", "users")) | pipeline_cli.READ_COMMANDS | module_cli.INTERNAL_READS
 _END_SESSION = 2
@@ -74,6 +74,7 @@ def _parser():
             action.add_argument("access", choices=("full", "read_only", "none"))
     pipeline_cli.register(sub)
     lifecycle_cli.register(sub)
+    handoff_cli.register(sub)
     sub.add_parser("logout", help="Revoke and remove the saved CLI session.")
     return parser
 
@@ -228,6 +229,8 @@ def _action(client, command, run=None, *, workspace=None, options=None):
     if command in module_cli.INTERNAL_READS:
         _json(_spinner(module_cli.scoped_catalog, client, command, options.pipeline, label="Loading workflow"))
         return 0
+    if command in handoff_cli.COMMANDS:
+        return handoff_cli.execute(client, command, options, _json)
     if command in lifecycle_cli.COMMANDS:
         return lifecycle_cli.execute(client, command, options, _json)
     if command in pipeline_cli.COMMANDS:

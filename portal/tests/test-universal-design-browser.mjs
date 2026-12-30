@@ -13,6 +13,7 @@ const require=createRequire(import.meta.url);
 const {chromium}=require('playwright');
 const mod=await import('../worker/page.js');
 const {agentIcon}=await import('../worker/agent-icons.js');
+const {googleSansAsset}=await import('../worker/google-sans.js');
 const catalog=JSON.parse(fs.readFileSync(new URL('../../pipelines/catalog.json',import.meta.url),'utf8')).pipelines;
 assert.equal(catalog.length,15);
 const commerce=catalog.find(d=>d.id==='e-commerce');assert.equal(commerce?.label,'E-commerce');assert(commerce.stages.some(s=>s.label==='Shopify store review'));
@@ -41,6 +42,7 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
   if(p==='/')return fulfill(mod.page,'text/html');
   if(p==='/app.js')return fulfill(mod.client,'application/javascript');
   if(p==='/style.css')return fulfill(mod.css,'text/css');
+  if(p.startsWith('/fonts/')){const asset=googleSansAsset(new Request(url));if(asset)return fulfill(Buffer.from(await asset.arrayBuffer()),'font/woff2');}
   if(p.startsWith('/agent-icons/')){const asset=agentIcon('GET',p);if(asset)return fulfill(Buffer.from(await asset.arrayBuffer()),'image/png');}
   if(p.endsWith('.png'))return fulfill(png,'image/png');
   if(p==='/api/workspace')return fulfill({status:'approved',email:'fixture@example.invalid',access:'full',can_admin_users:true,runs:[videoRun],runFreshness:{verified:true}});
@@ -62,6 +64,8 @@ for(const width of singleWidth?[singleWidth]:[1280,390,320]){
  });
  await page.goto('http://localhost:9876/');
  await page.locator('#workspace').waitFor({state:'visible'});
+ await page.evaluate(async()=>{await document.fonts.load('400 16px "Google Sans"','Workflow');await document.fonts.ready});
+ assert(await page.evaluate(()=>[...document.fonts].some(f=>f.family==='Google Sans'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.includes('Google Sans')));
  const glyph=await page.locator('.workflow-start-icon').evaluate(el=>({width:el.offsetWidth,height:el.offsetHeight,svg:el.firstElementChild.getBoundingClientRect().width}));
  assert.equal(glyph.width,34,'landing icon slot width unchanged');assert.equal(glyph.height,34,'landing icon slot height unchanged');const scale=width>760?.9:1;assert.equal(await page.locator('body').evaluate(el=>Number(getComputedStyle(el).zoom)),scale);assert(glyph.svg/scale<34&&glyph.svg/scale>28,'landing glyph slightly smaller');
  assert.equal(await page.locator('.intro').isVisible(),false,'intro cannot obscure authorized page');

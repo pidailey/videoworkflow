@@ -1,6 +1,7 @@
 // Canonical run lifecycle. Only a server-verified interactive Drive principal
 // is admitted. Never use a request header, agent claim or client-supplied ID.
 import catalog from './pipeline-catalog.js';
+import {manualAssignment,displayAgent} from './manual-assignment.js';
 import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAvatar as legacyCreatorRunAvatar} from './universal-pipelines.js';
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
@@ -40,17 +41,18 @@ async function details(env,f,h,p,r){
  const x=await read(env,f,'LifecycleDetail',Object.keys(fields).map(k=>k+':object(expression:$'+k+'){'+(k==='tree'?T:B)+'}').join(' '),Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,h+':'+v])));
  if(x.tree===null&&x.state===null&&(p!=='video'||x.arts===null))return null;
  if(!Array.isArray(x.tree?.entries)||!x.tree.entries.some(e=>e.name==='state.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.state?.oid))fail(503);
- let text=await verifiedBlob(x.state),s,raw;
+ let text=await verifiedBlob(x.state),s,raw,handoffPackages;
  try{if(p==='video'){raw=parseNative(text);s=normal(raw)}else{s=JSON.parse(text);await checkState(s,p,r)}}catch{fail(503)}
  if(!Number.isSafeInteger(s.revision)||s.revision<1||!obj(s.steps))fail(503);
  if(p==='video'){
   if(s.run!==r||!supportedWorkflow(s)||!Array.isArray(s.revision_log)||!s.revision_log.length||!x.tree.entries.some(e=>e.name==='artifacts.json'&&e.mode===33188&&e.type==='blob'&&e.object?.oid===x.arts?.oid))fail(503);
   const arts=parseNative(await verifiedBlob(x.arts)),last=s.revision_log.at(-1),clean=Object.fromEntries(Object.entries(raw).filter(([k])=>k!=='revision_log'));
+  handoffPackages=normal(arts.handoff_packages??[]);
   if(!Array.isArray(arts.artifacts)||last.revision!==s.revision||last.state_sha256!==await hash(canonical(clean))||last.artifacts_sha256!==await hash(canonical(arts)))fail(503);
   const ids=workflowGraph(s.format,s.version,s.route).map(x=>x.id);
   if(ids.length!==Object.keys(s.steps).length||ids.some(id=>!['pending','claimed','blocked','done'].includes(s.steps[id]?.state)))fail(503);
  }
- return {state:s,text,base,tree:x.tree}
+ return {state:s,text,base,tree:x.tree,handoffPackages}
 }
 async function principal(env,auth,write){
  const a=await auth.actor(write);if(!a||!['full','read_only'].includes(a.access)||write&&a.access!=='full')fail(403);
@@ -270,6 +272,117 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
   }catch{drive_pending=true;continuation={}}
   return response({action:b.action,pipeline:p,run:r,creation_instance:ci,revision,source_head:c.oid,publication:'committed',execution_authorized:false,drive_pending,...continuation,...(b.action==='create'&&p!=='video'?{state}:{})})
  }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Exact state changed or run action unavailable; refresh.':s===403?'Verified creator access required.':s===400?'Invalid confirmed lifecycle action.':'Lifecycle unavailable or outcome unconfirmed; refresh before retry.'},s)}
+}
+
+// Manual transport is separate from run mutation. The creator session, exact
+// current run and assignment, and active private central namespace authorize
+// only immutable package bytes; no Git changes, link sharing or dispatch.
+const handoffMax=1048576;
+const storageId=v=>typeof v==='string'&&/^[-_A-Za-z0-9]{1,180}$/.test(v);
+// Cloudflare Workers supports native MD5 for Drive compatibility metadata.
+// SHA-256 remains the integrity authority; MD5 prevents invalid reservations
+// and is independently verified by the private provider on every operation.
+const handoffDigest=async (algorithm,bytes)=>Array.from(new Uint8Array(await crypto.subtle.digest(algorithm,bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+function encodePackage(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text)}
+async function packageBytes(b){
+ const raw=b.bytes_base64,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+ if(typeof raw!=='string'||raw.length!==4*Math.ceil(b.size/3)||!/^[+A-Za-z0-9/]+={0,2}$/.test(raw))fail(400);
+ const padding=(3-b.size%3)%3,observed=raw.endsWith('==')?2:raw.endsWith('=')?1:0;
+ // Enforce canonical last-chunk pad bits without re-encoding the full file.
+ if(observed!==padding||padding&&(alphabet.indexOf(raw[raw.length-1-padding])&(padding===2?15:3)))fail(400);
+ let bytes;try{const decoded=atob(raw);bytes=new Uint8Array(decoded.length);for(let i=0;i<decoded.length;i++)bytes[i]=decoded.charCodeAt(i)}catch{fail(400)}
+ if(!await validPackage(bytes,b))fail(400);
+ return bytes
+}
+async function validPackage(bytes,b){
+ if(!(bytes instanceof Uint8Array)||bytes.length!==b.size||bytes.length<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)return false;
+ const [sha,md5]=await Promise.all([handoffDigest('SHA-256',bytes),handoffDigest('MD5',bytes)]);
+ return sha===b.sha256&&md5===b.md5
+}
+function checkedHandoff(b){
+ const fields=['action','agent','creation_instance','expected_head','expected_revision','md5','pipeline','run','sha256','size','step',b?.action==='handoff-put'?'bytes_base64':'consumer_step'].sort().join(',');
+ if(!obj(b)||!['handoff-put','handoff-get'].includes(b.action)||Object.keys(b).sort().join(',')!==fields||b.pipeline!=='video'||!native(b.run)||!hex(b.creation_instance,32)||!hex(b.expected_head,40)||!Number.isSafeInteger(b.expected_revision)||b.expected_revision<1||typeof b.step!=='string'||!/^\d{2}-[a-z][a-z0-9-]{0,40}$/.test(b.step)||!['ChatGPT','Gemini','Claude','Muse','Muse/Subhajit'].includes(b.agent)||b.action==='handoff-get'&&(typeof b.consumer_step!=='string'||!/^\d{2}-[a-z][a-z0-9-]{0,40}$/.test(b.consumer_step))||!hex(b.sha256,64)||!hex(b.md5,32)||!Number.isSafeInteger(b.size)||b.size<4||b.size>handoffMax)fail(400);
+ return b
+}
+async function handoffStorage(env,b,row){
+ const s=await env.DB.prepare("SELECT folder_id,storage_identity,layout_json FROM server_run_drive WHERE pipeline=? AND run=? AND creation_instance=? AND creator_id=? AND source_head=? AND status='active'").bind(b.pipeline,b.run,b.creation_instance,row.creator_id,row.creation_commit).first();
+ if(!storageId(s?.folder_id)||!hex(s.storage_identity,64)||typeof s.layout_json!=='string'||s.layout_json.length>2048)fail(503);
+ let layout;try{layout=JSON.parse(s.layout_json)}catch{fail(503)}
+ if(!obj(layout)||Object.keys(layout).sort().join(',')!=='captions,manifest,packages,temporary,thumbnails,videos'||Object.values(layout).some(v=>!storageId(v)||v===s.folder_id)||new Set(Object.values(layout)).size!==6)fail(503);
+ return {expectedIdentity:s.storage_identity,folderId:s.folder_id,containerId:layout.packages}
+}
+export async function runHandoff(env,body,auth,fetcher=fetch){
+ try{
+  if(typeof auth?.actor!=='function'||!env.DB||!env.WORKFLOW_DB||typeof env.WORKFLOW_DRIVE_PROVIDER?.serverStorageHandoff!=='function')fail(503);
+  const actor=await principal(env,auth,true);if(!actor.owner)fail(403);
+  const b=checkedHandoff(body),bytes=b.action==='handoff-put'?await packageBytes(b):null;
+  if((await head(env,fetcher)).oid!==b.expected_head)fail(409);
+  const d=await details(env,fetcher,b.expected_head,b.pipeline,b.run);
+  if(!d||d.state.revision!==b.expected_revision||d.state.creation_instance!==b.creation_instance)fail(409);
+  const proof=await receipt(env,b.pipeline,b.run,d.state,fetcher,d.text);
+  if(!proof||proof.creator_id!==actor.owner.id)fail(403);
+  const st=Object.hasOwn(d.state.steps,b.step)?d.state.steps[b.step]:null,a=manualAssignment(d.state,b.step);
+  if(!st||!['claimed','done'].includes(st.state)||!a||displayAgent(st.agent)!==displayAgent(a.agent)||typeof st.claimed_at!=='string'||st.claimed_at.length>100||!Number.isFinite(Date.parse(st.claimed_at)))fail(403);
+  if(b.action==='handoff-put'&&displayAgent(b.agent)!==displayAgent(a.agent))fail(403);
+  if(b.action==='handoff-get'){
+   const consumer=Object.hasOwn(d.state.steps,b.consumer_step)?d.state.steps[b.consumer_step]:null,assignment=manualAssignment(d.state,b.consumer_step);
+   if(!consumer||!assignment||displayAgent(b.agent)!==displayAgent(assignment.agent))fail(403);
+   if(b.consumer_step!==b.step){
+    const graph=workflowGraph(d.state.format,d.state.version,d.state.route),ids=graph.map(v=>v.id),draft=d.state.version===9?null:d.state.version===8&&d.state.route==='topic'?'02-storyboard':'01-reference';
+    const deps=new Set(graph.find(x=>x.id===b.consumer_step)?.deps||[]);
+    if(draft&&b.consumer_step.endsWith('-voiceover')){deps.clear();deps.add(draft)}
+    else if(draft&&!b.consumer_step.endsWith('-upload')&&ids.indexOf(b.consumer_step)>ids.indexOf(draft))deps.add(draft);
+    if(st.state!=='done'||!deps.has(b.step)||!['pending','claimed','done'].includes(consumer.state)||consumer.state!=='pending'&&displayAgent(consumer.agent)!==displayAgent(assignment.agent))fail(403);
+    const packages=d.handoffPackages;
+    if(!Array.isArray(packages)||packages.length>128||packages.filter(v=>v?.pipeline===b.pipeline&&v.run===b.run&&v.creation_instance===b.creation_instance&&v.step===b.step&&v.sha256===b.sha256&&v.size===b.size&&v.md5===b.md5).length!==1)fail(409)
+   }
+  }
+  const storage=await handoffStorage(env,b,proof);
+  const scope={pipeline:b.pipeline,run:b.run,creation_instance:b.creation_instance};
+  const meta={...scope,step:b.step,sha256:b.sha256,size:b.size,md5:b.md5};
+  const key=[b.pipeline,b.run,b.creation_instance,b.step,b.sha256,a.agent,st.claimed_at],params={sha256:b.sha256,size:b.size,md5:b.md5,...storage};
+  const lookup=()=>env.DB.prepare('SELECT * FROM manual_run_handoff WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=?').bind(...key).first();
+  const matches=r=>r&&r.creator_id===proof.creator_id&&r.agent===a.agent&&r.claimed_at===st.claimed_at&&r.storage_identity===storage.expectedIdentity&&r.sha256===b.sha256&&r.md5===b.md5&&r.size===b.size&&storageId(r.file_id);
+  const fresh=async()=>{
+   if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==b.expected_head)fail(409);
+   const o=await env.WORKFLOW_DB.prepare("SELECT creator_id,creation_commit FROM run_ownership WHERE pipeline=? AND run=? AND creation_instance=? AND status='verified' AND NOT EXISTS(SELECT 1 FROM run_ownership_deletions t WHERE t.pipeline=run_ownership.pipeline AND t.run=run_ownership.run AND t.creation_instance=run_ownership.creation_instance)").bind(b.pipeline,b.run,b.creation_instance).first();
+   if(o?.creator_id!==proof.creator_id||o.creation_commit!==proof.creation_commit||JSON.stringify(await handoffStorage(env,b,proof))!==JSON.stringify(storage))fail(409)
+  };
+  const invoke=async(verb,args)=>{const r=await env.WORKFLOW_DRIVE_PROVIDER.serverStorageHandoff(scope,verb,args);if(!r||r.identity!==storage.expectedIdentity||!storageId(r.fileId)||r.sha256!==b.sha256||r.size!==b.size||args.fileId&&r.fileId!==args.fileId)fail(503);return r};
+  let rec=await lookup();
+  if(b.action==='handoff-get'){
+   if(!matches(rec)||rec.status!=='ready')fail(409);
+   await fresh();const q=await invoke('get',{...params,fileId:rec.file_id});if(q.state!=='ready'||!await validPackage(q.bytes,b))fail(503);
+   await fresh();const latest=await lookup();if(!matches(latest)||latest.status!=='ready'||latest.file_id!==rec.file_id)fail(409);
+   return response({receipt:meta,bytes_base64:encodePackage(q.bytes)})
+  }
+  if(!rec){
+   await fresh();const q=await invoke('reserve',params);if(q.state!=='reserved')fail(503);
+   await fresh();await env.DB.prepare("INSERT OR IGNORE INTO manual_run_handoff(pipeline,run,creation_instance,step,sha256,agent,claimed_at,md5,size,creator_id,storage_identity,file_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(...key,b.md5,b.size,proof.creator_id,storage.expectedIdentity,q.fileId,now(),now()).run();rec=await lookup()
+   // Reserve and upload use separate bounded provider invocations. The only
+   // pending response follows a durable exact-ID journal, not remote bytes.
+   if(!matches(rec))fail(409);await fresh();
+   return response({pending:true},202)
+  }
+  if(!matches(rec))fail(409);
+  if(rec.status==='ready'){
+   await fresh();const q=await invoke('get',{...params,fileId:rec.file_id});if(q.state!=='ready'||!await validPackage(q.bytes,b))fail(503);
+   await fresh();return response({receipt:meta})
+  }
+  const lease=instance(),t=now();
+  const lock=await env.DB.prepare("UPDATE manual_run_handoff SET lease_token=?,lease_until=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=? AND status='reserved' AND file_id=? AND lease_until<=? RETURNING file_id").bind(lease,t+180,t,...key,rec.file_id,t).first();
+  if(lock?.file_id!==rec.file_id)fail(409);
+  let uncertain=false;
+  try{
+   await fresh();uncertain=true;
+   const q=await invoke('put',{...params,fileId:rec.file_id,bytes});if(q.state!=='ready')fail(503);
+   // Provider verifies immutable uploaded bytes/metadata and private ACL before
+   // returning ready. The separate GET performs full independent byte readback.
+   await fresh();const end=await env.DB.prepare("UPDATE manual_run_handoff SET status='ready',updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=? AND status='reserved' AND file_id=? AND lease_token=? AND lease_until>? RETURNING file_id").bind(now(),...key,rec.file_id,lease,now()).first();
+   if(end?.file_id!==rec.file_id)fail(409);uncertain=false;
+   return response({receipt:meta})
+  }finally{await env.DB.prepare("UPDATE manual_run_handoff SET lease_token=NULL,lease_until=?,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND step=? AND sha256=? AND agent=? AND claimed_at=? AND lease_token=?").bind(uncertain?now()+180:0,now(),...key,lease).run()}
+ }catch(e){const s=e instanceof Reject?e.status:[400,403,409,503].includes(e?.status)?e.status:503;return response({error:s===409?'Current handoff unavailable or changed; refresh.':s===403?'Verified creator and assigned stage required.':s===400?'Invalid handoff package.':'Private handoff unavailable or outcome unconfirmed; refresh before retry.'},s)}
 }
 
 // Private artifact resolver: verifies immutable current-state and genesis blobs

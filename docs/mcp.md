@@ -16,7 +16,8 @@ New v7 Short packets select only their assigned role under `roles/short/` and [S
 2. Run `python3 scripts/workflow.py context --run R --step S --files-only`; fetch the plan's files. This is a read, not claim/approval.
 3. Keep full input reports, `live`, `verify_only`, evidence trees, registry, and pinned presets (style, motion, caption donor) on disk. Read current policy/card and assigned role/skills. Preserve required art/media/tool paths.
 4. Run `context --run R --step S`, optionally `--known-policy FULL_SHA` only if the complete matching policy is already read. If evidence missing, stop; refresh before writes. Partial snapshot is not evidence of absence.
-5. For approval/recovery/mutations, load all files the controller requires, not only the packet. Commit only intended changed paths; never push a sandbox wholesale.
+5. Retrieve exact scoped private package receipts via [server handoff](server-drive.md#verified-manual-agent-package-handoff) before claim. Hashes alone do not prove transfer; the originator must store/read back/register and the recipient verify real bytes.
+6. For approval/recovery/mutations, load all files the controller requires, not only the packet. Commit only intended changed paths; never push a sandbox wholesale.
 
 ## Run operations
 

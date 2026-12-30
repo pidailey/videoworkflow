@@ -7,6 +7,7 @@ import {createPipelineDesk,pipelineDeskCss} from '../worker/pipeline-ui.js';
 import {renderActivityRow} from '../worker/activity-layout.js';
 import {createCreatorBadges} from '../worker/creator-badge.js';
 import {agentIcon} from '../worker/agent-icons.js';
+import {googleSansAsset} from '../worker/google-sans.js';
 import {page as studioPage} from '../worker/studio-page.js';
 import {client} from '../worker/studio-client.js';
 import {pipelineCatalog} from '../worker/pipeline-catalog.js';
@@ -25,8 +26,10 @@ try{
  for(const width of [1280,390,320]){
   const p=await browser.newPage({viewport:{width,height:840}});const browserErrors=[];p.on('pageerror',e=>browserErrors.push(String(e)));
   // Fulfil the actual shell/agent assets locally rather than browsing a live app.
-  await p.route('**/*',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html',body:studioPage.replace(/<script[^>]*src="\/app\.js[^>]*><\/script>/g,'')});const icon=agentIcon('GET',path);if(icon)return route.fulfill({contentType:'image/png',body:Buffer.from(await icon.arrayBuffer())});return route.fulfill({status:204,body:''})});
+  await p.route('**/*',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html',body:studioPage.replace(/<script[^>]*src="\/app\.js[^>]*><\/script>/g,'')});const font=googleSansAsset(new Request(route.request().url()));if(font)return route.fulfill({contentType:'font/woff2',body:Buffer.from(await font.arrayBuffer())});const icon=agentIcon('GET',path);if(icon)return route.fulfill({contentType:'image/png',body:Buffer.from(await icon.arrayBuffer())});return route.fulfill({status:204,body:''})});
   await p.goto('https://fixture.invalid/');
+  await p.evaluate(async()=>{await document.fonts.load('400 16px "Google Sans"','Workflow');await document.fonts.ready});
+  assert(await p.evaluate(()=>[...document.fonts].some(f=>f.family==='Google Sans'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.includes('Google Sans')));
   await p.evaluate(({source,activity,badges,adapters,catalog})=>{
    document.getElementById('console-home').hidden=true;document.getElementById('workflow-shell').hidden=false;
    const renderActivityRow=eval('('+activity+')'),createCreatorBadges=eval('('+badges+')'),creatorBadges=createCreatorBadges();

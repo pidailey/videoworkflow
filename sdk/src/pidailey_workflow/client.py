@@ -16,6 +16,7 @@ from urllib import error, request
 
 from .pipeline_tools import PipelineOperations
 from .run_lifecycle import RunLifecycleOperations, creator_label
+from .handoff import HandoffOperations, PATH as HANDOFF_PATH, MAX_HANDOFF_JSON
 from .session_store import PORTAL_ORIGIN, SESSION_TTL, SessionRecord
 from .account_tools import (
     ID as ACCOUNT_ID, RUN as PLAN_RUN, AGENT as PLAN_AGENT,
@@ -171,7 +172,7 @@ def _resource_summary(payload):
     return result
 
 
-class WorkflowClient(RunLifecycleOperations, PipelineOperations):
+class WorkflowClient(RunLifecycleOperations, PipelineOperations, HandoffOperations):
     """A synchronous session with an in-memory cookie and no automatic retries.
 
     A custom origin must be an HTTPS host that you trust with your credentials.
@@ -214,7 +215,10 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         """The fixed, trusted origin for this session."""
         return self._origin
 
-    def _request(self, method, path, expected, *, body=None, authenticated=False):
+    def _request(self, method, path, expected, *, body=None, authenticated=False, handoff_continuation=False):
+        if handoff_continuation and (path != HANDOFF_PATH or method != "POST" or expected != 200
+                or not authenticated or not isinstance(body, dict) or body.get("action") != "handoff-put"):
+            raise ValueError("Invalid handoff continuation request.")
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if method == "POST":
             headers["Origin"] = self.origin
@@ -226,7 +230,7 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
                 data = json.dumps(body, ensure_ascii=not (path.startswith("/api/pipelines/") or path == "/api/run-lifecycle"), separators=(",", ":")).encode("utf-8")
             except (TypeError, ValueError, UnicodeError):
                 raise ValueError("Invalid request fields") from None
-            if len(data) > (131072 if path.startswith("/api/pipelines/") or path == "/api/run-lifecycle" else 4096):
+            if len(data) > (MAX_HANDOFF_JSON if path == HANDOFF_PATH else 131072 if path.startswith("/api/pipelines/") or path == "/api/run-lifecycle" else 4096):
                 raise ValueError("Request exceeds the portal size limit")
             headers["Content-Type"] = "application/json"
         elif method == "POST":
@@ -239,12 +243,14 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
             with self._opener.open(req, timeout=self.timeout) as resp:
                 if resp.geturl() != url:
                     raise ProtocolError("Unexpected response URL; redirects are disabled.")
-                if resp.status != expected:
-                    raise HTTPStatusError(resp.status)
+                response_status = resp.status
+                if response_status != expected and not (handoff_continuation and response_status == 202):
+                    raise HTTPStatusError(response_status)
                 if resp.headers.get_content_type() != "application/json":
                     raise ProtocolError("Expected a JSON response.")
-                raw = resp.read(_MAX_RESPONSE + 1)
-                if len(raw) > _MAX_RESPONSE:
+                max_response = MAX_HANDOFF_JSON if path == HANDOFF_PATH else _MAX_RESPONSE
+                raw = resp.read(max_response + 1)
+                if len(raw) > max_response:
                     raise ProtocolError("Response exceeds the SDK size limit.")
                 response_headers = resp.headers
         except error.HTTPError as exc:
@@ -273,12 +279,19 @@ class WorkflowClient(RunLifecycleOperations, PipelineOperations):
         except (HTTPException, OSError):
             raise TransportError("Unable to contact the Workflow portal.") from None
         try:
-            result = json.loads(raw.decode("utf-8"))
+            def unique_pairs(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("Duplicate handoff response field")
+                    result[key] = value
+                return result
+            result = json.loads(raw.decode("utf-8"), **({"object_pairs_hook": unique_pairs} if path == HANDOFF_PATH else {}))
         except (ValueError, UnicodeError, RecursionError):
             raise ProtocolError("Invalid JSON response.") from None
         if not isinstance(result, dict):
             raise ProtocolError("Expected an object response.")
-        return result, response_headers
+        return (result, response_headers, response_status) if handoff_continuation else (result, response_headers)
 
     def readiness(self):
         """Check public email-code authentication availability."""

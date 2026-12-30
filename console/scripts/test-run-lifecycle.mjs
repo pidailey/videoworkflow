@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {nativeGenesis,runLifecycle} from '../worker/run-lifecycle.js';
+import {nativeGenesis,runLifecycle,runHandoff} from '../worker/run-lifecycle.js';
+import {canonical,parseNative} from '../worker/canonical-manual-assignment.js';
 import {universalPipelines,pipelineTransition} from '../worker/universal-pipelines.js';
 import catalog from '../worker/pipeline-catalog.js';
 const root=new URL('../../',import.meta.url),hash=(s,algorithm='sha1')=>createHash(algorithm).update(s).digest('hex'),blob=t=>t===undefined?null:{oid:hash('blob '+Buffer.byteLength(t)+'\0'+t),text:t,byteSize:Buffer.byteLength(t),isBinary:false,isTruncated:false};
@@ -177,3 +178,100 @@ assert.equal(db.prepare("SELECT status FROM run_ownership WHERE run='lost'").get
 assert.equal((await call(action('delete','research','lost',1))).status,403);
 assert.equal((await (await call(null)).json()).runs.find(x=>x.run==='lost').can_delete,false);
 console.log('16 domains, six native intake variants verified by Python controller, creator-only deletion, immutable pending receipt on lost commit, exact-head stale refusal: PASS');
+
+
+// Workers supports native MD5 in SubtleCrypto (nonstandard compatibility
+// checksum). Simulate only that algorithm in this Node test, where native
+// WebCrypto otherwise deliberately omits MD5.
+const nativeDigest=crypto.subtle.digest.bind(crypto.subtle);
+crypto.subtle.digest=async (algorithm,bytes)=>algorithm==='MD5'?Uint8Array.from(createHash('md5').update(bytes).digest()).buffer:nativeDigest(algorithm,bytes);
+// Manual package transport: synthetic ZIP-like bytes; provider is a private
+// fixture. Current creator, exact claimed stage and scope remain authoritative.
+accounts.exec(readFileSync(new URL('../migrations/0031_manual_handoff.sql',import.meta.url),'utf8'));
+env.SERVER_DRIVE_STORAGE_ENABLED='true';
+const hCreated=await call(action('create','video','handoff-test',0,{format:'short',topic:'Synthetic handoff',brief:'Public safe'}));
+assert.equal(hCreated.status,200,await hCreated.clone().text());
+const hRun=await hCreated.json(),hOwner=db.prepare("SELECT creator_id,creation_commit FROM run_ownership WHERE run='handoff-test'").get(),hci=hRun.creation_instance,hIdentity='d'.repeat(64);
+accounts.prepare("UPDATE server_run_drive SET storage_identity=?,folder_id=?,layout_json=?,status='active',layout_attempted=1 WHERE pipeline='video' AND run='handoff-test'").run(hIdentity,'h-run-folder',JSON.stringify({packages:'h-packages',videos:'h-videos',captions:'h-captions',temporary:'h-temp',thumbnails:'h-thumbs',manifest:'h-manifest'}));
+const hPath='runs/handoff-test/state.json',hState=JSON.parse(files[hPath]),hArts=JSON.parse(files['runs/handoff-test/artifacts.json']);
+snapshots.set(h,{...files});h=hash(h+"handoff-claimed");
+hState.revision=3;
+hState.assignment_log=[];
+const assignedAt='2026-12-30T06:40:05+00:00';
+for(const [step,agent] of [['01-reference','ChatGPT'],['02-voiceover','Gemini'],['03-production','ChatGPT'],['04-upload','Claude']]){
+ const q='Full Access confirmed manual handoff of '+step+' to '+agent+' at revision 1',d='c'.repeat(64);
+ hState.manual_assignments[step]={agent,source_head:h,source_revision:1,selection_revision:1,input_digest:d,receipt_sha256:d,owner_quote_sha256:hash(q,'sha256'),iat:1,exp:301,at:assignedAt,mode:'manual_external'};
+ hState.assignment_log.push({step,to:agent,policy:'manual-external-v5',source_revision:1,receipt_sha256:d,at:assignedAt,quote:q})
+}
+function handoffState(){
+ const stateHash=hash(canonical(parseNative(JSON.stringify(Object.fromEntries(Object.entries(hState).filter(([k])=>k!=='revision_log'))))),'sha256');
+ hState.revision_log=[{revision:hState.revision,state_sha256:stateHash,artifacts_sha256:hash(canonical(parseNative(JSON.stringify(hArts))),'sha256')}];
+ files[hPath]=canonical(parseNative(JSON.stringify(hState)));files['runs/handoff-test/artifacts.json']=canonical(parseNative(JSON.stringify(hArts)))
+}
+hState.steps['01-reference']={state:'claimed',agent:'ChatGPT',claimed_at:assignedAt,updated:assignedAt};
+handoffState();
+let providerOps=[],objects=new Map(),wrong=false;
+env.WORKFLOW_DRIVE_PROVIDER={serverStorageHandoff:async(scope,verb,args)=>{
+ assert.deepEqual(scope,{pipeline:'video',run:'handoff-test',creation_instance:hci});
+ assert.equal(args.expectedIdentity,hIdentity);assert.equal(args.folderId,'h-run-folder');assert.equal(args.containerId,'h-packages');
+ providerOps.push(verb);const r={identity:hIdentity,fileId:args.fileId||'h-package-'+providerOps.length,sha256:args.sha256,size:args.size,state:verb==='reserve'?'reserved':'ready'};
+ if(verb==='put'){assert.ok(accounts.prepare('SELECT file_id FROM manual_run_handoff WHERE file_id=?').get(args.fileId),'pointer must be durable before writing');objects.set(args.fileId,args.bytes.slice())}
+ if(verb==='get')r.bytes=wrong?new Uint8Array(args.size):objects.get(args.fileId);
+ return r
+}};
+const hBytes=Uint8Array.from([80,75,3,4,7,9,10,11]),hashBytes=(algorithm)=>createHash(algorithm).update(hBytes).digest('hex');
+const hBody={action:'handoff-put',pipeline:'video',run:'handoff-test',creation_instance:hci,expected_head:h,expected_revision:3,step:'01-reference',agent:'ChatGPT',sha256:hashBytes('sha256'),size:hBytes.length,md5:hashBytes('md5'),bytes_base64:Buffer.from(hBytes).toString('base64')};
+const hCall=(b,a=actor())=>runHandoff(env,b,a,fetcher);
+const hGet={...hBody,action:'handoff-get',consumer_step:'01-reference'};delete hGet.bytes_base64;
+assert.equal((await hCall(hBody,actor('googledrive_b'))).status,403);
+assert.equal((await hCall(hBody,actor('googledrive_a','read_only'))).status,403);
+assert.equal((await hCall({...hBody,agent:'Gemini'})).status,403);
+assert.equal((await hCall({...hBody,expected_head:'0'.repeat(40)})).status,409);
+assert.equal((await hCall({...hBody,creation_instance:'0'.repeat(32)})).status,409);
+assert.equal((await hCall({...hBody,bytes_base64:'not-base64'})).status,400);
+assert.equal((await hCall({...hBody,bytes_base64:hBody.bytes_base64.slice(0,-2)+'t='})).status,400,'invalid noncanonical pad bits');
+assert.equal((await hCall({...hBody,md5:'f'.repeat(32)})).status,400,'false MD5 denied before pointer reservation');
+assert.equal((await hCall({...hBody,file_id:'arbitrary'})).status,400);
+assert.equal((await hCall(hGet)).status,409);
+assert.deepEqual(providerOps,[]);
+const hWrites=writes;
+const hPending=await hCall(hBody);assert.equal(hPending.status,202,await hPending.clone().text());assert.deepEqual(await hPending.json(),{pending:true});assert.deepEqual(providerOps,['reserve']);
+assert.equal(accounts.prepare("SELECT status FROM manual_run_handoff").get().status,'reserved');assert.equal((await hCall(hGet)).status,409);
+const hPut=await hCall(hBody);assert.equal(hPut.status,200,await hPut.clone().text());
+const hReceipt={pipeline:'video',run:'handoff-test',creation_instance:hci,step:'01-reference',sha256:hBody.sha256,size:hBody.size,md5:hBody.md5};
+assert.deepEqual(await hPut.json(),{receipt:hReceipt});
+assert.deepEqual(providerOps,['reserve','put']);
+assert.deepEqual(await (await hCall(hGet)).json(),{receipt:hReceipt,bytes_base64:hBody.bytes_base64});
+assert.equal((await hCall({...hGet,consumer_step:'02-voiceover',agent:'Gemini'})).status,403,'not done yet');
+assert.equal((await hCall(hBody)).status,200);assert.equal(providerOps.filter(x=>x==='put').length,1,'retry must read only');
+hState.steps['01-reference'].state='done';hState.revision=4;handoffState();
+assert.equal((await hCall(hGet)).status,409,'stale revision');
+const next={...hGet,consumer_step:'02-voiceover',agent:'Gemini',expected_revision:4};
+assert.equal((await hCall(next)).status,409,'recipient may only retrieve canonical registered receipts');
+hArts.handoff_packages=[{...hReceipt,files:{'script.md':'e'.repeat(64)}}];handoffState();
+assert.deepEqual(await (await hCall(next)).json(),{receipt:hReceipt,bytes_base64:hBody.bytes_base64});
+assert.equal((await hCall({...next,agent:'Claude'})).status,403);
+assert.equal((await hCall({...next,agent:'Claude',consumer_step:'04-upload'})).status,403,'upload receives only direct producer');
+assert.equal((await hCall({...next,agent:'ChatGPT',consumer_step:'03-production'})).status,200,'production receives draft and direct dependency');
+wrong=true;assert.equal((await hCall(next)).status,503);wrong=false;
+assert.throws(()=>accounts.prepare("UPDATE manual_run_handoff SET file_id='wrong'").run(),/immutable/);
+assert.equal(writes,hWrites,'handoff never writes Git');
+assert.equal(accounts.prepare("SELECT COUNT(*) n FROM manual_run_handoff").get().n,1);
+// Explicit recovery/reclaim creates a distinct epoch, even for identical ZIP
+// bytes. A released stage cannot read or write; the new claim cannot read the
+// earlier receipt until its own provider readback is complete.
+hState.steps['01-reference']={state:'pending'};hState.revision=5;hArts.handoff_packages=[];handoffState();
+assert.equal((await hCall({...hGet,expected_revision:5})).status,403);
+hState.steps['01-reference']={state:'claimed',agent:'ChatGPT',claimed_at:'2026-12-30T07:00:00+00:00',updated:assignedAt};hState.revision=6;handoffState();
+assert.equal((await hCall({...hGet,expected_revision:6})).status,409);
+assert.equal((await hCall({...hBody,expected_revision:6})).status,202);
+assert.equal((await hCall({...hBody,expected_revision:6})).status,200);
+assert.equal(accounts.prepare("SELECT COUNT(*) n FROM manual_run_handoff").get().n,2);
+// Cross-check the worker's MD5 compatibility checksum at MD5 padding
+// boundaries and the maximum supported package size against Node test crypto.
+for(const size of [55,56,63,64,65,1048576]){
+ const bytes=Uint8Array.from({length:size},(_,i)=>(i*13+29)&255);bytes.set([80,75,3,4]);
+ const b={...hBody,expected_revision:6,size,sha256:createHash('sha256').update(bytes).digest('hex'),md5:createHash('md5').update(bytes).digest('hex'),bytes_base64:Buffer.from(bytes).toString('base64')};
+ assert.equal((await hCall(b)).status,202,'MD5/SHA256 boundary '+size);assert.equal((await hCall(b)).status,200);
+}
+console.log('Private handoff: immutable reservation, exact full creator and assigned stages, revision/link isolation, readback, replay denial, no Git writes: PASS');

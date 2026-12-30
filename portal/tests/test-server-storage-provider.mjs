@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay} from '../worker/server-storage-provider.js';
+import {serverStorageIdentity,serverStorageRun,serverStorageProfile,serverStorageArtifact,serverStorageRelay,serverStorageHandoff} from '../worker/server-storage-provider.js';
 import {createHash} from 'node:crypto';
 const env={SERVER_DRIVE_COMPOSIO_API_KEY:'synthetic-storage-key-only',SERVER_DRIVE_COMPOSIO_USER_ID:'server',SERVER_DRIVE_COMPOSIO_PROJECT_ID:'pr_test',SERVER_DRIVE_COMPOSIO_AUTH_CONFIG_ID:'ac_test',SERVER_DRIVE_COMPOSIO_CONNECTION_ID:'ca_test',SERVER_DRIVE_OWNER_PERMISSION_ID:'owner',SERVER_DRIVE_ROOT_ID:'top',SERVER_DRIVE_RUN_ROOT_ID:'runs',SERVER_DRIVE_USER_ASSETS_ROOT_ID:'assets',SERVER_DRIVE_TEMP_ROOT_ID:'temps'};
 const scope={pipeline:'video',run:'run1',creation_instance:'a'.repeat(32)};
@@ -99,6 +99,49 @@ const avatarObj={folderId,kind:'avatar',revision:1,size:canonicalBytes.length,sh
 await profile('put-object',{...avatarObj,fileId:avatarId,bytes:canonicalBytes});parsedMedia={data:canonical};await assert.rejects(()=>profile('get-object',{...avatarObj,fileId:avatarId}));
 parsedMedia=null;assert.deepEqual((await profile('get-object',{...avatarObj,fileId:avatarId})).bytes,canonicalBytes);
 console.log('Authenticated parsed JSON media recovers exact canonical bytes only; order, hash, length, shape, malformed descriptor and avatar rejection verified.');
+// Small native handoff package transport: the trusted caller alone journals
+// the reservation; provider checks exact destination and actual download.
+const zip=new Uint8Array([0x50,0x4b,3,4,0,0xff,0xab,0x99,0x00,0xc7]);
+const handoffArgs={...args,folderId:second,containerId:layout.packages,size:zip.length,sha256:hash(zip,'sha256'),md5:hash(zip,'md5')};
+const handoff=(verb,more={})=>serverStorageHandoff(env,scope,verb,{...handoffArgs,...more},fetcher);
+for(const bad of [
+ {size:0},{size:1024*1024+1},{size:1.5},{sha256:'wrong'},{md5:'wrong'},{name:'caller-selected.md'},{publicSafe:true},{fileId:'already-chosen'},{containerId:'top'},{containerId:second}
+]){const before=providerCalls;await assert.rejects(()=>handoff('reserve',bad));assert.equal(providerCalls,before);}
+await assert.rejects(()=>handoff('reserve',{containerId:layout.videos}));
+await assert.rejects(()=>handoff('reserve',{expectedIdentity:'0'.repeat(64)}));
+await assert.rejects(()=>serverStorageHandoff(env,{...scope,run:'another'},'reserve',handoffArgs,fetcher));
+await assert.rejects(()=>serverStorageHandoff(env,{...scope,creation_instance:'b'.repeat(32)},'reserve',handoffArgs,fetcher));
+await assert.rejects(()=>serverStorageHandoff(env,{...scope,pipeline:'research'},'reserve',handoffArgs,fetcher));
+await assert.rejects(()=>handoff('trash'));
+usage=limit;await assert.rejects(()=>handoff('reserve'));usage='100';
+const reservation=await handoff('reserve');const handoffId=reservation.fileId;
+assert.deepEqual(reservation,{identity:identity.identity,sha256:handoffArgs.sha256,size:zip.length,fileId:handoffId,state:'reserved'});
+const handoffFile={fileId:handoffId};const beforeHandoff=mutations;
+await assert.rejects(()=>handoff('get',handoffFile));
+await assert.rejects(()=>handoff('put',{...handoffFile,bytes:new Uint8Array(zip.length)}));
+await assert.rejects(()=>handoff('put',{...handoffFile,bytes:zip,md5:'0'.repeat(32)}));
+await assert.rejects(()=>handoff('put',{fileId:layout.packages,bytes:zip}));
+assert.equal(mutations,beforeHandoff);
+const beforeCalls=providerCalls;const stored=await handoff('put',{...handoffFile,bytes:zip});
+assert(providerCalls-beforeCalls<35,'handoff request budget: '+(providerCalls-beforeCalls));
+assert.deepEqual(stored,{...reservation,state:'ready'});assert.equal(mutations,beforeHandoff+1);
+assert.equal(files.get(handoffId).name,'handoff-'+handoffArgs.sha256+'.zip');
+assert.equal(files.get(handoffId).mimeType,'application/zip');assert.equal(files.get(handoffId).shared,false);
+assert.deepEqual(files.get(handoffId).parents,[layout.packages]);
+assert.equal(files.get(handoffId).description,'Pidailey server run video/run1 '+scope.creation_instance+' handoff '+handoffArgs.sha256);
+assert.deepEqual(await handoff('get',handoffFile),{...stored,bytes:zip});
+usage=limit;assert.deepEqual(await handoff('put',{...handoffFile,bytes:zip}),stored);assert.deepEqual((await handoff('get',handoffFile)).bytes,zip);usage='100';
+assert.equal(mutations,beforeHandoff+1);
+await assert.rejects(()=>handoff('get',{...handoffFile,containerId:layout.videos}));
+await assert.rejects(()=>handoff('get',{...handoffFile,sha256:'0'.repeat(64)}));
+await assert.rejects(()=>handoff('get',{...handoffFile,md5:'0'.repeat(32)}));
+await assert.rejects(()=>handoff('get',{...handoffFile,size:zip.length+1}));
+files.get(handoffId).shared=true;await assert.rejects(()=>handoff('get',handoffFile));files.get(handoffId).shared=false;
+files.get(layout.packages).shared=true;await assert.rejects(()=>handoff('get',handoffFile));files.get(layout.packages).shared=false;
+contents.set(handoffId,new Uint8Array(zip.length));await assert.rejects(()=>handoff('get',handoffFile));await assert.rejects(()=>handoff('put',{...handoffFile,bytes:zip}));contents.set(handoffId,zip);
+downloadRedirect=true;await assert.rejects(()=>handoff('get',handoffFile));downloadRedirect=false;
+assert.equal(mutations,beforeHandoff+1);
+console.log('Native handoff package: verified exact private folder, hashes, bounded byte put/get, immutable replay, quota, ACL, corrupted bytes and cross-run denial.');
 const large=new Uint8Array(1024*1024+123);large.fill(23);const artifactArgs={folderId:second,containerId:layout.videos,kind:'videos',name:'output.mp4',mime:'video/mp4',size:large.length,sha256:hash(large,'sha256'),md5:hash(large,'md5'),publicSafe:true};
 const artifact=(verb,more={})=>serverStorageArtifact(env,scope,verb,{...args,...more},fetcher);
 await assert.rejects(()=>artifact('reserve',artifactArgs));assert.equal(sessionSeq,0);env.SERVER_DRIVE_RESUMABLE_PRIVATE_ENABLED='1';

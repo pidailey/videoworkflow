@@ -74,6 +74,8 @@ def parser():
             c.add_argument(
                 "--gate", choices=("topic", "storyline", "render", "final"), required=True
             )
+        if name == "claim":
+            c.add_argument("--handoff-input",action="append",type=Path,default=[])
         if name == "complete":
             c.add_argument("--report", required=True, type=Path)
             c.add_argument("--artifacts", type=Path)

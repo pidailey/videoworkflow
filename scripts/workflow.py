@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pidailey run controller (stdlib only). state.json is authoritative; STATUS.md is generated."""
-import argparse, datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile
+import argparse, datetime as dt, hashlib, io, json, math, os, re, shutil, stat, subprocess, sys, tempfile, zipfile
 from urllib.parse import urlparse,parse_qs
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -96,6 +96,174 @@ SUPPORTED_SCHEMAS=(7,native_formats.VIDEO,native_formats.CLIP)
 SHORT_SCHEMA=7
 SHORT_ROLES={"01-reference":"ChatGPT","02-voiceover":"Gemini","03-production":"ChatGPT","04-upload":"Claude"}
 SHORT_DRAFT_FILES=("script.md","voice-direction.md","beat-sheet.json","gemini-prompt.md")
+
+HANDOFF_MAX = 1024 * 1024
+HANDOFF_EXPANDED = 8 * HANDOFF_MAX
+HANDOFF_FILES = 128
+
+def handoff_name(name):
+    # Public metadata contains only deliberately normalized relative labels.
+    return (isinstance(name,str) and 0<len(name)<=160 and
+        all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}",part) and
+            ".." not in part and not part.endswith(".") and part.lower()!="auth.subhajitkey" and not re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?",part,re.I) and not re.search(r"(?:auth[._-]?(?:key|token)|secret|credential|password|\.key$|\.pem$|\.env$)",part,re.I)
+            for part in name.split("/")))
+
+def handoff_archive(path):
+    p=Path(path)
+    if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=HANDOFF_MAX:
+        raise Err("private handoff ZIP must be 1 MiB or smaller")
+    raw=p.read_bytes()
+    if not 0<len(raw)<=HANDOFF_MAX:raise Err("handoff ZIP changed")
+    files={}; total=0
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            entries=z.infolist()
+            if not 0<len(entries)<=HANDOFF_FILES:raise Err("invalid handoff file count")
+            seen=set();folders=set()
+            for e in entries:
+                name=e.orig_filename
+                mode=(e.external_attr>>16)&0o170000
+                if not handoff_name(name) or name.casefold() in seen or e.is_dir() or mode not in (0,stat.S_IFREG) or e.flag_bits&1 or e.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED):
+                    raise Err("unsafe or duplicate handoff file name")
+                normalized=name.casefold();parts=normalized.split("/")
+                parents={"/".join(parts[:i]) for i in range(1,len(parts))}
+                if normalized in folders or parents & seen:raise Err("conflicting handoff file path")
+                seen.add(normalized);folders.update(parents);total+=e.file_size
+                if e.file_size<1 or total>HANDOFF_EXPANDED:raise Err("handoff expanded size exceeded")
+                with z.open(e) as f:
+                    data=f.read(e.file_size+1)
+                if len(data)!=e.file_size:raise Err("handoff file size differs")
+                files[name]=hashlib.sha256(data).hexdigest()
+    except (OSError,RuntimeError,zipfile.BadZipFile,NotImplementedError) as exc:
+        raise Err("invalid private handoff ZIP") from exc
+    return {"sha256":hashlib.sha256(raw).hexdigest(),"md5":hashlib.md5(raw).hexdigest(),"size":len(raw),"files":dict(sorted(files.items()))}
+
+def handoff_producer(r):
+    return "01-reference" if r.short_cycle() else native_formats.draft_id(r) if native_formats.video(r) else None
+
+def handoff_draft(r):
+    q=r.state.get("short_review" if r.short_cycle() else "format_review",{})
+    return q.get("draft",{}).get("files",{})
+
+def handoff_receipts(r):
+    return r.arts.get("handoff_packages",[])
+
+def validate_handoff_receipts(r):
+    rows=handoff_receipts(r)
+    if not isinstance(rows,list) or len(rows)>128:raise Err("invalid handoff registry")
+    observed=set()
+    for v in rows:
+        if (not isinstance(v,dict) or set(v)!={"pipeline","run","creation_instance","step","sha256","md5","size","files"} or
+            v["pipeline"]!="video" or v["run"]!=r.name or v["creation_instance"]!=r.state.get("creation_instance") or
+            not manual_policy.hex_value(v["creation_instance"],32) or v["step"] not in r.steps or
+            not manual_policy.hex_value(v["sha256"],64) or not manual_policy.hex_value(v["md5"],32) or
+            type(v["size"]) is not int or not 0<v["size"]<=HANDOFF_MAX or
+            not isinstance(v["files"],dict) or not 0<len(v["files"])<=HANDOFF_FILES or
+            any(not handoff_name(k) or not manual_policy.hex_value(h,64) for k,h in v["files"].items()) or
+            len({k.casefold() for k in v["files"]})!=len(v["files"])):
+            raise Err("invalid private handoff receipt")
+        key=(v["step"],v["sha256"])
+        if key in observed:raise Err("duplicate private handoff receipt")
+        observed.add(key)
+
+def draft_handoff_current(r):
+    if not r.state.get("creation_instance"):return True # detached historical/test-only runs
+    required=handoff_draft(r)
+    return bool(required and any(row["step"]==handoff_producer(r) and
+        all(row["files"].get(name)==sha for name,sha in required.items()) for row in handoff_receipts(r)))
+
+def handoff_blockers(r,s):
+    producer=handoff_producer(r)
+    if not producer or not r.state.get("creation_instance") or s["id"]==producer:return []
+    # Only descendants depend on the approved draft, not earlier research.
+    if list(r.steps).index(s["id"])>list(r.steps).index(producer) and not draft_handoff_current(r):
+        return ["approved private package not registered in server storage; producing agent must recover and transfer exact files"]
+    return []
+
+def handoff_package_rows(r,s):
+    visited=set(s["deps"]);producer=handoff_producer(r)
+    if producer and s["id"]!=r.upload_step()["id"] and list(r.steps).index(s["id"])>list(r.steps).index(producer):
+        visited.add(producer)
+    if producer and ((r.short_cycle() and s["id"]=="02-voiceover") or
+        (native_formats.video(r) and s["id"]==native_formats.voice_id(r))):
+        visited={producer}
+    return [row for row in handoff_receipts(r) if row["step"] in visited and r.st(row["step"])["state"]=="done"]
+
+def handoff_input_check(r,s,archives):
+    rows=handoff_package_rows(r,s)
+    if not rows and not archives:return
+    required={row["sha256"]:row for row in rows}
+    actual={}
+    for archive in archives or []:
+        meta=handoff_archive(private_short_path(r,archive,maximum=HANDOFF_MAX))
+        row=required.get(meta["sha256"])
+        if not row or any(row[k]!=meta[k] for k in ("sha256","md5","size","files")) or meta["sha256"] in actual:
+            raise Err("downloaded private handoff ZIP does not match current package receipt")
+        actual[meta["sha256"]]=True
+    if set(actual)!=set(required):
+        raise Err("Download and verify all current scoped private handoff ZIPs before claiming; supply --handoff-input for each")
+
+def handoff_text(r,s):
+    rows=handoff_package_rows(r,s)
+    return ("Verified private server package receipts (retrieve with authenticated pidailey handoff-get; verify the ZIP and individual hashes before use): "+
+        json.dumps(rows,ensure_ascii=False)) if rows else ""
+
+def handoff_pack(r,x):
+    s=r.step(x.step);check_agent(s,x.agent)
+    if r.st(s["id"])["state"] not in ("claimed","done"):raise Err("only the actual claimed producer may prepare a handoff")
+    d=private_short_path(r,x.directory,directory=True)
+    out=Path(x.archive)
+    if out.is_symlink() or out.exists() or out.resolve().is_relative_to(r.root.resolve()) or out.resolve().is_relative_to(d):
+        raise Err("new private ZIP outside checkout and input directory required")
+    selected=[];total=0
+    for p in sorted(d.rglob("*")):
+        rel=p.relative_to(d).as_posix()
+        if p.is_symlink() or not handoff_name(rel):raise Err("unsafe handoff input name")
+        if p.is_dir():continue
+        if not p.is_file() or not p.stat().st_size:raise Err("invalid handoff input")
+        total+=p.stat().st_size;selected.append((p,rel))
+        if total>HANDOFF_EXPANDED or len(selected)>HANDOFF_FILES:raise Err("handoff input limit exceeded")
+    if not selected:raise Err("no handoff input files")
+    created=False
+    try:
+        with zipfile.ZipFile(out,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+            created=True
+            for p,rel in selected:
+                info=zipfile.ZipInfo(rel);info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=(stat.S_IFREG|0o600)<<16
+                z.writestr(info,p.read_bytes())
+        meta=handoff_archive(out)
+        if s["id"]==handoff_producer(r) and (not handoff_draft(r) or not all(meta["files"].get(k)==h for k,h in handoff_draft(r).items())):
+            raise Err("ZIP does not contain the exact approved draft")
+    except BaseException:
+        if created:out.unlink(missing_ok=True)
+        raise
+    print(json.dumps(meta,ensure_ascii=False))
+
+def handoff_register(r,x):
+    s=r.step(x.step);check_agent(s,x.agent)
+    if not manual_policy.hex_value(r.state.get("creation_instance"),32) or r.st(s["id"])["state"] not in ("claimed","done"):
+        raise Err("actual claimed/done producer and verified run incarnation required")
+    # Only an SDK receipt produced after authenticated PUT + GET readback is
+    # admissible. The receipt is public-safe metadata, not an auth token.
+    path=private_short_path(r,x.archive,maximum=HANDOFF_MAX)
+    meta=handoff_archive(path)
+    receipt=jload(private_short_path(r,x.receipt,maximum=8192))
+    expected={"pipeline":"video","run":r.name,"creation_instance":r.state["creation_instance"],"step":s["id"],
+        **{k:meta[k] for k in ("sha256","md5","size")}}
+    if receipt!=expected:raise Err("private server receipt does not match current run and exact ZIP")
+    if s["id"]==handoff_producer(r):
+        required=handoff_draft(r)
+        if not required or not r.gate_approved({"gate":"storyline"}) or not all(meta["files"].get(k)==h for k,h in required.items()):
+            raise Err("ZIP must contain all exact owner-approved draft bytes")
+    row={**expected,"files":meta["files"]}
+    old=handoff_receipts(r)
+    if row in old:print("Private package already registered.");return
+    r.arts["handoff_packages"]=[*old,row];validate_handoff_receipts(r)
+    jdump(r.dir/"artifacts.json",r.arts);r.save();print(handoff(r))
+
+def drop_handoffs(r,affected):
+    if "handoff_packages" in r.arts:
+        r.arts["handoff_packages"]=[row for row in handoff_receipts(r) if row["step"] not in affected]
 
 def definition(root, version=None, route=None):
     wf=jload(Path(root)/"workflow.json")
@@ -201,6 +369,7 @@ class Run:
         self.use(self.state.get("format", "short"))
         self.arts = jload(self.dir / "artifacts.json", {"artifacts": []})
         self.check_intake()
+        validate_handoff_receipts(self)
         if self.short_cycle():
             if set(self.state.get("approvals",{}))!={"topic","storyline","render","final"} or self.state.get("minutes") is not None:raise Err("invalid Short approval or duration policy")
             self.check_short_review()
@@ -340,6 +509,7 @@ class Run:
             self.reset_render_choice()
         self.state["approvals"]["final"]="pending";self.state.pop("publication",None)
         self.arts["artifacts"]=[a for a in self.arts["artifacts"] if a["type"] not in kinds]
+        drop_handoffs(self,affected)
         self.state.setdefault("recovery_log",[]).append({"step":sid,"from_revision":self.state["revision"],"reset":affected,
             "quote":quote,"reason":reason,"at":stamp})
         jdump(self.dir/"artifacts.json",self.arts);self.save()
@@ -366,6 +536,7 @@ class Run:
         if self.render_step()["gate"] == "render":
             self.state["approvals"]["render"] = "pending"
             self.state.pop("render_backend", None)
+    def handoff_blockers(self,s):return handoff_blockers(self,s)
     def blockers(self, s):
         if self.new_format(): return native_formats.blockers(self,s)
         out = [f"dependency {d} not done" for d in s["deps"] if not self.satisfied(d)]
@@ -407,7 +578,7 @@ class Run:
             if s["id"]=="04-upload":
                 if not self.gate_approved({"gate":"render"}): out.append("owner render approval pending or stale")
                 if not self.short_qa_current(): out.append("independent QA proof missing or changed")
-        return out
+        return out+handoff_blockers(self,s)
     def inspect(self):
         rows=[]
         for s in self.steps.values():
@@ -978,19 +1149,21 @@ def context(r, sid, known_policy=None):
                 if p.is_file():parts.append(f"## From {dep}\n"+(p.read_text(encoding="utf-8") if mode=="full" else section(p.read_text(encoding="utf-8")) or ""))
         arts=_native_packet_artifacts(r,s)
         if arts:parts.append("Selected actual artifact evidence: "+json.dumps(arts,ensure_ascii=False))
+        if handoff_text(r,s):parts.append(handoff_text(r,s))
         if r.st(s["id"]).get("note"):parts.append("## Current assigned note\n"+r.st(s["id"])["note"])
         return "\n\n".join(parts)+"\n"
     if r.short_cycle() and s["id"]=="02-voiceover":
         return "\n".join([f"# Task packet: {r.name} / {s['id']} ({s['agent']})",
             f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
             "Use only the exact four approved private handoff files. Do not access or re-analyze the original reference.",
-            "Approved private draft proof: "+json.dumps(r.state["short_review"].get("draft"),ensure_ascii=False),
+            "Approved private draft proof: "+json.dumps(r.state["short_review"].get("draft"),ensure_ascii=False),handoff_text(r,s),
             policy_text,(R/s["role_file"]).read_text(encoding="utf-8")])+"\n"
     fmt = r.state.get("format","short")
     format_note = r.wf["formats"][fmt]["note"]
     out = [f"# Task packet: {r.name} / {s['id']} ({s['agent']})", f"State revision {r.state['revision']}. Blockers: {'; '.join(r.blockers(s)) or 'none'}",
            f"Topic: {r.state.get('topic','')}\nBrief: {r.state.get('brief','')}\nApprovals: {json.dumps(r.state['approvals'])}\nRender backend: {r.state.get('render_backend', 'not recorded') if r.render_step()['gate'] else 'not applicable (clip)'}\nLatest relevant approval evidence (current statuses above): {json.dumps(approval_evidence, ensure_ascii=False)}",
            policy_text, f"## Format\n{format_note} Target minutes: {r.state.get('minutes') or 'not set'}.", f"## Deliverable ({s['report']})\n{s['done']}"]
+    if handoff_text(r,s):out.append(handoff_text(r,s))
     if r.state.get("creative"):
         out.insert(3, creative_brief(r))
         if s["id"]==r.upload_step()["id"]:
@@ -1406,13 +1579,18 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     sub = p.add_subparsers(dest="cmd", required=True)
     cmds = {}
-    for n in "init status next claim complete block approve validate context handoff release artifact finish reject assign assignment-intent inspect recover skip-reference select-topic short-reference short-qa short-voice-review video-reference clip-source format-qa".split():
+    for n in "init status next claim complete block approve validate context handoff release artifact finish reject assign assignment-intent inspect recover skip-reference select-topic short-reference short-qa short-voice-review video-reference clip-source format-qa handoff-pack handoff-register".split():
         c = cmds[n] = sub.add_parser(n)
         if n != "validate": c.add_argument("--run", required=True)
-        if n in ("claim", "complete", "block", "context", "release", "assign", "assignment-intent", "recover"): c.add_argument("--step", required=True)
-        if n in ("claim", "complete", "block", "assign", "assignment-intent", "short-reference","short-voice-review","video-reference","clip-source"): c.add_argument("--agent", required=True)
-        if n in ("claim", "complete", "block", "approve", "release", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "finish", "select-topic", "next", "handoff","short-reference","short-qa","short-voice-review","video-reference","clip-source","format-qa"): c.add_argument("--expect-revision", type=int)
+        if n in ("claim", "complete", "block", "context", "release", "assign", "assignment-intent", "recover", "handoff-pack","handoff-register"): c.add_argument("--step", required=True)
+        if n in ("claim", "complete", "block", "assign", "assignment-intent", "short-reference","short-voice-review","video-reference","clip-source","handoff-pack","handoff-register"): c.add_argument("--agent", required=True)
+        if n in ("claim", "complete", "block", "approve", "release", "assign", "assignment-intent", "reject", "recover", "skip-reference", "artifact", "finish", "select-topic", "next", "handoff","short-reference","short-qa","short-voice-review","video-reference","clip-source","format-qa","handoff-register"): c.add_argument("--expect-revision", type=int)
         if n in ("init", "approve", "release", "finish", "reject", "assign", "assignment-intent", "recover", "skip-reference", "select-topic","short-qa","format-qa"): c.add_argument("--owner-authorized", action="store_true")
+    for name in ("handoff-pack","handoff-register"):
+        cmds[name].add_argument("--archive",required=True)
+    cmds["handoff-pack"].add_argument("--directory",required=True)
+    cmds["handoff-register"].add_argument("--receipt",required=True)
+    cmds["claim"].add_argument("--handoff-input",action="append",default=[],help="verified private ZIP downloaded through current authenticated server receipt (repeat for each current package)")
     cmds["init"].add_argument("--format", default="short", choices=["short", "clip", "video"]); cmds["init"].add_argument("--minutes", type=float); cmds["init"].add_argument("--topic", default=""); cmds["init"].add_argument("--brief", default="")
     packet = cmds["context"].add_mutually_exclusive_group()
     packet.add_argument("--files-only", action="store_true", help="list packet paths as JSON before fetching inputs, without checking readiness")
@@ -1549,7 +1727,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
         r.load()
         rev = getattr(x, "expect_revision", None)
         lock = r.dir / ".lock"
-        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "assign", "recover", "skip-reference", "select-topic","short-reference","short-qa","short-voice-review","video-reference","clip-source","format-qa")
+        mutating = x.cmd in ("claim", "complete", "block", "approve", "release", "artifact", "finish", "reject", "assign", "recover", "skip-reference", "select-topic","short-reference","short-qa","short-voice-review","video-reference","clip-source","format-qa","handoff-register")
         r.action = x.cmd
         if mutating:
             try: os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
@@ -1559,6 +1737,12 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
             if rev is not None and rev != r.state["revision"]: raise Err(f"stale state: revision is {r.state['revision']}")
             stamp = now().isoformat()
             if mutating and rev is None: raise Err("Native format mutation requires exact current revision")
+            if x.cmd=="handoff-pack": handoff_pack(r,x);return 0
+            if x.cmd=="handoff-register": handoff_register(r,x);return 0
+            if x.cmd=="claim":
+                check_agent(r.step(x.step),x.agent);handoff_input_check(r,r.step(x.step),x.handoff_input)
+            if x.cmd=="complete" and r.step(x.step)["id"]==handoff_producer(r) and not draft_handoff_current(r):
+                raise Err("Store, read back and register the exact approved private package before completing this stage")
             if r.new_format() and native_formats.handle(sys.modules[__name__],r,x,stamp,rev,reference_verifier):return 0
             if x.cmd in ("video-reference","clip-source","format-qa"):raise Err("command requires matching native video/clip format")
             if x.cmd=="short-reference": record_short_reference(r,x,reference_verifier)
@@ -1655,6 +1839,7 @@ def main(argv=None, *, reference_verifier=None, verified_source_snapshot=None):
                 if v["state"] == "claimed" and not x.force:
                     age = now() - dt.datetime.fromisoformat(v["claimed_at"])
                     if age < dt.timedelta(hours=r.wf["stale_claim_hours"]): raise Err("claim is not stale (use --force)")
+                drop_handoffs(r,[s["id"]]);jdump(r.dir/"artifacts.json",r.arts)
                 r.state["steps"][s["id"]] = {"state": "pending", "updated": stamp, "note": "released by owner"}; r.save()
             elif x.cmd=="artifact":
                 if x.takes_dir or x.takes_manifest or x.qa_path or x.captions_path or x.chapter_times_path or x.source_receipt or x.source_path:

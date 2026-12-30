@@ -16,6 +16,8 @@ Brief status reads fresh state and the artifact registry. It cannot establish re
 
 Use the packet for your schema-specific role, inputs and relevant skill sections. New Short v7 uses [Short master](../orchestrator/SHORT_MASTER.md); new Video v8 uses the immutable [Video route](../orchestrator/VIDEO_MASTER.md); new Clip v9 uses [Clip master](../orchestrator/CLIP_MASTER.md). Reuse only unchanged instructions still in context. Keep full evidence for checks. Without the runner use [Composio step packets](mcp.md#step-packets).
 
+The producer and consumer use the [verified server package handoff](server-drive.md#verified-manual-agent-package-handoff) for native drafts and dynamic supporting files; `claim --handoff-input PRIVATE_ZIP` requires current scoped ZIP(s).
+
 ## Open as needed
 
 - [Claims, completion, upload reservation, approvals and resume](production-reference.md#live-work)

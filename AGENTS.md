@@ -49,6 +49,9 @@ For v7 Short, assigned 03-production follows [the master](orchestrator/SHORT_MAS
 
 ### Drive
 
+**Cross-agent private handoff (mandatory for production drafts):** A hash is not a file. Before completing the approved Short/Video draft, package the actual approved bytes and any dynamic private supporting files, upload via the authenticated creator-scoped server-storage handoff, download/read back the exact package, and register its safe receipt in `artifacts.json` with the controller. Every downstream agent must re-read the current registry, retrieve its scoped package(s) through the same authenticated route and validate each file hash before claiming. Never search personal Drives by guessed filenames, assume a local sandbox persists, fabricate a receipt, or publish private file links/content to public Git. If a completed legacy draft lacks a receipt, the original producer may register the exact originally approved bytes without changing approval; missing originals require explicit owner recovery and a newly reviewed draft. Other dynamic private files may use the same package mechanism within its limits. See [verified package transfer](docs/server-drive.md#verified-manual-agent-package-handoff).
+
+
 No media commits except small JPEG previews. Follow the verified [run storage mapping](docs/server-drive.md): central-enabled runs use the exact private `pidailey-server/run/<pipeline>--<run>--<creation_instance>`; existing legacy runs retain their recorded creator-account child. Never guess an account or fall back from a central mapping. Only authorized individual deliverables may be anyone-with-link viewers; never share roots, folders, private user assets or authentication keys. Agents never read/commit/share/move `subhajit-workflow/auth.subhajitkey`, delete runs or trash folders. The creator-authorized lifecycle verifies canonical deletion and exact recorded storage mapping. Unknown ownership blocks actions.
 
 ## Reference studies

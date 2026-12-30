@@ -8,7 +8,7 @@ import {runFreshness} from './native-sync.js';
 import {readLivePlanSource} from './live-plan-source.js';
 import {canonicalManualAssign,manualAssignmentAvailable} from './canonical-manual-assignment.js';
 import {universalPipelines} from './universal-pipelines.js';
-import {runLifecycle,creatorRunAvatar} from './run-lifecycle.js';
+import {runLifecycle,runHandoff,creatorRunAvatar} from './run-lifecycle.js';
 import {creatorAvatarScope} from './run-creators-read.js';
 import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin.js';
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
@@ -104,6 +104,11 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
   const actor=async write=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&(write?a.access==='full':['full','read_only'].includes(a.access))?{profile:a.drive_profile,access:a.access}:null};
   const r=await runLifecycle(this.env,method,body,{actor});return {status:r.status,body:await r.json()}
+ }
+ async handoffRequest(body,auth){
+  if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision))return {status:403,body:{error:'Access denied.'}};
+  const actor=async()=>{const a=await portalSessionGrant(this.env,auth);return a?.status==='approved'&&a.access==='full'?{profile:a.drive_profile,access:a.access}:null};
+  const r=await runHandoff(this.env,body,{actor});return {status:r.status,body:await r.json()}
  }
  async pipelineRequest(path,method,body,auth){
   if(!auth||Object.keys(auth).sort().join(',')!=='id,revision,sessionHash'||!/^[A-Za-z0-9_-]{22}$/.test(auth.id||'')||!/^[a-f0-9]{64}$/.test(auth.sessionHash||'')||!Number.isSafeInteger(auth.revision)||!this.env.WORKFLOW_DB)return {status:403,body:{error:'Access denied.'}};

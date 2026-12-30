@@ -96,5 +96,15 @@ if(restoreEnabled)restoreSaved();else revealLockForm();
 for(const [name,data] of [['index.html',html],['key.js',keyCode],['studio.css',css],['app.js',app],['.nojekyll','']])writeFileSync(new URL(name,out),data);
 for(const [name,path] of [['manifest.webmanifest','/manifest.webmanifest'],['sw.js','/sw.js']])writeFileSync(new URL(name,out),await(await get(path)).text());
 for(const name of ['icon.png','icon-512.png','logo.png'])writeFileSync(new URL(name,out),Buffer.from(await(await get('/'+name)).arrayBuffer()));
+// Reproduce exact same-origin font assets for browser regression fixtures;
+// the public production Worker serves these immutable paths directly.
+for(const match of css.matchAll(/url\((\/fonts\/[a-f0-9]{64}\/google-sans-[a-z-]+\.woff2)\)/g)){
+ const route=match[1],target=new URL(route.slice(1),out),r=await get(route,gate);
+ if(!r.ok||r.headers.get('content-type')!=='font/woff2')throw Error('Google Sans fixture asset unavailable');
+ mkdirSync(new URL('.',target),{recursive:true});writeFileSync(target,Buffer.from(await r.arrayBuffer()));
+}
+const fontLicense=await get('/fonts/google-sans-license.txt',gate);
+if(!fontLicense.ok)throw Error('Google Sans fixture license unavailable');
+writeFileSync(new URL('fonts/google-sans-license.txt',out),await fontLicense.text());
 new Function(keyCode);new Function(app);
 console.log('Generated synthetic static UI regression fixture, never deploy.');
