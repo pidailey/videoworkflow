@@ -13,12 +13,25 @@ export function sealedHookStorage(db,authSecret,config){
  const material=crypto.subtle.importKey('raw',E.encode(authSecret),'HKDF',false,['deriveKey']);
  const key=async()=>crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:E.encode('pidailey-composio-drive-webhook-seal-v1'),info:aad},await material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
  const binding=crypto.subtle.digest('SHA-256',aad).then(hex);
- async function load(){const row=await db.prepare('SELECT binding_hash,iv,ciphertext FROM workflow_drive_hook_secret WHERE id=1').first();if(!row)return null;if(row.binding_hash!==await binding)throw Error('Hook storage unavailable');
-  try{const iv=bytes(row.iv),cipher=bytes(row.ciphertext);if(iv.length!==12||cipher.length<32||cipher.length>8192)throw Error();const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad,tagLength:128},await key(),cipher);const secret=D.decode(plaintext);if(secret.length<16||secret.length>2048)throw Error();return secret}catch{throw Error('Hook storage unavailable')}
+ const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{3,200}$/.test(id);
+ const validSecret=secret=>typeof secret==='string'&&secret.length>=16&&secret.length<=2048;
+ const receiptPrefix='composio-subscription-receipt-v1:';
+ async function read(){const row=await db.prepare('SELECT binding_hash,iv,ciphertext FROM workflow_drive_hook_secret WHERE id=1').first();if(!row)return null;if(row.binding_hash!==await binding)throw Error('Hook storage unavailable');
+  try{const iv=bytes(row.iv),cipher=bytes(row.ciphertext);if(iv.length!==12||cipher.length<32||cipher.length>8192)throw Error();const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad,tagLength:128},await key(),cipher);const value=D.decode(plaintext);const receipt=value.startsWith(receiptPrefix)?JSON.parse(value.slice(receiptPrefix.length)):{id:null,secret:value};if(!validSecret(receipt.secret)||(receipt.id!==null&&!validId(receipt.id)))throw Error();return {row,receipt}}catch{throw Error('Hook storage unavailable')}
  }
- async function persistSecret(secret){if(typeof secret!=='string'||secret.length<16||secret.length>2048)throw Error('Hook storage unavailable');const prior=await load();if(prior!==null){if(!same(E.encode(prior),E.encode(secret)))throw Error('Hook secret rotation requires authorization');return}
-  const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad,tagLength:128},await key(),E.encode(secret));
-  const c=base64(cipher);if(c.length>4096)throw Error('Hook storage unavailable');await db.prepare('INSERT OR IGNORE INTO workflow_drive_hook_secret(id,binding_hash,iv,ciphertext) VALUES(1,?,?,?)').bind(await binding,base64(iv),c).run();const stored=await load();if(stored===null||!same(E.encode(stored),E.encode(secret)))throw Error('Hook secret persistence not verified');
+ async function loadReceipt(){return (await read())?.receipt??null}
+ async function load(){return (await loadReceipt())?.secret??null}
+ async function save(secret,id=null){if(!validSecret(secret)||id!==null&&!validId(id))throw Error('Hook storage unavailable');
+  const prior=await read();
+  if(prior){if(!same(E.encode(prior.receipt.secret),E.encode(secret))||id!==null&&prior.receipt.id!==null&&prior.receipt.id!==id)throw Error('Hook secret rotation requires authorization');if(id===null||prior.receipt.id===id)return}
+  const value=id===null?secret:receiptPrefix+JSON.stringify({id,secret});
+  const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad,tagLength:128},await key(),E.encode(value));
+  const c=base64(cipher);if(c.length>4096)throw Error('Hook storage unavailable');
+  if(prior){await db.prepare('UPDATE workflow_drive_hook_secret SET iv=?,ciphertext=? WHERE id=1 AND binding_hash=? AND iv=? AND ciphertext=?').bind(base64(iv),c,await binding,prior.row.iv,prior.row.ciphertext).run()}
+  else await db.prepare('INSERT OR IGNORE INTO workflow_drive_hook_secret(id,binding_hash,iv,ciphertext) VALUES(1,?,?,?)').bind(await binding,base64(iv),c).run();
+  const stored=await loadReceipt();if(stored===null||!same(E.encode(stored.secret),E.encode(secret))||id!==null&&stored.id!==id)throw Error('Hook secret persistence not verified');
  }
- return {load,persistSecret,bindingHash:()=>binding};
+ async function persistSecret(secret){return save(secret)}
+ async function persistReceipt(id,secret){if(!validId(id))throw Error('Hook storage unavailable');return save(secret,id)}
+ return {load,loadReceipt,persistSecret,persistReceipt,bindingHash:()=>binding};
 }

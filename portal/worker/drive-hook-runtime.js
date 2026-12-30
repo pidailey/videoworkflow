@@ -7,14 +7,14 @@ import {bootstrapDriveHook as bootstrapSubscription} from './composio-drive-boot
 import {sealedHookStorage} from './drive-hook-seal.js';
 export {HOOK_PATH};
 const epoch=()=>Math.floor(Date.now()/1000);
-const scopeValid=(row,creds)=>!!row&&!!creds?.dedicated&&/^pr_[A-Za-z0-9_-]{1,180}$/.test(row.project_id||'')&&row.auth_config_id===creds.config&&row.provider_user_id===creds.user&&creds.user.length<=200;
+const scopeValid=(row,creds,project)=>!!row&&!!creds?.dedicated&&/^pr_[A-Za-z0-9_-]{1,180}$/.test(row.project_id||'')&&(project===undefined||project===row.project_id)&&row.auth_config_id===creds.config&&row.provider_user_id===creds.user&&creds.user.length<=200;
 const result=status=>({status});
 const publicResponse=status=>new Response(null,{status,headers:{'cache-control':'no-store'}});
 const setupRow=db=>db.prepare('SELECT project_id,auth_config_id,provider_user_id,state,create_attempted,setup_attempts,next_attempt,lease,lease_until,verified_at FROM workflow_drive_hook_setup WHERE id=1').first();
 async function scope(env,setup=null){
  const db=env.WORKFLOW_DB,creds=driveProviderCredentials(env);
  if(!db||!secretReady(env.WORKFLOW_AUTH_SECRET)||!creds?.dedicated)return null;
- const row=setup||await setupRow(db);if(!scopeValid(row,creds))return null;
+ const row=setup||await setupRow(db);if(!scopeValid(row,creds,env.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID))return null;
  const config={projectId:row.project_id,authConfig:creds.config,userId:creds.user,keyBinding:mac(env.WORKFLOW_AUTH_SECRET,'drive-hook-provider-key-v1',creds.key)};
  return {db,creds,row,config,storage:sealedHookStorage(db,env.WORKFLOW_AUTH_SECRET,config)};
 }
@@ -48,7 +48,7 @@ export async function bootstrapDriveHook(env,fetcher=fetch,verifyScope){
   let lease=null;
   const auth=async()=>{
    const r=await setupRow(db);
-   return scopeValid(r,creds)&&r.project_id===s.config.projectId&&['pending','uncertain'].includes(r.state)&&(lease===null?r.setup_attempts<5&&r.next_attempt<=epoch()&&r.lease_until<=epoch():r.lease===lease&&r.lease_until>epoch());
+   return scopeValid(r,creds,env.WORKFLOW_DRIVE_COMPOSIO_PROJECT_ID)&&r.project_id===s.config.projectId&&['pending','uncertain'].includes(r.state)&&(lease===null?r.setup_attempts<5&&r.next_attempt<=epoch()&&r.lease_until<=epoch():r.lease===lease&&r.lease_until>epoch());
   };
   const withSetupLease=async work=>{
    lease=crypto.randomUUID().replaceAll('-','');
@@ -68,7 +68,7 @@ export async function bootstrapDriveHook(env,fetcher=fetch,verifyScope){
    const r=await db.prepare("UPDATE workflow_drive_hook_setup SET create_attempted=1 WHERE id=1 AND "+sameScope+" AND lease=? AND lease_until>? AND create_attempted=0 AND state IN ('pending','uncertain')").bind(...identityArgs(s),lease,epoch()).run();
    return r.meta?.changes===1;
   };
-  return await bootstrapSubscription({apiKey:creds.key,isSetupAuthorized:auth,persistSecret:storage.persistSecret,withSetupLease,claimCreateIntent,fetcher});
+  return await bootstrapSubscription({apiKey:creds.key,setupApiKey:env.WORKFLOW_DRIVE_WEBHOOK_SETUP_API_KEY,authConfig:s.config.authConfig,isSetupAuthorized:auth,persistSecret:storage.persistSecret,loadReceipt:storage.loadReceipt,persistReceipt:storage.persistReceipt,withSetupLease,claimCreateIntent,fetcher});
  }catch{return result('uncertain')}
 }
 export async function runDriveWake(env,receipt=null){

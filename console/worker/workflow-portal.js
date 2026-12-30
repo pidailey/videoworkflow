@@ -17,7 +17,7 @@ import {auditActor,portalUserAdmin,workflowOwnerEmail} from './portal-user-admin
 import {resolveWorkflowKey,verifyWorkflowKey,workflowKeyGrant,workflowEmailGrant,workflowKeyRebind,portalSessionGrant} from './workflow-key-auth.js';
 import {policyReady,queueAuthenticationNotice} from './discord-notifications.js';
 import {authNoticeLocation,validNoticeDetails} from './discord-protocol.js';
-import {reconcileDriveActivation} from './workflow-drive-enrollments.js';
+import {reconcileDriveActivation,recoverWorkflowEmailGrant} from './workflow-drive-enrollments.js';
 const safeName=x=>typeof x==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(x);
 function assignedAgent(r,id){const a=manualAssignment(r,id);return {agent:displayAgent(a?.agent)||"Unassigned",...(a?.mode==='manual_external'?{assignment_mode:'manual_external'}:{})}}
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -78,6 +78,7 @@ export class WorkflowSharedRuns extends WorkerEntrypoint {
  async verifyWorkflowKey(binding,proof){return verifyWorkflowKey(this.env,binding,proof)}
  async workflowKeyGrant(binding){return workflowKeyGrant(this.env,binding)}
  async workflowEmailGrant(email){return workflowEmailGrant(this.env,email)}
+ async recoverWorkflowEmailGrant(email){return recoverWorkflowEmailGrant(this.env,email)}
  async workflowKeyRebind(binding,oldProfile,ownerRef){return workflowKeyRebind(this.env,binding,oldProfile,ownerRef)}
  // Only a fresh, claimed, opaque receipt from the private Portal database
  // can authorize this generic notice. No browser route or auth material.

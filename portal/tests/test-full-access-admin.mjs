@@ -61,9 +61,24 @@ assert.equal((await call(route,'GET',undefined,cookies[2])).status,403);assert.e
 // The owner's dedicated membership remains authoritative when the legacy roster expires.
 cenv.WORKFLOW_DRIVE_PROVIDER={};
 c.prepare("INSERT INTO workflow_drive_membership(profile,email,folder_id,key_created,observed_at,connected,managed) VALUES(?,?,?,?,?,1,1)").run(ownerProfile,ownerEmail,'folder-0','generation-0',Date.now());
+// Exact owner-only explicit account reconciliation. No provider contact for
+// ambiguous paths, missing confirmation, master or general Full actors.
+{
+ const sync='/api/workflow-drive-sync';let scans=0,hooks=0;
+ cenv.WORKFLOW_DRIVE_PROVIDER={driveHookStatus:async()=>{hooks++;return {ready:true,established:true,state:'ready'}},discoverDriveIdentities:async()=>{scans++;return {configured:true,authConfig:'ac_fixture',identities:[{email:ownerEmail,profile:ownerProfile}]}}};
+ for(const who of [master,...cookies.slice(1)])assert.equal((await call(sync,'POST',{confirmed:true},who)).status,403);
+ assert.equal((await call(sync,'GET',undefined,cookies[0])).status,403);
+ assert.equal((await call(sync+'?force=1','POST',{confirmed:true},cookies[0])).status,403);
+ assert.equal((await call(sync,'POST',{confirmed:true,scope:'other'},cookies[0])).status,400);
+ assert.equal((await call(sync,'POST',{confirmed:false},cookies[0])).status,400);
+ assert.equal((await call(sync,'POST',{confirmed:true},cookies[0],{origin:'https://evil.test'})).status,403);
+ assert.equal(scans,0);assert.equal(hooks,0);
+ const res=await call(sync,'POST',{confirmed:true},cookies[0]);
+ assert.equal(res.status,200);assert.deepEqual(await res.json(),{ok:true,status:'ok',checked:1,considered:0,provisioned:0});assert.equal(scans,1);assert.equal(hooks,1);
+}
 c.prepare("UPDATE workspace SET updated=? WHERE id='drive_roster'").run(new Date(Date.now()-90*60000).toISOString());
 const ownerDashboard=await call('/api/dashboard','GET',undefined,cookies[0]);assert.equal(ownerDashboard.status,200);
-const ownerView=await ownerDashboard.json();assert.equal(ownerView.roster.accessState,'paused');assert.equal(ownerView.actorAccessVerified,true);assert.equal(ownerView.can_admin_users,true);
+const ownerView=await ownerDashboard.json();assert.equal(ownerView.roster.accessState,'paused');assert.equal(ownerView.actorAccessVerified,true);assert.equal(ownerView.can_admin_users,true);assert.equal(ownerView.can_sync_drive,true);
 assert.equal((await call(route,'GET',undefined,cookies[0])).status,200);
 const b=action(third,'full');
 assert.equal((await call(route,'POST',b,cookies[0])).status,403,'Drive Full requires fresh own key proof');

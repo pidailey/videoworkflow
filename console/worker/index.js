@@ -5,7 +5,7 @@ import {visitPage,visitAsset} from './visit-analytics.js';
 // Only the trusted Cloudflare D1 management connector can queue sync snapshots.
 import {resolveConsoleActor,canViewTechnical,canChange,requiresStepup,createStepup,consumeStepup,recoverOwnerKey,sameConsoleActor,pruneExpiredSessions,pruneStepup,pruneExpiredRateBuckets,cancelInvalidDelegatedRequests} from './console-roles.js';
 import {pruneRetiredWorkflowGenerations} from './retired-workflow-generations.js';
-import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot,pushRetryProbe} from './studio.js';
+import studio,{ingest,deliverPush,applyRoster,driveDashboard,driveRosterFresh,driveRosterBounds,validateSnapshot,pushRetryProbe,workflowRosterView} from './studio.js';
 import {driveKeyApi} from './drive-key.js';
 import {agentIcon} from './agent-icons.js';
 import {googleSansAsset,googleSansCss} from './google-sans.js';
@@ -34,7 +34,7 @@ import {discordPrivacy} from './discord-privacy.js';
 import {authNoticeLocation} from './discord-protocol.js';
 import {aiGatewayApi} from './ai-gateway.js';
 import {githubReconcile,githubTransport,driveReconcile,cloudflareReconcile,queueNative,nativeStatus,configured,providerCooldown,readJson,pruneNativeSyncHistory} from './native-sync.js';
-import {runDriveEnrollmentSchedule,reconcileRegisteredWorkflowOwnerRoles} from './workflow-drive-enrollments.js';
+import {runDriveEnrollmentSchedule,reconcileRegisteredWorkflowOwnerRoles,reconcileWorkflowEnrollmentBackfillOwner} from './workflow-drive-enrollments.js';
 import {refreshWorkflowKeyMembership,portalSessionGrant} from './workflow-key-auth.js';
 const encoder=new TextEncoder();
 const now=()=>Math.floor(Date.now()/1000);
@@ -1130,6 +1130,7 @@ async function handleRequest(req,env,ctx){
      if(req.method==='GET'&&path==='/api/dashboard'){const view=await driveDashboard(env.DB,ds.id);if(view)await noteSession(env.DB,req,'drive',ds.id);return cors(view?json(view):await driveRosterFresh(env.DB)?denied():rosterUnavailable())}
      return cors(json({error:'Full access required'},403));
     }
+    if(path==='/api/workflow-drive-sync')return denied(403);
     if(path==='/api/cloudflare-stats'&&req.method==='GET')return cors(await ownerInfrastructure(env.DB));
     if(path==='/api/native-sync')return cors(await nativeApi(req,env,ctx));
     if(ownerReliabilityRoute(path))return cors(await reliabilityApi(req,env,path,ctx,{scope:'owner',id:ownerId}));
@@ -1177,6 +1178,17 @@ async function handleRequest(req,env,ctx){
     if(canonical&&path==='/api/security/recover-owner'&&req.method==='POST'){
      const ok=await recoverOwnerKey(env.DB,authorization,await smallBody(req,512));return ok?json({ok:true,message:'Master key replaced; previous master sessions revoked.'}):denied(409);
     }
+    if(path==='/api/workflow-drive-sync'){
+     if(!canonical||url.search||url.hash||req.method!=='POST'||!sameOrigin(req)||!canChange(scoped))return denied(403);
+     const body=await smallBody(req,128);
+     if(!body||Object.keys(body).join(',')!=='confirmed'||body.confirmed!==true)return denied(400);
+     const current=async()=>await sameConsoleActor(env.DB,scoped)&&await consolePortalAdminAccess(env,scoped);
+     if(!await current())return denied(403);
+     const result=await reconcileWorkflowEnrollmentBackfillOwner(env,true,current);
+     if(!await current())return denied(403);
+     if(result.status==='ok')return json({ok:true,status:'ok',checked:result.checked,considered:result.considered,provisioned:result.provisioned||0});
+     return json({status:result.status==='busy'?'busy':result.status==='blocked'?'blocked':'unavailable'},result.status==='busy'?409:result.status==='blocked'?403:503)
+    }
     if(path==='/api/workflow-portal/users'){if(!canonical||!canChange(scoped))return denied(403);return await portalAdminApi(req,env,scoped,req.method==='POST'?await smallBody(req,1024):null)}
     if(canonical&&canViewTechnical(actor)){
      if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.hash||!await sameConsoleActor(env.DB,scoped))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,scoped))):json({error:'Not found'},404)}
@@ -1202,10 +1214,10 @@ async function handleRequest(req,env,ctx){
      h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,actor));
      if(!response.ok)return response;
      const view=await response.json();await noteSession(env.DB,req,'drive',ds.id);
-     const canAdminUsers=await consolePortalAdminAccess(env,actor);
-     if(!await sameConsoleActor(env.DB,actor))return denied(403);
+     const canAdminUsers=await consolePortalAdminAccess(env,actor),workflowRoster=canAdminUsers&&env.WORKFLOW_DRIVE_PROVIDER?await workflowRosterView(env.DB):null;
+     if(!await sameConsoleActor(env.DB,actor)||workflowRoster&&!await consolePortalAdminAccess(env,actor))return denied(403);
      // Current scoped actor verification is distinct from the legacy global roster.
-     return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile,actorAccessVerified:true,can_admin_users:canAdminUsers});
+     return conditionalDashboard(req,actor,{...view,access:'drive',role:'full',monitorAccess:'full',actorProfile:actor.profile,actorAccessVerified:true,can_admin_users:canAdminUsers,can_sync_drive:!!workflowRoster,...(workflowRoster?{workflowRoster:{...workflowRoster,manualSyncAvailable:true}}:{})});
     }
     if(req.method==='GET'&&(path==='/'||path==='/stats'||path==='/app.js')){h.set('oai-authenticated-user-id','cloudflare-drive:'+actor.profile);const response=await studio.fetch(new Request(req,{headers:h}),env);if(path!=='/app.js'&&response.ok)await noteSession(env.DB,req,'drive',ds.id);return response}
     if(canonical&&canChange(actor)&&['/api/request','/api/push/config','/api/push/subscribe','/api/push/unsubscribe','/api/push/test'].includes(path)){
@@ -1218,6 +1230,7 @@ async function handleRequest(req,env,ctx){
     return denied();
    }
    const ownerActor={scope:'owner',id,role:'full',profile:null};
+   if(path==='/api/workflow-drive-sync')return denied(403);
    if(path==='/api/uptime-monitor')return consoleUptimeMonitor(req,env,ownerActor);
    if(path==='/api/workflow-portal/users'){if(url.origin!==CONSOLE_BROWSER_ORIGIN)return denied(403);return await portalAdminApi(req,env,ownerActor,req.method==='POST'&&sameOrigin(req)?await smallBody(req,1024):null)}
    if(creatorAvatarRoute(path)){if(req.method!=='GET'||url.origin!==CONSOLE_BROWSER_ORIGIN||url.hash||!await sameConsoleActor(env.DB,ownerActor))return denied(403);const scope=creatorAvatarScope(path,url.search);return scope?creatorAvatarResponse(await creatorRunAvatar(env,scope,()=>sameConsoleActor(env.DB,ownerActor))):json({error:'Not found'},404)}
@@ -1237,7 +1250,7 @@ async function handleRequest(req,env,ctx){
    if(ownerReliabilityRoute(path)){if(req.method==='POST'&&!sameOrigin(req))return denied(403);return reliabilityApi(req,env,path,ctx,ownerActor)}
    if(path==='/unlock'&&req.method==='GET')return new Response(null,{status:302,headers:{location:'/',...headers}});
    h.set('oai-authenticated-user-id','cloudflare-owner');
-   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null,can_admin_users:false};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
+   const response=await activeDashboard(req,await studio.fetch(new Request(req,{headers:h}),env,ownerActor));if(req.method==='GET'&&['/','/stats','/api/dashboard'].includes(path)&&response.ok)await noteSession(env.DB,req,'owner',id);if(req.method==='GET'&&path==='/api/dashboard'&&response.ok){const view=await response.json();if(!await sameConsoleActor(env.DB,ownerActor))return denied();const data={...view,role:'full',monitorAccess:'full',actorProfile:null,can_admin_users:false,can_sync_drive:false};return url.origin===CONSOLE_BROWSER_ORIGIN?conditionalDashboard(req,ownerActor,data):json(data)}return response;
   }catch{return json({error:'Studio temporarily unavailable'},503)}
  }
 

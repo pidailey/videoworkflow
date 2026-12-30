@@ -705,6 +705,21 @@ let accountSyncBusy=false;
 function pendingAccountSync(){return (data?.requests||[]).find(r=>r.kind==='refresh'&&r.value==='accounts'&&r.status==='pending')}
 async function requestAccountSync(){
  if(!technicalWrite())return refresh();
+ const dedicated=dedicatedUsersRoster();
+ if(dedicated){
+  if(!dedicated.manualSyncAvailable)return refresh();
+  if(accountSyncBusy||!canPoll())return;
+  const epoch=telemetryEpoch,mode=accessMode,actor=data?.actorProfile,owns=()=>technicalWrite()&&telemetryEpoch===epoch&&accessMode===mode&&data?.actorProfile===actor;
+  accountSyncBusy=true;if(tab==='users')render();
+  try{
+   const r=await fetch('/api/workflow-drive-sync',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({confirmed:true})});const j=await r.json();if(!owns())return;
+   if(r.status===409&&j?.status==='busy')throw Error('An account check is already in progress. Refresh status before retrying.');
+   if(!r.ok||j?.ok!==true||j.status!=='ok'||!['checked','considered','provisioned'].every(k=>Number.isSafeInteger(j[k])&&j[k]>=0))throw Error('Account check was not confirmed. Refresh status before retrying.');
+   toast('Account status checked.');await refresh()
+  }catch(e){if(owns())toast(e.message||'Account check unavailable.')}
+  finally{accountSyncBusy=false;if(owns()&&tab==='users')render()}
+  return
+ }
  if(accountSyncBusy||!canPoll()||pendingAccountSync())return;
  const epoch=telemetryEpoch,owns=()=>technicalWrite()&&epoch===telemetryEpoch;accountSyncBusy=true;if(tab==='users')render();
  try{const r=await fetch('/api/request',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({kind:'refresh',value:'accounts',profile:'workspace',confirmed:true})});const j=await r.json();if(!owns())return;if(!r.ok||!j.ok)throw Error(j.error||'Account sync request unavailable');toast(j.message||'Account sync queued for the next verified connector check.');await refresh()}
@@ -712,14 +727,23 @@ async function requestAccountSync(){
  finally{accountSyncBusy=false;if(owns()&&tab==='users')render()}
 }
 let monitorPermissions=null,monitorPermissionsLoading=false,monitorPermissionsError='',monitorPermissionBusy=false,monitorPermissionEpoch=0,monitorPermissionRosterKey=null,monitorPermissionAttemptAt=0;
+// The owner-only current registered membership view is independent of
+// the legacy connector inventory. Malformed dedicated data fails closed.
+function dedicatedUsersRoster(){
+ const r=data?.workflowRoster;if(!r||r.source!=='dedicated'||!technicalWrite())return null;
+ const empty={source:'dedicated',accessState:'unknown',syncedAt:null,manualSyncAvailable:false,accounts:[]};
+ const time=v=>v===null||typeof v==='string'&&Number.isFinite(Date.parse(v))&&Date.parse(v)<=Date.now()+5000;
+ if(!['fresh','paused','unknown'].includes(r.accessState)||!time(r.syncedAt)||!Array.isArray(r.accounts)||r.accounts.length>50||r.accounts.some(a=>!a||typeof a.id!=='string'||!/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(a.id)||typeof a.email!=='string'||!a.email||a.email.length>254||typeof a.label!=='string'||!a.label||a.label.length>254||typeof a.accessKeyRegistered!=='boolean'||typeof a.active!=='boolean'||!['connected','disconnected','stale','unverified'].includes(a.connectionState)||!time(a.observedAt)||a.connectionState==='connected'&&(!a.active||!a.accessKeyRegistered||!a.observedAt))||new Set(r.accounts.map(a=>a.id)).size!==r.accounts.length||r.accessState==='fresh'&&(!r.accounts.length||!r.accounts.every(a=>a.connectionState==='connected')))return empty;
+ return {...r,manualSyncAvailable:r.manualSyncAvailable===true&&data?.can_sync_drive===true&&data?.can_admin_users===true&&accessMode==='drive'&&data?.access==='drive'&&data?.actorAccessVerified===true&&typeof data?.actorProfile==='string'&&data.actorProfile.length>0}
+}
 const MONITOR_PERMISSION_RETRY_MS=120000;
 const pendingMonitorModes=new Map(),monitorModes=['full','read_only','none'],monitorModeLabel=m=>m==='full'?'Full access':m==='read_only'?'Read-only':'None';
-function monitorRosterKey(){return JSON.stringify([data?.roster?.accessState??null,data?.roster?.syncedAt??null])}
+function monitorRosterKey(){const dedicated=dedicatedUsersRoster();return JSON.stringify([data?.roster?.accessState??null,data?.roster?.syncedAt??null,...(dedicated?[dedicated.accessState,dedicated.syncedAt,dedicated.accounts.map(a=>[a.id,a.email,a.active,a.accessKeyRegistered,a.connectionState,a.observedAt])]:[])])}
 function monitorPermissionSnapshotCurrent(){return monitorPermissionRosterKey===monitorRosterKey()}
 function currentMonitorPermissionRows(){return monitorPermissionSnapshotCurrent()?(monitorPermissions||[]):[]}
 function clearMonitorPermissions(){monitorPermissionEpoch++;monitorPermissions=null;monitorPermissionsLoading=false;monitorPermissionBusy=false;monitorPermissionsError='';monitorPermissionRosterKey=null;monitorPermissionAttemptAt=0;pendingMonitorModes.clear()}
 function monitorPermissionReadError(status,code){
- if(status===503&&code==='drive_roster_stale')return 'Drive-user roster is unverified. Request account sync in Users; permissions reload when verification succeeds.';
+ if(status===503&&code==='drive_roster_stale'){const roster=dedicatedUsersRoster();return roster?(roster.manualSyncAvailable?'Drive membership is unverified. Request account sync in Users.':'Drive membership is unverified. Refresh status, or sign in as the verified linked owner to request a check.'):'Drive-user roster is unverified. Request account sync in Users; permissions reload when verification succeeds.';}
  return 'Monitor permissions unavailable ('+status+'). Refresh permissions to retry.'
 }
 async function refreshMonitorPermissions(force=false){
@@ -755,7 +779,20 @@ function monitorPermissionControl(profileId){
  if(!technicalWrite())return '<p class="small">Technical access: <strong>'+esc(monitorModeLabel(row.mode))+'</strong></p>';
  return '<p class="small">Technical access: <strong>'+esc(monitorModeLabel(row.mode))+'</strong></p><select aria-label="Technical access for '+esc(technicalLabel(profileId))+'" data-monitor-mode="'+esc(profileId)+'" '+(monitorPermissionBusy||monitorPermissionsLoading?'disabled':'')+'>'+monitorModes.map(m=>'<option value="'+m+'" '+(m===selected?'selected':'')+'>'+esc(monitorModeLabel(m))+'</option>').join('')+'</select><button type="button" data-monitor-apply="'+esc(profileId)+'" '+(monitorPermissionBusy||monitorPermissionsLoading||selected===row.mode?'disabled':'')+'>Apply</button>'
 }
+function dedicatedUsers(roster){
+ const all=roster.accounts,state=roster.accessState,verified=state==='fresh',label=verified?'Registered accounts verified':state==='paused'?'Accounts need verification':'Registered membership unverified',cap=roster.manualSyncAvailable===true;
+ const selected=all.find(x=>x.id===profile&&x.connectionState==='connected'&&x.active),files=selected?(data?.drive?.files||[]):[];
+ const control='<button id="requestAccountSync" '+(accountSyncBusy||!canPoll()?'disabled':'')+'>'+(accountSyncBusy?'Checking…':cap?'Request account sync':'Refresh status')+'</button>';
+ const labels={connected:'Connected',disconnected:'Disconnected at last check',stale:'Verification stale',unverified:'Not verified'};
+ const accounts=all.map(x=>{
+  const connected=x.connectionState==='connected'&&x.active,selectable=connected&&data?.profiles?.some(p=>p.id===x.id);
+  return '<div class="account-row"><div class="row"><strong>'+esc(x.label)+'</strong>'+pill(connected?'ok':'warning',labels[x.connectionState])+(x.id===profile&&selectable?pill('ok','Selected'):'')+'</div><p class="source">'+esc(x.email)+'</p><p>'+pill(x.accessKeyRegistered?'ok':'warning',x.accessKeyRegistered?'Key registered':'Registration unverified')+'</p><small>Membership '+(x.observedAt?'checked '+esc(fmt(x.observedAt)):'not observed')+'</small>'+(x.updated?'<p class="small">Saved inventory '+esc(fmt(x.updated))+'</p>':'')+'<div class="rule"></div>'+(connected?monitorPermissionControl(x.id):'<p class="small">Technical permission unavailable until verified.</p>')+'<button data-profile="'+esc(x.id)+'" '+(!selectable||x.id===profile?'disabled':'')+'>Switch profile</button></div>'
+ }).join('');
+ return card('Users','<p class="meta">Dedicated Drive accounts enroll on verified connection activation. Existing registrations are checked through verified sign-in and membership recovery.</p><div class="row">'+pill(verified?'ok':'warning',label)+(roster.syncedAt?'<span class="small">Oldest membership check '+esc(fmt(roster.syncedAt))+'</span>':'')+control+'</div>'+(cap?'':'<p class="small">Linked verified owner access is required to request an account check. Refresh status reads saved observations.</p>')+(verified?'':'<p class="notice">Only verified current registrations can access Drive. Unverified, stale and disconnected accounts cannot be treated as active.</p>')+'<div class="account-tools"><span class="small">Technical access · new accounts default to None</span><button type="button" id="refreshMonitorPermissions" '+(monitorPermissionsLoading?'disabled':'')+'>Refresh permissions</button><p class="small" role="status">'+esc(monitorPermissionsError)+'</p></div><div class="account-list">'+(accounts||'<div class="empty">No verified registered Drive accounts.</div>')+'</div>','span12','permissions')+
+  card((selected?.label||'Selected Drive')+' files','<p class="meta">Saved workflow-file inventory for the selected verified account.</p>'+(files.length?'<div class="files">'+files.map(f=>'<div class="file"><strong>'+esc(f.name)+'</strong><div class="source">'+esc(fmt(f.modifiedTime))+'</div>'+link(f.webViewLink,'Open in Drive')+'</div>').join('')+'</div>':'<div class="empty">'+(selected?'No files synced for this profile.':'Select a verified connected account.')+'</div>'),'span12')
+}
 function users(){
+ const rosterView=dedicatedUsersRoster();if(rosterView)return dedicatedUsers(rosterView);
  const p=data?.profiles?.find(x=>x.id===profile),files=data?.drive?.files||[],owner=technicalWrite(),roster=data?.roster||{},state=roster.accessState,pending=pendingAccountSync();
  const rosterLabel=state==='fresh'?'Roster verified':state==='paused'?'Drive access paused':'Roster unverified';
  const rosterTone=state==='fresh'?'ok':'warning';

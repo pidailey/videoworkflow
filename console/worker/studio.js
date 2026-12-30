@@ -197,11 +197,37 @@ async function enqueue(db,req,actor,cap=null){
  return json({ok:true,status:"pending",id:requestId,message:"Request recorded for the coordinator. GitHub remains authoritative."});
 }
 async function listRequests(db,actor,profile,full=false){const q=await db.prepare("SELECT id,run,revision,kind,value,status,result,created,updated FROM requests WHERE "+(full?'1=1':'actor=?')+" AND (profile=? OR (profile='workspace' AND kind='refresh' AND value='accounts')) ORDER BY created DESC LIMIT 40").bind(...(full?[]:[actor]),profile).all();return q.results}
-async function getDashboard(db,actor,profile,full=false){
+// Only owner-authorized Users display receives the dedicated registered
+// membership observation. The legacy connector roster, inventory and role
+// authorization remain distinct. Never project file IDs, key generations or
+// provider credentials from this query.
+export async function workflowRosterView(db){
+ const unknown={source:'dedicated',accessState:'unknown',syncedAt:null,manualSyncAvailable:false,accounts:[]};
+ try{
+  const result=await db.prepare("SELECT p.id,p.email,p.label,p.updated,p.active,k.profile IS NOT NULL AS registered,(k.profile IS NOT NULL AND (SELECT COUNT(*) FROM drive_access_keys q WHERE q.email=k.email)=1 AND NOT EXISTS(SELECT 1 FROM drive_profiles q WHERE q.active=1 AND lower(q.email)=k.email AND q.id!=p.id)) AS uniqueRegistration,(d.profile IS NOT NULL AND k.profile IS NOT NULL AND d.email=k.email AND d.folder_id=k.folder_id AND d.key_created=k.created) AS exactMembership,d.managed,d.connected,d.observed_at,"+managedDriveFresh('k')+" AS fresh FROM drive_profiles p LEFT JOIN drive_access_keys k ON k.profile=p.id AND k.email=lower(p.email) LEFT JOIN workflow_drive_membership d ON d.profile=p.id WHERE k.profile IS NOT NULL OR (d.managed=1 AND d.email=lower(p.email)) ORDER BY p.label,p.id LIMIT 51").all();
+  if(!Array.isArray(result.results)||result.results.length>50)return unknown;
+  const accounts=[],seen=new Set(),time=Date.now();
+  for(const r of result.results){
+   if(!validProfileId(r.id)||typeof r.email!=='string'||!r.email.trim()||r.email.trim()!==r.email||r.email.length>254||!/^\S+@\S+\.\S+$/.test(r.email)||seen.has(r.id))return unknown;
+   seen.add(r.id);
+   const registered=r.registered===1||r.registered===true,unique=r.uniqueRegistration===1||r.uniqueRegistration===true,exact=r.exactMembership===1||r.exactMembership===true,active=r.active===1||r.active===true;
+   const observed=exact&&Number.isSafeInteger(r.observed_at)&&r.observed_at>0&&r.observed_at<=time+5000?new Date(r.observed_at).toISOString():null;
+   let connectionState='unverified';
+   if(registered&&unique&&observed){
+    if(r.connected===0)connectionState='disconnected';
+    else if(r.managed===1&&r.connected===1&&active)connectionState=r.fresh===1||r.fresh===true?'connected':'stale';
+   }
+   accounts.push({id:r.id,email:r.email,label:compact(r.label,150)||r.email,accessKeyRegistered:registered&&unique,active,connectionState,observedAt:observed,updated:typeof r.updated==='string'&&r.updated.length<=80?r.updated:null});
+  }
+  const allObserved=accounts.length>0&&accounts.every(r=>r.observedAt!==null);
+  return {source:'dedicated',accessState:accounts.length?accounts.every(r=>r.connectionState==='connected')?'fresh':'paused':'unknown',syncedAt:allObserved?accounts.map(r=>r.observedAt).sort()[0]:null,manualSyncAvailable:false,accounts};
+ }catch{return unknown}
+}
+async function getDashboard(db,actor,profile,full=false,dedicatedOwner=false){
  const connected=await profiles(db),selected=connected.some(x=>x.id===profile)?profile:(connected[0]?.id||"workspace");
  const w=await row(db),p=await db.prepare("SELECT payload,updated FROM drive_profiles WHERE id=? AND active=1").bind(selected).first(),q=await db.prepare("SELECT * FROM handoffs ORDER BY created DESC,id DESC LIMIT 80").all();
  const history=await db.prepare("SELECT payload,updated FROM analytics_history ORDER BY updated DESC LIMIT 30").all();
- return {runFreshness:await runFreshness(db,w?.runs,w?{payload:JSON.stringify(Object.fromEntries(Object.entries(w).filter(([k])=>k!=='syncedAt'))),updated:w.syncedAt}:null),account:selected,profiles:connected,roster:await driveRosterView(db),history:history.results.map(x=>({...parse(x.payload,{}),syncedAt:x.updated})),workspace:w?{...w,runs:w.runs.map(projectDashboardRun)}:null,drive:p?{...cleanInventory(p.payload),updated:p.updated}:null,events:q.results,requests:await listRequests(db,actor,selected,full)};
+ return {runFreshness:await runFreshness(db,w?.runs,w?{payload:JSON.stringify(Object.fromEntries(Object.entries(w).filter(([k])=>k!=='syncedAt'))),updated:w.syncedAt}:null),account:selected,profiles:connected,roster:await driveRosterView(db),...(dedicatedOwner?{workflowRoster:await workflowRosterView(db)}:{}),history:history.results.map(x=>({...parse(x.payload,{}),syncedAt:x.updated})),workspace:w?{...w,runs:w.runs.map(projectDashboardRun)}:null,drive:p?{...cleanInventory(p.payload),updated:p.updated}:null,events:q.results,requests:await listRequests(db,actor,selected,full)};
 }
 // Connected Drive-key access is scoped to exactly one active profile; no owner analytics,
  // owner requests, other profiles, or provider configuration are returned.
@@ -377,7 +403,7 @@ export default {async fetch(req,env,cap=null){
  if(p==="/api/service/resolve"&&method==="POST"){if(actor)return json({error:"Service endpoint"},403);let b=await body(req);if(!["applied","reviewed","blocked","cancelled"].includes(b.status)||typeof b.id!=="string")return json({error:"Invalid resolution"},400);let out=await env.DB.prepare("UPDATE requests SET status=?,result=?,updated=? WHERE id=? AND status='pending' AND actor_session IS NULL AND "+delegatedRequestGuard+"").bind(b.status,compact(b.result,1000),now(),b.id).run();return json({ok:true,changes:out.meta?.changes??0})}
  if(!actor)return json({error:"Sign in required"},401);
  if(p==="/api/cloudflare-stats"&&method==="GET"){let stats=await row(env.DB,"cloudflare_stats");return json(stats||{status:"pending",message:"Awaiting the first verified Cloudflare metrics snapshot."})}
- if(p==="/api/dashboard"&&method==="GET"){let profile=url.searchParams.get("profile");return json(await getDashboard(env.DB,actor,profile,cap?.role==='full'))}
+ if(p==="/api/dashboard"&&method==="GET"){let profile=url.searchParams.get("profile");return json(await getDashboard(env.DB,actor,profile,cap?.role==='full',cap?.scope==='owner'&&!!env.WORKFLOW_DRIVE_PROVIDER))}
  if(p.startsWith("/api/push/"))return await pushApi(req,env,actor,p,cap);
  if(p==="/api/request"&&method==="POST")return enqueue(env.DB,req,actor,cap);
  return json({error:"Not found"},404);

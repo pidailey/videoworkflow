@@ -2,7 +2,7 @@
 // private identities only. Connection audit is distinct from owner decisions.
 import {workflowOwnerEmail} from './portal-user-admin.js';
 import {reconcileWorkflowOwnerRoles} from './workflow-owner-role-install.js';
-import {workflowKeyGrant,refreshWorkflowKeyMembershipForIdentity} from './workflow-key-auth.js';
+import {workflowKeyGrant,workflowEmailGrant,recoverRegisteredWorkflowEmailGrant,portalSessionGrant,refreshWorkflowKeyMembershipForIdentity} from './workflow-key-auth.js';
 const profile=x=>typeof x==='string'&&/^googledrive_[A-Za-z0-9_-]{1,128}$/.test(x);
 const email=x=>typeof x==='string'&&x===x.toLowerCase()&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
 const config=x=>typeof x==='string'&&/^ac_[A-Za-z0-9_-]{1,180}$/.test(x);
@@ -189,30 +189,167 @@ export async function reconcileDriveActivation(env,target){
   return result.acquired&&result.value===true;
  }catch{return false}
 }
-// Cron handles explicitly approved bootstrap and only due, durable wake work.
-// Keep bounded reconciliation until the first signed activation is verified;
-// thereafter the verified subscription replaces the 30-minute enrollment scan.
-// Independent key-membership refresh must keep session freshness intact.
-export async function runDriveEnrollmentSchedule(env,scheduledMs){
+// Exact explicit login repair is separate from signed activation delivery.
+// It never invents a wake receipt, and it never scans on a timer. The roster
+// comes from the currently pinned private Drive Auth Config and the target
+// must match exactly once. No provider data is supplied by the browser.
+const recoverHash=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x))),b=>b.toString(16).padStart(2,'0')).join('');
+async function recoveryRate(db,key,max){
+ const bucket=Math.floor(Date.now()/600000);
+ const row=await db.prepare("INSERT INTO auth_rate(id,bucket,count) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET count=CASE WHEN bucket=excluded.bucket THEN count+1 ELSE 1 END,bucket=excluded.bucket RETURNING count").bind(key,bucket).first();
+ return Number.isSafeInteger(row?.count)&&row.count>0&&row.count<=max
+}
+async function deniedRecovery(env,value){
+ const portal=await env.WORKFLOW_DB.prepare("SELECT 1 AS denied FROM portal_key_accounts WHERE email=? AND status='revoked' UNION ALL SELECT 1 FROM portal_drive_enrollments WHERE email=? AND status='revoked' LIMIT 1").bind(value,value).first();
+ const console=await env.DB.prepare("SELECT 1 AS denied FROM drive_key_lifecycle WHERE email=? AND status!='generated' LIMIT 1").bind(value).first();
+ return !!portal||!!console
+}
+function verifiedRoster(r){return r?.configured===true&&config(r.authConfig)&&Array.isArray(r.identities)&&r.identities.length<=12&&!r.identities.some(x=>!x||Object.keys(x).sort().join(',')!=='email,profile'||!email(x.email)||!profile(x.profile))&&new Set(r.identities.map(x=>x.email)).size===r.identities.length&&new Set(r.identities.map(x=>x.profile)).size===r.identities.length}
+const recoveryFlights=new WeakMap();
+function recoveryFlightFor(env){let m=recoveryFlights.get(env.DB);if(!m){m=new Map();recoveryFlights.set(env.DB,m)}return m}
+export async function recoverWorkflowEmailGrant(env,value){
+ if(!env.DB||!env.WORKFLOW_DB||!workflowOwnerEmail(env)||!email(value)||/[\x00-\x1f\x7f]/.test(value)||typeof env.WORKFLOW_DRIVE_PROVIDER?.discoverDriveIdentities!=='function')return null;
+ try{
+  if(await deniedRecovery(env,value))return null;
+  const existing=await workflowEmailGrant(env,value);if(existing?.email===value)return existing;
+  const registered=await recoverRegisteredWorkflowEmailGrant(env,value);if(registered?.email===value)return registered;
+  if(value===workflowOwnerEmail(env))return null;
+  // Registered identities must repair their own exact existing roots; never
+  // convert a failed root/key read into a new provisioning attempt.
+  if(await env.DB.prepare("SELECT 1 AS present FROM drive_access_keys WHERE lower(email)=? LIMIT 1").bind(value).first())return null;
+  const hashed=await recoverHash('workflow-enrollment-recovery:v1:'+value),key='workflow-enrollment-recovery:'+hashed,recoveryFlight=recoveryFlightFor(env);
+  if(recoveryFlight.has(key))return await recoveryFlight.get(key);
+  if(recoveryFlight.size>=8)return null;
+  const work=(async()=>{
+   if(!await recoveryRate(env.DB,'workflow-enrollment-recovery:global',12)||!await recoveryRate(env.DB,key,3))return null;
+   const leased=await withDriveSyncLease(env,async held=>{
+    const guard=async()=>await held()&&!await deniedRecovery(env,value);
+    if(!await guard())return null;
+    const roster=await env.WORKFLOW_DRIVE_PROVIDER.discoverDriveIdentities();
+    if(!verifiedRoster(roster)||!await guard())return null;
+    const matches=roster.identities.filter(x=>x.email===value);
+    if(matches.length!==1)return null;
+    // Recheck after the provider roster read before a mutation. A concurrent
+    // successful activation may already have produced the exact grant.
+    const current=await workflowEmailGrant(env,value);if(current?.email===value)return current;
+    if(await env.DB.prepare("SELECT 1 AS present FROM drive_access_keys WHERE lower(email)=? LIMIT 1").bind(value).first())return null;
+    const identity=matches[0],r=await syncWorkflowDriveEnrollments(env,Date.now(),{roster:{configured:true,authConfig:roster.authConfig,identities:[identity]},targetOnly:true,guard});
+    if(r.status!=='ok'||!await guard())return null;
+    const grant=await workflowEmailGrant(env,value);
+    return grant?.email===value&&await guard()?grant:null
+   });
+   return leased.acquired?leased.value:null
+  })();
+  recoveryFlight.set(key,work);
+  try{return await work}finally{if(recoveryFlight.get(key)===work)recoveryFlight.delete(key)}
+ }catch{return null}
+}
+// Explicit verified owner-triggered backfill, useful after rotating the
+// backend project/config. A ready sealed subscription is required, but no
+// synthetic ACTIVE event is manufactured for existing connected accounts.
+// Provisioning remains one exact account per invocation.
+export async function reconcileWorkflowEnrollmentBackfill(env,auth,confirmed){
+ if(confirmed!==true||!workflowOwnerEmail(env))return {status:'blocked'};
+ try{
+  const owner=workflowOwnerEmail(env),original=await portalSessionGrant(env,auth);
+  if(original?.email!==owner||original.status!=='approved'||original.access!=='full')return {status:'blocked'};
+  const current=async()=>{const a=await portalSessionGrant(env,auth);return a?.id===original.id&&a.email===owner&&a.owner_ref===original.owner_ref&&a.revision===original.revision&&a.status==='approved'&&a.access==='full'};
+  return await reconcileWorkflowEnrollmentBackfillOwner(env,confirmed,current)
+ }catch{return {status:'unavailable'}}
+}
+// This trusted fence is supplied by authenticated server routing only, never
+// request parameters. Both entry points share the same owner rate and lease.
+export async function reconcileWorkflowEnrollmentBackfillOwner(env,confirmed,current){
+ if(confirmed!==true||typeof current!=='function'||!env.DB||!env.WORKFLOW_DB||!workflowOwnerEmail(env)||typeof env.WORKFLOW_DRIVE_PROVIDER?.driveHookStatus!=='function'||typeof env.WORKFLOW_DRIVE_PROVIDER?.discoverDriveIdentities!=='function')return {status:'blocked'};
+ try{
+  if(!await current()||!await recoveryRate(env.DB,'workflow-enrollment-backfill:owner',3)||!await current())return {status:'blocked'};
+  const outcome=await withDriveSyncLease(env,async held=>{
+   const guard=async()=>await held()&&await current();
+   if(!await guard())return {status:'blocked'};
+   const hook=await env.WORKFLOW_DRIVE_PROVIDER.driveHookStatus();
+   if(hook?.ready!==true||hook.established!==true||hook.state!=='ready'||!await guard())return {status:'blocked'};
+   const roster=await env.WORKFLOW_DRIVE_PROVIDER.discoverDriveIdentities();
+   if(!verifiedRoster(roster)||!await guard())return {status:'blocked'};
+   const r=await syncWorkflowDriveEnrollments(env,Date.now(),{roster,guard});
+   return await guard()?r:{status:'blocked'}
+  });
+  return outcome.acquired?outcome.value:{status:'busy'}
+ }catch{return {status:'unavailable'}}
+}
+// Durable one-time backfill for already connected identities after an
+// explicitly authorized provider rearm. Exact current hook binding and
+// verified owner-scoped private roster; no synthetic signed wake.
+const BACKFILL_MAX=16,BACKFILL_LEASE=600;
+const hookBinding=env=>env.WORKFLOW_DB.prepare("SELECT h.project_id,h.auth_config_id,h.provider_user_id,s.binding_hash FROM workflow_drive_hook_setup h JOIN workflow_drive_hook_secret s ON s.id=1 WHERE h.id=1 AND h.state='ready'").first();
+const sameBackfillHook=(row,h)=>h&&row.project_id===h.project_id&&row.auth_config_id===h.auth_config_id&&row.provider_user_id===h.provider_user_id&&wakeDigest(h.binding_hash)&&(!row.binding_hash||row.binding_hash===h.binding_hash);
+async function remainingBackfill(env,roster){
+ const owner=workflowOwnerEmail(env),db=env.WORKFLOW_DB;
+ for(const x of roster.identities){
+  if(x.email===owner||await deniedRecovery(env,x.email))continue;
+  const account=await db.prepare("SELECT id,status FROM portal_key_accounts WHERE email=?").bind(x.email).first();
+  const e=await db.prepare("SELECT e.id,e.status,e.access,e.key_ready_at,e.provider_profile,e.auth_config_id,c.id AS connection_id FROM portal_drive_enrollments e LEFT JOIN portal_drive_connection_authorizations c ON c.enrollment_id=e.id WHERE e.email=?").bind(x.email).first();
+  if(!e){if(!account)return true;continue} // untouched legacy/manual account
+  if(e.provider_profile!==x.profile||e.auth_config_id!==roster.authConfig||e.status==='revoked')continue; // do not migrate conflicting identity
+  if(e.status==='accepted'&&!e.key_ready_at)return true;
+  const explicit=await db.prepare("SELECT 1 AS present FROM portal_drive_enrollment_actions WHERE target_id=? UNION ALL SELECT 1 FROM portal_key_access_actions WHERE target_id=? LIMIT 1").bind(e.id,e.id).first();
+  if(e.status==='pending'&&!explicit&&!account)return true;
+  if(!explicit&&e.connection_id&&e.access==='full'){
+   const r=await env.DB.prepare("SELECT i.outcome,EXISTS(SELECT 1 FROM workflow_owner_role_confirmations c WHERE c.installation_id=i.id) confirmed,EXISTS(SELECT 1 FROM workflow_owner_role_reverts r WHERE r.installation_id=i.id) reverted FROM workflow_owner_role_installations i WHERE i.id=?").bind('connection:'+e.connection_id).first();
+   if(!r||r.outcome==='applied'&&!r.confirmed&&!r.reverted)return true
+  }
+ }
+ return false
+}
+export async function runDriveEnrollmentBackfill(env,hookStatus){
+ if(!env.DB||!env.WORKFLOW_DB||hookStatus?.ready!==true||hookStatus.established!==true||hookStatus.state!=='ready'||typeof env.WORKFLOW_DRIVE_PROVIDER?.discoverDriveIdentities!=='function')return {status:'idle'};
+ try{
+  const db=env.DB,now=leaseNow(),lease=id();
+  await db.prepare("UPDATE workflow_drive_enrollment_backfill SET status='failed',lease=NULL,lease_until=0,completed=? WHERE (status='pending' OR (status='working' AND lease_until<=?)) AND (expires<=? OR attempts>=?)").bind(now,now,now,BACKFILL_MAX).run();
+  await db.prepare("UPDATE workflow_drive_enrollment_backfill SET status='pending',lease=NULL,lease_until=0,next_attempt=? WHERE status='working' AND lease_until<=? AND expires>? AND attempts<?").bind(now,now,now,BACKFILL_MAX).run();
+  const pending=await db.prepare("SELECT * FROM workflow_drive_enrollment_backfill WHERE status='pending' AND next_attempt<=? AND expires>? AND attempts<? LIMIT 1").bind(now,now,BACKFILL_MAX).first();
+  if(!pending)return {status:'idle'};
+  const hook=await hookBinding(env);if(!sameBackfillHook(pending,hook))return {status:'scope_changed'};
+  const acquired=await withDriveSyncLease(env,async held=>{
+   if(!await held())return {status:'busy'};
+   const fresh=await hookBinding(env);if(!sameBackfillHook(pending,fresh)||fresh.binding_hash!==hook.binding_hash)return {status:'scope_changed'};
+   const row=await db.prepare("UPDATE workflow_drive_enrollment_backfill SET status='working',binding_hash=COALESCE(binding_hash,?),attempts=attempts+1,lease=?,lease_until=? WHERE id=? AND status='pending' AND project_id=? AND auth_config_id=? AND provider_user_id=? AND (binding_hash IS NULL OR binding_hash=?) AND next_attempt<=? AND expires>? AND attempts<? RETURNING *").bind(hook.binding_hash,lease,now+BACKFILL_LEASE,pending.id,hook.project_id,hook.auth_config_id,hook.provider_user_id,hook.binding_hash,now,now,BACKFILL_MAX).first();
+   if(!row)return {status:'busy'};
+   const current=async()=>{if(!await held()||!sameBackfillHook(row,await hookBinding(env)))return false;return !!await db.prepare("SELECT 1 AS ok FROM workflow_drive_enrollment_backfill WHERE id=? AND status='working' AND lease=? AND binding_hash=? AND lease_until>? AND expires>?").bind(row.id,lease,row.binding_hash,leaseNow(),leaseNow()).first()};
+   let done=false;
+   try{
+    if(!await current())return {status:'scope_changed'};
+    const roster=await env.WORKFLOW_DRIVE_PROVIDER.discoverDriveIdentities();
+    if(!verifiedRoster(roster)||roster.authConfig!==row.auth_config_id||!await current())return {status:'unavailable'};
+    const result=await syncWorkflowDriveEnrollments(env,Date.now(),{roster,guard:current});
+    if(result.status!=='ok'||!await current())return {status:'unavailable'};
+    done=!await remainingBackfill(env,roster)&&await current();
+    return {status:done?'done':'pending'}
+   }finally{
+    const end=leaseNow(),terminal=done?'done':row.attempts>=BACKFILL_MAX||row.expires<=end?'failed':'pending';
+    await db.prepare("UPDATE workflow_drive_enrollment_backfill SET status=?,lease=NULL,lease_until=0,next_attempt=?,completed=? WHERE id=? AND status='working' AND lease=? AND binding_hash=?").bind(terminal,terminal==='pending'?end+60:end,terminal==='pending'?null:end,row.id,lease,row.binding_hash).run()
+   }
+  });
+  return acquired.acquired?acquired.value:{status:'busy'}
+ }catch{return {status:'unavailable'}}
+}
+// Cron performs authorized subscription setup and due durable receipt work
+// only. No periodic fallback enrollment roster scan (even when bootstrap or
+// delivery hasn't yet been verified). Explicit login or owner backfill can
+// recover a missed activation separately; registered key freshness stays
+// independent of enrollment discovery.
+export async function runDriveEnrollmentSchedule(env,_scheduledMs){
  const provider=env.WORKFLOW_DRIVE_PROVIDER;
- if(!provider)return {status:'disabled'};
- const scan=async()=>withDriveSyncLease(env,async held=>{if(!await held())return null;return syncWorkflowDriveEnrollments(env,scheduledMs,{guard:held})});
- const halfHour=new Date(scheduledMs).getUTCMinutes()%30===0;
- if(typeof provider.driveHookStatus!=='function')return halfHour?scan():{status:'idle'};
+ if(!provider||typeof provider.driveHookStatus!=='function')return {status:'disabled'};
  try{
   let status=await provider.driveHookStatus();
   const valid=s=>s&&typeof s.ready==='boolean'&&typeof s.verified==='boolean'&&typeof s.bootstrapPending==='boolean'&&typeof s.due==='boolean'&&typeof s.state==='string'&&(s.established===null||typeof s.established==='boolean');
-  const preReady=s=>!s.ready&&s.established===false&&['disabled','pending','conflict','unsupported','unconfigured'].includes(s.state);
   if(!valid(status))return {status:'unavailable'};
   if(status.bootstrapPending&&typeof provider.bootstrapDriveHook==='function'){
    await provider.bootstrapDriveHook();status=await provider.driveHookStatus();if(!valid(status))return {status:'unavailable'};
   }
   if(status.due&&typeof provider.drainDriveWake==='function')await provider.drainDriveWake();
-  // Subscription creation is not evidence of received signed events. A ready
-  // but unverified subscription can otherwise silently strand a new account.
-  // Do not widen reconciliation to unavailable or mismatched configurations.
-  if(halfHour&&(preReady(status)||(status.ready&&status.established===true&&status.state==='ready'&&!status.verified)))return scan();
-  return {status:status.ready?'event_driven':'awaiting_setup'};
+  if(status.ready)await runDriveEnrollmentBackfill(env,status);
+  return {status:status.ready?'event_driven':'awaiting_setup'}
  }catch{return {status:'unavailable'}}
 }
 

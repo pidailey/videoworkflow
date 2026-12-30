@@ -168,6 +168,19 @@ export async function beginEmail(req,env,ctx,send=sendCode){
  // Check IP first to prevent one caller exhausting global quota; then cap global work before allocating arbitrary email bucket rows.
  if(!await limit(db,'start-ip:'+ip,600,AUTH_ATTEMPTS,t)||!await limit(db,'email-lookup-global',600,60,t)||!await limit(db,'start-email:'+emailBucket,900,AUTH_ATTEMPTS,t))return limited();
  let g;try{g=await env.CONSOLE_SHARED.workflowEmailGrant(email)}catch{return unavailable()}
+ // A missed provider activation may leave an otherwise eligible account unregistered.
+ // Recovery is a private, bounded, exact-email Console operation, never authority
+ // on its own. Do not ask it to recover an invalid or mismatched grant.
+ if(g==null&&typeof env.CONSOLE_SHARED.recoverWorkflowEmailGrant==='function'){
+  try{
+   const revoked=await db.prepare("SELECT 1 AS denied FROM portal_key_accounts WHERE email=? AND status='revoked' UNION ALL SELECT 1 FROM portal_drive_enrollments WHERE email=? AND status='revoked' LIMIT 1").bind(email,email).first();
+   if(revoked||!await limit(db,'email-recover-ip:'+ip,300,3,t)||!await limit(db,'email-recover-global',60,3,t)||!await limit(db,'email-recover-email:'+emailBucket,300,2,t))return unavailableAccount();
+   const recovered=await env.CONSOLE_SHARED.recoverWorkflowEmailGrant(email);
+   if(!grantValid(recovered)||recovered.email!==email)return unavailableAccount();
+   g=await env.CONSOLE_SHARED.workflowEmailGrant(email);
+   if(!sameBinding({drive_profile:recovered.profile,email:recovered.email,key_created:recovered.keyCreated,owner_ref:recovered.ownerRef},g))return unavailableAccount();
+  }catch{return unavailableAccount()}
+ }
  if(!grantValid(g)||g.email!==email)return unavailableAccount();
  const found=await accountForGrant(env,g);if(!found.allowed)return unavailableAccount();
  const row={drive_profile:g.profile,email:g.email,key_created:g.keyCreated,owner_ref:g.ownerRef};

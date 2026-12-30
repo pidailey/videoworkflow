@@ -178,14 +178,16 @@ for(const role of ['read_only','full']){
  const t=Date.now(),k=f.c.prepare("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,'{}',?,1)");k.run(profile,email,email,new Date(t).toISOString());
  f.c.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?,?)').run(profile,email,'d'.repeat(64),rootId,keyId,'existing-generation');
  f.c.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(profile,email,'read_only',new Date(t).toISOString());
- f.c.prepare('INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,0)').run(profile,email,rootId,'existing-generation',t);
+ // This seeded existing credential has already been verified against the
+ // dedicated private root/key, not the retired unmanaged roster.
+ f.c.prepare('INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,1)').run(profile,email,rootId,'existing-generation',t);
  await f.sync();assert.deepEqual(f.writes(),[0,0]);assert.equal(f.c.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(profile).mode,'read_only');assert.equal(f.c.prepare('SELECT outcome FROM workflow_owner_role_installations').get().outcome,'preserved');f.close();
 }
 {
  const f=await fixture(true);const t=Date.now();f.c.prepare("INSERT INTO drive_profiles(id,email,label,payload,updated,active) VALUES(?,?,?,'{}',?,1)").run(profile,email,email,new Date(t).toISOString());
  const keyCreated='previous-generation';f.c.prepare('INSERT INTO drive_access_keys VALUES(?,?,?,?,?,?)').run(profile,email,'d'.repeat(64),rootId,keyId,keyCreated);
  f.c.prepare('INSERT INTO monitor_permissions VALUES(?,?,?,?)').run(profile,email,'none',new Date(t-60000).toISOString());
- f.c.prepare('INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,0)').run(profile,email,rootId,keyCreated,t);
+ f.c.prepare('INSERT INTO workflow_drive_membership VALUES(?,?,?,?,?,1,1)').run(profile,email,rootId,keyCreated,t);
  const member='B'.repeat(22),oref=sha(JSON.stringify(['workflow-run-creator-v1',rootId,email]));
  f.p.prepare("INSERT INTO portal_key_accounts VALUES(?,?,?,?,'revoked','none',1,?,?)").run(member,email,profile,oref,Math.floor(t/1000),Math.floor(t/1000));
  f.p.prepare("UPDATE portal_drive_enrollments SET status='registered' WHERE email=?").run(email);

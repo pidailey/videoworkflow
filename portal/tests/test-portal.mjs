@@ -13,6 +13,7 @@ import {applyRoster} from '../../console/worker/studio.js';
 await import('./test-visual-quality.mjs');
 await import('./test-auth-retries.mjs');
 await import('./test-email-auth.mjs');
+await import('./test-email-activation-recovery.mjs');
 await import('./test-drive-enrollments.mjs');
 await import('./test-drive-provisioning.mjs');
 await import('./test-composio-drive-webhook.mjs');
