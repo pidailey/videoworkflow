@@ -92,19 +92,26 @@ try{
  // roster: a disconnected legacy profile retains its DB grant but cannot
  // keep a Workflow token/session alive.
  const bridgeEnv={...env,WORKFLOW_DRIVE_PROVIDER:{}};
+ // Consecutive simulated provider observations must have distinct times.
+ // Production CAS rejects equal/stale timestamps deliberately; a fast
+ // runner can complete the synthetic disconnect/reconnect in the same ms.
+ const advanceObservation=async()=>{
+  const latest=raw.prepare('SELECT MAX(observed_at) AS t FROM workflow_drive_membership').get().t;
+  while(latest!==null&&Date.now()<=latest)await new Promise(r=>setTimeout(r,1));
+ };
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'no verified dedicated membership yet');
  const subsetMeta=async()=>[{profile:one.profile,size:44,sha:sha(one.key+'\n'),md5:md5(one.key+'\n')}];
- assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
+ await advanceObservation();assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
  assert.equal(await workflowKeyGrant(bridgeEnv,bind(two)),null,'legacy roster cannot authorize absent dedicated connection');
- await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
+ await advanceObservation();await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'disconnection denies an existing Workflow session');
  assert.equal(raw.prepare('SELECT mode FROM monitor_permissions WHERE profile=?').get(one.profile).mode,'full','disconnection does not erase stored grant');
- await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ await advanceObservation();await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
  raw.prepare('UPDATE workflow_drive_membership SET observed_at=? WHERE profile=?').run(Date.now()-36*60000,one.profile);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null,'stale dedicated observation cannot authorize');
- await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ await advanceObservation();await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
  // An unrelated For You connector refresh (even an empty roster) cannot
  // deactivate an exact dedicated verified registered owner. Restore an
@@ -116,7 +123,7 @@ try{
  raw.prepare("UPDATE workspace SET updated='2000-01-01' WHERE id='drive_roster'").run();
  raw.prepare('UPDATE drive_profiles SET active=0 WHERE id=?').run(one.profile);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null);
- assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
+ await advanceObservation();assert.equal((await resolveWorkflowKey(bridgeEnv,checks(one),subsetMeta)).status,'matched');
  assert.equal(raw.prepare('SELECT active FROM drive_profiles WHERE id=?').get(one.profile).active,1);
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
  const origin='https://console.pidailey.workers.dev',request=(path,body,cookie)=>consoleWorker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{...(body?{origin,'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})}),bridgeEnv);
@@ -126,13 +133,13 @@ try{
  assert.equal((await request('/api/dashboard',null,session)).status,200);
  assert.equal((await request('/api/monitor-permissions',null,session)).status,200);
  assert.equal((await request('/auth/drive-challenge',{email:two.email})).status,503,'legacy stale roster still blocks unrelated identity');
- await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
+ await advanceObservation();await refreshWorkflowKeyMembership(bridgeEnv,async()=>[]);
  assert.equal(await portalSessionGrant(bridgeEnv,auth),null);
  assert.notEqual((await request('/api/dashboard',null,session)).status,200);
  // Roster freshness cannot override a known dedicated disconnect.
  await applyRoster(env.DB,{roster:grants,drives:grants.map(g=>({...g,files:[]}))});
  assert.notEqual((await request('/auth/drive-challenge',{email:one.email})).status,200);
- await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
+ await advanceObservation();await refreshWorkflowKeyMembership(bridgeEnv,subsetMeta);
  assert.equal((await portalSessionGrant(bridgeEnv,auth)).access,'full');
 
  assert.equal(await workflowKeyRebind(env,bind(one),two.profile,ownerRef(two)),false);
