@@ -71,12 +71,12 @@ test('all provider capabilities retain fixed scopes and honest unavailable metri
   cloudflare:{status:'ok',checkedAt:at,workers:{today:{requests:0}}},
   composioUsage:{source:'dashboard_observation',observedAt:at,accounts:[{toolCallsTotal:0}]}
  },null,now);
- assert.equal(p.schema,1);assert.equal(p.items.length,26);
- assert.equal(new Set(p.items.map(x=>x.id)).size,26);
+ assert.equal(p.schema,1);assert.equal(p.items.length,25);
+ assert.equal(new Set(p.items.map(x=>x.id)).size,25);
  for(const id of ['cloudflare','github','composio','vidiq','google-drive']){
   const x=findCapability(p,id);assert.equal(x.status,'observed',id);assert.equal(x.connectionStatus,'unknown');assert.equal(x.activity,undefined);
  }
- for(const id of ['oracle-cloud','auth0','neon','gitlab','google-analytics','hugging-face','instagram','sentry','tiktok','discord-user','pypi','google-cloud','youtube','goatcounter','uptimerobot','discord','gmail','google-sheets','google-calendar','google-docs','vidiq-mcp']){
+ for(const id of ['oracle-cloud','neon','gitlab','google-analytics','hugging-face','instagram','sentry','tiktok','discord-user','pypi','google-cloud','youtube','goatcounter','uptimerobot','discord','gmail','google-sheets','google-calendar','google-docs','vidiq-mcp']){
   const x=findCapability(p,id);assert.equal(x.status,'unavailable',id);assert.equal(x.observedAt,null);assert.equal(x.activity,undefined);assert(x.reason);
  }
  const aged=projectProviderCapabilities({providerObservations:get(fixture(),now+PROVIDER_OBSERVATIONS_MAX_AGE)},null,now+PROVIDER_OBSERVATIONS_MAX_AGE);
@@ -87,7 +87,6 @@ test('registry metadata cannot masquerade as fresh API health or expose identiti
   {toolkit:'github',status:'connected',privateAccounts:1,email:'private@example.test'},
   {toolkit:'youtube',status:'connected',privateAccounts:2,token:'SECRET_FIXTURE'},
   {toolkit:'uptimerobot',status:'not_connected',privateAccounts:0},
-  {toolkit:'auth0',status:'not_connected',privateAccounts:0},
   {toolkit:'gitlab',status:'connected',privateAccounts:1},
   {toolkit:'google_analytics',status:'connected',privateAccounts:1},
   {toolkit:'hugging_face',status:'connected',privateAccounts:2},
@@ -103,7 +102,6 @@ test('registry metadata cannot masquerade as fresh API health or expose identiti
  const snapshot={registryPayload:payload,registryUpdated:at};
  let p=projectProviderCapabilities({},snapshot,now);
  const y=findCapability(p,'youtube');assert.equal(y.connectionStatus,'connected');assert.equal(y.status,'unavailable');assert.equal(y.observedAt,null);assert.equal(y.connectionStale,false);
- const auth0=findCapability(p,'auth0');assert.equal(auth0.connectionStatus,'not_connected');assert.equal(auth0.status,'unavailable');assert.equal(auth0.observedAt,null);assert.equal(auth0.activity,undefined);
  for(const id of ['gitlab','google-analytics','hugging-face','instagram','neon','sentry','tiktok','discord-user']){
   const x=findCapability(p,id);assert.equal(x.connectionStatus,'connected',id);assert.equal(x.status,'unavailable',id);assert.equal(x.observedAt,null);assert.equal(x.activity,undefined);
  }

@@ -79,7 +79,7 @@ function driveProviderQuota(){
   if(!monitorAccess())return {};
   const metrics={'cloudflare':cloudflareApiUsage(),'github':ownerProviderObservations('github'),'composio':'<h3>Composio usage &amp; billing</h3>'+composioAccounts(),'google-drive':driveProviderQuota(),'vidiq':ownerProviderObservations('vidiq'),'discord':discord};
   const out={};
-  for(const id of ['cloudflare','oracle-cloud','neon','github','gitlab','pypi','composio','google-cloud','google-drive','gmail','google-analytics','hugging-face','instagram','sentry','tiktok','youtube','vidiq','goatcounter','uptimerobot','discord','auth0']){
+  for(const id of ['cloudflare','oracle-cloud','neon','github','gitlab','pypi','composio','google-cloud','google-drive','gmail','google-analytics','hugging-face','instagram','sentry','tiktok','youtube','vidiq','goatcounter','uptimerobot','discord']){
    let detail=providerCapability(id),sub='';
    if(id==='google-cloud')for(const [k,label] of [['google-sheets','Google Sheets'],['google-calendar','Google Calendar'],['google-docs','Google Docs']])sub+=providerCapability(k,label);
    if(id==='vidiq')sub+=providerCapability('vidiq-mcp','vidIQ MCP');

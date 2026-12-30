@@ -13,7 +13,6 @@ const anyNumbers=(v,fields)=>!!v&&fields.some(k=>validMetric(v[k]));
 const providers=[
  ['cloudflare','cloudflare','Verified Workers and D1 observations are not available.'],
  ['oracle-cloud',null,'No authorized OCI tenancy-monitoring source is configured.'],
- ['auth0','auth0','No verified Auth0 management API usage or health observation is available.'],
  ['neon','neon','The configured database integration does not provide verified Neon management API usage.'],
  ['github','github','No verified GitHub OAuth rate-limit observation is available.'],
  ['gitlab','gitlab','No verified GitLab project API usage or health observation is available.'],
@@ -40,7 +39,7 @@ const providers=[
 ];
 // Single fixed registry allowlist, shared by saved capability cards,
 // Composio's independently verified usage breakdown and reliability.
-export const REGISTRY_TOOLKITS=Object.freeze({github:'GitHub',googledrive:'Google Drive',cloudflare:'Cloudflare',youtube:'YouTube',gmail:'Gmail',googlesheets:'Google Sheets',googlecalendar:'Google Calendar',googledocs:'Google Docs',discordbot:'Discord Bot',vidiq_mcp:'vidIQ MCP',uptimerobot:'UptimeRobot',auth0:'Auth0',gitlab:'GitLab',google_analytics:'Google Analytics',hugging_face:'Hugging Face',instagram:'Instagram',neon:'Neon',sentry:'Sentry',tiktok:'TikTok',discord:'Discord'});
+export const REGISTRY_TOOLKITS=Object.freeze({github:'GitHub',googledrive:'Google Drive',cloudflare:'Cloudflare',youtube:'YouTube',gmail:'Gmail',googlesheets:'Google Sheets',googlecalendar:'Google Calendar',googledocs:'Google Docs',discordbot:'Discord Bot',vidiq_mcp:'vidIQ MCP',uptimerobot:'UptimeRobot',gitlab:'GitLab',google_analytics:'Google Analytics',hugging_face:'Hugging Face',instagram:'Instagram',neon:'Neon',sentry:'Sentry',tiktok:'TikTok',discord:'Discord'});
 const registryKeys=new Set(Object.keys(REGISTRY_TOOLKITS));
 function registry(row,now){
  try{

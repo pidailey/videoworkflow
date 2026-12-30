@@ -28,11 +28,6 @@ const expected=[
   "01200d5ee6382845141d3ce92df3f6d18423e90a6fe6024d719c44a702a308d3"
  ],
  [
-  "Auth0",
-  "https://manage.auth0.com/",
-  "51d55826e18694bb0b65083171a7ded9ad2a74b124a87d30c1c50e6ee749584d"
- ],
- [
   "GitHub",
   "https://github.com/settings/developers",
   "99f4edb33272b70febb8d210ee7d5244cff4fcc40c179b0baee58f56c0f7bef8"
@@ -120,8 +115,8 @@ const html=runInNewContext('('+source+')()');
 assert.equal(html,providerDirectory());
 assert.match(html,/<section class="provider-directory span12" aria-labelledby="provider-directory-title"><h2 id="provider-directory-title">APIs<\/h2><p class="provider-directory-label">Providers<\/p>/);
 const categories=[...html.matchAll(/<div class="provider-directory-group" role="group" aria-labelledby="provider-category-(\d+)"><h3 class="provider-directory-category" id="provider-category-\1">([^<]+)<\/h3><div class="provider-directory-grid">([\s\S]*?)<\/div><\/div>/g)];
-assert.deepEqual(categories.map(x=>x[2]),['Infrastructure','Database &amp; storage','Identity','Development','APIs &amp; automation','AI models','Content','Monitoring','Communications']);
-assert.deepEqual(categories.map(x=>[...x[3].matchAll(/class="provider-directory-name">([^<]+)<\/span>/g)].map(m=>m[1])),[["Cloudflare", "Oracle Cloud"], ["Neon", "Google Drive"], ["Auth0"], ["GitHub", "GitLab", "PyPI"], ["Composio", "Google Cloud APIs"], ["Hugging Face"], ["YouTube", "vidIQ", "Instagram", "TikTok"], ["GoatCounter", "UptimeRobot", "Google Analytics", "Sentry"], ["Discord", "Gmail"]]);
+assert.deepEqual(categories.map(x=>x[2]),['Infrastructure','Database &amp; storage','Development','APIs &amp; automation','AI models','Content','Monitoring','Communications']);
+assert.deepEqual(categories.map(x=>[...x[3].matchAll(/class="provider-directory-name">([^<]+)<\/span>/g)].map(m=>m[1])),[["Cloudflare", "Oracle Cloud"], ["Neon", "Google Drive"], ["GitHub", "GitLab", "PyPI"], ["Composio", "Google Cloud APIs"], ["Hugging Face"], ["YouTube", "vidIQ", "Instagram", "TikTok"], ["GoatCounter", "UptimeRobot", "Google Analytics", "Sentry"], ["Discord", "Gmail"]]);
 const cards=[...html.matchAll(/<details class="provider-directory-item" data-api-provider="([^"]+)"><summary class="provider-directory-tile">([\s\S]*?)<\/summary><div class="provider-directory-panel monitor-card">([\s\S]*?)<a class="cf-link provider-directory-dashboard" href="([^"]+)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open dashboard[\s\S]*?<\/details>/g)];
 const links=cards.map(c=>[c[0],c[4],c[2]]);
 assert.equal(links.length,expected.length);
@@ -141,11 +136,11 @@ for(let i=0;i<expected.length;i++){
 assert.doesNotMatch(html,/Drive · Gmail · Sheets · Calendar · Docs/);
 const expanded=providerDirectory({github:'<p>Synthetic metric</p>'},['github']);assert.match(expanded,/data-api-provider="github" open><summary/);assert.match(expanded,/data-api-provider="github"[\s\S]*?Synthetic metric[\s\S]*?Open dashboard/);assert.equal((expanded.match(/ open><summary/g)||[]).length,1);
 assert.equal(new Set(links.map(x=>x[1])).size,expected.length);
-assert.equal((html.match(/<img/g)||[]).length,21);
+assert.equal((html.match(/<img/g)||[]).length,20);
 assert.doesNotMatch(html,/<(?:script|iframe|form|input|button)|(?:src|href)="(?!data:image\/png;base64,|https:\/\/)/i);
 assert.doesNotMatch(html,/CodeRabbit|BigQuery|Shopify|NVIDIA|OpenRouter|connected|active|status|usage/i);
 assert(css.includes(providerDirectoryCss));
 assert.match(providerDirectoryCss,/grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,158px\),1fr\)\)/);
 assert.match(providerDirectoryCss,/height:54px/);
 assert.match(providerDirectoryCss,/:focus-visible/);
-console.log('PASS provider directory: 21 native disclosure cards with fixed dashboard links, 21 official PNG hashes, nine categorized groups, no external asset calls, emitted client serialization, safe link attributes, responsive grid.');
+console.log('PASS provider directory: 20 native disclosure cards with fixed dashboard links, 20 official PNG hashes, eight categorized groups, no external asset calls, emitted client serialization, safe link attributes, responsive grid.');
