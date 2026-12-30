@@ -172,9 +172,19 @@ async function storageReceipt(env,s){
  const legacy=await record(env.DB,s);if(central&&legacy)throw err();
  return {central,legacy};
 }
-export async function creatorRunStorageStatus(env,s){
- try{const {central,legacy}=await storageReceipt(env,s),r=central||legacy;return r?.creator_id===s.creator_id?r.status:null}catch{return null}
+export async function creatorRunStorageConnection(env,s){
+ try{
+  const {central,legacy}=await storageReceipt(env,s),r=central||legacy;
+  if(r?.creator_id!==s.creator_id)return {status:null,serverConnected:false,retryAfter:0};
+  let serverConnected=false;
+  if(central&&centralEnabled(env)&&central.status==='active'&&HEX64.test(central.storage_identity||'')&&DRIVE_ID.test(central.folder_id||'')&&central.layout_attempted===1){
+   try{serverConnected=!!exactLayout(JSON.parse(central.layout_json),central.folder_id)}catch{}
+  }
+  return {status:r.status,serverConnected,retryAfter:Math.min(180,Math.max(0,(r.lease_until||0)-epoch()))};
+ }catch{return {status:null,serverConnected:false,retryAfter:0}}
 }
+export async function creatorRunStorageStatus(env,s){return (await creatorRunStorageConnection(env,s)).status}
+
 // Pin the exact creation commit before publishing a verified ownership
 // receipt. This is metadata only, independent of current provider/grant
 // availability. A subsequent revocation cannot make repair choose legacy.
@@ -247,10 +257,15 @@ async function centralOperate(env,s,trash,dependency={}){
    const confirmed=await invoke('inspect',{folderId:folder});if(!ready(confirmed,'trashed',folder))throw err();await persist('trashed');uncertain=false;return {trashed:true}
   }
   if(!ready(observed,'ready',folder)){
-   if(observed?.state!=='missing'||observed.folderId!==undefined&&observed.folderId!==folder||row.create_attempted||identity.availableBytes===0)throw err();
-   // An unknown create response is read back, not replayed. The exact reserved
-   // ID can be inspected after lease expiry; no second mutation on ambiguity.
-   await current();const q=await db.prepare("UPDATE server_run_drive SET create_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND create_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err();
+   if(observed?.state!=='missing'||observed.folderId!==undefined&&observed.folderId!==folder||identity.availableBytes===0)throw err();
+   // Only an explicitly reviewed human repair may retry a missing folder with
+   // the same immutable Google-generated ID after the prior lease expires.
+   // Drive guarantees duplicate prevention for this ID (409 on an existing
+   // file); the provider still checks the exact marker, parent and private ACL.
+   // Never allocate another ID, automatically retry ambiguity, or replay a
+   // legacy creator-account folder operation.
+   if(row.create_attempted){if(dependency.explicitRepair!==true)throw err();const checked=await current();if(checked.folder_id!==folder||checked.storage_identity!==id||checked.create_attempted!==1)throw err()}
+   else{await current();const q=await db.prepare("UPDATE server_run_drive SET create_attempted=1,updated=? WHERE pipeline=? AND run=? AND creation_instance=? AND storage_identity=? AND folder_id=? AND lease_token=? AND lease_until>? AND create_attempted=0 RETURNING creation_instance").bind(epoch(),...params,id,folder,lease,epoch()).first();if(!q)throw err()}
    uncertain=true;const created=await invoke('create',{folderId:folder});if(!ready(created,'ready',folder))throw err();
    await current();uncertain=false;return healthyPending(); // exact provider readback already verified, next repair observes again
   }
@@ -284,7 +299,7 @@ async function operateStorage(env,raw,trash,fetcher=fetch,dep={}){
  if(central||!legacy&&centralEnabled(env))return centralOperate(env,s,trash,dep);
  return operate(env,s,trash,fetcher,dep)
 }
-export const ensureCreatorRunFolder=(env,s,fetcher=fetch)=>operateStorage(env,s,false,fetcher);
+export const ensureCreatorRunFolder=(env,s,fetcher=fetch,explicitRepair=false)=>operateStorage(env,s,false,fetcher,{explicitRepair:explicitRepair===true});
 export const trashCreatorRunFolder=(env,s,fetcher=fetch)=>operateStorage(env,s,true,fetcher);
 // Dependency injection is available only to module-level isolated tests.
 export const creatorRunStorageTest=(env,s,trash,dep)=>operateStorage(env,s,trash,fetch,dep);

@@ -5,7 +5,7 @@ import {pipelineTransition,checkState,creatorMember,verifyEvidence,creatorRunAva
 import {ownershipCreatorRow,projectOwnershipCreator,readRunCreatorAvatar} from './run-creators-read.js';
 import {canonical,normal,parseNative,verifiedBlob} from './canonical-manual-assignment.js';
 import {supportedWorkflow,workflowGraph} from './creative-projection.js';
-import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
+import {ensureCreatorRunFolder,trashCreatorRunFolder,creatorRunStorageStatus,creatorRunStorageConnection,pinCentralRunCreation,healthyDriveContinuation} from './creator-run-storage.js';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const domains=new Set(catalog.pipelines.map(p=>p.id)),hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
 const generic=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(s)&&!['constructor','prototype','__proto__'].includes(s);
@@ -117,7 +117,8 @@ async function listing(env,f,h,actor){
  for(let i=0;i<refs.length;i+=8)runs.push(...await Promise.all(refs.slice(i,i+8).map(async([p,r])=>{
   const d=await details(env,f,h,p,r);if(!d)fail(503);
   const s=d.state,row=await receipt(env,p,r,s,f,d.text),own=!!(row&&actor.access==='full'&&row.creator_id===actor.owner?.id);
-  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(own?{creation_instance:row.creation_instance,drive_pending:await storageStatus(env,p,r,row.creation_instance,row.creator_id)!=='active'}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
+  const storage=own?await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:row.creation_instance,creator_id:row.creator_id}):null;
+  return {pipeline:p,run:r,revision:s.revision,...(p==='video'?{format:s.format,version:s.version,...(s.route?{route:s.route}:{})}:{}),creator:await labelFor(row),...(storage?.serverConnected?{server_connected:true}:{}),...(own?{creation_instance:row.creation_instance,drive_pending:storage?.status!=='active'}:{}),can_delete:!!(actor.access==='full'&&actor.owner&&row?.creator_id===actor.owner.id&&inactive(s))};
  })));
  return runs
 }
@@ -226,8 +227,10 @@ export async function runLifecycle(env,method,body,auth,fetcher=fetch){
    if(b.action==='repair-drive'){
     if(b.creation_instance!==undefined&&b.creation_instance!==ci)fail(409);
     if(!sameOwner(actor.owner,(await principal(env,auth,true)).owner)||(await head(env,fetcher)).oid!==h)fail(409);
-    let pending=false,continuation={};try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher);if(q?.ready!==true)pending=true;continuation=healthyDriveContinuation(q,p,r,ci,h,revision)}catch{pending=true;continuation={}}
-    return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending,...continuation})
+    let pending=false,continuation={};try{const q=await ensureCreatorRunFolder(env,{pipeline:p,run:r,profile:actor.owner.profile,key_created:actor.owner.generation,creation_instance:ci,creator_id:actor.owner.id,source_head:h},fetcher,true);if(q?.ready!==true)pending=true;continuation=healthyDriveContinuation(q,p,r,ci,h,revision)}catch{pending=true;continuation={}}
+    const storage=await creatorRunStorageConnection(env,{pipeline:p,run:r,creation_instance:ci,creator_id:actor.owner.id});
+    const pendingInfo=pending&&!continuation.drive_pending_reason?{drive_pending_reason:storage.retryAfter?'storage_busy':'storage_unverified',...(storage.retryAfter?{retry_after_seconds:storage.retryAfter}:{})}:{};
+    return response({action:b.action,pipeline:p,run:r,creation_instance:ci,source_head:h,revision,publication:'unchanged',execution_authorized:false,drive_pending:pending,...(storage.serverConnected&&!pending?{server_connected:true}:{}),...pendingInfo,...continuation})
    }
    if(!inactive(d.state))fail(409);
    if(p!=='video')await verifyEvidence(env,fetcher,h,base,d.state);

@@ -2,6 +2,7 @@
 // resolves the creator; browser flags are presentation only, never authority.
 export const runLifecycleCss=`
 .run-lifecycle-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;min-width:0}
+.run-server-indicator{display:inline-flex;align-items:center;gap:6px;color:#ddd;font-size:12px;font-weight:550;white-space:nowrap}.run-server-indicator::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#64cf93;flex:none}
 .run-lifecycle-controls button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
  .run-lifecycle-dialog{width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:min(84dvh,640px);min-height:0;box-sizing:border-box;overflow:hidden;padding:0;margin:auto;border:1px solid #333;border-radius:12px;background:#080808;color:#f4f4f4;box-shadow:0 16px 48px #0009}
 .run-lifecycle-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;animation:lifecycle-in .18s cubic-bezier(.2,.8,.25,1) both}
@@ -42,6 +43,7 @@ export function createRunLifecycleDialog(deps){
  function row(pipeline,run,revision){const result=current()?.runs.find(r=>r.pipeline===pipeline&&r.run===run);return result&&(!Number.isSafeInteger(revision)||result.revision===revision)?result:null}
  function mayCreate(){return deps.canWrite()&&current()?.available===true}
  function mayDelete(pipeline,run,revision){return mayCreate()&&row(pipeline,run,revision)?.can_delete===true}
+ function serverConnected(pipeline,run,revision,sourceHead){return Number.isSafeInteger(revision)&&(!sourceHead||current()?.source_head===sourceHead)&&row(pipeline,run,revision)?.server_connected===true}
  function repairs(pipeline){return mayCreate()?(current()?.repairs||[]).filter(r=>r.pipeline===pipeline).map(({run,revision,creation_instance})=>({run,revision,creationInstance:creation_instance})):[]}
  function repairRow(plan,pipeline,run,revision,creationInstance){return plan?.available?plan.repairs.find(r=>r.pipeline===pipeline&&r.run===run&&r.revision===revision&&r.creation_instance===creationInstance):null}
  function normalize(j){
@@ -61,7 +63,7 @@ export function createRunLifecycleDialog(deps){
    const avatar=c?.avatar_url,avatarPrefix='/api/run-creator/'+r.pipeline+'/'+r.run+'/'+displayInstance+'/avatar?v=';
    const avatarVersion=typeof avatar==='string'&&displayInstance&&avatar.startsWith(avatarPrefix)?avatar.slice(avatarPrefix.length):null;
    const display=creator&&displayInstance&&(!creation_instance||creation_instance===displayInstance)&&c.kind==='portal'&&(c.username===null||typeof c.username==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(c.username))&&Number.isSafeInteger(c.profile_revision)&&c.profile_revision>0&&(avatar===null||typeof avatarVersion==='string'&&/^[1-9][0-9]{0,15}$/.test(avatarVersion)&&Number.isSafeInteger(Number(avatarVersion)))?{kind:'portal',username:c.username,avatar_url:avatar,profile_revision:c.profile_revision}:null;
-   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,display,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance,drive_pending:r.drive_pending===true});
+   runs.push({pipeline:r.pipeline,run:r.run,revision:r.revision,creator,display,can_delete:j.available&&creator!==null&&r.can_delete===true,creation_instance,drive_pending:r.drive_pending===true,server_connected:r.server_connected===true&&r.drive_pending!==true});
   }
   const repairs=[],repairKeys=new Set();
   if(j.repairs!==undefined){if(!Array.isArray(j.repairs)||j.repairs.length>500)throw Error('Drive repair listing unavailable.');for(const r of j.repairs){
@@ -91,8 +93,8 @@ export function createRunLifecycleDialog(deps){
  function creatorRecord(pipeline,run,revision,sourceHead){const display=Number.isSafeInteger(revision)&&headPattern.test(sourceHead||'')&&current()?.source_head===sourceHead&&row(pipeline,run,revision)?.display;return display?{creator:display}:null}
  function open(target){
   const {pipeline,action,definition,run,revision,creationInstance}=target||{},key=deps.scope(),owns=()=>deps.canRead()&&deps.canWrite()&&deps.scope()===key&&scope===key&&(!target.owns||target.owns());
-  if(!owns()||!pipelinePattern.test(pipeline||'')||!['create','delete','repair-drive'].includes(action)||!mayCreate()||dialog||action==='delete'&&!mayDelete(pipeline,run,revision)||action==='repair-drive'&&!repairRow(current(),pipeline,run,revision,creationInstance))return false;
-  const prior=action==='delete'?row(pipeline,run,revision):action==='repair-drive'?repairRow(current(),pipeline,run,revision,creationInstance):null,verb=action==='create'?'Create run':action==='delete'?'Delete run':'Repair Drive',opener=doc.activeElement,d=el('dialog',undefined,'run-lifecycle-dialog');dialog=d;
+  if(!owns()||!pipelinePattern.test(pipeline||'')||!['create','delete','repair-drive'].includes(action)||!mayCreate()||dialog||action==='delete'&&!mayDelete(pipeline,run,revision)||action==='repair-drive'&&!repairRow(current(),pipeline,run,revision,creationInstance)){if(action==='repair-drive'&&deps.canRead()&&deps.canWrite()&&!dialog){deps.blocked?.('Run status changed. Refresh and try connecting again.');invalidate()}return false;}
+  const prior=action==='delete'?row(pipeline,run,revision):action==='repair-drive'?repairRow(current(),pipeline,run,revision,creationInstance):null,verb=action==='create'?'Create run':action==='delete'?'Delete run':revision===0?'Clean up server':'Connect server',opener=doc.activeElement,d=el('dialog',undefined,'run-lifecycle-dialog');dialog=d;
   const heading=el('h2',verb);heading.id='run-lifecycle-heading';d.setAttribute('aria-labelledby',heading.id);
   const notice=el('p','Checking current run access…','run-lifecycle-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
   const review=el('p',undefined,'run-lifecycle-review'),fields=el('div',undefined,'run-lifecycle-fields'),actions=el('div',undefined,'run-lifecycle-actions'),cancel=el('button','Cancel'),submit=el('button',verb,action==='delete'?'run-delete-confirm':'primary');
@@ -107,7 +109,7 @@ export function createRunLifecycleDialog(deps){
   function field(label,{type='text',max=4000,value='',choices=null,required=false}={}){
    const wrap=el('label'),caption=el('span',label),input=el(choices?'select':type==='textarea'?'textarea':'input');if(!choices&&type!=='textarea')input.type=type;
    if(choices)for(const [id,title] of choices){const o=el('option',title);o.value=id;input.append(o)}else input.maxLength=max;
-   input.value=value;input.required=required;wrap.append(caption,input);fields.append(wrap);return {wrap,input,caption};
+   input.value=value;input.required=required;input.setAttribute('aria-label',label);wrap.append(caption,input);fields.append(wrap);return {wrap,input,caption};
   }
   function render(p){
    if(!live())return close();
@@ -119,7 +121,7 @@ export function createRunLifecycleDialog(deps){
    if(action==='repair-drive'&&(!repair||repair.creation_instance!==prior?.creation_instance)){tell('The pending Drive operation changed. Close and refresh the dashboard.',true);return}
    review.textContent=(definition?.label|| (pipeline==='video'?'Video':pipeline))+(selected?' · '+selected.run+' · Revision '+selected.revision+' · Creator: '+selected.creator.label:repair?' · '+repair.run+' · '+(repair.revision===0?'Deleted run':'Revision '+repair.revision):'')+' · Source '+p.source_head.slice(0,12);
    if(action==='delete')fields.append(el('p','This permanently removes the selected run’s canonical records and its managed run-folder assets where supported. No other runs or accounts are selected.','run-lifecycle-review'));
-   if(repair)fields.append(el('p',repair.revision===0?'Retry cleanup of this deleted run’s exact managed Drive folder. No canonical run or repository commit will be created.':'Retry creation or permission verification of this exact run’s managed Drive folder. No new run or agent will be dispatched.','run-lifecycle-review'));
+   if(repair)fields.append(el('p',repair.revision===0?'Retry cleanup of this deleted run’s exact managed Drive folder. No canonical run or repository commit will be created.':'Connect this exact run to its managed storage. No new run or agent will be dispatched.','run-lifecycle-review'));
    let id=null,objective=null,inputs=[],custom=null,customInputs=null,native=null;
    if(action==='create'){
     id=field('Run ID',{max:pipeline==='video'?100:64,required:true});id.input.placeholder='my-run';
@@ -142,11 +144,11 @@ export function createRunLifecycleDialog(deps){
    const safe=el('label',undefined,'run-lifecycle-check'),check=el('input');check.type='checkbox';safe.append(check,el('span',action==='create'?'I confirm these inputs can be published publicly. No credentials, personal data, private metrics or restricted material. Storage setup is limited to this run.':action==='delete'?'I understand this exact run will be deleted.':'I understand this retries only the selected managed Drive folder, including any verified remaining setup phases.'));fields.append(safe);
    const phrase=el('span',undefined,'run-lifecycle-confirm'),confirm=field('Type the exact confirmation',{max:180,required:true});confirm.caption.append(phrase);confirm.input.setAttribute('aria-label','Type the exact confirmation');confirm.input.autocomplete='off';
    function values(){
-    const name=id?id.input.value.trim():run;const expected=(action==='create'?'Create ':action==='delete'?'Delete ':'Repair Drive ')+pipeline+'/'+name;
+    const name=id?id.input.value.trim():run;const expected=(action==='create'?'Create ':action==='delete'?'Delete ':revision===0?'Clean up server ':'Connect server ')+pipeline+'/'+name;
     phrase.textContent=validRun(pipeline,name)?expected:'Enter a valid run ID first.';
     if(!validRun(pipeline,name)||!check.checked||confirm.input.value!==expected)return null;
     if(action==='create'&&p.runs.some(r=>r.pipeline===pipeline&&r.run===name))return null;
-    const payload={action,pipeline,run:name,expected_head:p.source_head,expected_revision:selected?.revision??repair?.revision??0,confirmed:true,public_safe:true,quote:expected};
+    const payload={action,pipeline,run:name,expected_head:p.source_head,expected_revision:selected?.revision??repair?.revision??0,confirmed:true,public_safe:true,quote:repair?'Repair Drive '+pipeline+'/'+name:expected};
     if(action==='delete')return payload;
     if(repair)return {...payload,creation_instance:repair.creation_instance};
     if(native){
@@ -166,9 +168,9 @@ export function createRunLifecycleDialog(deps){
    ready=true;tell('Review the selected workflow and type the confirmation. No agent will be dispatched.');validate();(id?.input||confirm.input).focus?.();
   }
   submit.onclick=async()=>{
-   if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;submit.setAttribute('aria-busy','true');submit.textContent=action==='create'?'Creating…':action==='delete'?'Deleting…':'Repairing…';tell('Submitting the reviewed operation…');
+   if(!live()||pending||!ready||done)return;const body=getValues();if(!body)return;pending=true;submit.disabled=cancel.disabled=true;submit.setAttribute('aria-busy','true');submit.textContent=action==='create'?'Creating…':action==='delete'?'Deleting…':revision===0?'Cleaning up…':'Connecting…';tell(action==='repair-drive'&&revision>0?'Connecting to the server…':'Submitting the reviewed operation…');
    try{
-    const j=await request(body);
+    const initialController=new AbortController(),initialDeadline=setTimeout(()=>initialController.abort(),90000);let j;try{j=await request(body,initialController.signal)}finally{clearTimeout(initialDeadline)}
     if(!live())return close();
     const repaired=body.action==='repair-drive';
     if(!j||j.publication!==(repaired?'unchanged':'committed')||j.action!==body.action||j.pipeline!==body.pipeline||j.run!==body.run||j.execution_authorized!==false||!headPattern.test(j.source_head||'')||(repaired?(j.source_head!==body.expected_head||j.revision!==body.expected_revision||j.creation_instance!==body.creation_instance||typeof j.drive_pending!=='boolean'):j.source_head===body.expected_head)||body.action==='create'&&!Number.isSafeInteger(j.revision))throw Error('Publication could not be confirmed. Refresh before retrying.');
@@ -187,27 +189,33 @@ export function createRunLifecycleDialog(deps){
       const next={action:'repair-drive',pipeline:fixedPipeline,run:fixedRun,expected_head:fixedHead,expected_revision:fixedRevision,creation_instance:fixedInstance,confirmed:true,public_safe:true,quote:'Repair Drive '+fixedPipeline+'/'+fixedRun};
       // Timeout is ambiguous, not a retry signal. Stop while preserving the
       // verified Git outcome, and let the user review Repair Drive later.
-      let q;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),30000);
+      let q;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),90000);
       try{q=await request(next,controller.signal)}catch{break}finally{clearTimeout(deadline)}
       if(!live())return close();
       if(!q||q.action!=='repair-drive'||q.publication!=='unchanged'||q.pipeline!==fixedPipeline||q.run!==fixedRun||q.source_head!==fixedHead||q.revision!==fixedRevision||q.creation_instance!==fixedInstance||q.execution_authorized!==false||typeof q.drive_pending!=='boolean')break;
-      phase=q;result={...j,drive_pending:q.drive_pending};
+      phase=q;result={...j,drive_pending:q.drive_pending,server_connected:q.server_connected===true,drive_pending_reason:q.drive_pending_reason,retry_after_seconds:q.retry_after_seconds};
       if(!q.drive_pending)break;
      }
      // A stopped sequence must be manually reviewed; don't hand a stale
      // continuation marker to another UI component.
-     result={...result};delete result.drive_pending_reason;delete result.drive_continuation;
+     result={...result};if(result.drive_pending_reason==='continuation_required')delete result.drive_pending_reason;delete result.drive_continuation;
     }
     if(!live())return close();
-    done=true;tell(body.action==='create'?(result.drive_pending?'Run created. Storage setup is pending. No agent was assigned.':'Run created. No agent was assigned.'):repaired?(result.drive_pending?'Drive repair remains pending.':'Managed Drive operation verified.'):'Run deletion verified.');cancel.disabled=false;cancel.textContent='Done';snapshot=null;scope=null;++seq;
-    // Refresh only the human-requested view after verified publication and
-    // the bounded healthy storage sequence. No agent selection or dispatch.
-    close();deps.completed?.(body.action,body.pipeline,body.run,result);sync();
+    done=true;
+    const connectPending=repaired&&body.expected_revision>0&&result.drive_pending;
+    const wait=Number.isSafeInteger(result.retry_after_seconds)&&result.retry_after_seconds>0&&result.retry_after_seconds<=180?result.retry_after_seconds:0;
+    tell(body.action==='create'?(result.drive_pending?'Run created. Storage setup is pending. No agent was assigned.':'Run created. No agent was assigned.'):repaired?(connectPending?(wait?'Server connection is pending. Wait '+wait+' seconds, then try again.':'Server connection could not be verified. Close and try again.'):result.drive_pending?'Server cleanup remains pending.':body.expected_revision===0?'Server cleanup verified.':'Server connection verified.'):'Run deletion verified.',connectPending);
+    cancel.disabled=false;cancel.textContent=connectPending?'Close':'Done';
+    // Keep an unverified connection result visible, not an apparently inert
+    // button. An explicit second click is needed after an ambiguous result.
+    const finish=()=>{snapshot=null;scope=null;++seq;close();deps.completed?.(body.action,body.pipeline,body.run,result);sync()};
+    if(connectPending){cancel.onclick=finish;d.addEventListener('cancel',e=>{e.preventDefault();finish()},{once:true});return}
+    finish();
    }catch(e){if(live()){done=true;tell(e.message||'Request was not confirmed. Refresh before retrying.',true);cancel.disabled=false;cancel.textContent='Close';snapshot=null;scope=null;++seq}}
    finally{pending=false;if(live()){cancel.disabled=false;submit.removeAttribute?.('aria-busy');submit.textContent=verb}}
   };
   void (async()=>{try{const p=normalize(await request());if(live())render(p)}catch(e){if(live())tell(e.message||'Run controls unavailable.',true)}})();
   return true;
  }
- return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,repairs,open};
+ return {sync,reset,invalidate,creatorLabel,creatorRecord,mayCreate,mayDelete,serverConnected,repairs,open};
 }
